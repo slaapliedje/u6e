@@ -166,6 +166,11 @@ class Game:
     def actors(self):
         self.dump('f2', '@A end'); return [kv(l) for l in self.got if l.startswith('@A ') and l != '@A end']
 
+    def flags(self):
+        """SE/MD talk flags from the F2 dump: {id: (flags 0-7, flags 8-15)} for every actor with one set"""
+        self.dump('f2', '@A end')
+        return {k['id']: (k['lo'], k['hi']) for k in (kv(l) for l in self.got if l.startswith('@T '))}
+
     def where(self, aid):
         """(x, y, level) of actor aid on any level, or None"""
         self.dump('f2', '@A end')

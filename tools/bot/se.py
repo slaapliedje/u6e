@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """se.py: Savage Empire bot runs (docs/design/bot_harness.md), on the same Game/Player as U6's run.py.
 
-  se.py OUT [segment...]      segments: smoke, talk (default: smoke talk)
+  se.py OUT [--from CKPT] [segment | save:CKPT ...]   segments: smoke, talk, and the route's chapters
+                                                     (docs/design/se_walkthrough.md; default: smoke talk)
 
 SE_START=x,y starts the party there (a pack built with that start). The drive folder (BOT_SE_HD, default build/se-bot) is rebuilt from build/SE.PAK and build/gamef.prg
 each run: `make world-se build/gamef.prg` first. smoke boots SE and checks that walking, looking,
@@ -12,6 +13,7 @@ import json, os, shutil, signal, subprocess, sys, time
 from u6bot import Game
 from play import Player, keywords, SKIP_WORDS
 from nav import NavError
+from run import checkpoint, restore, ckpt_dir, CKPT_FILES
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -77,6 +79,38 @@ def smoke(p, kw):
         p.issue('smoke', 'save/restore: saved at %s, restored to L%d (%d,%d): %r' % (saved, st['L'], st['X'], st['Y'], st['msg']))
     p.nav.refresh()
 
+# ---- the route (docs/design/se_walkthrough.md) -----------------------------------------------
+CHIEFS = {16: 'Aloron', 17: 'Apaton', 19: 'Balakai', 20: 'Chafblum', 27: 'Grugorr', 29: 'Halawa', 32: 'Inara',
+          34: 'Jumu', 40: 'Moctapotl', 48: 'Sysskarr', 53: 'Wamap'}      # the drum plays once all have talk flag 7 (se_use.md §5r)
+
+def chiefs(p):
+    """the chiefs whose tribes have joined (talk flag 7 set)"""
+    fl = p.g.flags(); return sorted(c for c in CHIEFS if fl.get(c, (0, 0))[0] & 0x80)
+
+def in_party(p, aid): return any(m['id'] == aid for m in p.g.state['party'])
+
+def say(p, aid, words, yes=False):
+    """talk to aid, say the words; an issue if not reached. Returns the replies joined"""
+    name = CHIEFS.get(aid, str(aid))
+    out = p.talk_to(aid, words, name, yes=yes)
+    if out is None: p.issue('route', 'could not talk to %d %s' % (aid, name)); return ''
+    return ' '.join(r for _, r in out)
+
+def seg_start(p, kw):
+    """Aloron, Kurak's chief: his daughter Aiela, taken by Darden (the route's first lead)"""
+    r = say(p, 16, ['aiel', 'dard'])
+    if 'Darden' not in r and 'DARDEN' not in r: p.issue('route', 'Aloron said nothing of Darden: %r' % r[-200:])
+
+def seg_rafkin(p, kw):
+    """Rafkin in Yolaru joins"""
+    say(p, 7, ['join'], yes=True)
+    if not in_party(p, 7): p.issue('route', 'Rafkin did not join (party %s)' % [m['id'] for m in p.g.state['party']])
+
+def seg_keys(p, kw):
+    """dev: press the keys in SE_KEYS (space separated), a shot after each (keyNN.png)"""
+    for i, k in enumerate(os.environ.get('SE_KEYS', '').split()):
+        st = p.key(k, 'key'); p.log('  key %s: L%d (%d,%d) msg=%r' % (k, st['L'], st['X'], st['Y'], st['msg'][-80:])); p.g.shot('key%02d.png' % i)
+
 # ---- talk sweep -------------------------------------------------------------------------------
 def talk(p, kw):
     g = p.g; party = {m['id'] for m in g.state['party']}
@@ -102,13 +136,17 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(smoke=smoke, talk=talk)
+SEGS = dict(smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, keys=seg_keys)
 
 def main():
-    out = os.path.abspath(sys.argv[1]); segs = sys.argv[2:] or ['smoke', 'talk']
+    args = sys.argv[1:]; ck = None
+    if '--from' in args: i = args.index('--from'); ck = args[i + 1]; del args[i:i + 2]
+    out = os.path.abspath(args[0]); segs = args[1:] or ['smoke', 'talk']
     hd = os.path.abspath(os.environ.get('BOT_SE_HD', os.path.join(ROOT, 'build', 'se-bot')))
     os.makedirs(out, exist_ok=True)
     prepare(hd, tough='talk' in segs, start=os.environ.get('SE_START'))
+    if ck:                                                             # the checkpoint's slot into the drive folder
+        for f in CKPT_FILES: shutil.copyfile(os.path.join(ckpt_dir(out, ck), f), os.path.join(hd, f))
     logf = open(os.path.join(out, 'run.log'), 'a')
     def log(s):
         line = '%s %s' % (time.strftime('%H:%M:%S'), s); print(line, flush=True); logf.write(line + '\n'); logf.flush()
@@ -118,12 +156,15 @@ def main():
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
     t0 = time.time()
     try:
+        if ck: restore(p, ck)
         for s in segs:
+            if s.startswith('save:'): checkpoint(p, hd, out, s[5:]); continue
             log('== segment %s' % s); ts = time.time()
             try: SEGS[s](p, kw)
             except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
             st = g.state
-            log('== %s done in %.0fs: L%d (%d,%d) keys %d issues %d' % (s, time.time() - ts, st['L'], st['X'], st['Y'], st['k'], len(p.issues)))
+            log('== %s done in %.0fs: L%d (%d,%d) keys %d issues %d chiefs %s' % (s, time.time() - ts, st['L'], st['X'], st['Y'], st['k'],
+                len(p.issues), [CHIEFS[c] for c in chiefs(p)] if s not in ('smoke', 'talk') else '-'))
     finally:
         try:
             json.dump({str(k): v for k, v in p.transcripts.items()}, open(os.path.join(out, 'transcripts.json'), 'w'), indent=1)

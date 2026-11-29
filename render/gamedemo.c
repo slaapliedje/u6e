@@ -16050,6 +16050,8 @@ static void bot_dump_actors(const world_t*w)
         int n=bot_put(0,"@B"); n=bot_kv(n,"id",i); n=bot_kv(n,"x",g_actx[i]); n=bot_kv(n,"y",g_acty[i]); n=bot_kv(n,"z",g_actz[i]); bot_flush(n); }
     for(int i=2;i<U6_MAX_ACTORS;i++) if(g_lost[i]){                                          /* the fallen companions: "@L id x y z" where they fell */
         int n=bot_put(0,"@L"); n=bot_kv(n,"id",i); n=bot_kv(n,"x",g_actx[i]); n=bot_kv(n,"y",g_acty[i]); n=bot_kv(n,"z",g_actz[i]); bot_flush(n); }
+    if(g_gl->ol_talk) for(int i=1;i<256;i++) if(g_cg.talk_flags[i]||g_cg.talk_flags_hi[i]){   /* SE/MD talk flags: "@T id lo hi" (flags 0-7, 8-15) */
+        int n=bot_put(0,"@T"); n=bot_kv(n,"id",i); n=bot_kv(n,"lo",g_cg.talk_flags[i]); n=bot_kv(n,"hi",g_cg.talk_flags_hi[i]); bot_flush(n); }
     bot_flush(bot_put(0,"@A end"));
 }
 /* F3: on-map objects within 24 tiles + the party's pack  "@O idx obj frame x y qty q name" / "@I ..." / readied "@E ..." */
