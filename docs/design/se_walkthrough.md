@@ -1,0 +1,141 @@
+# The bot plays The Savage Empire to the end
+
+> Provenance
+> - Derived from: the plot order in three public walkthroughs (plot facts only, URLs at the end), checked
+>   against our own data: `build/convkw refdata/dos/savage/SAVAGE` (keywords, and per-actor sections / `raw`
+>   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
+>   docs/formats/converse.md §6c.
+> - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
+> - Last updated: 2026-11-28 (route drafted; not yet played). U6's route: bot_walkthrough.md.
+
+Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
+in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
+
+## 0. The gate the whole route aims at
+The jungle drum (148) at Drum Hill plays the march underground only when bit 0x80 (talk flag 7) is set for
+all eleven chiefs (se_use.md §5r): 16 Aloron (Kurak), 17 Apaton (Yolaru), 19 Balakai (Barrab), 20 Chafblum
+(Disquiqui), 27 Grugorr (Haakur), 29 Halawa (Barako), 32 Inara (Pindiro), 34 Jumu (Jukari), 40 Moctapotl
+(Nahuatla), 48 Sysskarr (Sakkhra), 53 Wamap (Urali). Also the leader must carry small bones (91, drumsticks),
+and talk flag 1 bit 0x08 must be clear. So the bot's progress can be checked as those eleven bits.
+
+Where each bit comes from (read from the scripts and docs):
+
+| Chief | Bit set by | Source |
+|---|---|---|
+| 16 Aloron | Aiela's scene (door 275) | se_scenes.md §3 scene 1 |
+| 17 Apaton | his script, when 10 Nahuatla swords are brought | convkw 17 |
+| 19 Balakai | his script, when the orchid root/bulb is brought (Nakai healed) | convkw 19 |
+| 20 Chafblum | the bell on tyrannosaurus actor 181 | se_use.md §5i |
+| 27 Grugorr | his script, when the Shield of Krukk is brought | convkw 27 |
+| 29 Halawa | Halisa's script (actor 30) when found | convkw 30 (SETF(29,7)) |
+| 32 Inara | her script, `unit` | convkw 32 |
+| 34 Jumu | his script, when the sacred hide (obj 19) is in the party | convkw 34 |
+| 40 Moctapotl | the control panel's scene | se_combat.md §3g |
+| 48 Sysskarr | the death of actor 180 (the Thunderer) | se_combat.md §3d |
+| 53 Wamap | the camera/ribbon flash at Fabozz (actor 25) | se_use.md §5e |
+
+## 1. The route
+
+| Chapter | What | Our data |
+|---|---|---|
+| start | wake in Intanya's hut (Kurak); answer Intanya's questions right (a wrong answer is EVENT 10: the game quits); Triolo (9) in the party; talk to Aloron (16): `aiel`, `dard` | converse.md §6c EVENT 10 |
+| rafkin | Yolaru, east of Kurak: Rafkin (7) `join`; Sahree (46) `drum` for the lore (optional). Don't talk to the chiefs yet (Jimmy's remarks; optional) | |
+| jimmy | Disquiqui: open the shut jail door; Jimmy (4) joins and his talk opens. He brings the camera (51) and the notebook | Jimmy's door (388,565), se_use.md §4 |
+| party | a 4th and 5th fighter: Shamuru (8, Barako) or Dokray (3, Pindiro), `join`. Five members max (Aiela, Yunapotli, Johann don't count) | se_use.md §4 joining |
+| lab | Rafkin's lab (south-east of Kurak, walkthrough): take the metal hammer (119), fire axe (118), fire extinguisher (94), wire screen (177), metal bucket (136), rifle/ammo | the lab (472-479,396-399): hammer 119 (476,399), fire axe 118 (479,399), extinguisher 94 (472,396), wire screen 177 (473,399), buckets 136; magnesium ribbon 10 and camera 51 in containers there |
+| grenades | build a stock of grenades (137) and torches: charcoal, sulfur (wire screen on a sulphur pit 231), potassium nitrate (crystal garden 216, Rafkin present), mortar -> gunpowder; clay (digging stick) -> pot -> fire -> fired pot; flax (yucca) -> loom -> cloth -> knife -> strips -> tar pit -> tarred strips; tarred strips on the pot with 5 gunpowder | se_use.md §5l, 5p, 5r, 5s, 5t, 5u, 5v, 5f |
+| pindiro | Inara (32): `unit` -> allied. Paddles (12) | 8 paddles at (570,117-118); 4 more at (283-285,193-194) |
+| topuru | raft (233) with 4 members carrying paddles to Topuru's island west of Barako; Topuru (50) `blue`/`ston`: he needs a blue stone | se_use.md §5w |
+| bluestone | Sakkhra caves: U)se the metal hammer on a blue boulder (172: (116,603), (169,600), (160,618) and on level 2) -> blue stone (58); (or Balakai's hut has one, walkthrough). Back to Topuru: he swallows it, names the Urali cave, gives turtle bait (47) | se_use.md §5g |
+| urali | the cave east of Yolaru, past the guarding tyrannosaurus: turtle bait near water, each member mounts a turtle (302); or walk one at a time in solo mode | se_use.md §5w |
+| fabozz | Wamap (53) `fabo`, `stat`. The cave north of the village: U)se the camera (or a magnesium ribbon, 10) within 2 tiles of the stone head; it talks; EVENT 175 moves it away | actor 25 at (48,206) L2; flag 53 0x80 |
+| aiela | a village woman/`aiel` -> the cave south of the village; open Aiela's cage door (275) with Aiela within 2 tiles: her scene, she joins (Aloron's bit); Darden (23) appears; kill him (sets Wamap's flag 5, which Wamap's `unit` checks). Aiela carries the giant gem (6): keep it | cage door 275 at (116,163) L2; se_scenes.md §3; Darden placed at (115,168); se_combat.md §3d |
+| kurak | back to Aloron (16): `unit` (bit already set by the scene) | flag 16 |
+| barako | Halawa (29) `hali`. Waterfall north of the village: a grenade blast at the boulder above the falls dams them; through the cave behind to the plateau; kill the gorillas; talk to Halisa (30): sets Halawa's bit. Halawa `unit` | boulder egg (295,64)/(299,65), boulder from (292,64), falls (292,66), cave (293,67); se_use.md §5c, se_levels.md §1 |
+| disquiqui | Chafblum (20) `unit`: drink the plachta (`y`, in talk); he gives a bell (43, walkthrough) and plachta. U)se the jug of plachta (63) on a spear (26) -> spear of Shamap (1); attack Sharptooth until it sleeps; U)se the bell on it | tyrannosaurus actor 181 at (421,584); se_use.md §5m, §5i; se_combat.md §3c |
+| jukari | Jumu (34) `hide`. U)se the extinguisher on the lava east of the village; the sacred cave: the sacred hide (19); also diamonds/emeralds; back: Jumu `unit` | sacred hide 19 at (170,100) L2; se_use.md §5o |
+| haakur | Grugorr (27) `unit`, `kruk`. Spider caves south of Haakur: burn webs with a lit torch (209) or grenade; the Shield of Krukk under a web; back to Grugorr | se_combat.md §3b (webs), se_use.md §5t |
+| sakkhra | Sysskarr (48) `unit`, `thun`. Up the vines north of the main teleporter area to the ledge over the Thunderer; blast the boulder so it rolls onto him; his death sets the bit | actor 180; se_use.md §5c (crush); se_combat.md §3d |
+| barrab | Balakai (19) `naka`, `root`. Lesser Mesa: fell the tall tree with the fire axe (bridge); the carnivorous orchid (292): kill its heads; the bulb (78); bring it to Balakai | se_combat.md §3b (tree 263), se_eggs.md §5 |
+| yolaru | Apaton (17) `unit`, `y`, `myrm` (the reason), then bring 10 obsidian swords (33): from Nahuatla warriors (Huitlapacti's `Guards!` spawns them, each carries a sword) or bought from Atlipacta (18) for emeralds | convkw 17; se_eggs.md §4 kit; EVENT 1 |
+| nahuatla prep | Tichticatl: Oaxtepac (44) in prison (`unit`, `gian`, `gem`), Moctapotl (40) in Disquiqui (`huit`, `unit`: he joins after Huitlapacti falls). Fritz (26) west of Pindiro: the crystal brain (optional). The metal head (190) from Huitlapacti's treasure room (walkthrough) | metal head 190 at (553,527) |
+| gem | Aiela's gem on the gem stand: the clock to noon, a trap door opens | stand (170,483), gem to (169,482); trap door (192,460) L0; se_use.md §5d |
+| kotl | the trap door -> the Kotl city; the metal head on the headless statue (247): Yunapotli (11) joins; `door` (EVENT 222) or U)se door 161 with him | statue 247 at (145,138) L3; trap door -> (157,137) L3; door 161 at (146,137) L3; se_use.md §4, §5s |
+| kotl loot | before the panel (no way back): black staves (21), Kotl shields, the device/locator, healing crystals (252) | black staves 21 on L3: (198,51), (71,124), (106,151), (155,229), (141,234) |
+| panel | the generator room: attack the control panel until it breaks: scene; Spector/Huitlapacti/Zipactriotl/Yunapotli die; Johann (5) joins; Moctapotl's bit. Out by the stairs (259): the trap door seals | panel (215,197) L3; stairs -> (192,460) L0; se_combat.md §3g; se_levels.md §2 |
+| moctapotl | Moctapotl `unit` (already set; confirm) | flag 40 |
+| drum | Tuomaxx (52) at Drum Hill: `drum`, `y`, `larg`, `real`, `bigg`; bring the folded skin (92: lying at (402,283) near Kurak and elsewhere, or a knife on a dead tiger); talk again, `y`: EVENT 150 builds the drum | drum (148) appears at (533,453) L0; se_use.md §5f |
+| march | heal; the leader carries small bones (91: one at (414,292), beside the waking hut; more at (342,209), (344,211), (585,323)); U)se the drum: scene 4, the party to the Myrmidex caves | (243,204) L1; se_use.md §5r; se_levels.md §1 |
+| queen | through the drones to the queen Xyxxxtl (328, hits go to actor 54); the charged black staff (range 7, 40) or devices (240) | se_combat.md §3a-3b |
+| ending | attack the dark moonstone behind her: scene 5 and the ending (LA with Aiela as mate, LT with Tristia, else none) | moonstone (147) at (67,67) L1, count 20; se_combat.md §3g |
+
+Left out (optional): Tristia (51) as mate, Seggalion's hidden huts, Kysstaa/Ugyuk/Kipotli joins, the
+Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (se_combat.md §3g).
+
+## 2. Engine features each step relies on
+
+| Step | Feature | Doc ref |
+|---|---|---|
+| all talk | SE talk driver, flags 0-15, EVENT | converse.md §6c (in play: not yet compared with DOS) |
+| all talk | the scripts' item checks and takes (HAS / take ops: hide 19, folded skin 92, shield, root, 10 swords, blue stone) and gifts (turtle bait, bell, paddles?) | **not found as SE-specific in docs**; converse.md says SE = U6's interpreter; untested in play |
+| start | EVENT 10 quits the game on wrong answers | converse.md §6c |
+| jimmy | Jimmy's door join | se_use.md §4 |
+| party | join limit, three free members | se_use.md §4 |
+| grenades | crafting chain | se_use.md §5f, 5l, 5p, 5r-5v |
+| topuru | raft, 4 paddlers | se_use.md §5w |
+| bluestone | hammer on blue boulder | se_use.md §5g |
+| urali | turtle bait, turtles, solo mode | se_use.md §5w; solo-mode moves: se_move.md (not re-checked) |
+| fabozz | camera flash wakes the head | se_use.md §5e; EVENT 175 converse.md §6c |
+| aiela | door 275 + scene 1 + join; Darden's death flag | se_scenes.md §3; se_combat.md §3d |
+| barako | grenade blast, boulder roll, waterfall dam, eggs hatch boulders | se_use.md §5b-5c; se_eggs.md |
+| barako | gorillas (2x2) | se_big.md |
+| barako | Halisa going home after talk (worktype change) | **not found in docs** (CD WORKTYPE op: converse.md §6c) |
+| disquiqui | plachta drink in talk; spear of Shamap; sleep; bell | se_use.md §5m, §5i; se_combat.md §3c |
+| jukari | extinguisher on lava | sacred hide 19 at (170,100) L2; se_use.md §5o |
+| jukari | lava harm when crossing | se_combat.md §3h |
+| haakur | burning webs (lit torch, grenade), fire spreading | se_combat.md §3b; se_use.md §5q |
+| sakkhra | vines climbable (map), boulder crush of actor 180, his death flag | se_use.md §5c; se_combat.md §3d. Vines as a way up: **not found in docs** (rope/vine §5h is a hole) |
+| barrab | felling the tree to a bridge; orchid heads/root; bulb | se_combat.md §3b, 206-213; se_eggs.md §5 |
+| barrab | Nakai healed in Balakai's talk | script only |
+| yolaru | warriors' kit (obsidian sword), remains keep things; EVENT 1 spawns | se_eggs.md §4; se_combat.md §3e; converse.md §6c |
+| yolaru | buying from Atlipacta (trade in emeralds) | **not found in docs** (SE trade/buy in talk) |
+| nahuatla prep | metal head in a treasure room: how to get in (lock? key?) | **not found in docs** (SE U)se has no key/lock case) |
+| gem | gem stand, noon, trap door | se_use.md §5d |
+| kotl | trap door down; floor plates (teleporters, mode 1) | se_levels.md §1-§2, §1b |
+| kotl | metal head / statue -> Yunapotli; door 161; EVENT 222 | se_use.md §4, §5s; converse.md §6c |
+| kotl | Katalkotl's hologram (35) talk | script only |
+| kotl loot | the device/locator ("points to the moonstone") | **not found in docs** (no U)se case, look or ready rule names it) |
+| panel | panel breaks, scene 3, deaths, Johann joins, plates go inert | se_combat.md §3g |
+| panel | stairs out, trap door sealed | se_levels.md §2 |
+| drum | knife on a tiger -> folded skin | se_use.md §5f |
+| drum | EVENT 150 makes the drum | converse.md §6c |
+| march | drum gate (11 bits + small bones), scene 4, level 1 | se_use.md §5r; se_scenes.md §3; se_levels.md §1 |
+| march | where the small bones (91) come from | **not found in docs or walkthroughs** |
+| queen | black staff charge, devices, drones; EVENT 2/5 drone spawns unless Moctapotl's flag 7 | se_combat.md §3a-3b; converse.md §6c; se_eggs.md (drone eggs after the drum) |
+| queen | the queen's place on level 1 | **not found in docs** |
+| ending | moonstone breaks, scene 5, ending | se_combat.md §3g; design/se_front_end.md |
+| ending | the way back up the rope (only after going down it) | se_levels.md §2 (rope/hole quality) |
+
+## 3. Open points for the bot
+1. The scripts' item checks and takes (hide, skin, shield, bulb, 10 swords, blue stone) and gifts (turtle
+   bait, bell, plachta) have not been played in SE: the first chapters that need them test them.
+2. Not found in our docs, to read in DOS when the route reaches them: buying from Atlipacta with emeralds,
+   getting into Huitlapacti's treasure room, the vines up to the Thunderer's ledge, Halisa going home, the
+   device/locator from the Kotl city.
+3. Places still unknown: Topuru's island, the Urali cave mouth, the Shield of Krukk, the Thunderer's
+   boulder, the orchid's place (292 at (175,509) lies inside a container), Drum Hill (the drum lands at
+   (533,453)), the queen (an actor: the game's actor dump gives her place).
+4. Apaton's swords: the script's count check and whether it takes them.
+
+## 4. What the first SE runs found
+- 2026-11-28, at 8e03cee (smoke + talk sweep from the waking hut, Falcon): smoke clean; 18 actors talked to
+  with no interpreter complaints; 30 out of reach without the quest's own steps. The sweep says `no` to
+  Kipotli's "Will you free me?", he calls the guards, and the bot then "fought" him in his cell for 40 turns
+  (a bot fault: an unreachable foe; Triolo's "has no ranged weapons!" is DOS's RANGE rule, se_ai.md §3).
+
+## 5. Sources read
+- https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)
+- https://wiki.ultimacodex.com/wiki/Savage_Empire_Walkthrough
+- https://rpggamers.com/walkthrough/savage-empire (the old the-spoiler.com page redirects here)
+- https://ultimacodex.com/archive/savage/semaps.html (map key: Myrmidex entrances, the queen marked, no coordinates)
+- StrategyWiki refused the fetch (HTTP 403); GameFAQs did not come up in search.

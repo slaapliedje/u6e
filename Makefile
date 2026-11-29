@@ -417,7 +417,7 @@ $(BUILD)/convvm: tools/convvm.c dataformats/u6lzw.c dataformats/u6lzc.c engine/c
 convvm: $(BUILD)/convvm
 	$(BUILD)/convvm $(REFDATA)/CONVERSE.A 5
 # the new-game objects by number or tile (the bot's ladders and quest items, docs/design/bot_walkthrough.md)
-$(BUILD)/objfind: tools/objfind.c dataformats/u6lzw.c dataformats/u6obj.c
+$(BUILD)/objfind: tools/objfind.c dataformats/u6lzw.c dataformats/u6obj.c dataformats/u6lzc.c
 	@mkdir -p $(BUILD)
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $^
 objfind: $(BUILD)/objfind
