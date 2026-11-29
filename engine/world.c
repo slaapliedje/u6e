@@ -70,6 +70,7 @@ bool world_init(world_t *w, const uint8_t *map, int32_t map_len,
     w->passable    = passable;
     w->blocked_obj = NULL;
     w->force_pass = NULL;
+    w->terrain_step = NULL;
     w->rules    = (def->rules) ? def->rules : &ruleset_u6;
     w->px       = def->start_x;
     w->py       = def->start_y;
@@ -135,6 +136,24 @@ void world_set_force_pass(world_t *w, bool (*fn)(int32_t x, int32_t y))
     if (w) w->force_pass = fn;
 }
 
+void world_set_terrain_step(world_t *w, int (*fn)(const world_t *w, int32_t cx, int32_t cy, int32_t nx, int32_t ny))
+{
+    if (w) w->terrain_step = fn;
+}
+
+bool world_step_ok(const world_t *w, int32_t cx, int32_t cy, int32_t nx, int32_t ny)
+{
+    int r = w->terrain_step ? w->terrain_step(w, cx, cy, nx, ny) : -1;
+    if (r >= 0) {                                                 /* the game judged the ground: the objects remain */
+        if (!r) return false;
+        return !(w->blocked_obj && sb_get(w->blocked_obj, (int)nx, (int)ny));
+    }
+    if (!world_is_passable(w, nx, ny)) return false;
+    if (nx != cx && ny != cy                                      /* a diagonal needs one side open: no cutting a corner */
+        && !world_is_passable(w, nx, cy) && !world_is_passable(w, cx, ny)) return false;
+    return true;
+}
+
 void world_set_blocked_obj(world_t *w, const sparsebits_t *bitmap)
 {
     if (w) w->blocked_obj = bitmap;
@@ -145,10 +164,7 @@ bool world_try_move(world_t *w, int dx, int dy)
     if (dx == 0 && dy == 0) return false;
     int32_t nx = (w->px + dx) & (U6_SURFACE_TILES - 1);   /* toroidal wrap */
     int32_t ny = (w->py + dy) & (U6_SURFACE_TILES - 1);
-    if (!world_is_passable(w, nx, ny)) return false;       /* blocked: no turn */
-    if (dx && dy                                           /* a diagonal needs one side open: no cutting a corner */
-        && !world_is_passable(w, (w->px + dx) & (U6_SURFACE_TILES - 1), w->py)
-        && !world_is_passable(w, w->px, (w->py + dy) & (U6_SURFACE_TILES - 1))) return false;
+    if (!world_step_ok(w, w->px, w->py, nx, ny)) return false;   /* blocked: no turn */
 
     int cost = w->rules->move_turn_cost
              ? w->rules->move_turn_cost(w, dx, dy)

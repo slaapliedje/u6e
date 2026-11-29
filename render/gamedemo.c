@@ -202,6 +202,7 @@ typedef struct GameLayer {
     int  (*cmode_next)(int m);                                  /* the mode button's next mode (NULL: U6's 2..8) */
     void (*status_tick)(void);                                  /* the game's own wear-offs (SE's invocations); U6's protect/curse/charm rolls then stay out */
     int  (*big_step)(const world_t*w,int i,int d);              /* a step the game takes its own way (SE's big creatures); -1 = the ordinary step */
+    int  (*terrain_step)(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int32_t ny);   /* a walker's step over the ground by the game's rule (SE's open edges); NULL = U6's */
     int  (*actor_tile)(int i);                                  /* the tile an actor shows as it stands (SE's big creatures); -1 = by facing and gait */
     int  (*look)(world_t*w,int dx,int dy);                     /* L)ook on the map the game's own way (SE); NULL = U6's */
     void (*look_pack)(const invitem_t*it);                      /* L)ook at a carried thing (SE); NULL = U6's */
@@ -3619,6 +3620,7 @@ static int mover_objn(void)
     if(g_mover!=lm || g_abase[g_mover]!=lb || g_basetile!=lt){ lm=g_mover; lb=g_abase[g_mover]; lt=g_basetile; lon=actor_objn(g_mover); }
     return lon; }
 /* may the current mover step onto (x,y)? by its creature type's movement type */
+static int g_step_cx=-1, g_step_cy=-1;                /* the tile a walker steps from (step_ok), else -1: a path search asks of tiles alone */
 static int mover_can_enter(const world_t*w,int x,int y)
 {   int mt=mover_type();
     if(g_mover>=0 && g_gl->can_enter){ int r=g_gl->can_enter(w,x,y,mover_objn()); if(r>=0) return r; }   /* the game's own rule (SE's swimmers) */
@@ -3633,7 +3635,7 @@ static int mover_can_enter(const world_t*w,int x,int y)
                           return objworld_at(&g_ow,x&(U6_SURFACE_TILES-1),y&(U6_SURFACE_TILES-1))<0; }
     case MT_WATER_LOW:  return tile_is_water(w,x,y) && objworld_at(&g_ow,x&(U6_SURFACE_TILES-1),y&(U6_SURFACE_TILES-1))<0;
     case MT_NONE:       return 0;
-    default:            return world_is_passable(w,x,y);
+    default:            return g_step_cx>=0 ? world_step_ok(w,g_step_cx,g_step_cy,x,y) : world_is_passable(w,x,y);   /* a step from a known tile: its edges (movement_turns.md §4) */
     } }
 
 /* Bounded BFS pathfinder: the FIRST step from (sx,sy) along a shortest route toward
@@ -8991,6 +8993,20 @@ static int se_swim_ok(const world_t*w,int x,int y)
         if(o->tile==12||(g_tflags3&&(g_tflags3[o->tile]&0x10))) continue;
         return 0; }
     return 1; }
+/* SE's open edges (movement_turns.md §4; GAME.EXE 0x130f:0x265): on an Impassable map tile the high nibble of
+ * tileflags1 opens edges, 0x10 west, 0x20 south, 0x40 east, 0x80 north; a step enters the next tile and leaves
+ * this one through open edges. A tile an object forces passable (the steps) is open ground. */
+static int se_tf1(const world_t*w,int32_t x,int32_t y)
+{   int M=U6_SURFACE_TILES-1; if(force_pass_at(x&M,y&M)) return 0; return g_tflags1[world_tile(w,x,y)]; }
+static int se_terrain_step(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int32_t ny)
+{   int cur=se_tf1(w,cx,cy), dst=se_tf1(w,nx,ny), span=w->level?256:U6_SURFACE_TILES;
+    int dx=(int)(((nx-cx)+span/2)&(span-1))-span/2, dy=(int)(((ny-cy)+span/2)&(span-1))-span/2;
+    if(dst&4) return 0;
+    if(cur&1) return !(dst&2);                                       /* from wet ground: the plain rule */
+    if(dx&&dy) return !((cur|dst|se_tf1(w,nx,cy)|se_tf1(w,cx,ny))&2);  /* a diagonal: none of the four solid */
+    if((dst&2) && !(dst&(dx<0?0x40:dx>0?0x10:dy<0?0x20:0x80))) return 0;   /* in through its open edge */
+    if((cur&2) && !(cur&(dx<0?0x10:dx>0?0x40:dy<0?0x80:0x20))) return 0;   /* out through this one's */
+    return 1; }
 static int se_can_enter(const world_t*w,int x,int y,int on){ return (monster_type_flags(on)&0x200)?se_swim_ok(w,x,y):-1; }   /* the swimmers (se_combat.md §4) */
 /* a member's look: a rider (307 at frame fr), or itself again */
 static void se_look_set(int a,int tile)
@@ -11003,8 +11019,14 @@ static int tile_damaging(const world_t*w,int x,int y)
     { int b=((y>>4)&(OBKT-1))*OBKT+((x>>4)&(OBKT-1));
       for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ const wobj_t*o=&g_wobj[g_obkt_idx[k]]; if(o->alive&&o->x==x&&o->y==y&&(g_tflags1[o->tile]&8)) return 1; } }
     return 0; }
-static int step_ok(const world_t*w,int i,int nx,int ny)
+/* may actor i stand on (nx,ny)? (a placement: no edges, no corners; the tree's push, the big creatures' probes) */
+static int spot_ok(const world_t*w,int i,int nx,int ny)
 {   g_mover=i; int ok=mover_can_enter(w,nx,ny) && !npc_occupied(i,nx,ny) && !(nx==(int)w->px&&ny==(int)w->py) && !tile_damaging(w,nx,ny); g_mover=i; return ok; }
+/* may actor i step from its tile to the neighbouring (nx,ny)? (the game's edges, movement_turns.md §4) */
+static int step_ok(const world_t*w,int i,int nx,int ny)
+{   g_mover=i; if(w->terrain_step){ g_step_cx=g_actx[i]; g_step_cy=g_acty[i]; }
+    int ok=mover_can_enter(w,nx,ny) && !npc_occupied(i,nx,ny) && !(nx==(int)w->px&&ny==(int)w->py) && !tile_damaging(w,nx,ny);
+    g_step_cx=-1; g_mover=i; return ok; }
 static void step_to(int i,int nx,int ny,int d)
 {   g_actx[i]=(uint16_t)nx; g_acty[i]=(uint16_t)ny; g_facing[i]=(uint8_t)(((d+1)>>1)&3); g_walkf[i]^=1; g_amoved[i]=1; hazard_check(g_wp,i); }
 static int try_dir(const world_t*w,int i,int d)
@@ -16289,7 +16311,7 @@ static void se_fell(world_t*w,int oi)
     for(int i=0;i<2;i++) for(int j=0;j<5;j++){ int cx=(x+i)&M, cy=(y-6+j)&M, a, moved=0;
         if((i==0&&j==4) || (a=actor_on(w,cx,cy))<0) continue;
         for(int c=0;c<3&&!moved;c++) for(int r=0;r<3&&!moved;r++){ int nx=(cx+c-1)&M, ny=(cy+r-1)&M;
-            if((c==1&&r==1) || !step_ok(w,a,nx,ny)) continue;
+            if((c==1&&r==1) || !spot_ok(w,a,nx,ny)) continue;
             if(a==1){ w->px=(uint16_t)nx; w->py=(uint16_t)ny; } else { g_actx[a]=(uint16_t)nx; g_acty[a]=(uint16_t)ny; }
             moved=1; }
         actor_wound(0,a,moved?se_rand(1,10)+se_rand(1,10):(g_ahp[a]?g_ahp[a]:30),0); }
@@ -16477,7 +16499,7 @@ static int se_big_step(const world_t*w,int i,int d)
     if(on<=0||se_normal_size(on)||on==329) return -1;
     if(d&1) return 0;
     nx=(x+D8X[d])&M; ny=(y+D8Y[d])&M; n=se_big_probes(on,d>>1,nx,ny,px,py);
-    for(int k=0;k<n;k++){ px[k]&=M; py[k]&=M; if(!step_ok(w,i,px[k],py[k])||se_piece_on(px[k],py[k])) return 0; }
+    for(int k=0;k<n;k++){ px[k]&=M; py[k]&=M; if(!spot_ok(w,i,px[k],py[k])||se_piece_on(px[k],py[k])) return 0; }
     big=se_big_base(on)==on;
     if(big && !se_big_turn(w,i,d>>1)) return 0;
     if(se_two_cell(on)||on==288){ int fr=(int)g_atile[i]-basetile(on), f=d>>1, old, wide;   /* its own turn (0x142e4 at 0x1461e, 0x14807) */
@@ -16902,7 +16924,7 @@ static int se_get(world_t*w,int dx,int dy)
         if(eg->made!=3 && eg->x==(uint16_t)x && eg->y==(uint16_t)y && eg->nemb && g_emb[eg->emb].obj_n==292){ eg->nemb=0; eg->active=0; eg->made=3; } }
     return 1; }
 static const GameLayer gl_se = {
-    .on=&objs_se, .talk=se_talk, .use=se_use_object, .usable=se_usable, .bot_door=se_bot_door, .use_at=se_use_at, .use_ground=se_use_ground, .use_pack=se_use_pack, .rides=se_rides, .veh_move=se_raft_move, .lead_step=se_lead_step, .can_enter=se_can_enter, .burn_tick=se_fuse_tick, .touch=se_creature_touch, .ready_ok=se_ready_ok, .ready_on=se_ready_on, .unreadied=se_unreadied, .ready_fr=se_ready_fr, .atk_check=se_atk_check, .hit_rule=se_hit_rule, .blow=se_blow, .wound_to=se_wound_to, .shot_spend=se_shot_spend, .no_scatter=1, .death_words=se_death_words, .dying=se_dying, .kill_exp=se_kill_exp, .wound_own=se_orchid_own, .wt_act=se_wt_act, .cmode_name=SE_CMODE, .cmode_next=se_cmode_next, .status_tick=se_status_tick, .big_step=se_big_step, .actor_tile=se_actor_tile, .sleep_body=se_sleep_body, .wake_odds=21, .look=se_look, .look_pack=se_look_pack, .get=se_get, .counted=se_counted, .hazard=se_hazard_hit, .hazard_obj_first=1, .eggs=se_eggs_update, .exp_cap=9999, .avatar_death=se_avatar_death, .push_select=se_push_select, .push_to=se_push_to, .move_to=se_move_to, .move_into=se_move_into, .store=se_store, .drop_ok=se_drop_ok, .dropped=se_dropped, .notposs="Not possible.", .asks_count=1, .stagger8=1, .nothing="nothing!", .unusable="\nNot possible.", .see="You see ", .ending=se_ending, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=se_load_reset, .rest=se_rest, .rest_tick=se_rest_tick, .rest_key=se_rest_key,
+    .on=&objs_se, .talk=se_talk, .use=se_use_object, .usable=se_usable, .bot_door=se_bot_door, .use_at=se_use_at, .use_ground=se_use_ground, .use_pack=se_use_pack, .rides=se_rides, .veh_move=se_raft_move, .lead_step=se_lead_step, .can_enter=se_can_enter, .burn_tick=se_fuse_tick, .touch=se_creature_touch, .ready_ok=se_ready_ok, .ready_on=se_ready_on, .unreadied=se_unreadied, .ready_fr=se_ready_fr, .atk_check=se_atk_check, .hit_rule=se_hit_rule, .blow=se_blow, .wound_to=se_wound_to, .shot_spend=se_shot_spend, .no_scatter=1, .death_words=se_death_words, .dying=se_dying, .kill_exp=se_kill_exp, .wound_own=se_orchid_own, .wt_act=se_wt_act, .cmode_name=SE_CMODE, .cmode_next=se_cmode_next, .status_tick=se_status_tick, .big_step=se_big_step, .terrain_step=se_terrain_step, .actor_tile=se_actor_tile, .sleep_body=se_sleep_body, .wake_odds=21, .look=se_look, .look_pack=se_look_pack, .get=se_get, .counted=se_counted, .hazard=se_hazard_hit, .hazard_obj_first=1, .eggs=se_eggs_update, .exp_cap=9999, .avatar_death=se_avatar_death, .push_select=se_push_select, .push_to=se_push_to, .move_to=se_move_to, .move_into=se_move_into, .store=se_store, .drop_ok=se_drop_ok, .dropped=se_dropped, .notposs="Not possible.", .asks_count=1, .stagger8=1, .nothing="nothing!", .unusable="\nNot possible.", .see="You see ", .ending=se_ending, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=se_load_reset, .rest=se_rest, .rest_tick=se_rest_tick, .rest_key=se_rest_key,
 };
 static const GameLayer gl_md = {
     .on=&objs_none, .talk=md_talk, .see="You see ", .gold_pool=1,
@@ -18052,6 +18074,7 @@ int main(int argc, char **argv)
     build_blocked();                      /* impassable-object map (walls/furniture) */
     world_set_blocked_obj(&w, &g_blocked); /* player + NPCs now respect object walls */
     world_set_force_pass(&w, force_pass_at); /* ... and walk the bridges over water */
+    world_set_terrain_step(&w, g_gl->terrain_step);   /* SE: the open edges of banks and cliff feet (movement_turns.md §4) */
 
     /* Conversation + portrait libraries, loaded at runtime (never embedded):
      * the originals' CONVERSE.A/.B + PORTRAIT.A/.B (GEMDOS 8.3 names). These let
@@ -21496,6 +21519,12 @@ int main(int argc, char **argv)
                     { int c=g_nparty>1 && !g_avatar_hide; for(int p=0;p<g_nparty&&c;p++){ int i=g_party[p].actor; if(i<=1) continue;
                         c=g_actz[i]==0 && iabs_(g_actx[i]-376)<=3 && iabs_(g_acty[i]-173)<=3; } back=back&&c; }
                     dbg_num("SE level plate=", ok); dbg_num("SE level plate back=", back); }
+                  if(w.level==0 && w.terrain_step){   /* the open edges (movement_turns.md §4), at the bank below Disquiqui seen in DOS SE */
+                    dbg_num("SE edge onto the bank=", world_step_ok(&w,390,584,390,583));
+                    dbg_num("SE edge bank north shut=", !world_step_ok(&w,390,583,390,582));
+                    dbg_num("SE edge bank from the shore shut=", !world_step_ok(&w,390,582,390,583));
+                    dbg_num("SE edge along the bank=", world_step_ok(&w,390,583,389,583));
+                    dbg_num("SE edge cliff shut=", !world_step_ok(&w,387,576,387,577)); }
                   if(w.level!=lv0) (void)se_level_go(&w,x0,y0,lv0,-1); else teleport_party(&w,x0,y0); }
                 dbg_num("SE load Triolo level=", g_alevel[9]);                                       /* expect 7 (objlist 0xff1) */
                 dbg_num("SE load Triolo range=", g_cmode[9]==4);                                     /* GAME.EXE 0xdedd */

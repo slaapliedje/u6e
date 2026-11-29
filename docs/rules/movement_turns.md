@@ -17,7 +17,7 @@ Tracked in: /docs/INDEX.md  ·  Milestone: M5
 >                  deterministic RNG. All pass.
 > - Confidence   : confirmed (movement mechanics) / PLACEHOLDER (passability
 >                  source) / guessed (exact turn-cost value).
-> - Last updated : 2026-11-07
+> - Last updated : 2026-11-28 (§4 SE's open edges, read from SE GAME.EXE and seen in DOS SE)
 
 ## 1. System
 The player occupies one surface tile (0..1023 on each axis, toroidal wrap). A
@@ -143,6 +143,30 @@ fountain on one side only, taken. M)ove has the same rule for a pushed thing.
 (Sherry) goes through mouse holes (213, 282, 310) as combat.md §7c has it for every mouse; that is how the
 Rune of Valor is reached. Until 2026-11-07 the leader always walked as the Avatar (found by the bot).
 
+**The Savage Empire: open edges (2026-11-28).** Read from SE's GAME.EXE (the walker's test 0x130f:0x265,
+image 0x13355; the step by direction 0x1693c calls it; TILEFLAG's first 0x800 bytes are its tileflags1)
+and seen in DOS SE (DOSBox-X): on a tile whose tileflags1 has Impassable (0x02), the high nibble is not a
+cost but a set of open edges: **0x10 west, 0x20 south, 0x40 east, 0x80 north**. A step by an ordinary
+walker (not flying, swimming or a boat) from the current tile (cur) to the next (dst), map tiles only:
+
+1. dst has Wall (0x04): refused.
+2. cur is Wet (0x01): the plain rule, dst refused if Impassable.
+3. A straight step: it must enter dst through an open edge if dst is Impassable (moving west needs dst's
+   east edge 0x40, east needs its west edge 0x10, north its south edge 0x20, south its north edge 0x80),
+   and leave cur through an open edge if cur is Impassable (west needs cur's 0x10, east 0x40, north 0x80,
+   south 0x20).
+4. A diagonal step: refused if cur, dst or either tile beside it (across, down) is Impassable.
+5. Then the objects on dst, as before. Only dst's objects count, so U6's rule that a diagonal needs one
+   side open does not apply to objects in SE.
+
+On a tile without Impassable the high nibble stays the step's cost (§3; 0x16856 adds it only then). A tile
+an object forces passable (tileflags3 bit 2: the steps cut into cliffs, 158) is walked as open ground.
+SE has 43 map tiles with open edges: the low banks along rivers and cliff feet (97, 102, 107, 114 ...).
+Seen: from (390,584) north onto tile 97 (0x72: west, south and east open) at (390,583), by the river below
+Disquiqui; the cliff tile 112 (0x02, no edges) refuses from every side. Not built: the humanoid list
+(0x131dd) outside which diagonals are refused, and the big creatures' side tiles (se_big.md has its own).
+U6's TILEFLAG has 8 such tiles (water 8-15); whether U6's GAME.EXE has the same rule is not yet read.
+
 ## 5. Determinism / RNG
 All randomness goes through the engine rng_t (xorshift32), seeded per game, so
 logic tests reproduce exactly (enginetest verifies same-seed == same sequence).
@@ -153,8 +177,8 @@ logic tests reproduce exactly (enginetest verifies same-seed == same sequence).
 ## 7. Open questions
 - [x] Decode TILEFLAG for real passability (replaced the colour heuristic; terrain
       + object blocking via tileflags1).
-- [ ] Directional/impedance flags (tileflags1 bits 4-7) for one-way ledges etc.
-      (currently Impassable|Wall = fully blocked, ignoring direction).
+- [x] Directional flags (tileflags1 bits 4-7 on an Impassable tile): SE's open edges (§4, 2026-11-28).
+- [ ] Does U6's GAME.EXE use open edges too (its 8 water tiles 8-15 carry them)?
 - [ ] Confirm U6's real turn-cost / time-advance granularity by observation.
 - [x] Diagonal movement + cost (§3 cost; §4 keys and the corner rule, 2026-11-07).
 - [ ] Running; party-follow movement.

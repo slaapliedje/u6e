@@ -133,6 +133,13 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   Kipotli's "Will you free me?", he calls the guards, and the bot then "fought" him in his cell for 40 turns
   (a bot fault: an unreachable foe; Triolo's "has no ranged weapons!" is DOS's RANGE rule, se_ai.md §3).
 
+- 2026-11-28: Disquiqui (the jimmy chapter) is an island village ringed by cliffs; the river below it has
+  stepping stones between two strips of shore. The bot could not route there. In DOS SE (DOSBox-X, the party
+  placed by editing the save) the cliffs refuse as ours do, but the low bank along the river (tile 97) could be
+  walked onto from the south: SE's GAME.EXE treats the high nibble of an Impassable tile as open edges
+  (movement_turns.md §4), now built. Even so, by DOS's rule as read, no walk reaches the island or its shore
+  strips; the guides only say "teleport near said tribe and cross the river". Open: how the party crosses.
+
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)
 - https://wiki.ultimacodex.com/wiki/Savage_Empire_Walkthrough

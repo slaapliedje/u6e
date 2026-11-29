@@ -22,6 +22,10 @@ typedef struct world {
                                     * impassable OBJECT on that tile. NULL = none. */
     bool         (*force_pass)(int32_t x, int32_t y);   /* optional: an object makes impassable terrain
                                     * walkable (a drawbridge span over the moat; tileflag.md tileflags3 bit2) */
+    int          (*terrain_step)(const struct world *w, int32_t cx, int32_t cy, int32_t nx, int32_t ny);
+                                   /* optional: the game's own terrain test for a step from (cx,cy) to
+                                    * (nx,ny), map tiles only (SE's open edges, movement_turns.md §4):
+                                    * 1 = the ground lets it, 0 = refused, -1 = the plain rule */
     const RuleSet *rules;          /* never NULL after init (defaults to U6) */
     int32_t        px, py;         /* player tile position (wrapped)      */
     int32_t        level;          /* 0 = surface (1024x1024); 1..5 = dungeon level (256x256). map_levels.md */
@@ -46,6 +50,10 @@ bool    world_is_passable(const world_t *w, int32_t x, int32_t y);/* tile at (x,
 void    world_set_blocked_obj(world_t *w, const sparsebits_t *bitmap);
 /* Attach the forced-passability test (NULL = none). Checked only where the terrain blocks. */
 void    world_set_force_pass(world_t *w, bool (*fn)(int32_t x, int32_t y));
+void    world_set_terrain_step(world_t *w, int (*fn)(const world_t *w, int32_t cx, int32_t cy, int32_t nx, int32_t ny));
+/* may a walker step from (cx,cy) to the neighbouring (nx,ny)? The ground (the game's terrain test, else
+ * passable terrain and, on a diagonal, one side open) and the objects on (nx,ny). */
+bool    world_step_ok(const world_t *w, int32_t cx, int32_t cy, int32_t nx, int32_t ny);
 
 /* Spend movement points: a game minute passes per min_pts points (the reference refills every
  * actor's points by its dexterity each minute; a walking step costs 5). */
