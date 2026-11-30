@@ -41,7 +41,10 @@ run.py (segments of the walkthrough)
   `msg` (the message box), `conv` (the conversation transcript), `typed`.
 - **Dumps** on function keys (no game effect): F2 actors on this level (with each NPC's live worktype `wt`), F3 objects within 24
   tiles plus the pack and every member's readied things (`@E id slot obj`), F4 the passability file `BOTPASS.BIN` (one byte per tile: bit0 walkable as
-  the player's step decides, bit3 water) and `BOTDOOR.TXT` (every door: x y frame).
+  the player's step decides, bit3 water) and `BOTDOOR.TXT` (every door: x y frame); a game with its own step rule
+  (SE's open edges) also writes `BOTEDGE.BIN` (one byte per tile: bits 0-3 a step up / right / down / left from it
+  passes the game's step test), which nav then uses for every step. SE's state line adds each member's combat mode
+  (`id:hp/max:...:cm`); U6's stays as it was.
 - **Output channel**: `BOT.REQ` holding `n` sends the lines through Hatari's NatFeats `NF_STDERR`
   (opcodes $7300 / $7301), which never touches the screen; otherwise GEMDOS `Cconws` (the VT-52
   would draw over the game).

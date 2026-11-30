@@ -146,6 +146,12 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   north to (385,578), north-east onto the stump's top (386,577), north to (386,576). The flood from plate 9
   now reaches the village (170,239 tiles). Still out of walking reach: (954,332) (the eastern sea, turtles)
   and (273,99).
+- 2026-11-29: the jimmy chapter plays (fresh boot -> start -> rafkin -> jimmy, no issues). Found on the way:
+  the engine never opened Intanya's waking talk, so his flag stayed clear and every load healed and reset
+  actors 1-15 (now built, formats/objlist.md §4); DOS starts with nothing readied and Triolo in RANGE, so a
+  jaguar south of Yolaru killed him while he only said he had no ranged weapons; the bot now readies the
+  knife and the bow and puts companions without a ranged weapon in CLOSE (the mode button, by keys). The
+  bot's nav follows SE's open edges from BOTEDGE.BIN (the engine's step test per tile and direction).
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)

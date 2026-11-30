@@ -6806,6 +6806,7 @@ static void se_event(int n)
 /* SE: talk to actor `id` (converse.md §6c): who answers, then its TALK script on the VM in SE's
  * dialect, with its own face (PORTRAIT may change it). */
 static void se_talk_open(int id);
+static int g_pend_talk;                                     /* a talk the game opens once play begins (SE: Intanya's, 0x4ffd/0x6115) */
 static void se_talk(int id)
 {
     if(g_solo_on && id!=25){ msgcat(0,"Not in solo mode!"); return; }
@@ -7606,6 +7607,7 @@ static void se_load_reset(void)
     if(!(g_cg.talk_flags[33]&1))
         for(int i=1;i<16;i++){ if(g_atile[i]==0xffff && i!=1) continue;
             g_ahp[i]=g_amaxhp[i]; g_cmode[i]=(uint8_t)(i==9||i==7?4:i==1?2:8); }
+    g_pend_talk=(g_cg.talk_flags[33]&1)?0:33;                   /* play begins (0x4ffd) or goes on after a load (0x6115): Intanya talks until his flag says begun */
     sync_party_hp();
 }
 /* cloth strips' "On " (0x23c06, se_use.md §5p): bind a person's wounds */
@@ -16058,7 +16060,8 @@ static void bot_report(const world_t*w)
         n=bot_num(n,actor_real(a)); n=bot_put(n,":"); n=bot_num(n,g_ahp[a]); n=bot_put(n,"/"); n=bot_num(n,g_amaxhp[a]);   /* the real id while another member is played */
         n=bot_put(n,":"); n=bot_num(n,g_amana[a]); n=bot_put(n,":"); n=bot_num(n,g_alevel[a]);
         n=bot_put(n,":"); n=bot_num(n,g_poison[a]?1:0); n=bot_put(n,":"); n=bot_num(n,g_aexp[a]);
-        n=bot_put(n,":"); n=bot_num(n,actor_carried(a)); n=bot_put(n,":"); n=bot_num(n,(int32_t)g_astr[a]*20); }   /* load and limit, tenths of a stone */
+        n=bot_put(n,":"); n=bot_num(n,actor_carried(a)); n=bot_put(n,":"); n=bot_num(n,(int32_t)g_astr[a]*20);   /* load and limit, tenths of a stone */
+        if(g_gl->cmode_name){ n=bot_put(n,":"); n=bot_num(n,g_cmode[a]); } }                                           /* SE: the combat mode (its worktype number); U6's line stays as it was (its length cuts the talk) */
     n=bot_put(n," msg="); n=bot_put(n,g_msg);
     if(g_talking){ n=bot_put(n," conv="); n=bot_put(n,g_transcript); }
     if(g_await_input||g_casting||g_mantra){ n=bot_put(n," typed="); n=bot_put(n,g_inbuf); }
@@ -16125,6 +16128,21 @@ static void bot_dump_pass(const world_t*w)
         plat_fwrite(f,row,span);
     }
     plat_fclose(f);
+    /* BOTEDGE.BIN (a game with its own step rule, SE's open edges: movement_turns.md §4): one byte per tile, bit0..3 =
+     * a step up / right / down / left from it is allowed (world_step_ok: the ground both ways and dst's objects). The
+     * full test runs only where an Impassable, Wall or Wet tile is involved; elsewhere dst's passability decides. */
+    if(w->terrain_step && (f=plat_fcreate("BOTEDGE.BIN"))>=0){
+        static uint8_t raw[3][U6_SURFACE_TILES]; static const int8_t ddx[4]={0,1,0,-1}, ddy[4]={-1,0,1,0}; int m=span-1;
+        for(int k=0;k<2;k++){ int yy=(k-1)&m; for(int x=0;x<span;x++) raw[k][x]=g_tflags1[world_tile(w,x,yy)]; }   /* rows -1, 0 (row r in slot (r+1)%3) */
+        for(int y=0;y<span;y++){ int yn=(y+1)&m;
+            for(int x=0;x<span;x++) raw[(y+2)%3][x]=g_tflags1[world_tile(w,x,yn)];                 /* row y+1 into its ring slot */
+            for(int x=0;x<span;x++){ uint8_t b=0, c=raw[(y+1)%3][x];
+                for(int d=0;d<4;d++){ int nx=(x+ddx[d])&m, ny=(y+ddy[d])&m; uint8_t t=raw[(y+1+ddy[d])%3][nx];
+                    int okd = ((c&3)||(t&6)) ? world_step_ok(w,x,y,nx,ny) : world_is_passable(w,nx,ny);
+                    if(okd) b|=(uint8_t)(1u<<d); }
+                row[x]=b; }
+            plat_fwrite(f,row,span); }
+        plat_fclose(f); }
     /* doors are patched in by a second pass over the objects (cheaper than a lookup per tile) */
     f=plat_fcreate("BOTDOOR.TXT");
     for(int i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i]; int fr=(o->alive&&g_gl->bot_door)?g_gl->bot_door(o):-1; if(fr<0) continue;
@@ -22638,6 +22656,8 @@ int main(int argc, char **argv)
         int rclick=(mbtn&2)&&!(prev_btn&2);          /* right: sets or runs the default command */
         prev_btn=mbtn; g_mx=mlx; g_my=mly;
         if (click && g_talking && talk_waiting()){ (void)talk_page_key(0x8f); click=0; draw_conversation(ink); present_frame(); }   /* a click is the wait's fourth key */
+        if (g_pend_talk && !g_talking && !g_scene && g_gd==&gamedef_se){ int id=g_pend_talk; g_pend_talk=0;   /* the leader is spoken to (0xf79:0xe0) */
+            se_talk_open(id); draw_conversation(ink); present_frame(); if(g_bot) bot_report(&w); }
         if (click && g_scene){ se_scene_key(); click=0; if(!g_scene){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } draw_conversation(ink); present_frame(); }   /* a scene's page too */
         int anim_redraw=0;                           /* set when the animation tick fires */
         int moved=0;                                 /* set on a clean walk (map-only present) */

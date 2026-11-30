@@ -159,7 +159,11 @@ nuvie_save.md "A new game from the original files".
 
 After the read DOS runs 0xdedd on the actors: every maximum HP is SE's rule (2 x strength + 4 x level), and while
 actor 33's talk flag lacks bit 0 (a game not yet begun) actors 1-15 are made whole and given their modes: the
-Avatar CMND, actors 7 and 9 (Triolo) RANGE, the rest CLOSE. U6's own globals (karma, gender, portrait, wind,
+Avatar CMND, actors 7 and 9 (Triolo) RANGE, the rest CLOSE. The same bit opens Intanya's talk (GAME.EXE
+0x4ffd as play begins, 0x6115 when it goes on after a load): while it is clear, actor 33's conversation is opened
+for the leader (0xf79:0xe0, as Jimmy's door opens his) before the first turn. His script asks one waking question
+(a wrong answer is EVENT 10: the game quits) and sets the bit itself; so a game saved before that talk heals
+actors 1-15, resets their modes and asks again at every load (seen in u6e's bot, 2026-11-29). U6's own globals (karma, gender, portrait, wind,
 timers, the vanished object, the keg, the moonstones) are not in SE's block: u6e leaves those bytes as they are.
 MD's layout is still to be read (checklist item 13). Checked by a save/load round trip in `make check-se-use`
 (`SE save round trip`).

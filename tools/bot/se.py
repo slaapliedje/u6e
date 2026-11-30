@@ -13,7 +13,7 @@ import json, os, shutil, signal, subprocess, sys, time
 from u6bot import Game
 from play import Player, keywords, SKIP_WORDS
 from nav import NavError
-from run import checkpoint, restore, ckpt_dir, CKPT_FILES
+from run import checkpoint, restore, ckpt_dir, CKPT_FILES, ready
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -79,6 +79,20 @@ def smoke(p, kw):
         p.issue('smoke', 'save/restore: saved at %s, restored to L%d (%d,%d): %r' % (saved, st['L'], st['X'], st['Y'], st['msg']))
     p.nav.refresh()
 
+def wake(p):
+    """Intanya's talk, which the game opens when play begins and after a load until his talk flag says begun
+    (GAME.EXE 0x4ffd / 0x6115): his question is answered from his script's own sections (Player.answer);
+    a wrong answer would end the game (EVENT 10)"""
+    g = p.g
+    try: g.state = g.wait(lambda l: l.startswith('@S'), 8)          # the report sent as the talk opens
+    except TimeoutError: return
+    while g.state.get('cwait'): g.state = g.press('space')
+    if g.state.get('talk') != 33: return
+    out = p._converse(33, g.state, [], 'Intanya', False)
+    fl = g.flags().get(33, (0, 0))[0]
+    p.log('  Intanya: %d replies, his flag %#x, %r' % (len(out), fl, out[-1][1][-120:] if out else ''))
+    if not fl & 1: p.issue('route', 'Intanya\'s talk left his flag clear (%#x)' % fl)
+
 # ---- the route (docs/design/se_walkthrough.md) -----------------------------------------------
 CHIEFS = {16: 'Aloron', 17: 'Apaton', 19: 'Balakai', 20: 'Chafblum', 27: 'Grugorr', 29: 'Halawa', 32: 'Inara',
           34: 'Jumu', 40: 'Moctapotl', 48: 'Sysskarr', 53: 'Wamap'}      # the drum plays once all have talk flag 7 (se_use.md §5r)
@@ -105,6 +119,71 @@ def seg_rafkin(p, kw):
     """Rafkin in Yolaru joins"""
     say(p, 7, ['join'], yes=True)
     if not in_party(p, 7): p.issue('route', 'Rafkin did not join (party %s)' % [m['id'] for m in p.g.state['party']])
+
+CLOSE, RANGE = 8, 4                                       # combat modes (se_ai.md §1)
+RANGED = (31, 32, 39, 40, 50)                             # bow, blowgun, boomerang, rifle, flintlock: worth RANGE
+ARMS = ((44, 1), (31, 2))                                 # the start's knife on the Avatar, Triolo's bow on Triolo (roster order)
+
+def arm(p):
+    """ready what the start carries unreadied (DOS starts so too: E:0 on both): a player readies the knife and the bow"""
+    p.g.objects(); have = {(r['id'], r['obj']) for r in p.g.ready}
+    party = [m['id'] for m in p.g.state['party']]
+    for obj, member in ARMS:
+        if member <= len(party) and (party[member - 1], obj) not in have: ready(p, obj, member)
+
+def set_close(p):
+    """every companion in RANGE goes to CLOSE, as a player would at the inventory's mode button: RANGE without a
+    ranged weapon only steps back and says it has none (se_ai.md §3: Triolo died that way to a jaguar). Keys:
+    Tab (the crosshair in the display), + / - to the member, down to the button row, Enter steps the mode"""
+    p.g.objects(); shooters = {r['id'] for r in p.g.ready if r['obj'] in RANGED}
+    todo = [m['id'] for m in p.g.state['party'] if m['id'] != 1 and m.get('cm') == RANGE and m['id'] not in shooters]
+    if not todo: return
+    st = p.key('tab', 'the display')
+    for aid in todo:
+        ids = [m['id'] for m in st['party']]
+        for _ in range(10):
+            if st.get('sa') == aid: break
+            st = p.key('plus' if ids.index(aid) > ids.index(st['sa']) else 'minus', 'the member')
+        for _ in range(12):
+            if st.get('pfy', 0) >= 0x66: break
+            st = p.key('down', 'to the mode button')
+        for _ in range(5):
+            cm = next((m.get('cm') for m in st['party'] if m['id'] == aid), None)
+            if cm == CLOSE: break
+            st = p.key('ret', 'the next mode')
+        cm = next((m.get('cm') for m in st['party'] if m['id'] == aid), None)
+        p.log('  %d combat mode %s' % (aid, cm))
+        if cm != CLOSE: p.issue('route', 'could not set %d to CLOSE (mode %s)' % (aid, cm))
+        if st.get('pfy', 0) >= 0x66: st = p.key('up', 'off the buttons')
+    if st.get('pf'): st = p.key('tab', 'back to the map')
+    p.key('f10', 'party view'); p.idle()
+
+JIMMY_DOOR = (388, 565)                                   # his cell's shut door in Disquiqui (se_use.md §4); opened from the north
+
+def seg_jimmy(p, kw):
+    """Disquiqui: over the stepping stones below the village (the ladder and the stump: movement_turns.md §4),
+    to Jimmy's cell door; opening it wakes him, he joins and his talk opens"""
+    dx, dy = JIMMY_DOOR
+    arm(p); set_close(p)
+    st = p.walk(dx, dy - 1)
+    if p.nav.pos() != (dx, dy - 1): p.issue('route', 'did not reach Jimmy\'s door: at %s' % (p.nav.pos(),)); return
+    st = p.act('u', 'down', 'open Jimmy\'s door')
+    p.log('  door: %r ask=%s' % (st['msg'][-120:], st['ask']))
+    if st['ask']: p.nav.dismiss()
+    if not in_party(p, 4): p.issue('route', 'Jimmy did not join (party %s)' % [m['id'] for m in p.g.state['party']])
+    set_close(p)
+
+def seg_gear(p, kw):
+    """dev: what each member carries and has readied"""
+    p.log('  talk flags of 33 (a game begun = bit 0): %s' % (p.g.flags().get(33),))
+    _, inv = p.g.objects()
+    for m in p.g.state['party']:
+        p.log('  %d cm=%s ready=%s pack=%s' % (m['id'], m.get('cm'), [(r['slot'], r['obj']) for r in p.g.ready if r['id'] == m['id']],
+              [(r['obj'], r.get('name')) for r in inv if r.get('own') == m['id']]))
+
+def seg_state(p, kw):
+    """dev: the state as the game reports it"""
+    st = p.g.state; p.log('  state: talk=%s ask=%s askc=%r conv=%r' % (st.get('talk'), st.get('ask'), st.get('askc'), st.get('conv', '')[-300:]))
 
 def seg_keys(p, kw):
     """dev: press the keys in SE_KEYS (space separated), a shot after each (keyNN.png)"""
@@ -136,7 +215,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, keys=seg_keys)
+SEGS = dict(smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, gear=seg_gear, state=seg_state, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -156,7 +235,8 @@ def main():
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
     t0 = time.time()
     try:
-        if ck: restore(p, ck)
+        wake(p)                                                       # the fresh boot's talk first: keys sent into it would answer him
+        if ck: restore(p, ck); wake(p)                                # a save from before his talk opens it again
         for s in segs:
             if s.startswith('save:'): checkpoint(p, hd, out, s[5:]); continue
             log('== segment %s' % s); ts = time.time()

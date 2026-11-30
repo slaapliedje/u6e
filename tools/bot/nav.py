@@ -6,6 +6,7 @@ around. Every step is a real arrow key; nothing is teleported."""
 import heapq
 
 DIRV = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}
+EBIT = {(0, -1): 1, (1, 0): 2, (0, 1): 4, (-1, 0): 8}     # BOTEDGE.BIN's bits (SE's open edges: the step decides, not the tile)
 VDIR = {v: k for k, v in DIRV.items()}
 
 class NavError(Exception): pass
@@ -19,6 +20,7 @@ class Nav:
     def refresh(self):
         self.span, self.pm, doors = self.g.passmap()
         self.doors = {(x, y): fr for x, y, fr in doors}
+        self.edges = getattr(self.g, 'edges', None)
         self.level = self.g.state['L']; self.temp = {}
         self.doors.update({k: v for k, v in getattr(self, 'locked', {}).items()})
 
@@ -35,7 +37,18 @@ class Nav:
             return None
         v = self.pm[y * self.span + x]
         if v & 0x10 and (x, y) != self.goal_tile: return None          # a cave mouth or hole changes the level: only when it is the goal
+        if self.edges is not None and not v & 1:                    # an edge tile (a bank): the step's bit decides
+            e = 0
+            for (dx, dy), b in EBIT.items():                         # walkable when some neighbour may step onto it
+                if self.edges[((y - dy) % self.span) * self.span + (x - dx) % self.span] & b: e = 1; break
+            return (25 if v & 4 else 1) if e else None
         return (25 if v & 4 else 1) if v & 1 else None              # ground that hurts (lava, fire, swamp): only when there's no other way
+
+    def step_ok(self, x, y, nx, ny):
+        """the step's own test (SE's open edges); a door is the door's matter"""
+        if self.edges is None or (nx, ny) in self.doors: return True
+        d = ((nx - x + self.span // 2) % self.span - self.span // 2, (ny - y + self.span // 2) % self.span - self.span // 2)
+        return bool(self.edges[y * self.span + x] & EBIT[d])
 
     def route(self, sx, sy, goal, keys=False, limit=400000):
         """A* from (sx,sy) to any tile in the set goal; returns the tile list (excluding the start)"""
@@ -56,7 +69,7 @@ class Nav:
             for dx, dy in DIRV.values():
                 nx, ny = (x + dx) % S, (y + dy) % S
                 c = self.cost(nx, ny, keys)
-                if c is None: continue
+                if c is None or not self.step_ok(x, y, nx, ny): continue
                 ng = gc + (c or 1)
                 if ng < best.get((nx, ny), 1 << 30):
                     best[(nx, ny)] = ng; came[(nx, ny)] = (x, y)

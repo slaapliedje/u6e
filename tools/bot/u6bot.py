@@ -36,7 +36,7 @@ def parse_state(line):
         if '=' not in tok: continue
         k, v = tok.split('=', 1)
         if k == 'party':
-            st[k] = [dict(zip(('id', 'hp', 'max', 'mp', 'lvl', 'psn', 'exp', 'wt', 'lim'), map(int, m.replace('/', ':').split(':')))) for m in v.split(',') if m]
+            st[k] = [dict(zip(('id', 'hp', 'max', 'mp', 'lvl', 'psn', 'exp', 'wt', 'lim', 'cm'), map(int, m.replace('/', ':').split(':')))) for m in v.split(',') if m]
         elif k in ('verb', 'askc'): st[k] = '' if v == '-' else v
         else:
             try: st[k] = int(v)
@@ -186,6 +186,8 @@ class Game:
         return [r for r in rows if 'i' in r], [r for r in rows if 'row' in r]
 
     def passmap(self):
+        ep = os.path.join(self.hd, 'BOTEDGE.BIN')
+        if os.path.exists(ep): os.remove(ep)                # written only by a game with its own step rule (SE)
         for _ in range(3):                                   # the report can come before the dump's line (just after a restore): ask again
             self.key('f4', timeout=180)
             s = next((l for l in self.got if l.startswith('@P')), '')
@@ -197,6 +199,7 @@ class Game:
         if not m: raise RuntimeError('pass dump failed: ' + s)
         span = int(m.group(1)); data = open(os.path.join(self.hd, 'BOTPASS.BIN'), 'rb').read()
         doors = [tuple(map(int, l.split())) for l in open(os.path.join(self.hd, 'BOTDOOR.TXT')) if l.strip()]
+        self.edges = bytearray(open(ep, 'rb').read()) if os.path.exists(ep) else None   # per tile: bit0..3 = a step up/right/down/left is allowed
         return span, bytearray(data), doors
 
     def shot(self, name=None):
