@@ -139,6 +139,13 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   walked onto from the south: SE's GAME.EXE treats the high nibble of an Impassable tile as open edges
   (movement_turns.md §4), now built. Even so, by DOS's rule as read, no walk reaches the island or its shore
   strips; the guides only say "teleport near said tribe and cross the river". Open: how the party crosses.
+- 2026-11-29: solved. A big object forces passage on its other cells too (movement_turns.md §4): the 2x2
+  ladder on the south bank and the tall stump against the north cliff make a walk over the stepping stones,
+  walked in DOS SE end to end. Route: plate 9 (to (369,604)), east to the south shore, (386,584) north to
+  (386,582), west over the ladder (385,582) to (384,582), north through the shallows to the stone (385,579),
+  north to (385,578), north-east onto the stump's top (386,577), north to (386,576). The flood from plate 9
+  now reaches the village (170,239 tiles). Still out of walking reach: (954,332) (the eastern sea, turtles)
+  and (273,99).
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)

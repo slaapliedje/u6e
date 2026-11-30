@@ -17,7 +17,7 @@ Tracked in: /docs/INDEX.md  ·  Milestone: M5
 >                  deterministic RNG. All pass.
 > - Confidence   : confirmed (movement mechanics) / PLACEHOLDER (passability
 >                  source) / guessed (exact turn-cost value).
-> - Last updated : 2026-11-28 (§4 SE's open edges, read from SE GAME.EXE and seen in DOS SE)
+> - Last updated : 2026-11-29 (§4 SE's big objects force their other cells, seen in DOS SE)
 
 ## 1. System
 The player occupies one surface tile (0..1023 on each axis, toroidal wrap). A
@@ -161,6 +161,19 @@ walker (not flying, swimming or a boat) from the current tile (cur) to the next 
 
 On a tile without Impassable the high nibble stays the step's cost (§3; 0x16856 adds it only then). A tile
 an object forces passable (tileflags3 bit 2: the steps cut into cliffs, 158) is walked as open ground.
+**A big object forces its other cells too, each by its own tile** (2026-11-29, seen in DOS SE): an object
+double-width (tileflags2 0x80) and/or double-height (0x40) covers the cells left and above its tile with
+tiles T-1 (left, or above), T-1/T-2 (left, above) and T-3 (the corner), as it draws and blocks; a cell
+whose tile has tileflags3 bit 2 is forced passable as the object's own tile is. The river crossing below
+Disquiqui depends on it: the tall stump (157, frame 1, tile 785) in the water at (386,578) has its top
+(tile 784, forced) on the cliff at (386,577), and the 2x2 ladder (156, frame 3, tile 783) at (385,582) has
+its left cell (tile 782, forced) at (384,582) and its top cells (781, 780, not forced) above. In DOS the
+party walked from the south shore (386,584) north to (386,582), west over the ladder to (384,582), north
+into the shallow water (384,581), (384,580), east and north onto the stone (385,579); and from the stone
+north into the water (385,578), north-east onto the stump's top (386,577), and north to (386,576) by the
+village (positions read from the saved OBJLIST). From the ladder's top (385,581) north stays refused.
+Shallow water (tileflags1 0x01 without 0x02) is walked; the edge tiles around it keep walkers out except
+where such objects let them in.
 SE has 43 map tiles with open edges: the low banks along rivers and cliff feet (97, 102, 107, 114 ...).
 Seen: from (390,584) north onto tile 97 (0x72: west, south and east open) at (390,583), by the river below
 Disquiqui; the cliff tile 112 (0x02, no edges) refuses from every side. Not built: the humanoid list

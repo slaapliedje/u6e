@@ -4154,7 +4154,11 @@ static void build_blocked_full(void)
                   if((f2&0xC0)==0xC0){ px[n]=o->x-1; py[n]=o->y-1; n++; }
                   for(int k=0;k<n;k++){ tn--; if(tn<0) break; int cx=px[k]&(span-1), cy=py[k]&(span-1);
                       if(g_tflags1[tn]&0x02) sb_set(&g_blocked,cx,cy);
-                      if(blocks_sight(tn))   sb_set(&g_sightblk,cx,cy); } } }
+                      if(blocks_sight(tn))   sb_set(&g_sightblk,cx,cy);
+                      if(g_tflags3 && g_force_n<FORCE_MAX && (g_tflags3[tn]&0x04)){   /* ... and force passage by their own tiles too:
+                          SE's stump in the Disquiqui river is walked on at its top cell (DOS, movement_turns.md §4) */
+                          int32_t fb=(int32_t)(cy>>3)*(1024/8)+(cx>>3); g_force_blk[fb>>3]|=(uint8_t)(1u<<(fb&7));
+                          g_force_idx[g_force_n++]=(int32_t)cy*1024+cx; } } } }
             if(g_tflags3 && g_force_n<FORCE_MAX && (g_tflags3[t]&0x04)){
                 int32_t fb=(int32_t)(o->y>>3)*(1024/8)+(o->x>>3); g_force_blk[fb>>3]|=(uint8_t)(1u<<(fb&7));
                 g_force_idx[g_force_n++]=idx; }
@@ -4293,17 +4297,25 @@ static int build_blocked_incr(void)
                   if(blocks_sight(tn))   bb_set_if(&g_sightblk,cx,cy); } } } }
     for(int i=0;i<g_nfields;i++) if(g_fields[i].kind==3) bb_set_if(&g_blocked,g_fields[i].x,g_fields[i].y);
     /* 2. the force list (sorted cell numbers) and its 8 x 8 block bits: drop the changed buckets' entries, add theirs */
-    if(g_tflags3){ int w_=0;
-        for(int r=0;r<g_force_n;r++){ int32_t v=g_force_idx[r]; if(!dirty[bb_bucket((int)(v&1023),(int)(v>>10))]) g_force_idx[w_++]=v; }
+    if(g_tflags3){ int w_=0;                                           /* the region as the blocking bits': a big object's */
+        for(int r=0;r<g_force_n;r++){ int32_t v=g_force_idx[r];         /* other cells reach a cell left and up */
+            if(!bb_in_region((int)(v&1023),(int)(v>>10))) g_force_idx[w_++]=v; }
         g_force_n=w_;
-        for(int q=0;q<nd;q++){ int bx=dl[q]%OBKT, by=dl[q]/OBKT;
-            for(int r=0;r<4;r++){ int32_t fb=(int32_t)(by*2+(r>>1))*(1024/8)+(bx*2+(r&1)); g_force_blk[fb>>3]&=(uint8_t)~(1u<<(fb&7)); } }
-        for(int k=0;k<ndo;k++){ const wobj_t*o=&g_wobj[ord[k]]; int t=o->tile;
-            if(t>=2048 || !(g_tflags3[t]&0x04) || g_force_n>=FORCE_MAX) continue;
-            int32_t v=(int32_t)o->y*1024+o->x, lo=0, hi=g_force_n;           /* insert in order */
-            while(lo<hi){ int32_t md=(lo+hi)>>1; if(g_force_idx[md]<=v) lo=md+1; else hi=md; }
-            memmove(&g_force_idx[lo+1],&g_force_idx[lo],(size_t)(g_force_n-lo)*4); g_force_idx[lo]=v; g_force_n++;
-            { int32_t fb=(int32_t)(o->y>>3)*(1024/8)+(o->x>>3); g_force_blk[fb>>3]|=(uint8_t)(1u<<(fb&7)); } } }
+        memset(g_force_blk,0,sizeof g_force_blk);                       /* the block bits again from the whole list */
+        for(int r=0;r<g_force_n;r++){ int32_t v=g_force_idx[r], fb=(v>>13)*(1024/8)+((v&1023)>>3); g_force_blk[fb>>3]|=(uint8_t)(1u<<(fb&7)); }
+        for(int32_t k=0;k<nc;k++){ const wobj_t*o=&g_wobj[col[k]]; int t=o->tile;
+            if(t>=2048) continue;
+            int px[4], py[4], pt[4], q=0, f2=g_tflags[t]&0xC0, tn=t;
+            px[q]=o->x; py[q]=o->y; pt[q]=t; q++;
+            if(f2&0x80){ px[q]=o->x-1; py[q]=o->y;   pt[q]=--tn; q++; }
+            if(f2&0x40){ px[q]=o->x;   py[q]=o->y-1; pt[q]=--tn; q++; }
+            if((f2&0xC0)==0xC0){ px[q]=o->x-1; py[q]=o->y-1; pt[q]=--tn; q++; }
+            for(int j=0;j<q;j++){ int cx=px[j]&(span-1), cy=py[j]&(span-1);
+                if(pt[j]<0 || !(g_tflags3[pt[j]]&0x04) || g_force_n>=FORCE_MAX || !bb_in_region(cx,cy)) continue;
+                int32_t v=(int32_t)cy*1024+cx, lo=0, hi=g_force_n;       /* insert in order */
+                while(lo<hi){ int32_t md=(lo+hi)>>1; if(g_force_idx[md]<=v) lo=md+1; else hi=md; }
+                memmove(&g_force_idx[lo+1],&g_force_idx[lo],(size_t)(g_force_n-lo)*4); g_force_idx[lo]=v; g_force_n++;
+                { int32_t fb=(int32_t)(cy>>3)*(1024/8)+(cx>>3); g_force_blk[fb>>3]|=(uint8_t)(1u<<(fb&7)); } } } }
     /* 3. the three bucket indexes, one after another through the one buffer */
     bb_reindex(g_obkt_start, g_obkt_idx, 0,dirty,dl,nd,ord,ost,ocl,tmp);
     bb_reindex(g_fgbkt_start,g_fgbkt_idx,1,dirty,dl,nd,ord,ost,ocl,tmp);
@@ -21524,7 +21536,11 @@ int main(int argc, char **argv)
                     dbg_num("SE edge bank north shut=", !world_step_ok(&w,390,583,390,582));
                     dbg_num("SE edge bank from the shore shut=", !world_step_ok(&w,390,582,390,583));
                     dbg_num("SE edge along the bank=", world_step_ok(&w,390,583,389,583));
-                    dbg_num("SE edge cliff shut=", !world_step_ok(&w,387,576,387,577)); }
+                    dbg_num("SE edge cliff shut=", !world_step_ok(&w,387,576,387,577));
+                    /* the crossing walked in DOS: the 2x2 ladder's left cell (782) and the tall stump's top (784) force passage */
+                    dbg_num("SE cross ladder side=", world_step_ok(&w,385,582,384,582) && world_step_ok(&w,384,582,384,581));
+                    dbg_num("SE cross stump top=", world_step_ok(&w,385,578,386,577) && world_step_ok(&w,386,577,386,576));
+                    dbg_num("SE cross ladder top shut=", !world_step_ok(&w,385,581,385,580)); }
                   if(w.level!=lv0) (void)se_level_go(&w,x0,y0,lv0,-1); else teleport_party(&w,x0,y0); }
                 dbg_num("SE load Triolo level=", g_alevel[9]);                                       /* expect 7 (objlist 0xff1) */
                 dbg_num("SE load Triolo range=", g_cmode[9]==4);                                     /* GAME.EXE 0xdedd */
