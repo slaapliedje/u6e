@@ -3667,7 +3667,8 @@ static int npc_pathstep(const world_t*w,int sx,int sy,int tx,int ty,int avx,int 
             int ni=ny*PF_W+nx; if(g_pf[ni]) continue;
             int wwx=(sx+(nx-PF_R))&(U6_SURFACE_TILES-1), wwy=(sy+(ny-PF_R))&(U6_SURFACE_TILES-1);
             if(wwx==avx && wwy==avy) continue;            /* don't path through the Avatar */
-            if(!mover_can_enter(w,wwx,wwy)) continue;          /* by the mover's movement type (combat.md §7c) */
+            if(w->terrain_step){ g_step_cx=wx&(U6_SURFACE_TILES-1); g_step_cy=wy&(U6_SURFACE_TILES-1); }   /* the step from this cell: SE's open edges (movement_turns.md §4) */
+            { int ok=mover_can_enter(w,wwx,wwy); g_step_cx=-1; if(!ok) continue; }   /* by the mover's movement type (combat.md §7c) */
             g_pf[ni]=(uint8_t)(1+((ci==c)?k:(g_pf[ci]-1)));  /* remember the FIRST step */
             g_pfk[ni]=(uint8_t)k;
             g_pfq[tail++]=(int16_t)ni;
@@ -3696,7 +3697,9 @@ static int npc_routestep(const world_t*w,int i,int sx,int sy,int tx,int ty,int a
         if(g_rt_n[i]==0 && g_rt_wait[i]){ g_rt_wait[i]--; return 0; }   /* no route last time: stand a while */
         if(g_rt_at[i]<g_rt_n[i]){
             int d=g_rt_dir[i][g_rt_at[i]], nx=(sx+dxs[d])&(U6_SURFACE_TILES-1), ny=(sy+dys[d])&(U6_SURFACE_TILES-1);
-            if(!(nx==avx && ny==avy) && mover_can_enter(w,nx,ny)){ *odx=dxs[d]; *ody=dys[d]; return 1; }
+            if(w->terrain_step){ g_step_cx=sx; g_step_cy=sy; }
+            int ok=!(nx==avx && ny==avy) && mover_can_enter(w,nx,ny); g_step_cx=-1;
+            if(ok){ *odx=dxs[d]; *ody=dys[d]; return 1; }
         }
     }
     g_rt_x[i]=(uint16_t)sx; g_rt_y[i]=(uint16_t)sy; g_rt_tx[i]=(uint16_t)tx; g_rt_ty[i]=(uint16_t)ty;
@@ -7246,7 +7249,7 @@ static int se_door_blocked(int x,int y,int self)
         if(!(g_tflags3 && (g_tflags3[o->tile]&0x10))) return 1; }
     return 0; }
 static void se_door_move(int idx,int x,int y,int fr)
-{   wobj_t*o=&g_wobj[idx]; o->x=(uint16_t)x; o->y=(uint16_t)y; o->tile=(uint16_t)(basetile(o->obj_n)+fr);
+{   wobj_t*o=&g_wobj[idx]; moved_register(idx); o->x=(uint16_t)x; o->y=(uint16_t)y; o->tile=(uint16_t)(basetile(o->obj_n)+fr);   /* its record is found where the save last put it */
     if(!o->dirty) o->dirty=WOBJ_DIRTY_STATE; build_blocked(); }
 static void se_door_vanish(int idx){ g_wobj[idx].alive=0; g_wobj[idx].dirty=WOBJ_DIRTY_DESTROYED; build_blocked(); }
 static int se_use_door(int idx)
@@ -7370,7 +7373,7 @@ static int se_boulder_step(int b,int x,int y,int a,int f,int g,int depth){
     wobj_t*o=&g_wobj[b];
     if((o->quality==1||se_boulder_barred(x,y))&&f!=1) return 0;
     if(se_boulder_clear(x,y,b,a,depth)!=1&&f!=1) return 0;
-    o->x=(uint16_t)x; o->y=(uint16_t)y; if(!o->dirty) o->dirty=WOBJ_DIRTY_STATE; build_blocked();
+    moved_register(b); o->x=(uint16_t)x; o->y=(uint16_t)y; if(!o->dirty) o->dirty=WOBJ_DIRTY_STATE; build_blocked();
     { int wf=obj_idx_at(x,y+2,150);
       if(wf>=0){ static const int16_t GO[5][3]={{150,0,2},{151,2,3},{195,1,3},{195,0,3},{152,2,4}};   /* it dams the waterfall */
           o->quality=1; se_sfx(31);                                 /* 0x194b1 */
@@ -7942,7 +7945,7 @@ static int se_gem(int idx,int row,int a){
         int si=obj_idx_at(x+dx-1,y+dy-1,66); if(si<0 || !g_wobj[si].alive) continue;
         int gx=x+dx-2, gy=y+dy-2;
         if(idx<0 && row>=0){ pack_row_take(row,1); row=-1; idx=persist_obj_new(6,0,gx,gy,0); build_blocked(); }
-        else if(idx>=0){ wobj_t*o=&g_wobj[idx]; o->x=(uint16_t)gx; o->y=(uint16_t)gy; if(!o->dirty) o->dirty=WOBJ_DIRTY_STATE; build_blocked(); }
+        else if(idx>=0){ wobj_t*o=&g_wobj[idx]; moved_register(idx); o->x=(uint16_t)gx; o->y=(uint16_t)gy; if(!o->dirty) o->dirty=WOBJ_DIRTY_STATE; build_blocked(); }
         msgcat(0,"\nYou place the gem on the stand.");
         if(!(g_cg.talk_flags[1]&2)) se_gem_scene();
         done=1; }                                        /* DOS finishes the column it found one in */
@@ -8501,10 +8504,11 @@ static void eggs_update(const world_t *w, int teleport); /* eggs.md §2 (defined
 static void eggs_load_level(const uint8_t *d, int32_t n, int level);
 static void temp_actors_clear(void);
 
-/* Boats are the only map objects that MOVE. Their save records are located by position
- * (save_load.md §5), so each boarded part remembers where its record still says it is; do_save
- * patches the record there and re-anchors it. Cleared by a load (positions match the save again). */
-#define MOVED_MAX 24
+/* Map objects that MOVE (U6's boats and pushes; SE's sliding doors, boulders, the gem, big pieces). Their save
+ * records are located by position (save_load.md §5), so each remembers where its record still says it is; do_save
+ * patches the record there and re-anchors it. Cleared by a load (positions match the save again). Until 2026-11-30
+ * SE's movers did not register (an opened door came back shut after a load) and there were 24 places. */
+#define MOVED_MAX 128
 static struct { uint16_t idx, ox, oy, oon; } g_moved[MOVED_MAX];
 static int g_nmoved;
 static void moved_register(int idx)
@@ -11316,7 +11320,8 @@ static void followers_walk(const world_t*w,int exact)
               if(near&&(pass!=1||(exact?(tx==x&&ty==y):(long)(tx-x)*ux+(long)(ty-y)*uy<=0))) move=0;
               if(move){ int best=-1, bs=0;
                   for(int d=0;d<8;d++){ int nx=(x+D8X[d])&M, ny=(y+D8Y[d])&M, sc; g_mover=i;
-                      int ok=mover_can_enter(w,nx,ny)&&!npc_occupied(i,nx,ny)&&!(nx==lx&&ny==ly); g_mover=-1; if(!ok) continue;
+                      if(w->terrain_step){ g_step_cx=x; g_step_cy=y; }   /* the step from its tile: SE's open edges (movement_turns.md §4) */
+                      int ok=mover_can_enter(w,nx,ny)&&!npc_occupied(i,nx,ny)&&!(nx==lx&&ny==ly); g_mover=-1; g_step_cx=-1; if(!ok) continue;
                       if(tile_damaging(w,nx,ny)){ if(near) continue; sc=0x80; } else sc=0x100;
                       if(form_near(di,nx,ny)) sc+=0x100; else if(near) sc=0;
                       sc-=iabs_(nx-tx)+iabs_(ny-ty);
@@ -16082,7 +16087,9 @@ static void bot_dump_actors(const world_t*w)
     for(int i=1;i<U6_MAX_ACTORS;i++){ int ax,ay; if(i==1){ ax=(int)w->px; ay=(int)w->py; } else if(!actor_pos(i,&ax,&ay)) continue;
         int n=bot_put(0,"@A"); n=bot_kv(n,"id",actor_real(i)); n=bot_kv(n,"x",ax); n=bot_kv(n,"y",ay);
         n=bot_kv(n,"hp",g_ahp[i]); n=bot_kv(n,"max",g_amaxhp[i]); n=bot_kv(n,"tile",g_atile[i]);
-        n=bot_kv(n,"hostile",actor_hostile(i)); n=bot_kv(n,"wt",i>1?npc_live_worktype(i):0); bot_flush(n); }
+        n=bot_kv(n,"hostile",actor_hostile(i)); n=bot_kv(n,"wt",i>1?npc_live_worktype(i):0);
+        if(g_gl->ol_talk && i>1 && member(i)){ n=bot_kv(n,"wn",wt_now(i)); n=bot_kv(n,"sl",g_asleep[i]); n=bot_kv(n,"pa",g_paralyze[i]); n=bot_kv(n,"z",g_actz[i]); }   /* SE/MD members: what followers_walk asks */
+        bot_flush(n); }
     for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && (int)g_actz[i]!=g_cur_level){   /* the others, on other levels: "@B id x y z" */
         int n=bot_put(0,"@B"); n=bot_kv(n,"id",i); n=bot_kv(n,"x",g_actx[i]); n=bot_kv(n,"y",g_acty[i]); n=bot_kv(n,"z",g_actz[i]); bot_flush(n); }
     for(int i=2;i<U6_MAX_ACTORS;i++) if(g_lost[i]){                                          /* the fallen companions: "@L id x y z" where they fell */
@@ -16473,7 +16480,7 @@ static int se_piece_on(int x,int y)
         if(o->alive&&o->parent==WOBJ_PARENT_NONE&&o->x==x&&o->y==y&&se_big_base(o->obj_n)&&o->quality&&o->obj_n!=se_big_base(o->obj_n)) return 1; }
     return 0; }
 static void se_obj_put(int j,int x,int y,int fr)
-{   wobj_t*o=&g_wobj[j]; if(x>=0){ o->x=(uint16_t)x; o->y=(uint16_t)y; } if(fr>=0) o->tile=(uint16_t)(basetile(o->obj_n)+fr);
+{   wobj_t*o=&g_wobj[j]; if(x>=0){ if(!is_temp_obj(j)) moved_register(j); o->x=(uint16_t)x; o->y=(uint16_t)y; } if(fr>=0) o->tile=(uint16_t)(basetile(o->obj_n)+fr);
     if(!o->dirty) o->dirty=WOBJ_DIRTY_STATE; g_view_ct++; }
 /* room for a turning creature on (x,y) (0x1415d) */
 static int se_big_room(const world_t*w,int i,int x,int y)
@@ -21558,7 +21565,12 @@ int main(int argc, char **argv)
                     /* the crossing walked in DOS: the 2x2 ladder's left cell (782) and the tall stump's top (784) force passage */
                     dbg_num("SE cross ladder side=", world_step_ok(&w,385,582,384,582) && world_step_ok(&w,384,582,384,581));
                     dbg_num("SE cross stump top=", world_step_ok(&w,385,578,386,577) && world_step_ok(&w,386,577,386,576));
-                    dbg_num("SE cross ladder top shut=", !world_step_ok(&w,385,581,385,580)); }
+                    dbg_num("SE cross ladder top shut=", !world_step_ok(&w,385,581,385,580));
+                    { int mx=0,my=0; g_mover=-1; int ok=npc_pathstep(&w,374,198,375,190,-1,-1,&mx,&my);   /* the followers' search walks the edges too */
+                      dbg_num("SE follower path up the bank=", ok && g_pf_best==(190-198+PF_R)*PF_W+(375-374+PF_R)); }
+                    { int di=obj_idx_at(593,331,234), op=di>=0 && se_use_door(di); int32_t c=-1; int k=0;   /* Rafkin's hut: an opened door keeps its record */
+                      int found=op && g_wobj[di].y==330 && rec_locate(di,&c,&k,0); if(op) se_use_door(di);
+                      dbg_num("SE door opened keeps its record=", found); } }
                   if(w.level!=lv0) (void)se_level_go(&w,x0,y0,lv0,-1); else teleport_party(&w,x0,y0); }
                 dbg_num("SE load Triolo level=", g_alevel[9]);                                       /* expect 7 (objlist 0xff1) */
                 dbg_num("SE load Triolo range=", g_cmode[9]==4);                                     /* GAME.EXE 0xdedd */

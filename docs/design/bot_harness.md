@@ -9,7 +9,7 @@
 > - Validated by  : the first milestone run (castle, drawbridge, Britain) on an emulated stock
 >                   4 MB Falcon, 2026-10-30: 3,600 keys, 22 NPCs talked through every keyword.
 > - Confidence   : confirmed (the harness works); the walkthrough itself is in progress.
-> - Last updated : 2026-11-11 (§5b: SE doors and memory fixed)
+> - Last updated : 2026-11-30 (§5b: SE's route hooks: shun, hazards, keep_party, the hub retry)
 
 ## 1. Purpose
 
@@ -44,7 +44,8 @@ run.py (segments of the walkthrough)
   the player's step decides, bit3 water) and `BOTDOOR.TXT` (every door: x y frame); a game with its own step rule
   (SE's open edges) also writes `BOTEDGE.BIN` (one byte per tile: bits 0-3 a step up / right / down / left from it
   passes the game's step test), which nav then uses for every step. SE's state line adds each member's combat mode
-  (`id:hp/max:...:cm`); U6's stays as it was.
+  (`id:hp/max:...:cm`); U6's stays as it was. SE/MD's F2 rows for party members add what followers_walk asks
+  (`wn` worktype, `sl` asleep, `pa` paralysed, `z` level).
 - **Output channel**: `BOT.REQ` holding `n` sends the lines through Hatari's NatFeats `NF_STDERR`
   (opcodes $7300 / $7301), which never touches the screen; otherwise GEMDOS `Cconws` (the VT-52
   would draw over the game).
@@ -116,6 +117,14 @@ From the waking hut on the 4 MB Falcon (2026-11-11) the sweep opens four doors a
 surface actors in under 3 minutes with no conversation issues; the rest are behind water, other doors
 or on other levels. The engine's door list for the bot (BOTDOOR.TXT) comes from the game layer
 (`bot_door`): SE reports a shut door at frames 5/7 and leaves an open one out, because it has left the doorway.
+
+SE's route (tools/bot/se.py, docs/design/se_walkthrough.md; 2026-11-30): two opt-in hooks keep U6 as it was.
+`Player.shun` is a foe the bot walks around and never fights (SE: the tyrannosaurus, armour 255), and
+`Nav.hazard_fn` gives the tiles near it a high cost, looked at again whenever foes are in view. se.py also wraps
+`p.walk` (`keep_party`): a long walk goes in legs of 12 tiles, the party gathered after each; a straggler is walked
+back for and led on in legs halved down to one step, and left after 12 tries (the next plate gathers it). Plate
+rides through the hub save first and reload if a member dies there (`hub`); the issues of a retried try are only
+logged. A sleeper (worktype 0x91) is waited for by resting until sunrise.
 
 ## 6. Found by the bot so far (2026-10-30, all fixed)
 

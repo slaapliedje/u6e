@@ -17,7 +17,7 @@ Tracked in: /docs/INDEX.md  ·  Milestone: M5
 >                  deterministic RNG. All pass.
 > - Confidence   : confirmed (movement mechanics) / PLACEHOLDER (passability
 >                  source) / guessed (exact turn-cost value).
-> - Last updated : 2026-11-29 (§4 SE's big objects force their other cells, seen in DOS SE)
+> - Last updated : 2026-11-30 (§4 followers and the path search step by SE's edges too)
 
 ## 1. System
 The player occupies one surface tile (0..1023 on each axis, toroidal wrap). A
@@ -179,6 +179,10 @@ Seen: from (390,584) north onto tile 97 (0x72: west, south and east open) at (39
 Disquiqui; the cliff tile 112 (0x02, no edges) refuses from every side. Not built: the humanoid list
 (0x131dd) outside which diagonals are refused, and the big creatures' side tiles (se_big.md has its own).
 U6's TILEFLAG has 8 such tiles (water 8-15); whether U6's GAME.EXE has the same rule is not yet read.
+**Everyone steps by the edges** (2026-11-30): the rule sits in the step test DOS gives every walker, so the
+party's followers (§3c) and the walkers' path search judge a step from the tile they leave too. Until then ours
+asked of the destination alone there, and a follower stopped at a corridor of edge tiles the leader walked up (x
+374-375, y 188-197, south of plate 14). SEUSE self-test: `SE follower path up the bank`.
 
 ## 5. Determinism / RNG
 All randomness goes through the engine rng_t (xorshift32), seeded per game, so

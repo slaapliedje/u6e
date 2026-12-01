@@ -13,7 +13,7 @@ import json, os, shutil, signal, subprocess, sys, time
 from u6bot import Game
 from play import Player, keywords, SKIP_WORDS
 from nav import NavError
-from run import checkpoint, restore, ckpt_dir, CKPT_FILES, ready
+from run import checkpoint, restore, ckpt_dir, CKPT_FILES, ready, get_at
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -110,26 +110,42 @@ def say(p, aid, words, yes=False):
     if out is None: p.issue('route', 'could not talk to %d %s' % (aid, name)); return ''
     return ' '.join(r for _, r in out)
 
+def shun_trex(a): return 1360 <= a.get('tile', 0) < 1456      # the tyrannosaurus (293-295): armour 255, only the spear of shamap stops it (se_combat.md §3c, §4)
+
+def hazards(p, r=4):
+    """the tiles within r of a tyrannosaurus (its body spans (x-1,y-1) to (x,y+2))"""
+    h = set()
+    for a in p.g.actors():
+        if a.get('hostile') and a['hp'] > 0 and shun_trex(a):
+            h |= {((a['x'] + dx) % 1024, (a['y'] + dy) % 1024) for dx in range(-r - 1, r + 1) for dy in range(-r - 1, r + 3)}
+    return h
+
 def seg_start(p, kw):
     """Aloron, Kurak's chief: his daughter Aiela, taken by Darden (the route's first lead)"""
     r = say(p, 16, ['aiel', 'dard'])
     if 'Darden' not in r and 'DARDEN' not in r: p.issue('route', 'Aloron said nothing of Darden: %r' % r[-200:])
 
 def seg_rafkin(p, kw):
-    """Rafkin in Yolaru joins"""
+    """Rafkin in Yolaru joins. Beside him first, as a player walks in: talked to through his hut's shut door (593,331)
+    he joins but stays shut in, since a follower opens no doors (movement_turns.md §3c)"""
+    w = p.g.where(7)
+    if w: p.walk(w[0], w[1], adj=True)
     say(p, 7, ['join'], yes=True)
     if not in_party(p, 7): p.issue('route', 'Rafkin did not join (party %s)' % [m['id'] for m in p.g.state['party']])
+
 
 CLOSE, RANGE = 8, 4                                       # combat modes (se_ai.md §1)
 RANGED = (31, 32, 39, 40, 50)                             # bow, blowgun, boomerang, rifle, flintlock: worth RANGE
 ARMS = ((44, 1), (31, 2))                                 # the start's knife on the Avatar, Triolo's bow on Triolo (roster order)
+WEAPONS = (1, 21, 24, 25, 26, 27, 28, 29, 31, 32, 33, 34, 37, 39, 40, 44, 50, 118, 119)   # held to fight (se_combat.md §1)
 
 def arm(p):
     """ready what the start carries unreadied (DOS starts so too: E:0 on both): a player readies the knife and the bow"""
     p.g.objects(); have = {(r['id'], r['obj']) for r in p.g.ready}
     party = [m['id'] for m in p.g.state['party']]
     for obj, member in ARMS:
-        if member <= len(party) and (party[member - 1], obj) not in have: ready(p, obj, member)
+        if member > len(party) or any(r['id'] == party[member - 1] and r['obj'] in WEAPONS for r in p.g.ready): continue
+        ready(p, obj, member)
 
 def set_close(p):
     """every companion in RANGE goes to CLOSE, as a player would at the inventory's mode button: RANGE without a
@@ -171,6 +187,147 @@ def seg_jimmy(p, kw):
     p.log('  door: %r ask=%s' % (st['msg'][-120:], st['ask']))
     if st['ask']: p.nav.dismiss()
     if not in_party(p, 4): p.issue('route', 'Jimmy did not join (party %s)' % [m['id'] for m in p.g.state['party']])
+    if not gather(p, r=3): p.log('  left behind (plate 9 gathers them): %s' % [(m['id'], p.g.where(m['id'])) for m in p.g.state['party']])
+    set_close(p)
+
+LEG = 12                                                  # a long walk goes in legs this long, the party gathered after each
+
+def far_members(p, r):
+    x, y = p.nav.pos(); ids = {m['id'] for m in p.g.state['party']} - {1}
+    return [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in ids and max(abs(a['x'] - x), abs(a['y'] - y)) > r]
+
+def keep_party(p):
+    """p.walk in legs, the party gathered after each: a follower only scores its eight neighbours (movement_turns.md
+    §3c) and is caught on a wall or in a wood by a long walk, as in DOS; a player walks back for it and leads it on in
+    short steps. A leg is LEG tiles, halved (to 1) after a gather that fails and grown back after one that holds; after
+    12 walks back a straggler is left (a plate's gather brings it, se_levels.md §1b). Wraps p.walk (talk_to and get_at
+    walk through it)"""
+    orig = p.walk
+    def regroup():
+        if gather(p, r=4, turns=4): return True
+        for aid, mx, my in far_members(p, 4):
+            if max(abs(mx - p.nav.pos()[0]), abs(my - p.nav.pos()[1])) > 40: continue      # out of DOS's reach: it does not move
+            p.log('  back for %d at (%d,%d)' % (aid, mx, my))
+            try: orig(mx, my, near=1)
+            except NavError as e: p.log('  (%s)' % e); continue
+            gather(p, r=3, turns=6)
+        return False
+    def walk(tx, ty, **kw):
+        lv = p.g.state['L']; leg = LEG; backs = 0
+        for _ in range(120):
+            x, y = p.nav.pos()
+            if max(abs(tx - x), abs(ty - y)) <= leg: break
+            p.nav.ensure(); p.nav.goal_tile = (tx, ty)
+            goal = {(tx + dx, ty + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)}
+            goal = {t for t in goal if p.nav.cost(*t) is not None}
+            path = p.nav.route(x, y, goal) if goal else None
+            if not path or len(path) <= leg: break
+            wx, wy = path[leg - 1]
+            orig(wx, wy)
+            nx, ny = p.nav.pos()
+            if p.g.state['L'] != lv or max(abs(nx - wx), abs(ny - wy)) > 3: return p.g.state      # a level change or a jump ends it
+            if backs >= 12: leg = LEG; continue
+            if regroup(): leg = min(LEG, leg * 2)
+            else: leg = max(1, leg // 2); backs += 1
+        return orig(tx, ty, **kw)
+    p.walk = walk
+
+def gather(p, r=3, turns=12):
+    """pass turns until every member stands within r of the Avatar (a hand-over is refused out of reach: 'Out of range!')"""
+    for _ in range(turns):
+        x, y = p.nav.pos(); ids = {m['id'] for m in p.g.state['party']} - {1}
+        far = [a['id'] for a in p.g.actors() if a['id'] in ids and max(abs(a['x'] - x), abs(a['y'] - y)) > r]
+        if not far: return True
+        p.key('space', 'wait for %s' % far)
+    p.log('  gather: still out of reach %s' % far); return False
+
+LAB = ((118, 479, 399), (119, 476, 399), (94, 472, 396), (177, 473, 399), (136, 473, 398))
+# Rafkin's lab south-east of Kurak (the new game's object list): the fire axe, the metal hammer, the fire extinguisher,
+# a wire screen, the empty bucket. The axe (15) and the hammer (6) are the best weapons a start can have (se_combat.md)
+
+def seg_lab(p, kw):
+    """the lab's tools; the fire axe and the metal hammer readied on the unarmed companions (the hub's drones killed
+    Rafkin and Jimmy bare-handed)"""
+    for obj, x, y in LAB: get_at(p, x, y, obj)
+    if not gather(p): p.issue("route", "the party did not keep up to the lab")
+    party = [m['id'] for m in p.g.state['party']]
+    for obj, aid in ((118, 1), (119, 7)):                     # the axe to the Avatar (who fights most), the hammer to Rafkin
+        if aid in party: ready(p, obj, party.index(aid) + 1)
+    arm(p)                                                    # Triolo's bow (the axe took the Avatar's hands: the knife stays packed)
+    set_close(p)
+
+PLATES = {1: (182, 456), 2: (184, 457), 3: (186, 457), 4: (187, 455), 5: (182, 454), 6: (187, 453), 7: (183, 452),
+          8: (206, 619), 9: (369, 604), 10: (689, 775), 11: (619, 602), 12: (103, 615), 13: (534, 286), 14: (376, 173)}
+# the surface's floor plates by quality (the new game's object list); 1-7 ring the hub west of the middle, q and q+7
+# lead to each other (se_levels.md §1b): stepping on one moves the party onto the other
+
+def ride(p, q, rush=False):
+    """walk onto plate q; the party arrives on its partner plate (q+7 or q-7). rush: walk on through foes (a plate
+    ends a combat, se_levels.md §1b): the hub's egg (177,458) hatches drones on arrival 1 time in 4 (se_eggs.md §2)"""
+    p.nav.avoid |= {(0, x, y) for x, y in PLATES.values()}         # never onto a plate by the way
+    x, y = PLATES[q]; tx, ty = PLATES[q + 7 if q <= 7 else q - 7]
+    if not rush and max(abs(p.nav.pos()[0] - x), abs(p.nav.pos()[1] - y)) > 1:
+        p.walk(x, y, adj=True)                                     # fighting on the way, as any walk
+    p.nav.goto(x, y)                                               # the last step(s) alone: the jump ends it (walk would walk back)
+    p.idle(); at = p.nav.pos()
+    p.log('  plate %d (%d,%d): at %s' % (q, x, y, at))
+    if max(abs(at[0] - tx), abs(at[1] - ty)) > 2: p.issue('route', 'plate %d did not take the party to (%d,%d): at %s' % (q, tx, ty, at))
+
+def hub(p, legs, tries=4):
+    """plate rides through the hub, again from a save if a member dies on the way: every surface ride passes the hub
+    and its egg's 6 drones hatch 1 time in 4 on arrival (se_eggs.md §2-3), as a player would reload. Issues of a try
+    that is retried are only logged"""
+    ids = {m['id'] for m in p.g.state['party']}
+    for t in range(tries):
+        checkpoint(p, p.g.hd, p.g.out, 'hub')
+        held = []; real = p.issue; p.issue = lambda kind, detail, shot=True: held.append((kind, detail))
+        try:
+            for q, rush in legs: ride(p, q, rush)
+        finally: p.issue = real
+        lost = ids - {m['id'] for m in p.g.state['party']}
+        if not lost or t == tries - 1: break
+        p.log('  hub try %d lost %s (%s): back to the save' % (t + 1, sorted(lost), '; '.join(d for _, d in held)[-200:]))
+        restore(p, 'hub')
+    for kind, detail in held: p.issue(kind, detail)
+
+ASLEEP = 0x91                                             # the sleeping worktype (se_ai.md): a sleeper gives "No response"
+
+def wait_for_day(p, aid, tries=4):
+    """R)est until sunrise while aid sleeps (se_rest.md §2: one key, Y); too noisy or foes near: a few tiles off first"""
+    for _ in range(tries):
+        a = p.actor(aid)
+        if not a or a.get('wt') != ASLEEP: return True
+        st = p.key('r', 'rest'); p.log('  rest: %r' % st['msg'][-60:])
+        if 'sunrise' in st['msg']:
+            p.g.type('y', enter=False)
+            for _ in range(400):
+                if not p.g.state['busy']: break
+                p.key('space', 'resting')
+            continue
+        p.idle(); x, y = p.nav.pos()
+        for dx, dy in ((0, 10), (10, 0), (0, -10), (-10, 0)):
+            try: p.walk(x + dx, y + dy); break
+            except NavError: continue
+    a = p.actor(aid); return not a or a.get('wt') != ASLEEP
+
+def seg_party(p, kw):
+    """the fifth member (the party takes five besides Aiela, Yunapotli and Johann: se_use.md §4 joining):
+    Shamuru in Barako, nearer than Dokray in Pindiro"""
+    arm(p); set_close(p)
+    hub(p, ((9, True), (7, True)))                                                            # Disquiqui's plate to the hub, the hub to Barako's (376,173)
+    w = p.g.where(8)
+    if w and p.actor(8) and p.actor(8).get('wt') == ASLEEP:          # night in Barako: wait for him beside his village
+        try: p.walk(w[0], w[1], near=3)
+        except NavError as e: p.log('  to Shamuru: %s' % e)
+        if not wait_for_day(p, 8): p.issue('route', 'Shamuru still asleep after resting')
+    say(p, 8, ['join'], yes=True)
+    if not in_party(p, 8): p.issue('route', 'Shamuru did not join (party %s)' % [m['id'] for m in p.g.state['party']])
+    else:
+        gather(p); n = [m['id'] for m in p.g.state['party']].index(8) + 1
+        for obj in (8, 31): ready(p, obj, n)                       # his own leather armour and bow, carried unreadied
+        ids = [m['id'] for m in p.g.state['party']]
+        if 4 in ids and not ready(p, 44, ids.index(4) + 1):         # the Avatar's knife to Jimmy; open: in Disquiqui at night the
+            p.log('  Jimmy did not take the knife')                  # hand-over said "Out of range!" beside him, here the pick fails
     set_close(p)
 
 def seg_gear(p, kw):
@@ -184,6 +341,20 @@ def seg_gear(p, kw):
 def seg_state(p, kw):
     """dev: the state as the game reports it"""
     st = p.g.state; p.log('  state: talk=%s ask=%s askc=%r conv=%r' % (st.get('talk'), st.get('ask'), st.get('askc'), st.get('conv', '')[-300:]))
+
+def seg_where(p, kw):
+    """dev: where the actors in SE_WHO (comma separated ids) stand"""
+    for a in os.environ.get('SE_WHO', '3,8').split(','):
+        p.log('  %s %s at %s' % (a, kw.get(int(a), ('?',))[0], p.g.where(int(a))))
+
+def seg_doors(p, kw):
+    """dev: the doors near the party, from a fresh pass map"""
+    p.nav.refresh(); x, y = p.nav.pos()
+    p.log('  doors: %s' % sorted((k, v) for k, v in p.nav.doors.items() if abs(k[0] - x) <= 6 and abs(k[1] - y) <= 6))
+
+def seg_reload(p, kw):
+    """dev: Ctrl-R slot 1 (after a save:NAME)"""
+    restore(p, 'slot 1')
 
 def seg_keys(p, kw):
     """dev: press the keys in SE_KEYS (space separated), a shot after each (keyNN.png)"""
@@ -215,7 +386,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, gear=seg_gear, state=seg_state, keys=seg_keys)
+SEGS = dict(smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, party=seg_party, gear=seg_gear, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -233,6 +404,8 @@ def main():
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGHUP, stop)
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
+    p.shun = shun_trex; p.nav.hazard_fn = lambda: hazards(p) if p.g.state.get('foes') else set()
+    keep_party(p)
     t0 = time.time()
     try:
         wake(p)                                                       # the fresh boot's talk first: keys sent into it would answer him

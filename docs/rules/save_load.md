@@ -14,7 +14,7 @@ compiled for target), /render gamedemo.c `load_game()`.
 >   fold parity host-vs-target (§3); §5 write-back proven by LOAD.REQ modes 2/3 (two save->load
 >   cycles) and by loading the target-written file in real ScummVM (tools/savecheck.sh).
 > - Confidence   : confirmed
-> - Last updated : 2026-11-07 (a member's max HP from its level on load)
+> - Last updated : 2026-11-30 (§5 every moved object registers; SE's doors)
 
 ## 1. What loading restores (the exact mutable set the save carries)
 
@@ -155,9 +155,12 @@ in this order (each later step looks for what an earlier one produced):
 1. **Taken items** (world object dead + dirty): the on-map / in-container record becomes
    carried by the Avatar (loc 0x10, x = owner 1).
 2. **Changed map objects** (dirty, alive): frame, position and — for boats — quality are
-   written into the record found at its ORIGINAL position. Boats are the only objects that
-   move: boarding registers each part's record position (a small table), the patch re-anchors
-   it, and a load clears the table (positions match the save again). A record is patched in
+   written into the record found at its ORIGINAL position. An object that moves (U6's boats and
+   pushed things; SE's sliding doors, rolling boulders, the gem set on its stand, the big
+   creatures' pieces) registers its record position before it moves (a table of 128), the patch
+   re-anchors it, and a load clears the table (positions match the save again). Until 2026-11-30
+   SE's movers did not register and the table held 24: an opened SE door came back shut after a
+   load (SEUSE self-test `SE door opened keeps its record`). A record is patched in
    place, so it stays in the super-chunk it was first written in: a boat sailed across a chunk
    border is found by its position in any surface chunk when its position's chunk hasn't it
    (2026-11-08: a skiff sailed from Minoc to Stonegate's shore loaded back there after every

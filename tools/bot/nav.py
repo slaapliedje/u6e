@@ -14,7 +14,8 @@ class NavError(Exception): pass
 class Nav:
     def __init__(self, game, log=print):
         self.g, self.log = game, log
-        self.level = None; self.temp = {}; self.denied = set(); self.goal_tile = None    # tiles a guard refuses ("Passage denied!") stay shut
+        self.level = None; self.temp = {}; self.denied = set(); self.avoid = set(); self.goal_tile = None
+        self.hazard = set(); self.hazard_fn = None                  # tiles near a foe to keep away from (costly, not shut)    # tiles a guard refuses ("Passage denied!") stay shut
         self.keyfn = game.key                                  # Player routes it through its checks
 
     def refresh(self):
@@ -36,13 +37,16 @@ class Nav:
             if fr < 12 and keys: return 4
             return None
         v = self.pm[y * self.span + x]
-        if v & 0x10 and (x, y) != self.goal_tile: return None          # a cave mouth or hole changes the level: only when it is the goal
+        if v & 0x10 and (x, y) != self.goal_tile: return None
+        if (self.level, x, y) in self.avoid and (x, y) != self.goal_tile: return None   # a floor plate (SE): only when it is the goal          # a cave mouth or hole changes the level: only when it is the goal
         if self.edges is not None and not v & 1:                    # an edge tile (a bank): the step's bit decides
             e = 0
             for (dx, dy), b in EBIT.items():                         # walkable when some neighbour may step onto it
                 if self.edges[((y - dy) % self.span) * self.span + (x - dx) % self.span] & b: e = 1; break
-            return (25 if v & 4 else 1) if e else None
-        return (25 if v & 4 else 1) if v & 1 else None              # ground that hurts (lava, fire, swamp): only when there's no other way
+            c = (25 if v & 4 else 1) if e else None
+        else: c = (25 if v & 4 else 1) if v & 1 else None
+        if c is not None and (x, y) in self.hazard and (x, y) != self.goal_tile: c += 60
+        return c              # ground that hurts (lava, fire, swamp): only when there's no other way
 
     def step_ok(self, x, y, nx, ny):
         """the step's own test (SE's open edges); a door is the door's matter"""
@@ -121,11 +125,12 @@ class Nav:
             x, y = self.pos()
             replans += 1
             if replans > 60: raise NavError('cannot get to (%d,%d): replanned 60 times' % (tx, ty))
+            if self.hazard_fn: self.hazard = self.hazard_fn()
             path = self.route(x, y, goal, keys)
             if not path:
                 if self.temp: self.temp = {}; goal = {t for t in goal if self.cost(t[0], t[1], keys) is not None} or goal; continue
                 raise NavError('no route from (%d,%d) to (%d,%d) L%d' % (x, y, tx, ty, self.g.state['L']))
-            for nx, ny in path:
+            for i, (nx, ny) in enumerate(path):
                 d = VDIR[((nx - x + self.span // 2) % self.span - self.span // 2,
                           (ny - y + self.span // 2) % self.span - self.span // 2)]
                 fr = self.doors.get((nx, ny))
@@ -139,6 +144,9 @@ class Nav:
                 if (st['X'], st['Y']) == (nx, ny):
                     x, y = nx, ny; fails = 0
                     if on_step and on_step(st): return st              # the caller takes over (foes near)
+                    if self.hazard_fn and st.get('foes'):                # the foe to shun moved: replan if it now stands by the way
+                        h = self.hazard_fn()
+                        if h != self.hazard and any(t in h for t in path[i + 1:]): self.hazard = h; break
                     continue
                 fails += 1                                              # someone stood there, or it is shut
                 if on_step and on_step(st): return st                  # under fire: the caller heals or fights

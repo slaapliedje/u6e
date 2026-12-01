@@ -6,7 +6,7 @@
 >   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
 >   docs/formats/converse.md §6c.
 > - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
-> - Last updated: 2026-11-28 (route drafted; not yet played). U6's route: bot_walkthrough.md.
+> - Last updated: 2026-11-30 (start, rafkin, lab, jimmy, party played by the bot). U6's route: bot_walkthrough.md.
 
 Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
 in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
@@ -40,9 +40,9 @@ Where each bit comes from (read from the scripts and docs):
 |---|---|---|
 | start | wake in Intanya's hut (Kurak); answer Intanya's questions right (a wrong answer is EVENT 10: the game quits); Triolo (9) in the party; talk to Aloron (16): `aiel`, `dard` | converse.md §6c EVENT 10 |
 | rafkin | Yolaru, east of Kurak: Rafkin (7) `join`; Sahree (46) `drum` for the lore (optional). Don't talk to the chiefs yet (Jimmy's remarks; optional) | |
+| lab | Rafkin's lab (south-east of Kurak, walkthrough): take the metal hammer (119), fire axe (118), fire extinguisher (94), wire screen (177), metal bucket (136) (no rifle lies there). Before Jimmy: the axe (15) and hammer (6) are the start's best weapons, the axe for the Avatar, the hammer for Rafkin | the lab (472-479,396-399): hammer 119 (476,399), fire axe 118 (479,399), extinguisher 94 (472,396), wire screen 177 (473,399), buckets 136; magnesium ribbon 10 and camera 51 in containers there |
 | jimmy | Disquiqui: open the shut jail door; Jimmy (4) joins and his talk opens. He brings the camera (51) and the notebook | Jimmy's door (388,565), se_use.md §4 |
-| party | a 4th and 5th fighter: Shamuru (8, Barako) or Dokray (3, Pindiro), `join`. Five members max (Aiela, Yunapotli, Johann don't count) | se_use.md §4 joining |
-| lab | Rafkin's lab (south-east of Kurak, walkthrough): take the metal hammer (119), fire axe (118), fire extinguisher (94), wire screen (177), metal bucket (136), rifle/ammo | the lab (472-479,396-399): hammer 119 (476,399), fire axe 118 (479,399), extinguisher 94 (472,396), wire screen 177 (473,399), buckets 136; magnesium ribbon 10 and camera 51 in containers there |
+| party | the fifth member (five besides Aiela, Yunapotli, Johann): Shamuru (8) in Barako, `join`; his own leather armour and bow readied. Barako is not walkable from the mainland: plate 9 (369,604) south-west of Disquiqui to the hub, the hub's plate 7 (183,452) to (376,173). The hub's egg (177,458) holds 6 myrmidex drones, 25% on each arrival: a reload if it goes badly. At night he sleeps (worktype 0x91): rest until sunrise | plates se_levels.md §1b; egg se_eggs.md §3 |
 | grenades | build a stock of grenades (137) and torches: charcoal, sulfur (wire screen on a sulphur pit 231), potassium nitrate (crystal garden 216, Rafkin present), mortar -> gunpowder; clay (digging stick) -> pot -> fire -> fired pot; flax (yucca) -> loom -> cloth -> knife -> strips -> tar pit -> tarred strips; tarred strips on the pot with 5 gunpowder | se_use.md §5l, 5p, 5r, 5s, 5t, 5u, 5v, 5f |
 | pindiro | Inara (32): `unit` -> allied. Paddles (12) | 8 paddles at (570,117-118); 4 more at (283-285,193-194) |
 | topuru | raft (233) with 4 members carrying paddles to Topuru's island west of Barako; Topuru (50) `blue`/`ston`: he needs a blue stone | se_use.md §5w |
@@ -152,6 +152,16 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   jaguar south of Yolaru killed him while he only said he had no ranged weapons; the bot now readies the
   knife and the bow and puts companions without a ranged weapon in CLOSE (the mode button, by keys). The
   bot's nav follows SE's open edges from BOTEDGE.BIN (the engine's step test per tile and direction).
+- 2026-11-30: lab and party play (start -> rafkin -> lab -> jimmy -> party, 0 issues apart from Jimmy's knife).
+  Found on the way: (1) an opened SE door came back shut after a load: its save record is found by position and
+  the door's move was not registered (render/gamedemo.c moved_register; likewise SE's boulder, the gem on its stand
+  and the big pieces; the table grew from 24 places to 128); with Rafkin talked to through his shut door, then,
+  he stayed shut in. (2) Followers and the walkers' path search asked of tiles alone, so SE's open-edge tiles
+  were walls to them (movement_turns.md §4: they now step by the edges too). (3) The tyrannosaurus (293-295,
+  armour 255; only the spear of shamap puts it to sleep) roams east of Disquiqui: the bot walks around it.
+  (4) Barako needs the plates and the hub's drones. (5) A follower that only scores its neighbours stays
+  behind in woods and pockets on the long walk south (as DOS's rule reads); the next plate gathers it. Open:
+  handing the knife to Jimmy fails ("Out of range!" beside him at night; the pick by day).
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)

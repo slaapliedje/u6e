@@ -268,8 +268,9 @@ class Player:
         """hostile actors alive within 8 tiles that the party can walk up to, nearest first (a foe
         behind rock, or across water, is not a fight)"""
         x, y = self.nav.pos(); self.nav.ensure()
+        shun = getattr(self, 'shun', None)                             # a foe no blow can hurt is walked around, not fought
         fs = [a for a in self.g.actors() if a['id'] != 1 and a.get('hostile') and a['hp'] > 0
-              and max(abs(a['x'] - x), abs(a['y'] - y)) <= 8]
+              and max(abs(a['x'] - x), abs(a['y'] - y)) <= 8 and not (shun and shun(a))]
         fs = [a for a in fs if max(abs(a['x'] - x), abs(a['y'] - y)) <= 1 or self.approach_path(a) is not None]
         return sorted(fs, key=lambda a: max(abs(a['x'] - x), abs(a['y'] - y)))
 
