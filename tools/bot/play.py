@@ -270,7 +270,7 @@ class Player:
         x, y = self.nav.pos(); self.nav.ensure()
         shun = getattr(self, 'shun', None)                             # a foe no blow can hurt is walked around, not fought
         fs = [a for a in self.g.actors() if a['id'] != 1 and a.get('hostile') and a['hp'] > 0
-              and max(abs(a['x'] - x), abs(a['y'] - y)) <= 8 and not (shun and shun(a))]
+              and max(abs(a['x'] - x), abs(a['y'] - y)) <= 8 and not (shun and shun(a)) and self.g.state['k'] - getattr(self, 'unhurt', {}).get(a['id'], -999) > 300]   # (for a while)
         fs = [a for a in fs if max(abs(a['x'] - x), abs(a['y'] - y)) <= 1 or self.approach_path(a) is not None]
         return sorted(fs, key=lambda a: max(abs(a['x'] - x), abs(a['y'] - y)))
 
@@ -555,6 +555,8 @@ class Player:
                     self.fight(); self.heal_up(); self.cure_up(); self.rest_if_hurt()
                     after = sorted((a['id'], a['hp']) for a in self.foes())
                     ignore = self.g.state['foes'] if after and after == sig else 0   # a fight that changed nothing: walk on past them
+                    if getattr(self, 'pass_unhurt', False) and not after and all(a['hp'] >= h for i, h in sig for a in self.g.actors() if a['id'] == i):
+                        self.unhurt.update({i: self.g.state['k'] for i, _ in sig}); ignore = self.g.state['foes']   # gone out of reach unhurt (a swimmer): walked past from now on
                 else: ignore = self.g.state['foes']
                 if self.g.state['L'] != lv: return self.g.state     # the walk took us to another level
                 continue
@@ -566,9 +568,9 @@ class Player:
         """the crosshair in the inventory display onto a carried thing (an @I row, loose in its holder's pack) and
         Enter, as DOS picks one (equipment.md §5): Tab unless D)rop put it there already, + / - to the holder,
         the arrows a cell a step (past the last row the pack scrolls); the state after Enter, or None"""
-        own = row.get('own', 1)
+        own = row.get('own', 1); shown = row.get('in', 0)        # the list it is in: the pack (0), or a container open in the display (SE)
         _, inv = self.g.objects()
-        rows = sorted((r for r in inv if r.get('own', 1) == own and not r.get('in', 0)), key=lambda r: -r.get('seq', 0))
+        rows = sorted((r for r in inv if r.get('own', 1) == own and r.get('in', 0) == shown), key=lambda r: -r.get('seq', 0))
         k = next((i for i, r in enumerate(rows) if r.get('row') == row.get('row')), -1)
         if k < 0: return None
         st = self.g.state
@@ -578,7 +580,7 @@ class Player:
         for _ in range(10):
             if st.get('sa') == own or st.get('sa') not in ids: break
             st = self.key('plus' if ids.index(own) > ids.index(st['sa']) else 'minus', 'the holder')
-        if st.get('sa') != own: return None
+        if st.get('sa') != own or st.get('ic', 0) != shown: return None
         nr = st.get('ir', 3)
         for _ in range(80):
             col, vr = (st['pfx'] - 248) // 16, (st['pfy'] - 32) // 16

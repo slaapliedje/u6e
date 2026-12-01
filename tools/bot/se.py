@@ -13,7 +13,8 @@ import json, os, shutil, signal, subprocess, sys, time
 from u6bot import Game
 from play import Player, keywords, SKIP_WORDS
 from nav import NavError
-from run import checkpoint, restore, ckpt_dir, CKPT_FILES, ready, get_at
+from run import checkpoint, restore, ckpt_dir, CKPT_FILES, ready, get_at, count, drop_here
+from nav import VDIR
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -128,8 +129,9 @@ def seg_start(p, kw):
 def seg_rafkin(p, kw):
     """Rafkin in Yolaru joins. Beside him first, as a player walks in: talked to through his hut's shut door (593,331)
     he joins but stays shut in, since a follower opens no doors (movement_turns.md §3c)"""
-    w = p.g.where(7)
-    if w: p.walk(w[0], w[1], adj=True)
+    get_cloth(p)                                              # the cloth on his hut's floor, for the grenades' strips: before he joins,
+    w = p.g.where(7)                                          # as a follower he can't find his own door once the leader is out
+    if w: p.walk(w[0], w[1], adj=True)                        # (a table and a bed beside it: movement_turns.md §3c)
     say(p, 7, ['join'], yes=True)
     if not in_party(p, 7): p.issue('route', 'Rafkin did not join (party %s)' % [m['id'] for m in p.g.state['party']])
 
@@ -174,6 +176,26 @@ def set_close(p):
     if st.get('pf'): st = p.key('tab', 'back to the map')
     p.key('f10', 'party view'); p.idle()
 
+POTS = ((384, 558), (381, 553), (406, 556))              # Disquiqui's fired clay pots (133), the new game's object list
+BRANCHES = ((397, 564), (405, 555))                       # tree branches (206) there: tarred strip on one = a torch
+
+def make_grenades(p):
+    """a tarred strip on a fired pot with 5 gunpowder in the holder's pack = a grenade (se_use.md §5s); two
+    strips go to torches"""
+    if not count(p, 191): return
+    for x, y in POTS:
+        if count(p, 133) >= min(count(p, 191), count(p, 204) // 5): break
+        get_at(p, x, y, 133)
+    for _ in range(4):
+        if not (count(p, 191) and count(p, 133) and count(p, 204) >= 5): break
+        n = count(p, 137); use_on_pack(p, 191, 133, 'a grenade')
+        if count(p, 137) <= n: break
+    for x, y in BRANCHES:
+        if count(p, 191) < 1: break
+        if get_at(p, x, y, 206, tries=5): use_on_pack(p, 191, 206, 'a torch')     # (under a paddle, a pole and a strip)
+    p.log('  grenades %d, torches %d, gunpowder %d, tarred strips %d' % (count(p, 137), count(p, 208), count(p, 204), count(p, 191)))
+    if count(p, 137) < 3: p.issue('route', 'only %d grenades' % count(p, 137))
+
 JIMMY_DOOR = (388, 565)                                   # his cell's shut door in Disquiqui (se_use.md §4); opened from the north
 
 def seg_jimmy(p, kw):
@@ -181,6 +203,7 @@ def seg_jimmy(p, kw):
     to Jimmy's cell door; opening it wakes him, he joins and his talk opens"""
     dx, dy = JIMMY_DOOR
     arm(p); set_close(p)
+    make_grenades(p)
     st = p.walk(dx, dy - 1)
     if p.nav.pos() != (dx, dy - 1): p.issue('route', 'did not reach Jimmy\'s door: at %s' % (p.nav.pos(),)); return
     st = p.act('u', 'down', 'open Jimmy\'s door')
@@ -248,6 +271,8 @@ LAB = ((118, 479, 399), (119, 476, 399), (94, 472, 396), (177, 473, 399), (136, 
 def seg_lab(p, kw):
     """the lab's tools; the fire axe and the metal hammer readied on the unarmed companions (the hub's drones killed
     Rafkin and Jimmy bare-handed)"""
+    if not count(p, 180) and get_cloth(p) and not gather(p):  # (a run from the rafkin checkpoint: his hut's cloth)
+        p.log('  after the cloth: %s' % far_members(p, 3))
     for obj, x, y in LAB: get_at(p, x, y, obj)
     if not gather(p): p.issue("route", "the party did not keep up to the lab")
     party = [m['id'] for m in p.g.state['party']]
@@ -255,6 +280,140 @@ def seg_lab(p, kw):
         if aid in party: ready(p, obj, party.index(aid) + 1)
     arm(p)                                                    # Triolo's bow (the axe took the Avatar's hands: the knife stays packed)
     set_close(p)
+
+# ---- the display's containers (rules/se_move.md §3, §4) --------------------------------------
+PIC = (0x118, 0x10)                                       # the open container's picture above the pack: a thing moved onto it goes out
+                                                          # of the container; clicked with no verb, the display goes back up a level
+
+def rows_of(p, obj_n, own=None, inside=None):
+    """the pack's @I rows of obj_n (own: that member's; inside: in that container's id, 0 = loose)"""
+    return [r for r in p.g.objects()[1] if r['obj'] == obj_n and (own is None or r.get('own', 1) == own)
+            and (inside is None or r.get('in', 0) == inside)]
+
+def to_picture(p, what):
+    """the display's crosshair onto the open container's picture, Enter"""
+    st = p.g.state
+    if not st.get('pf'): st = p.key('tab', 'the display')
+    for _ in range(24):
+        if (st['pfx'], st['pfy']) == PIC: return p.key('ret', what)
+        if st['pfy'] > 0x20: st = p.key('up', 'up the pack')
+        elif st['pfx'] < PIC[0]: st = p.key('right', 'to the picture')
+        elif st['pfx'] > PIC[0]: st = p.key('left', 'to the picture')
+        elif st.get('ifst'): st = p.key('up', 'the pack to its top')
+        else: st = p.key('up', 'onto the picture')
+    p.issue('display', 'the crosshair never reached the picture (%#x,%#x)' % (st['pfx'], st['pfy'])); return st
+
+def to_top(p):
+    """the display back to the pack itself (each click on the picture goes up a level), then the map"""
+    st = p.g.state
+    for _ in range(4):
+        if not st.get('ic'): break
+        st = to_picture(p, 'up a level')
+    if st.get('pf'): st = p.key('tab', 'back to the map')
+    p.idle(); return p.g.state
+
+def open_cont(p, cid, own):
+    """open the carried container whose id is cid in the display (Enter on its cell, no verb armed)"""
+    if p.g.state.get('ic') == cid: return True
+    to_top(p)
+    row = next((r for r in p.g.objects()[1] if r.get('id') == cid), None)
+    if not row: return False
+    st = p.display_pick(row)
+    return bool(st) and st.get('ic') == cid
+
+def move_pick(p, row, what):
+    """M, the crosshair on row (its container opened first), the count for a stack: the state at 'To '"""
+    if row.get('in') and not open_cont(p, row['in'], row.get('own', 1)): p.log('  %s: could not open %d' % (what, row['in'])); return None
+    if not row.get('in'): to_top(p)
+    p.key('m', what)
+    st = p.display_pick(row)
+    if st and 'How many' in st['msg']: st = p.g.type(str(row['qty'] or 1))
+    return st
+
+def take_out(p, obj_n, what):
+    """every obj_n carried inside a container goes up to the pack: M, the thing, onto the container's picture"""
+    for _ in range(8):
+        rows = [r for r in rows_of(p, obj_n) if r.get('in')]
+        if not rows: break
+        st = move_pick(p, rows[0], what)
+        if st is None: break
+        st = to_picture(p, what)
+        p.log('  %s: %r' % (what, st['msg'][-60:]))
+    to_top(p)
+    return not any(r.get('in') for r in rows_of(p, obj_n))
+
+def put_in(p, obj_n, cont_n, what):
+    """the loose obj_n into the carried container cont_n: M, the thing, the container's cell"""
+    rows = rows_of(p, obj_n, inside=0); cont = rows_of(p, cont_n, inside=0)
+    if not rows or not cont: p.log('  %s: none (%d %s, %d %s)' % (what, obj_n, len(rows), cont_n, len(cont))); return False
+    st = move_pick(p, rows[0], what)
+    if st is None: return False
+    st = p.display_pick(cont[0])
+    p.log('  %s: %r' % (what, st and st['msg'][-60:]))
+    to_top(p)
+    return not rows_of(p, obj_n, inside=0)
+
+def asks_on(st): return st.get('verb') == 'X' or st['msg'].rstrip().endswith('On')     # SE's "On " (se_use.md §5): verb X armed
+
+def use_on_pack(p, tool, obj_n, what):
+    """U)se a carried tool that asks 'On ' (se_use.md §5), the answer a thing in the pack"""
+    to_top(p)
+    st = p.use_pack(tool)
+    if not st or not asks_on(st): p.log('  %s: %r verb %r' % (what, st and st['msg'][-60:], st and st.get('verb'))); to_top(p); return st
+    rows = rows_of(p, obj_n, inside=0)
+    if not rows: p.log('  %s: no %d loose' % (what, obj_n)); p.key('esc'); to_top(p); return None
+    st = p.display_pick(rows[0])
+    p.log('  %s: %r' % (what, st and st['msg'][-80:]))
+    to_top(p); return st
+
+JARS = ((473, 393, 2), (476, 393, 2), (477, 393, 1))      # the lab's jars (97): potassium nitrate 10+20, sulfur 10+20, charcoal 18
+MORTAR = (59, 472, 399)
+POWDERS = (129, 123, 130)                                 # charcoal, sulfur, potassium nitrate (se_use.md §5l)
+CLOTH = ((597, 332), (571, 332), (556, 314), (571, 297))  # cloth (180): Rafkin's hut first, then Yolaru's others
+TARS = ((450, 339), (451, 338), (450, 338), (449, 330), (448, 329), (446, 330), (447, 328), (455, 320), (456, 321), (453, 320))   # the tar field north of the lab (229 pits)
+
+def get_cloth(p):
+    if count(p, 180) or count(p, 134) or count(p, 191): return True
+    x, y = p.nav.pos()
+    for cx, cy in sorted(CLOTH[1:] if in_party(p, 7) else CLOTH, key=lambda c: abs(c[0] - x) + abs(c[1] - y)):
+        if any(o['obj'] == 180 and (o['x'], o['y']) == (cx, cy) for o in p.g.objects()[0]) or max(abs(cx - x), abs(cy - y)) > 20:
+            if get_at(p, cx, cy, 180): return True
+    return False
+
+def seg_grenades(p, kw):
+    """gunpowder at the lab (the jars' powders into the mortar, ground), cloth cut to strips with the knife, the
+    strips tarred at the tar field (se_use.md §5l, §5f, §5v). The pots are fired in Disquiqui (seg_jimmy)"""
+    if not get_cloth(p): p.issue('route', 'no cloth')
+    if not count(p, 204):
+        for x, y, n in JARS:
+            for _ in range(n): get_at(p, x, y, 97)
+        for o in POWDERS: take_out(p, o, 'the %d out of its jar' % o)
+        get_at(p, MORTAR[1], MORTAR[2], MORTAR[0])
+        for o in POWDERS: put_in(p, o, 59, 'the %d into the mortar' % o)
+        st = p.use_pack(59); p.log('  grind: %r' % (st and st['msg'][-80:])); to_top(p)
+        take_out(p, 204, 'the gunpowder out of the mortar')
+        p.log('  gunpowder %d' % count(p, 204))
+        if count(p, 204) < 15: p.issue('route', 'only %d gunpowder' % count(p, 204))
+        while rows_of(p, 97, inside=0) and drop_here(p, 97): pass       # the empty jars and the mortar stay at the lab
+        drop_here(p, 59)
+    if count(p, 180) and not count(p, 134):
+        use_on_pack(p, 44, 180, 'the knife on the cloth')
+    if count(p, 134):
+        for x, y in TARS:                                 # the first pit with a tile beside it the party can reach
+            try: p.walk(x, y, adj=True)
+            except NavError as e: p.log('  tar pit (%d,%d): %s' % (x, y, e)); continue
+            px, py = p.nav.pos()
+            if (x - px, y - py) in VDIR: break
+        else: p.issue('route', 'no tar pit reached'); return
+        st = p.act('u', VDIR[(x - px, y - py)], 'the tar pit')
+        if asks_on(st):
+            rows = rows_of(p, 134, inside=0)
+            st = p.display_pick(rows[0]) if rows else st
+        p.log('  tar: %r' % st['msg'][-80:]); to_top(p)
+    p.log('  tarred strips %d, gunpowder %d' % (count(p, 191), count(p, 204)))
+    if count(p, 191) < 3: p.issue('route', 'only %d tarred strips' % count(p, 191))
+    p.walk(472, 398)                                          # back by the lab: the way south from the tar field swings far east and
+    if not gather(p, r=4): p.log('  left behind: %s' % far_members(p, 4))   # strands followers; the lab's way to Disquiqui keeps them
 
 PLATES = {1: (182, 456), 2: (184, 457), 3: (186, 457), 4: (187, 455), 5: (182, 454), 6: (187, 453), 7: (183, 452),
           8: (206, 619), 9: (369, 604), 10: (689, 775), 11: (619, 602), 12: (103, 615), 13: (534, 286), 14: (376, 173)}
@@ -330,6 +489,16 @@ def seg_party(p, kw):
             p.log('  Jimmy did not take the knife')                  # hand-over said "Out of range!" beside him, here the pick fails
     set_close(p)
 
+def seg_members(p, kw):
+    """dev: the members' actor records, then again after 6 steps south and 6 turns"""
+    def show(t):
+        for m in p.g.state['party']:
+            a = p.actor(m['id']); p.log('  %s %d: %s' % (t, m['id'], {k: a.get(k) for k in ('x', 'y', 'wt', 'wn', 'sl', 'pa', 'z', 'hp')} if a else None))
+    show('before'); x, y = p.nav.pos()
+    for _ in range(6): p.key('down', 'step')
+    for _ in range(6): p.key('space', 'pass')
+    show('after')
+
 def seg_gear(p, kw):
     """dev: what each member carries and has readied"""
     p.log('  talk flags of 33 (a game begun = bit 0): %s' % (p.g.flags().get(33),))
@@ -386,7 +555,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, party=seg_party, gear=seg_gear, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, gear=seg_gear, members=seg_members, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -404,7 +573,7 @@ def main():
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGHUP, stop)
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
-    p.shun = shun_trex; p.nav.hazard_fn = lambda: hazards(p) if p.g.state.get('foes') else set()
+    p.shun = shun_trex; p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p) if p.g.state.get('foes') else set()
     keep_party(p)
     t0 = time.time()
     try:

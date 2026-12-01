@@ -9,7 +9,7 @@
 > - Validated by  : the first milestone run (castle, drawbridge, Britain) on an emulated stock
 >                   4 MB Falcon, 2026-10-30: 3,600 keys, 22 NPCs talked through every keyword.
 > - Confidence   : confirmed (the harness works); the walkthrough itself is in progress.
-> - Last updated : 2026-11-30 (§5b: SE's route hooks: shun, hazards, keep_party, the hub retry)
+> - Last updated : 2026-12-01 (§5b: SE's crafting through the display's containers; pass_unhurt)
 
 ## 1. Purpose
 
@@ -125,6 +125,13 @@ SE's route (tools/bot/se.py, docs/design/se_walkthrough.md; 2026-11-30): two opt
 back for and led on in legs halved down to one step, and left after 12 tries (the next plate gathers it). Plate
 rides through the hub save first and reload if a member dies there (`hub`); the issues of a retried try are only
 logged. A sleeper (worktype 0x91) is waited for by resting until sunrise.
+
+SE's crafting (2026-12-01) goes through the display's containers as a player does: Enter on a carried
+container with no verb opens it (the report's `ic` is the open one's id, 0 the pack); `display_pick` picks within
+the list shown; M)ove, a thing inside, then the crosshair onto the container's picture above the pack
+(0x118,0x10) takes it out a level; M)ove, a loose thing, then a container's cell puts it in. SE's "On " is the
+armed verb X in the report (the prompt is not in the message). A third opt-in hook, `Player.pass_unhurt`, passes
+by for 300 keys a foe that a fight left unhurt and out of reach (SE: a swimmer in the river east of Kurak).
 
 ## 6. Found by the bot so far (2026-10-30, all fixed)
 

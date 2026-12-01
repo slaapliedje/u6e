@@ -6,7 +6,7 @@
 >   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
 >   docs/formats/converse.md §6c.
 > - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
-> - Last updated: 2026-11-30 (start, rafkin, lab, jimmy, party played by the bot). U6's route: bot_walkthrough.md.
+> - Last updated: 2026-12-01 (start, rafkin, lab, grenades, jimmy, party played by the bot). U6's route: bot_walkthrough.md.
 
 Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
 in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
@@ -41,9 +41,9 @@ Where each bit comes from (read from the scripts and docs):
 | start | wake in Intanya's hut (Kurak); answer Intanya's questions right (a wrong answer is EVENT 10: the game quits); Triolo (9) in the party; talk to Aloron (16): `aiel`, `dard` | converse.md §6c EVENT 10 |
 | rafkin | Yolaru, east of Kurak: Rafkin (7) `join`; Sahree (46) `drum` for the lore (optional). Don't talk to the chiefs yet (Jimmy's remarks; optional) | |
 | lab | Rafkin's lab (south-east of Kurak, walkthrough): take the metal hammer (119), fire axe (118), fire extinguisher (94), wire screen (177), metal bucket (136) (no rifle lies there). Before Jimmy: the axe (15) and hammer (6) are the start's best weapons, the axe for the Avatar, the hammer for Rafkin | the lab (472-479,396-399): hammer 119 (476,399), fire axe 118 (479,399), extinguisher 94 (472,396), wire screen 177 (473,399), buckets 136; magnesium ribbon 10 and camera 51 in containers there |
+| grenades | (after lab, before jimmy) a stock of grenades (137) and torches from what lies about, as a player would: the cloth (180) on Rafkin's hut floor, cut with the start's knife into 10 strips (§5f); the lab's jars (97) of charcoal, sulfur and potassium nitrate out into the lab's mortar, ground to 18 gunpowder (§5l); the strips tarred at the tar field north of the lab (§5v); in Disquiqui, its fired pots (133) take a tarred strip and 5 gunpowder each (§5s), its tree branches (206) a strip each for torches. The long way (wire screen on a sulphur pit, the crystal garden with Rafkin, clay and the fire, flax and the loom) makes more later | cloth (597,332); jars (473,393) x2, (476,393) x2, (477,393); mortar 59 (472,399); tar pits 229 (450,338-339); pots (384,558), (381,553), (406,556); branches (397,564), (405,555); se_use.md §5f, 5l, 5s, 5v |
 | jimmy | Disquiqui: open the shut jail door; Jimmy (4) joins and his talk opens. He brings the camera (51) and the notebook | Jimmy's door (388,565), se_use.md §4 |
 | party | the fifth member (five besides Aiela, Yunapotli, Johann): Shamuru (8) in Barako, `join`; his own leather armour and bow readied. Barako is not walkable from the mainland: plate 9 (369,604) south-west of Disquiqui to the hub, the hub's plate 7 (183,452) to (376,173). The hub's egg (177,458) holds 6 myrmidex drones, 25% on each arrival: a reload if it goes badly. At night he sleeps (worktype 0x91): rest until sunrise | plates se_levels.md §1b; egg se_eggs.md §3 |
-| grenades | build a stock of grenades (137) and torches: charcoal, sulfur (wire screen on a sulphur pit 231), potassium nitrate (crystal garden 216, Rafkin present), mortar -> gunpowder; clay (digging stick) -> pot -> fire -> fired pot; flax (yucca) -> loom -> cloth -> knife -> strips -> tar pit -> tarred strips; tarred strips on the pot with 5 gunpowder | se_use.md §5l, 5p, 5r, 5s, 5t, 5u, 5v, 5f |
 | pindiro | Inara (32): `unit` -> allied. Paddles (12) | 8 paddles at (570,117-118); 4 more at (283-285,193-194) |
 | topuru | raft (233) with 4 members carrying paddles to Topuru's island west of Barako; Topuru (50) `blue`/`ston`: he needs a blue stone | se_use.md §5w |
 | bluestone | Sakkhra caves: U)se the metal hammer on a blue boulder (172: (116,603), (169,600), (160,618) and on level 2) -> blue stone (58); (or Balakai's hut has one, walkthrough). Back to Topuru: he swallows it, names the Urali cave, gives turtle bait (47) | se_use.md §5g |
@@ -162,6 +162,15 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   (4) Barako needs the plates and the hub's drones. (5) A follower that only scores its neighbours stays
   behind in woods and pockets on the long walk south (as DOS's rule reads); the next plate gathers it. Open:
   handing the knife to Jimmy fails ("Out of range!" beside him at night; the pick by day).
+- 2026-12-01: grenades plays (start -> rafkin -> lab -> grenades -> jimmy -> party, 0 issues). The cloth, the
+  lab's jars into its mortar (18 gunpowder), the knife (10 strips), a tar pit, then in Disquiqui 3 grenades and
+  2 torches; 3 gunpowder and 5 tarred strips left for more pots. Found on the way: the bot needed the display's
+  containers (open one, a thing out onto its picture, a thing onto a container's cell; the open one is `ic` in
+  the bot's report); SE's "On " shows as the armed verb X, not in the message; Rafkin's hut (a table and a bed
+  beside a one-tile door) holds him once the leader is out, so its cloth is taken before he joins; the way south
+  from the tar field swings far east and strands followers, so the bot goes back by the lab; a hostile swimmer
+  in the river east of Kurak kept starting one-turn fights (now passed by for a while once a fight left it
+  unhurt and out of reach).
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)

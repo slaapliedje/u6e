@@ -425,6 +425,7 @@ def get_at(p, x, y, obj_n, tries=3):
     c0 = count(p, obj_n)                                                 # (the eighth moonstone joins seven)
     for _ in range(tries):
         p.walk(x, y, adj=True); px, py = p.nav.pos()
+        if (x - px, y - py) not in VDIR: p.log('  get at (%d,%d): not beside it, at (%d,%d)' % (x, y, px, py)); continue
         st = p.act('g', VDIR[(x - px, y - py)], 'get at (%d,%d)' % (x, y))
         p.log('  get at (%d,%d): %r' % (x, y, st['msg'][-120:]))
         if count(p, obj_n) > c0: return True
