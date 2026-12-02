@@ -9015,7 +9015,15 @@ static int se_swim_ok(const world_t*w,int x,int y)
  * tileflags1 opens edges, 0x10 west, 0x20 south, 0x40 east, 0x80 north; a step enters the next tile and leaves
  * this one through open edges. A tile an object forces passable (the steps) is open ground. */
 static int se_tf1(const world_t*w,int32_t x,int32_t y)
-{   int M=U6_SURFACE_TILES-1; if(force_pass_at(x&M,y&M)) return 0; return g_tflags1[world_tile(w,x,y)]; }
+{   int M=U6_SURFACE_TILES-1; x&=M; y&=M;
+    if(force_pass_at(x,y)){                                          /* a tile an object forces: the object's own Impassable
+        bit and edges stand for the ground (dst 0x130f:0xc9c, cur 0x130f:0xb53): the bridges over water, open north
+        and south (232, tileflags1 0xa2), walked lengthwise only. A big object's other cell: open ground */
+        int b=((y>>4)&(OBKT-1))*OBKT+((x>>4)&(OBKT-1));
+        for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ const wobj_t*o=&g_wobj[g_obkt_idx[k]];
+            if(o->alive && o->x==x && o->y==y && o->tile<2048 && (g_tflags3[o->tile]&0x04)) return g_tflags1[o->tile]&0xf2; }
+        return 0; }
+    return g_tflags1[world_tile(w,x,y)]; }
 static int se_terrain_step(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int32_t ny)
 {   int cur=se_tf1(w,cx,cy), dst=se_tf1(w,nx,ny), span=w->level?256:U6_SURFACE_TILES;
     int dx=(int)(((nx-cx)+span/2)&(span-1))-span/2, dy=(int)(((ny-cy)+span/2)&(span-1))-span/2;
@@ -21566,6 +21574,9 @@ int main(int argc, char **argv)
                     dbg_num("SE cross ladder side=", world_step_ok(&w,385,582,384,582) && world_step_ok(&w,384,582,384,581));
                     dbg_num("SE cross stump top=", world_step_ok(&w,385,578,386,577) && world_step_ok(&w,386,577,386,576));
                     dbg_num("SE cross ladder top shut=", !world_step_ok(&w,385,581,385,580));
+                    /* the bridge north to Pindiro (232, frames 1-3: Impassable, forced, open north and south): walked lengthwise */
+                    dbg_num("SE bridge lengthwise=", world_step_ok(&w,531,242,531,241) && world_step_ok(&w,531,241,531,240) && world_step_ok(&w,531,234,531,233));
+                    dbg_num("SE bridge side shut=", !world_step_ok(&w,530,241,531,241) && !world_step_ok(&w,531,241,532,241));
                     { int mx=0,my=0; g_mover=-1; int ok=npc_pathstep(&w,374,198,375,190,-1,-1,&mx,&my);   /* the followers' search walks the edges too */
                       dbg_num("SE follower path up the bank=", ok && g_pf_best==(190-198+PF_R)*PF_W+(375-374+PF_R)); }
                     { int di=obj_idx_at(593,331,234), op=di>=0 && se_use_door(di); int32_t c=-1; int k=0;   /* Rafkin's hut: an opened door keeps its record */

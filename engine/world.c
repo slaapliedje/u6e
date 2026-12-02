@@ -146,6 +146,8 @@ bool world_step_ok(const world_t *w, int32_t cx, int32_t cy, int32_t nx, int32_t
     int r = w->terrain_step ? w->terrain_step(w, cx, cy, nx, ny) : -1;
     if (r >= 0) {                                                 /* the game judged the ground: the objects remain */
         if (!r) return false;
+        if (w->force_pass && w->force_pass(nx & (U6_SURFACE_TILES - 1), ny & (U6_SURFACE_TILES - 1)))
+            return true;                                          /* a forced object (SE's bridge) passes whatever blocks there */
         return !(w->blocked_obj && sb_get(w->blocked_obj, (int)nx, (int)ny));
     }
     if (!world_is_passable(w, nx, ny)) return false;

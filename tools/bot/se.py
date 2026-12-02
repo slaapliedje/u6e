@@ -489,6 +489,17 @@ def seg_party(p, kw):
             p.log('  Jimmy did not take the knife')                  # hand-over said "Out of range!" beside him, here the pick fails
     set_close(p)
 
+def seg_pindiro(p, kw):
+    """Inara, Pindiro's queen: `unit` allies her tribe (talk flag 7). Pindiro is not walkable from Barako: Barako's
+    plate to the hub, the hub's plate 6 out to (534,286) east of Yolaru, then north on foot"""
+    arm(p); set_close(p)
+    if p.nav.pos()[1] < 250: hub(p, ((14, True), (6, True)))
+    gather(p)
+    out = say(p, 32, ['unit'])
+    p.log('  Inara: %r' % out[-200:])
+    if 32 not in chiefs(p): p.issue('route', 'Inara\'s tribe did not join (flag %s)' % (p.g.flags().get(32),))
+    set_close(p)
+
 def seg_members(p, kw):
     """dev: the members' actor records, then again after 6 steps south and 6 turns"""
     def show(t):
@@ -498,6 +509,29 @@ def seg_members(p, kw):
     for _ in range(6): p.key('down', 'step')
     for _ in range(6): p.key('space', 'pass')
     show('after')
+
+def seg_reach(p, kw):
+    """dev: route lengths from here to each x,y in SE_TO (semicolon separated)"""
+    p.nav.refresh(); x, y = p.nav.pos()
+    for t in os.environ.get('SE_TO', '').split(';'):
+        tx, ty = map(int, t.split(',')); r = p.nav.route(x, y, [(tx, ty)])
+        p.log('  reach (%d,%d) from (%d,%d): %s' % (tx, ty, x, y, len(r) if r else r))
+        if not r:                                                  # the nearest walkable tile to it
+            from nav import DIRV
+            seen = {(x, y)}; q = [(x, y)]; S = p.nav.span
+            for cx, cy in q:
+                for dx, dy in DIRV.values():
+                    n = ((cx + dx) % S, (cy + dy) % S)
+                    if n not in seen and p.nav.cost(*n) is not None and p.nav.step_ok(cx, cy, *n): seen.add(n); q.append(n)
+            b = min(seen, key=lambda t: abs(t[0] - tx) + abs(t[1] - ty)); p.log('    nearest of %d walkable: %s' % (len(seen), b))
+
+def seg_passmap(p, kw):
+    """dev: the pass map over SE_BOX x0,y0,x1,y1 into passmap.txt (. walkable, # not), then a walk to SE_SHOT x,y and a shot"""
+    p.nav.refresh(); x0, y0, x1, y1 = map(int, os.environ['SE_BOX'].split(','))
+    with open(os.path.join(p.g.out, 'passmap.txt'), 'w') as f:
+        for y in range(y0, y1 + 1): f.write('%4d ' % y + ''.join('.' if p.nav.cost(x, y) is not None else '#' for x in range(x0, x1 + 1)) + '\n')
+    if os.environ.get('SE_SHOT'):
+        tx, ty = map(int, os.environ['SE_SHOT'].split(',')); p.walk(tx, ty); p.idle(); p.g.shot('there.png')
 
 def seg_gear(p, kw):
     """dev: what each member carries and has readied"""
@@ -555,7 +589,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, gear=seg_gear, members=seg_members, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, gear=seg_gear, members=seg_members, reach=seg_reach, passmap=seg_passmap, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None

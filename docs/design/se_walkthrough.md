@@ -6,7 +6,7 @@
 >   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
 >   docs/formats/converse.md §6c.
 > - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
-> - Last updated: 2026-12-01 (start, rafkin, lab, grenades, jimmy, party played by the bot). U6's route: bot_walkthrough.md.
+> - Last updated: 2026-12-01 (start, rafkin, lab, grenades, jimmy, party, pindiro played by the bot). U6's route: bot_walkthrough.md.
 
 Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
 in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
@@ -44,7 +44,7 @@ Where each bit comes from (read from the scripts and docs):
 | grenades | (after lab, before jimmy) a stock of grenades (137) and torches from what lies about, as a player would: the cloth (180) on Rafkin's hut floor, cut with the start's knife into 10 strips (§5f); the lab's jars (97) of charcoal, sulfur and potassium nitrate out into the lab's mortar, ground to 18 gunpowder (§5l); the strips tarred at the tar field north of the lab (§5v); in Disquiqui, its fired pots (133) take a tarred strip and 5 gunpowder each (§5s), its tree branches (206) a strip each for torches. The long way (wire screen on a sulphur pit, the crystal garden with Rafkin, clay and the fire, flax and the loom) makes more later | cloth (597,332); jars (473,393) x2, (476,393) x2, (477,393); mortar 59 (472,399); tar pits 229 (450,338-339); pots (384,558), (381,553), (406,556); branches (397,564), (405,555); se_use.md §5f, 5l, 5s, 5v |
 | jimmy | Disquiqui: open the shut jail door; Jimmy (4) joins and his talk opens. He brings the camera (51) and the notebook | Jimmy's door (388,565), se_use.md §4 |
 | party | the fifth member (five besides Aiela, Yunapotli, Johann): Shamuru (8) in Barako, `join`; his own leather armour and bow readied. Barako is not walkable from the mainland: plate 9 (369,604) south-west of Disquiqui to the hub, the hub's plate 7 (183,452) to (376,173). The hub's egg (177,458) holds 6 myrmidex drones, 25% on each arrival: a reload if it goes badly. At night he sleeps (worktype 0x91): rest until sunrise | plates se_levels.md §1b; egg se_eggs.md §3 |
-| pindiro | Inara (32): `unit` -> allied. Paddles (12) | 8 paddles at (570,117-118); 4 more at (283-285,193-194) |
+| pindiro | Inara (32): `unit` -> allied (her bit). Pindiro is not walkable from Barako: Barako's plate 14 to the hub, the hub's plate 6 out to (534,286) east of Yolaru, north to the river and over the bridge (531,241)-(531,233). Paddles (12) | Inara near (531,161)-(570,115); 8 paddles at (570,117-118); 4 more at (283-285,193-194) beside Barako's raft (282,193); 5 in Disquiqui (374,563), (401,554-556), (405,555) |
 | topuru | raft (233) with 4 members carrying paddles to Topuru's island west of Barako; Topuru (50) `blue`/`ston`: he needs a blue stone | se_use.md §5w |
 | bluestone | Sakkhra caves: U)se the metal hammer on a blue boulder (172: (116,603), (169,600), (160,618) and on level 2) -> blue stone (58); (or Balakai's hut has one, walkthrough). Back to Topuru: he swallows it, names the Urali cave, gives turtle bait (47) | se_use.md §5g |
 | urali | the cave east of Yolaru, past the guarding tyrannosaurus: turtle bait near water, each member mounts a turtle (302); or walk one at a time in solo mode | se_use.md §5w |
@@ -171,6 +171,12 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   from the tar field swings far east and strands followers, so the bot goes back by the lab; a hostile swimmer
   in the river east of Kurak kept starting one-turn fights (now passed by for a while once a fight left it
   unhurt and out of reach).
+
+- 2026-12-01: pindiro plays (from the party save, 0 issues; Inara's bit set). Found on the way: the bridge
+  north of the river (232, Impassable with open edges north and south, and force passage) was a wall to every
+  walker: our step test let the object's Impassable bit win over its forced passage. In DOS the forced object's
+  own edges decide (movement_turns.md §4). The raft west of Barako (282,193), its 4 paddles beside it and
+  Topuru (268,185) are 82 steps from Barako's plate.
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)
