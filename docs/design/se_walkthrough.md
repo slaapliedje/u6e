@@ -6,7 +6,7 @@
 >   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
 >   docs/formats/converse.md §6c.
 > - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
-> - Last updated: 2026-12-01 (start, rafkin, lab, grenades, jimmy, party, pindiro played by the bot). U6's route: bot_walkthrough.md.
+> - Last updated: 2026-12-02 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru played by the bot). U6's route: bot_walkthrough.md.
 
 Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
 in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
@@ -45,7 +45,7 @@ Where each bit comes from (read from the scripts and docs):
 | jimmy | Disquiqui: open the shut jail door; Jimmy (4) joins and his talk opens. He brings the camera (51) and the notebook | Jimmy's door (388,565), se_use.md §4 |
 | party | the fifth member (five besides Aiela, Yunapotli, Johann): Shamuru (8) in Barako, `join`; his own leather armour and bow readied. Barako is not walkable from the mainland: plate 9 (369,604) south-west of Disquiqui to the hub, the hub's plate 7 (183,452) to (376,173). The hub's egg (177,458) holds 6 myrmidex drones, 25% on each arrival: a reload if it goes badly. At night he sleeps (worktype 0x91): rest until sunrise | plates se_levels.md §1b; egg se_eggs.md §3 |
 | pindiro | Inara (32): `unit` -> allied (her bit). Pindiro is not walkable from Barako: Barako's plate 14 to the hub, the hub's plate 6 out to (534,286) east of Yolaru, north to the river and over the bridge (531,241)-(531,233). Paddles (12) | Inara near (531,161)-(570,115); 8 paddles at (570,117-118); 4 more at (283-285,193-194) beside Barako's raft (282,193); 5 in Disquiqui (374,563), (401,554-556), (405,555) |
-| topuru | raft (233) with 4 members carrying paddles to Topuru's island west of Barako; Topuru (50) `blue`/`ston`: he needs a blue stone | se_use.md §5w |
+| topuru | 4 paddles from Pindiro's gate (570,117-118), one M)oved to each of 4 members; back over the bridge to plate 13 (534,286), the hub, plate 7 to Barako (376,173); the raft (282,193) west along the river and north up the channel to the island's east shore (274,190); Topuru (50) at (268,185) sleeps at night (rest till sunrise, more than 5 tiles from anyone awake: swimmers lie off the island); `blue`/`ston`: his mind is in a small blue stone, which Balakai of the Barrab has. Gorillas roam Barako's shore: the stretch is retried from a save | se_use.md §5w; se_invoke.md §2 (Triolo heals with Aphazz and pinde) |
 | bluestone | Sakkhra caves: U)se the metal hammer on a blue boulder (172: (116,603), (169,600), (160,618) and on level 2) -> blue stone (58); (or Balakai's hut has one, walkthrough). Back to Topuru: he swallows it, names the Urali cave, gives turtle bait (47) | se_use.md §5g |
 | urali | the cave east of Yolaru, past the guarding tyrannosaurus: turtle bait near water, each member mounts a turtle (302); or walk one at a time in solo mode | se_use.md §5w |
 | fabozz | Wamap (53) `fabo`, `stat`. The cave north of the village: U)se the camera (or a magnesium ribbon, 10) within 2 tiles of the stone head; it talks; EVENT 175 moves it away | actor 25 at (48,206) L2; flag 53 0x80 |
@@ -181,6 +181,15 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   (532,256) just north of plate 13 killed Rafkin once, so the walk north is retried from a save if a member dies
   (as the hub's rides are); SE's rest asks one question (`Rest until sunrise?`/`sunset?`), answered Y; a foe
   badly hurt that keeps away is let go.
+
+- 2026-12-02: topuru plays (from the pindiro save). Found on the way: the bridges took walkers north only. Their
+  ends lie on wet shore, and our step from wet ground used the plain Impassable test even onto a forced object;
+  DOS sets the ground's verdict aside there (movement_turns.md §4). The party had reached Pindiro and could not
+  come back. SE's M)ove handed over every paddle of the pack's one row at once; in DOS each is its own object, so
+  it now hands over one (se_move.md §3). The bot heals with Triolo's Aphazz and pinde (taken out of his pouch
+  first; only when the hurt stand within the 11 x 9 it reaches), waits a few turns when someone stands in a
+  gate, and rests for Topuru more than 5 tiles from anyone awake. SE's rest heals 5 HP once in 12 hours, so
+  Aphazz is the bot's healing.
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)

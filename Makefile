@@ -1097,7 +1097,7 @@ check-se-use: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	             'notebook avatar=1' 'notebook jimmy is 312=1' 'notebook jimmy=1' \
 	             'flintlock no powder=1' 'flintlock loaded=1' 'flintlock already=1' 'flintlock readied loads=1' 'camera pictures=2' 'camera out of film=1' \
 	             'move into pouch=1' 'move out of pouch=1' 'move mortar refuses=1' 'mortar gunpowder=2' 'mortar left=3' 'mortar msg=1' \
-	             'jar corn meal frame=1' 'jar one kind=1' 'jar emptied frame=0' 'move a member=1' 'move given=3' 'move knife not on stand=1' 'move onto the stand=1' \
+	             'jar corn meal frame=1' 'jar one kind=1' 'jar emptied frame=0' 'move a member=1' 'move given=3' 'move one paddle=1' 'move knife not on stand=1' 'move onto the stand=1' \
 	             'move deep water lost=1' 'move ground kept=1' \
 	             'drop spot found=1' 'drop pot squish=1' 'drop into pouch=2' 'drop device blew=1' 'drop lit grenade lands=1' 'drop lit grenade blew=1' 'throw lit grenade bursts=1' 'throw pot spills=1' \
 	             'stalk corn=1' 'bones rib=1' 'plachta asks On=1' 'plachta shamap=1' \

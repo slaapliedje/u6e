@@ -58,6 +58,7 @@ class Nav:
         """A* from (sx,sy) to any tile in the set goal; returns the tile list (excluding the start)"""
         S = self.span
         gl = list(goal)
+        if not gl: return None                                     # nowhere to go (a body walled in)
         def h(x, y): return min(abs(x - gx) + abs(y - gy) for gx, gy in gl) if len(gl) < 9 else \
                             abs(x - gl[0][0]) + abs(y - gl[0][1])
         openq = [(h(sx, sy), 0, sx, sy)]; came = {(sx, sy): None}; best = {(sx, sy): 0}; n = 0
@@ -128,7 +129,10 @@ class Nav:
             if self.hazard_fn: self.hazard = self.hazard_fn()
             path = self.route(x, y, goal, keys)
             if not path:
-                if self.temp: self.temp = {}; goal = {t for t in goal if self.cost(t[0], t[1], keys) is not None} or goal; continue
+                if self.temp:                                           # the only way is held (someone stands in a gate): a few turns for them to move on
+                    self.temp = {}; goal = {t for t in goal if self.cost(t[0], t[1], keys) is not None} or goal
+                    for _ in range(3): self.keyfn('space')
+                    continue
                 raise NavError('no route from (%d,%d) to (%d,%d) L%d' % (x, y, tx, ty, self.g.state['L']))
             for i, (nx, ny) in enumerate(path):
                 d = VDIR[((nx - x + self.span // 2) % self.span - self.span // 2,

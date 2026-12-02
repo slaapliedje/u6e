@@ -17,7 +17,7 @@ Tracked in: /docs/INDEX.md  ·  Milestone: M5
 >                  deterministic RNG. All pass.
 > - Confidence   : confirmed (movement mechanics) / PLACEHOLDER (passability
 >                  source) / guessed (exact turn-cost value).
-> - Last updated : 2026-12-01 (§4 an object that forces passage brings its own edges: SE's bridges)
+> - Last updated : 2026-12-02 (§4 a forced object sets the ground's verdict aside: the bridges both ways)
 
 ## 1. System
 The player occupies one surface tile (0..1023 on each axis, toroidal wrap). A
@@ -188,6 +188,11 @@ tileflags3 bit 2), the bridge from (531,241) to (531,233) north of the river tha
 lengthwise, refused from the side. Until then ours let the object's Impassable bit block the forced tile, and
 Pindiro (the queen Inara, a chief) could not be reached on foot. SEUSE self-tests: `SE bridge lengthwise`,
 `SE bridge side shut`.
+The forced object sets the ground's verdict aside altogether (2026-12-02: 0x130f:0xc9c sets the step passable after
+the ground's tests): the rule "from wet ground, only the plain Impassable test" does not apply to it. Each bridge's
+ends lie on wet shore (the rope, 232 frame 0, is not forced), and until then ours judged the step from that shore
+onto the bridge by the plain rule, so the bridges took walkers north only: the party reached Pindiro and could not
+come back. The bot's edge map (BOTEDGE.BIN) also runs the full test onto a forced tile now.
 **Everyone steps by the edges** (2026-11-30): the rule sits in the step test DOS gives every walker, so the
 party's followers (§3c) and the walkers' path search judge a step from the tile they leave too. Until then ours
 asked of the destination alone there, and a follower stopped at a corridor of edge tiles the leader walked up (x

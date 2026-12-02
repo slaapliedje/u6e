@@ -13,7 +13,7 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 5
 > - Validated by : `make check-se-use` (SEUSE.BIN): the containers, giving, the gem stand, a thing lost
 >                  in the water, D)rop's breakables, the device and a lit grenade; not yet against DOS running
 > - Confidence   : probable (read, not yet seen running)
-> - Last updated : 2026-11-11
+> - Last updated : 2026-12-02 (§3 an alike row hands over one)
 
 ## 1. Overview
 
@@ -57,6 +57,10 @@ that does something costs the leader 5.
    thing weigh (a stack: the weight table's figure times the count, a tenth of that for the light
    kinds), or when it carries 16 things already. Else the thing goes to it (a readied one is taken off
    the giver first), and the 5 points are paid.
+   In DOS every thing not on the stackable list is its own object, so M)ove hands over one. The engine's pack
+   keeps alike things of that kind as one row with a count (a second paddle taken joins the first), so a row
+   like that hands over one of its count (2026-12-02; SEUSE `SE move one paddle`): four paddles taken at
+   Pindiro go one to each paddler (se_use.md §5w).
 7. **Another thing:** not carried: `nobody.` Else, with `To ` and the container's name and two new lines
    before each refusal:
    - it doesn't take the thing (§4): `You can't do that!`;

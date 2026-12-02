@@ -9027,6 +9027,12 @@ static int se_tf1(const world_t*w,int32_t x,int32_t y)
 static int se_terrain_step(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int32_t ny)
 {   int cur=se_tf1(w,cx,cy), dst=se_tf1(w,nx,ny), span=w->level?256:U6_SURFACE_TILES;
     int dx=(int)(((nx-cx)+span/2)&(span-1))-span/2, dy=(int)(((ny-cy)+span/2)&(span-1))-span/2;
+    if(force_pass_at(nx&(span-1),ny&(span-1))){                      /* onto a forced object: the ground's verdict is set aside
+        (0x130f:0xc9c sets the step passable); only the object's own edges, and a forced object's here, refuse it
+        (0x130f:0xb53): the bridge's end on wet shore is walked onto */
+        if((dst&2) && ((dx<0&&!(dst&0x40))||(dx>0&&!(dst&0x10))||(dy<0&&!(dst&0x20))||(dy>0&&!(dst&0x80)))) return 0;
+        if(force_pass_at(cx&(span-1),cy&(span-1)) && (cur&2) && ((dx<0&&!(cur&0x10))||(dx>0&&!(cur&0x40))||(dy<0&&!(cur&0x80))||(dy>0&&!(cur&0x20)))) return 0;
+        return 1; }
     if(dst&4) return 0;
     if(cur&1) return !(dst&2);                                       /* from wet ground: the plain rule */
     if(dx&&dy) return !((cur|dst|se_tf1(w,nx,cy)|se_tf1(w,cx,ny))&2);  /* a diagonal: none of the four solid */
@@ -13253,6 +13259,8 @@ static int se_move_to(world_t*w,int dx,int dy)
 {   int r=g_inv_sel; if(r<0||r>=g_ow.ninv) return 0;
     int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), own=g_ow.inv[r].owner?g_ow.inv[r].owner:1;
     int id=(dx||dy)?npc_at(w,tx,ty):1, idx=id<0?objworld_at(&g_ow,tx,ty):-1, cnt=g_count&&g_count<g_ow.inv[r].qty?g_count:(g_ow.inv[r].qty?g_ow.inv[r].qty:1);
+    if(!g_count && !g_ow.inv[r].id && !is_stackable(g_ow.inv[r].obj_n) && g_ow.inv[r].qty>1) cnt=1;   /* alike things the pack keeps
+        as one row (a second paddle taken joins the first) are separate objects in DOS: M)ove hands over one */
     if(!se_here(w,own)){ msgcat(0,"That person isn't here!"); return 0; }
     if(id<0 && idx<0){ msgcat(0,"To nobody."); return 0; }
     if(id>=0 ? !se_here(w,id) : (dx<-1||dx>1||dy<-1||dy>1)){ msgcat(0,"To \nOut of range!"); return 0; }
@@ -16145,7 +16153,7 @@ static void bot_dump_pass(const world_t*w)
     plat_fclose(f);
     /* BOTEDGE.BIN (a game with its own step rule, SE's open edges: movement_turns.md §4): one byte per tile, bit0..3 =
      * a step up / right / down / left from it is allowed (world_step_ok: the ground both ways and dst's objects). The
-     * full test runs only where an Impassable, Wall or Wet tile is involved; elsewhere dst's passability decides. */
+     * full test runs only where an Impassable, Wall or Wet tile or a forced one is involved; elsewhere dst's passability decides. */
     if(w->terrain_step && (f=plat_fcreate("BOTEDGE.BIN"))>=0){
         static uint8_t raw[3][U6_SURFACE_TILES]; static const int8_t ddx[4]={0,1,0,-1}, ddy[4]={-1,0,1,0}; int m=span-1;
         for(int k=0;k<2;k++){ int yy=(k-1)&m; for(int x=0;x<span;x++) raw[k][x]=g_tflags1[world_tile(w,x,yy)]; }   /* rows -1, 0 (row r in slot (r+1)%3) */
@@ -16153,7 +16161,7 @@ static void bot_dump_pass(const world_t*w)
             for(int x=0;x<span;x++) raw[(y+2)%3][x]=g_tflags1[world_tile(w,x,yn)];                 /* row y+1 into its ring slot */
             for(int x=0;x<span;x++){ uint8_t b=0, c=raw[(y+1)%3][x];
                 for(int d=0;d<4;d++){ int nx=(x+ddx[d])&m, ny=(y+ddy[d])&m; uint8_t t=raw[(y+1+ddy[d])%3][nx];
-                    int okd = ((c&3)||(t&6)) ? world_step_ok(w,x,y,nx,ny) : world_is_passable(w,nx,ny);
+                    int okd = ((c&3)||(t&6)||force_pass_at(nx,ny)) ? world_step_ok(w,x,y,nx,ny) : world_is_passable(w,nx,ny);   /* a forced tile (a bridge on water) by its own rule */
                     if(okd) b|=(uint8_t)(1u<<d); }
                 row[x]=b; }
             plat_fwrite(f,row,span); }
@@ -20704,7 +20712,11 @@ int main(int argc, char **argv)
                 if(a9>0){ uint16_t ax=g_actx[a9], ay=g_acty[a9]; uint8_t az=g_actz[a9]; g_actx[a9]=(uint16_t)(w.px+1); g_acty[a9]=w.py; g_actz[a9]=(uint8_t)g_cur_level;
                     SE_ROW(cr,109); g_inv_sel=cr; g_count=0; g_msg[0]=0; se_move_to(&w,1,0);
                     int got=0; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==109 && g_ow.inv[k].owner==a9) got=g_ow.inv[k].qty;
-                    dbg_num("SE move given=", got); g_actx[a9]=ax; g_acty[a9]=ay; g_actz[a9]=az;
+                    dbg_num("SE move given=", got);
+                    { int pr=-1; vm_new(1,12,0,2); SE_ROW(pr,12); g_inv_sel=pr; g_count=0; g_msg[0]=0; se_move_to(&w,1,0);   /* two paddles in one row: one goes */
+                      int mine=0, his=0; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==12){ if(g_ow.inv[k].owner==a9) his+=g_ow.inv[k].qty; else if((g_ow.inv[k].owner?g_ow.inv[k].owner:1)==1) mine+=g_ow.inv[k].qty; }
+                      dbg_num("SE move one paddle=", mine==1 && his==1); pack_take(a9,12,his); pack_take(1,12,mine); }
+                    g_actx[a9]=ax; g_acty[a9]=ay; g_actz[a9]=az;
                     pack_take(a9,109,got); } }
               { uint16_t px0=w.px, py0=w.py; w.px=171; w.py=484; vm_new(1,52,0,1); SE_ROW(kr,52); g_inv_sel=kr; g_count=0; g_msg[0]=0; se_move_to(&w,-1,-1);
                 dbg_num("SE move knife not on stand=", strstr(g_msg,"To nobody.")!=0 && obj_idx_at(169,482,52)<0); pack_take(1,52,1);
@@ -21575,7 +21587,7 @@ int main(int argc, char **argv)
                     dbg_num("SE cross stump top=", world_step_ok(&w,385,578,386,577) && world_step_ok(&w,386,577,386,576));
                     dbg_num("SE cross ladder top shut=", !world_step_ok(&w,385,581,385,580));
                     /* the bridge north to Pindiro (232, frames 1-3: Impassable, forced, open north and south): walked lengthwise */
-                    dbg_num("SE bridge lengthwise=", world_step_ok(&w,531,242,531,241) && world_step_ok(&w,531,241,531,240) && world_step_ok(&w,531,234,531,233));
+                    dbg_num("SE bridge lengthwise=", world_step_ok(&w,531,242,531,241) && world_step_ok(&w,531,241,531,240) && world_step_ok(&w,531,234,531,233) && world_step_ok(&w,531,232,531,233) && world_step_ok(&w,531,233,531,234));
                     dbg_num("SE bridge side shut=", !world_step_ok(&w,530,241,531,241) && !world_step_ok(&w,531,241,532,241));
                     { int mx=0,my=0; g_mover=-1; int ok=npc_pathstep(&w,374,198,375,190,-1,-1,&mx,&my);   /* the followers' search walks the edges too */
                       dbg_num("SE follower path up the bank=", ok && g_pf_best==(190-198+PF_R)*PF_W+(375-374+PF_R)); }

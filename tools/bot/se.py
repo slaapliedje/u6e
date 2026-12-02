@@ -467,10 +467,25 @@ def wait_for_day(p, aid, tries=4):
             for _ in range(400):
                 if not p.g.state['busy']: break
                 p.key('space', 'resting')
-            continue
-        p.idle(); x, y = p.nav.pos()
-        for dx, dy in ((0, 10), (10, 0), (0, -10), (-10, 0)):
-            try: p.walk(x + dx, y + dy); break
+            p.idle(); continue                                           # the waking's last words cleared before any verb
+        if 'foes are near' in st['msg']:                                 # a foe within 39 tiles (a swimmer off the shore): the night passes turn by turn
+            p.idle(); h0 = p.g.state.get('min')
+            for i in range(2000):
+                p.key('space', 'waiting for day')
+                if p.g.state.get('foes'): p.fight()
+                if i % 50 == 49:
+                    a = p.actor(aid)
+                    if not a or a.get('wt') != ASLEEP: break
+            p.log('  waited the night out: min %s -> %s' % (h0, p.g.state.get('min'))); continue
+        p.idle(); x, y = p.nav.pos()                                   # too noisy (se_rest.md §1): a tile more than 5 off anyone awake
+        party = {m['id'] for m in p.g.state['party']}
+        awake = [(a['x'], a['y']) for a in p.g.actors() if a['id'] not in party and a.get('wt') != ASLEEP and a['hp'] > 0
+                 and abs(a['x'] - x) <= 20 and abs(a['y'] - y) <= 20]
+        spots = sorted(((x + dx, y + dy) for dx in range(-10, 11) for dy in range(-10, 11)
+                        if p.nav.cost(x + dx, y + dy) is not None and all(max(abs(x + dx - ax), abs(y + dy - ay)) > 6 for ax, ay in awake)),
+                       key=lambda t: abs(t[0] - x) + abs(t[1] - y))
+        for t in spots[:6]:
+            try: p.walk(*t); gather(p, 2); break
             except NavError: continue
     a = p.actor(aid); return not a or a.get('wt') != ASLEEP
 
@@ -507,6 +522,149 @@ def seg_pindiro(p, kw):
     if 32 not in chiefs(p): p.issue('route', 'Inara\'s tribe did not join (flag %s)' % (p.g.flags().get(32),))
     set_close(p)
 
+def give_one(p, obj_n, src, who):
+    """M)ove one obj_n from member src's pack to member who (equipment.md §5 M)ove: the display's crosshair on it,
+    Enter, 1 for a stack, the crosshair on the holder, Enter)"""
+    rows = [r for r in p.g.objects()[1] if r['obj'] == obj_n and r.get('own', 1) == src and not r.get('in', 0)]
+    if not rows: return False
+    p.idle(); p.key('m', 'move'); st = p.display_pick(rows[0])
+    if st is None: p.idle(); return False
+    if 'How many' in st['msg']: p.g.type('1')
+    st = p.aim_at(who, 'to the holder'); p.idle()
+    p.log('  %s from %d to %d: %r' % (rows[0].get('name', obj_n), src, who, st['msg'][-40:]))
+    return True
+
+PADDLE = 12
+
+def paddles(p, own=None):
+    """paddles carried (the pack keeps alike things as one row with a count; M)ove hands over one of them)"""
+    return count(p, PADDLE, own)
+
+def deal_paddles(p):
+    """a paddle in each of four members' packs (se_use.md §5w: carried, counted up to 4)"""
+    gather(p)
+    for _ in range(8):
+        ids = [m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0]
+        have = {i: paddles(p, i) for i in ids}
+        if sum(1 for i in ids if have[i]) >= 4: return True
+        lack = [i for i in ids if not have[i]]; rich = [i for i in ids if have[i] > 1]
+        if not lack or not rich: break
+        give_one(p, PADDLE, rich[0], lack[0])
+    ids = [m['id'] for m in p.g.state['party']]
+    p.log('  paddles: %s' % {i: paddles(p, i) for i in ids}); return False
+
+def raft_route(p, start, goal):
+    """the raft's steps (se_use.md §5w: N E S W, the two tiles of its leading edge water) from start (its tile, the
+    bottom-right one) to a place where one of its four tiles touches a tile of goal; the list of places, or None"""
+    import collections
+    S, pm = p.nav.span, p.nav.pm
+    wet = lambda x, y: pm[(y % S) * S + x % S] & 8
+    edge = {(1, 0): ((1, 0), (1, -1)), (-1, 0): ((-2, 0), (-2, -1)), (0, -1): ((0, -2), (-1, -2)), (0, 1): ((0, 1), (-1, 1))}
+    def near(x, y): return any(((x - i + a) % S, (y - j + b) % S) in goal for i in (0, 1) for j in (0, 1) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    came = {start: None}; q = collections.deque([start])
+    while q:
+        c = q.popleft()
+        if c != start and near(*c):
+            path = []
+            while c != start: path.append(c); c = came[c]
+            return path[::-1]
+        for (dx, dy), lead in edge.items():
+            n = ((c[0] + dx) % S, (c[1] + dy) % S)
+            if n in came or not all(wet(c[0] + a, c[1] + b) for a, b in lead): continue
+            came[n] = c; q.append(n)
+    return None
+
+def paddle_to(p, goal, tries=6):
+    """aboard the raft: paddle to the goal's shore and land (U)se on the raft's own tile); a place that will not land
+    (`Only next to land.`) is left for the next; True when ashore on goal"""
+    bad = set()
+    for _ in range(tries):
+        start = p.nav.pos()
+        path = raft_route(p, start, goal - bad)
+        if not path: p.issue('route', 'no raft route from %s' % (start,)); return False
+        p.log('  paddling %d steps from %s to %s' % (len(path), start, path[-1]))
+        for nx, ny in path:
+            x, y = p.nav.pos()
+            p.key(VDIR[(nx - x, ny - y)], 'paddle')
+            if p.nav.pos() != (nx, ny): p.log('  the raft stopped at %s (%r)' % (p.nav.pos(), p.g.state['msg'][-50:])); break
+        else:
+            p.key('u'); st = p.key('ret', 'land')
+            p.log('  land: %r at (%d,%d) veh=%s' % (st['msg'][-50:], st['X'], st['Y'], st.get('veh')))
+            if not st.get('veh'): p.nav.refresh(); return True
+            x, y = p.nav.pos()
+            bad |= {t for t in goal if abs(t[0] - x) <= 2 and abs(t[1] - y) <= 2}
+    p.issue('route', 'the raft never landed (at %s)' % (p.nav.pos(),)); return False
+
+def seg_topuru(p, kw):
+    """Topuru on his island west of Barako (se_use.md §5w): four paddles from beside Pindiro, Barako's raft
+    (282,193) with four paddlers, and his words `blue`/`ston`: he wants a blue stone"""
+    from run import region
+    arm(p); set_close(p)
+    if paddles(p) < 4 and p.nav.pos()[1] < 200:                      # Pindiro's paddles lie by its gate (570,117-118)
+        for x, y in ((570, 117), (570, 118)):
+            p.walk(x, y, adj=True); px, py = p.nav.pos()
+            for _ in range(6):
+                if paddles(p) >= 4 or (x - px, y - py) not in VDIR: break
+                n = paddles(p); st = p.act('g', VDIR[(x - px, y - py)], 'get a paddle')
+                if paddles(p) == n: p.log('  get at (%d,%d): %r' % (x, y, st['msg'][-60:])); break
+    p.log('  paddles carried: %d' % paddles(p))
+    if p.nav.pos()[0] > 450 and p.nav.pos()[1] < 300:              # south to plate 13, the hub, out at Barako's
+        def south(): gather(p); ride(p, 13); ride(p, 7, True)
+        retried(p, 'south', south)
+    out = []
+    def go():                                                    # gorillas roam Barako's shore: a reload if one kills
+        out[:] = []
+        if not deal_paddles(p): p.issue('route', 'not four paddlers')
+        p.rest_if_hurt(0.6)
+        p.walk(282, 193, adj=True); x, y = p.nav.pos()
+        st = p.act('u', VDIR[(282 - x, 193 - y)], 'board the raft')
+        p.log('  raft: %r veh=%s at %s' % (st['msg'][-60:], st.get('veh'), p.nav.pos()))
+        if not st.get('veh'): p.issue('route', 'could not board the raft: %r' % st['msg'][-80:]); return
+        if not paddle_to(p, region(p, 268, 185)): return
+        talk_topuru()
+    def talk_topuru():
+        if not wait_for_day(p, 50): p.issue('route', 'Topuru still asleep after resting')
+        out.append(say(p, 50, ['blue', 'ston']))
+    x, y = p.nav.pos()
+    if 262 <= x <= 274 and 179 <= y <= 190: talk_topuru()                  # on his island already
+    else: retried(p, 'raft', go)
+    r = (out or [''])[0]
+    p.log('  Topuru: %r' % r[-200:])
+    if 'stone' not in r.lower(): p.issue('route', 'Topuru said nothing of a stone')
+    set_close(p)
+
+APHAZZ, PINDE = 88, 55
+
+def invoke_heal(p, frac=0.6, tries=8):
+    """Triolo invokes Aphazz with pinde (se_invoke.md §1-2): U)se his totem, the offering picked from his pack;
+    the hurt members near heal 1-10. Stands in for U6's Heal (Player.heal_up); the number of invocations"""
+    n = 0
+    for _ in range(tries):
+        party = p.g.state['party']
+        x, y = p.nav.pos()
+        def near(m):                                                 # Aphazz reaches the 11 x 9 tiles round the leader
+            a = p.actor(m['id']) if m['id'] != 1 else {'x': x, 'y': y}
+            return a and abs(a['x'] - x) <= 5 and abs(a['y'] - y) <= 4
+        hurt = [m for m in party if m['max'] and 0 < m['hp'] < m['max'] * frac]
+        if not hurt or not in_party(p, 9): break
+        snap = tuple((m['id'], m['hp']) for m in party)
+        if getattr(p, 'aphazz_idle', None) == (snap, (x, y)): break     # it did nothing here a moment ago
+        if not any(near(m) for m in hurt):
+            gather(p)
+            if not any(near(m) for m in hurt): p.log('  the hurt %s are out of Aphazz\'s reach' % [m['id'] for m in hurt]); break
+        pin = rows_of(p, PINDE, inside=0)
+        if not pin and rows_of(p, PINDE): take_out(p, PINDE, 'pinde out of the pouch'); pin = rows_of(p, PINDE, inside=0)
+        if not pin: p.log('  no pinde left for Aphazz'); break
+        if not rows_of(p, APHAZZ, inside=0) and rows_of(p, APHAZZ): take_out(p, APHAZZ, 'the totem out of the pouch')
+        p.idle(); st = p.use_pack(APHAZZ)
+        if st is None or st.get('verb') != 'X': p.log('  invoke: %r' % (st and st['msg'][-80:])); p.idle(); break
+        st = p.display_pick(pin[0])
+        p.log('  Aphazz: %r' % (st and st['msg'][-80:])); p.idle()
+        if not st or 'healed' not in st['msg']: p.aphazz_idle = (snap, (x, y)); break
+        n += 1
+    if n: p.log('  invoked x%d: party %s' % (n, ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in p.g.state['party'])))
+    return n
+
 def seg_members(p, kw):
     """dev: the members' actor records, then again after 6 steps south and 6 turns"""
     def show(t):
@@ -533,12 +691,28 @@ def seg_reach(p, kw):
             b = min(seen, key=lambda t: abs(t[0] - tx) + abs(t[1] - ty)); p.log('    nearest of %d walkable: %s' % (len(seen), b))
 
 def seg_passmap(p, kw):
-    """dev: the pass map over SE_BOX x0,y0,x1,y1 into passmap.txt (. walkable, # not), then a walk to SE_SHOT x,y and a shot"""
+    """dev: the pass map over SE_BOX x0,y0,x1,y1 into passmap.txt (. walkable, ~ water, # neither), then a walk to SE_SHOT x,y and a shot"""
     p.nav.refresh(); x0, y0, x1, y1 = map(int, os.environ['SE_BOX'].split(','))
     with open(os.path.join(p.g.out, 'passmap.txt'), 'w') as f:
-        for y in range(y0, y1 + 1): f.write('%4d ' % y + ''.join('.' if p.nav.cost(x, y) is not None else '#' for x in range(x0, x1 + 1)) + '\n')
+        for y in range(y0, y1 + 1): f.write('%4d ' % y + ''.join('.' if p.nav.cost(x, y) is not None else '~' if p.nav.pm[(y % p.nav.span) * p.nav.span + x % p.nav.span] & 8 else '#' for x in range(x0, x1 + 1)) + '\n')
     if os.environ.get('SE_SHOT'):
         tx, ty = map(int, os.environ['SE_SHOT'].split(',')); p.walk(tx, ty); p.idle(); p.g.shot('there.png')
+
+def seg_edges(p, kw):
+    """dev: the step test both ways along SE_COL x,y0,y1 (S = south step ok, N = north step ok)"""
+    p.nav.refresh(); x, y0, y1 = map(int, os.environ['SE_COL'].split(','))
+    for y in range(y0, y1):
+        p.log('  (%d,%d)->(%d,%d): S=%d N=%d cost=%s/%s' % (x, y, x, y + 1, p.nav.step_ok(x, y, x, y + 1), p.nav.step_ok(x, y + 1, x, y), p.nav.cost(x, y), p.nav.cost(x, y + 1)))
+    objs = p.g.objects()[0]
+    for y in range(y0, y1):
+        here = [(o['obj'], o.get('tile'), o.get('name')) for o in objs if (o['x'], o['y']) == (x, y)]
+        if here: p.log('  objects at (%d,%d): %s' % (x, y, here))
+
+def seg_actors(p, kw):
+    """dev: the actors within 10 tiles"""
+    x, y = p.nav.pos()
+    for a in p.g.actors():
+        if abs(a['x'] - x) <= 10 and abs(a['y'] - y) <= 10: p.log('  actor %s' % a)
 
 def seg_gear(p, kw):
     """dev: what each member carries and has readied"""
@@ -546,7 +720,7 @@ def seg_gear(p, kw):
     _, inv = p.g.objects()
     for m in p.g.state['party']:
         p.log('  %d cm=%s ready=%s pack=%s' % (m['id'], m.get('cm'), [(r['slot'], r['obj']) for r in p.g.ready if r['id'] == m['id']],
-              [(r['obj'], r.get('name')) for r in inv if r.get('own') == m['id']]))
+              [(r['obj'], r.get('name'), r.get('qty')) for r in inv if r.get('own', 1) == m['id']]))
 
 def seg_state(p, kw):
     """dev: the state as the game reports it"""
@@ -568,6 +742,7 @@ def seg_reload(p, kw):
 
 def seg_keys(p, kw):
     """dev: press the keys in SE_KEYS (space separated), a shot after each (keyNN.png)"""
+    if os.environ.get('SE_AT'): p.walk(*map(int, os.environ['SE_AT'].split(',')))
     for i, k in enumerate(os.environ.get('SE_KEYS', '').split()):
         st = p.key(k, 'key'); p.log('  key %s: L%d (%d,%d) msg=%r' % (k, st['L'], st['X'], st['Y'], st['msg'][-80:])); p.g.shot('key%02d.png' % i)
 
@@ -596,7 +771,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, gear=seg_gear, members=seg_members, reach=seg_reach, passmap=seg_passmap, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, gear=seg_gear, members=seg_members, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -614,6 +789,7 @@ def main():
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGHUP, stop)
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
+    p.heal_up = lambda frac=0.6, tries=8: invoke_heal(p, frac, tries)
     p.shun = shun_trex; p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p) if p.g.state.get('foes') else set()
     keep_party(p)
     t0 = time.time()
