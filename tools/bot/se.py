@@ -11,7 +11,7 @@ talking and save/restore answer; talk speaks every keyword of every scripted act
 (BOTTOUGH.TXT: the party takes no damage, so the jungle does not end the sweep)."""
 import json, os, shutil, signal, subprocess, sys, time
 from u6bot import Game
-from play import Player, keywords, SKIP_WORDS
+from play import Player, keywords, SKIP_WORDS, Danger
 from nav import NavError
 from run import checkpoint, restore, ckpt_dir, CKPT_FILES, ready, get_at, count, drop_here
 from nav import VDIR
@@ -422,6 +422,17 @@ PLATES = {1: (182, 456), 2: (184, 457), 3: (186, 457), 4: (187, 455), 5: (182, 4
 # the surface's floor plates by quality (the new game's object list); 1-7 ring the hub west of the middle, q and q+7
 # lead to each other (se_levels.md §1b): stepping on one moves the party onto the other
 
+STEP_LEVEL = ('163', '227', '259', '160')               # a step onto these changes the level (se_levels.md §1): caves down and up, the stairs, the trap door
+
+def level_changes():
+    """{(z, x, y)} of every object a step onto changes the level, from the new-game object lists (build/objfind). The
+    game's pass map flags only U6's cave mouth and hole, so these are kept off every walk unless one is the goal"""
+    import subprocess
+    exe = os.path.join(ROOT, 'build', 'objfind')
+    if not os.path.exists(exe): subprocess.run(['make', '-C', ROOT, 'objfind'], check=True, capture_output=True)
+    out = subprocess.run([exe, REF] + list(STEP_LEVEL), check=True, capture_output=True, text=True).stdout
+    return {(int(f[6]), int(f[4]), int(f[5])) for f in (l.split() for l in out.splitlines()) if f[7] == '-1'}
+
 def ride(p, q, rush=False):
     """walk onto plate q; the party arrives on its partner plate (q+7 or q-7). rush: walk on through foes (a plate
     ends a combat, se_levels.md §1b): the hub's egg (177,458) hatches drones on arrival 1 time in 4 (se_eggs.md §2)"""
@@ -446,19 +457,25 @@ def retried(p, name, fn, tries=4):
     for t in range(tries):
         checkpoint(p, p.g.hd, p.g.out, name)
         held = []; real = p.issue; p.issue = lambda kind, detail, shot=True: held.append((kind, detail))
+        danger = None
         try: fn()
+        except Danger as e:                                                # a member near death with no heal: the walk gives up; a reload
+            danger = e; held.append(('danger', str(e)))
         finally: p.issue = real
         lost = ids - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0}
-        if not lost or t == tries - 1: break
-        p.log('  %s try %d lost %s (%s): back to the save' % (name, t + 1, sorted(lost), '; '.join(d for _, d in held)[-200:]))
+        if danger and t == tries - 1: raise danger
+        if (not lost and not danger) or t == tries - 1: break
+        p.log('  %s try %d lost %s (%s): back to the save' % (name, t + 1, sorted(lost) or 'none (in danger)', '; '.join(d for _, d in held)[-200:]))
         restore(p, name)
+        for _ in range(5 * (t + 1)): p.key('space', 'a few turns')     # the save replays the same dice: a few turns' wait so the next try differs
+        p.idle()
     for kind, detail in held: p.issue(kind, detail)
 
 def hub(p, legs, tries=4):
     """plate rides through the hub: every surface ride passes the hub and its egg's 6 drones hatch 1 time in 4 on
     arrival (se_eggs.md §2-3)"""
     def go():
-        for q, rush in legs: ride(p, q, rush)
+        for i, (q, rush) in enumerate(legs): ride(p, q, rush and i == 0)   # out of the hub: its drones fought, not fled (a night key is 2 minutes of their blows on the rear)
     retried(p, 'hub', go, tries)
 
 ASLEEP = 0x91                                             # the sleeping worktype (se_ai.md): a sleeper gives "No response"
@@ -727,6 +744,40 @@ def seg_bluestone(p, kw):
     if not count(p, TURTLE_BAIT): p.issue('route', 'no turtle bait from Topuru')
     set_close(p)
 
+URALI_DOWN, URALI_UP = (685, 373), (149, 236)           # the caves (163 quality 114 down; 227 quality 105 up on level 2: se_levels.md §2)
+
+def seg_urali(p, kw):
+    """into the Urali's swamp past the Mighty Lizard: Topuru's tunnel, the second cave from the north north-east of
+    the Nahuatla city (685,373) down to level 2 (13,244), through the caves to the one up (149,236), out at (821,349)
+    on the swamp's west edge;
+    then Wamap (53), the Urali's shaman, and his `ques`"""
+    from run import region
+    arm(p); set_close(p)
+    x, y = p.nav.pos()
+    if p.g.state['L'] == 0 and 262 <= x <= 274 and 179 <= y <= 190:      # on Topuru's island: the raft back to Barako
+        retried(p, 'raft back', lambda: raft_off(p, region(p, *DOCK)))
+    if p.g.state['L'] == 0 and p.nav.pos()[0] < 450: hub(p, ((14, True), (6, True)))   # Barako's plate, the hub, out at (534,286)
+    def go():                                                        # the tunnel: a reload if a member dies in it
+        gather(p); p.rest_if_hurt(0.6)
+        if p.g.state['L'] == 0 and p.nav.pos()[0] < 800:
+            p.walk(*URALI_DOWN); p.idle()
+            st = p.g.state; p.log('  down: L%d (%d,%d)' % (st['L'], st['X'], st['Y']))
+            if st['L'] != 2: p.issue('route', 'the cave (%d,%d) did not lead down: L%d (%d,%d)' % (URALI_DOWN + (st['L'], st['X'], st['Y']))); return
+        if p.g.state['L'] == 2:
+            gather(p); p.walk(*URALI_UP); p.idle()
+            st = p.g.state; p.log('  up: L%d (%d,%d)' % (st['L'], st['X'], st['Y']))
+            if st['L'] != 0: p.issue('route', 'the cave (%d,%d) did not lead up: L%d (%d,%d)' % (URALI_UP + (st['L'], st['X'], st['Y']))); return
+        gather(p)
+    retried(p, 'tunnel', go)
+    if p.g.state['L'] != 0 or p.nav.pos()[0] < 800: return
+    out = []
+    def wamap():
+        out[:] = [say(p, 53, ['ques'])]
+    retried(p, 'swamp', wamap)
+    p.log('  Wamap: %r' % (out or [''])[0][-300:])
+    if 'quest' not in (out or [''])[0].lower(): p.issue('route', 'Wamap said nothing of a quest')
+    set_close(p)
+
 APHAZZ, PINDE = 88, 55
 
 def invoke_heal(p, frac=0.6, tries=8):
@@ -768,6 +819,16 @@ def seg_members(p, kw):
     for _ in range(6): p.key('down', 'step')
     for _ in range(6): p.key('space', 'pass')
     show('after')
+
+def seg_plate(p, kw):
+    """dev: ride plate SE_PLATE, then the members and the foes each key for SE_N keys (a shot each)"""
+    def show(t):
+        for m in p.g.state['party']:
+            a = p.actor(m['id']); p.log('  %s %d: %s' % (t, m['id'], {k: a.get(k) for k in ('x', 'y', 'wt', 'sl', 'pa', 'hp')} if a else None))
+        p.log('  %s foes %s min %s msg %r' % (t, [(a['id'], a['x'], a['y'], a['hp']) for a in p.foes()], p.g.state.get('min'), p.g.state['msg'][-120:]))
+    show('before'); ride(p, int(os.environ.get('SE_PLATE', '14')), True); show('arrived'); p.g.shot('plate.png')
+    for i in range(int(os.environ.get('SE_N', '4'))):
+        p.g.key('space'); show('key %d' % i); p.g.shot('plate%02d.png' % i)
 
 def seg_reach(p, kw):
     """dev: route lengths from here to each x,y in SE_TO (semicolon separated)"""
@@ -865,7 +926,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, gear=seg_gear, members=seg_members, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -885,7 +946,7 @@ def main():
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
     p.heal_up = lambda frac=0.6, tries=8: invoke_heal(p, frac, tries)
     p.shun = shun_trex; p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p) if p.g.state.get('foes') else set()
-    keep_party(p)
+    keep_party(p); p.nav.avoid |= level_changes()
     t0 = time.time()
     try:
         wake(p)                                                       # the fresh boot's talk first: keys sent into it would answer him

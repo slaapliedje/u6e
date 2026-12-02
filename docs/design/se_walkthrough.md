@@ -6,7 +6,7 @@
 >   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
 >   docs/formats/converse.md §6c.
 > - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
-> - Last updated: 2026-12-02 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone played by the bot). U6's route: bot_walkthrough.md.
+> - Last updated: 2026-12-02 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali played by the bot). U6's route: bot_walkthrough.md.
 
 Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
 in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
@@ -47,7 +47,7 @@ Where each bit comes from (read from the scripts and docs):
 | pindiro | Inara (32): `unit` -> allied (her bit). Pindiro is not walkable from Barako: Barako's plate 14 to the hub, the hub's plate 6 out to (534,286) east of Yolaru, north to the river and over the bridge (531,241)-(531,233). Paddles (12) | Inara near (531,161)-(570,115); 8 paddles at (570,117-118); 4 more at (283-285,193-194) beside Barako's raft (282,193); 5 in Disquiqui (374,563), (401,554-556), (405,555) |
 | topuru | 4 paddles from Pindiro's gate (570,117-118), one M)oved to each of 4 members; back over the bridge to plate 13 (534,286), the hub, plate 7 to Barako (376,173); the raft (282,193) west along the river and north up the channel to the island's east shore (274,190); Topuru (50) at (268,185) sleeps at night (rest till sunrise, more than 5 tiles from anyone awake: swimmers lie off the island); `blue`/`ston`: his mind is in a small blue stone, which Balakai of the Barrab has. Gorillas roam Barako's shore: the stretch is retried from a save | se_use.md §5w; se_invoke.md §2 (Triolo heals with Aphazz and pinde) |
 | bluestone | the raft back from the island to Barako's shore (it is left where it landed, (277,188)); Barako's plate 14 to the hub, the hub's plate 5 out to plate 12 (103,615); Rafkin alone (solo: the hammer works from its holder, a tile off) beside the blue boulder (116,603), U)se his readied metal hammer on it -> a blue stone (58), then back to the others (party mode wants everyone within 8 tiles); plate 12 to the hub, plate 7 to Barako, the raft to the island. Topuru: `Has the spirit-stranger found Topuru's mind?` y: he takes the stone; `turt` and y: 8 turtle bait (47); `hidd`: the second cave from the north, north-east of the Nahuatla city, is the tunnel to the Urali. Other blue boulders: (169,600), (160,618), and four on level 2. objfind finds no blue stone (58) in the new game's objects, so the walkthroughs' "Balakai has one" is not a thing to pick up | se_use.md §5g, §5w |
-| urali | the cave east of Yolaru, past the guarding tyrannosaurus: turtle bait near water, each member mounts a turtle (302); or walk one at a time in solo mode | se_use.md §5w |
+| urali | Barako's plate 14 to the hub, the hub's plate 6 out to (534,286); east to Topuru's cave (685,373) (163 quality 114, the second from the north of the five north-east of the Nahuatla city) down to level 2 (13,244); through the caves to the cave up (149,236) (227 quality 105), out at (821,349) on the swamp's west edge, past the Mighty Lizard; Wamap (53) near (951,330): `ques` gives the Fabozz quest. Not this way: the cave up (13,245) beside the landing leads back out, and (20,219) (quality 119, out at (956,236)) is walled off from the landing on level 2. No turtles needed; the bait stays for later | se_levels.md §2 (the link list); se_use.md §5w |
 | fabozz | Wamap (53) `fabo`, `stat`. The cave north of the village: U)se the camera (or a magnesium ribbon, 10) within 2 tiles of the stone head; it talks; EVENT 175 moves it away | actor 25 at (48,206) L2; flag 53 0x80 |
 | aiela | a village woman/`aiel` -> the cave south of the village; open Aiela's cage door (275) with Aiela within 2 tiles: her scene, she joins (Aloron's bit); Darden (23) appears; kill him (sets Wamap's flag 5, which Wamap's `unit` checks). Aiela carries the giant gem (6): keep it | cage door 275 at (116,163) L2; se_scenes.md §3; Darden placed at (115,168); se_combat.md §3d |
 | kurak | back to Aloron (16): `unit` (bit already set by the scene) | flag 16 |
@@ -122,7 +122,7 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
 2. Not found in our docs, to read in DOS when the route reaches them: buying from Atlipacta with emeralds,
    getting into Huitlapacti's treasure room, the vines up to the Thunderer's ledge, Halisa going home, the
    device/locator from the Kotl city.
-3. Places still unknown: Topuru's island, the Urali cave mouth, the Shield of Krukk, the Thunderer's
+3. Places still unknown: Topuru's island (found), the Urali cave mouth (found: (685,373)), the Shield of Krukk, the Thunderer's
    boulder, the orchid's place (292 at (175,509) lies inside a container), Drum Hill (the drum lands at
    (533,453)), the queen (an actor: the game's actor dump gives her place).
 4. Apaton's swords: the script's count check and whether it takes them.
@@ -197,6 +197,15 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   plate before riding it, to find the raft where it was left, and to route the raft round a step the pass map
   does not show as blocked. Topuru slept by day here and a foe stood within 39 tiles, so the night wait passed turn
   by turn (14 hours); his turtle bait comes from `turt`, not with the stone.
+
+- 2026-12-02: urali plays (from the bluestone save). No engine fault. The bot learned: the game's pass map flags only
+  U6's cave mouth and hole as a level change, so in SE the regroup walk stepped onto the cave up beside the landing
+  and the party came out again; the bot now reads every cave (163, 227), the stairs (259) and the trap door (160) from
+  the new-game objects and keeps off them unless one is the goal. The hub's drones (dexterity 45, two or three blows
+  each a turn, and a night key is 2 minutes) killed members whether the bot rushed for the next plate or fought;
+  a reload got through, as a player would. A retry now waits a few turns after the reload. Open: early tries in
+  one session lost the same members to the same blows several times over; a later test showed reloads do vary.
+  The loot pass after the hub fight took 8 minutes of real time over the drones' remains.
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)
