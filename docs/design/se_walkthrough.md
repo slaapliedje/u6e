@@ -177,6 +177,10 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   walker: our step test let the object's Impassable bit win over its forced passage. In DOS the forced object's
   own edges decide (movement_turns.md §4). The raft west of Barako (282,193), its 4 paddles beside it and
   Topuru (268,185) are 82 steps from Barako's plate.
+  The whole chain from the lab save (lab -> grenades -> jimmy -> party -> pindiro) then ran: an allosaurus by
+  (532,256) just north of plate 13 killed Rafkin once, so the walk north is retried from a save if a member dies
+  (as the hub's rides are); SE's rest asks one question (`Rest until sunrise?`/`sunset?`), answered Y; a foe
+  badly hurt that keeps away is let go.
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)

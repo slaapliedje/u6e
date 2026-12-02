@@ -432,22 +432,27 @@ def ride(p, q, rush=False):
     p.log('  plate %d (%d,%d): at %s' % (q, x, y, at))
     if max(abs(at[0] - tx), abs(at[1] - ty)) > 2: p.issue('route', 'plate %d did not take the party to (%d,%d): at %s' % (q, tx, ty, at))
 
-def hub(p, legs, tries=4):
-    """plate rides through the hub, again from a save if a member dies on the way: every surface ride passes the hub
-    and its egg's 6 drones hatch 1 time in 4 on arrival (se_eggs.md §2-3), as a player would reload. Issues of a try
-    that is retried are only logged"""
+def retried(p, name, fn, tries=4):
+    """run fn again from a save (checkpoint name) while a member dies on the way, as a player would reload. Issues
+    of a try that is retried are only logged"""
     ids = {m['id'] for m in p.g.state['party']}
     for t in range(tries):
-        checkpoint(p, p.g.hd, p.g.out, 'hub')
+        checkpoint(p, p.g.hd, p.g.out, name)
         held = []; real = p.issue; p.issue = lambda kind, detail, shot=True: held.append((kind, detail))
-        try:
-            for q, rush in legs: ride(p, q, rush)
+        try: fn()
         finally: p.issue = real
-        lost = ids - {m['id'] for m in p.g.state['party']}
+        lost = ids - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0}
         if not lost or t == tries - 1: break
-        p.log('  hub try %d lost %s (%s): back to the save' % (t + 1, sorted(lost), '; '.join(d for _, d in held)[-200:]))
-        restore(p, 'hub')
+        p.log('  %s try %d lost %s (%s): back to the save' % (name, t + 1, sorted(lost), '; '.join(d for _, d in held)[-200:]))
+        restore(p, name)
     for kind, detail in held: p.issue(kind, detail)
+
+def hub(p, legs, tries=4):
+    """plate rides through the hub: every surface ride passes the hub and its egg's 6 drones hatch 1 time in 4 on
+    arrival (se_eggs.md §2-3)"""
+    def go():
+        for q, rush in legs: ride(p, q, rush)
+    retried(p, 'hub', go, tries)
 
 ASLEEP = 0x91                                             # the sleeping worktype (se_ai.md): a sleeper gives "No response"
 
@@ -494,9 +499,11 @@ def seg_pindiro(p, kw):
     plate to the hub, the hub's plate 6 out to (534,286) east of Yolaru, then north on foot"""
     arm(p); set_close(p)
     if p.nav.pos()[1] < 250: hub(p, ((14, True), (6, True)))
-    gather(p)
-    out = say(p, 32, ['unit'])
-    p.log('  Inara: %r' % out[-200:])
+    out = []
+    def go():                                                     # allosaurs roam the way north: a reload if one kills
+        gather(p); out[:] = [say(p, 32, ['unit'])]
+    retried(p, 'north', go)
+    p.log('  Inara: %r' % (out or [''])[0][-200:])
     if 32 not in chiefs(p): p.issue('route', 'Inara\'s tribe did not join (flag %s)' % (p.g.flags().get(32),))
     set_close(p)
 

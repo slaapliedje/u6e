@@ -304,6 +304,7 @@ class Player:
             if stale >= 40:
                 who = ', '.join('%d@%d,%d hp%d' % (a['id'], a['x'], a['y'], a['hp']) for a in fs[:4])
                 if misses >= 20: self.log('  the Avatar missed %d times running (%s): too nimble for him (combat.md §2), moving on' % (misses, who))
+                elif all(a['max'] and a['hp'] * 3 <= a['max'] for a in fs): self.log('  the foes left are badly hurt and keep away (%s): fleeing, moving on' % who)
                 else: self.issue('combat', 'no foe hurt in 40 turns (%s)' % who)
                 break
             f = fs[0]; x, y = self.nav.pos(); dx, dy = f['x'] - x, f['y'] - y
@@ -513,9 +514,11 @@ class Player:
                 try: self.nav.goto(*spot, max_steps=200)
                 except NavError as e: self.log('  to an open spot %s: %s' % (spot, e))
                 st = self.key('r', 'rest')
-        if st.get('rest') != 1:
+        if st.get('rest') != 1 and 'Rest until' in st['msg']:           # SE: one question, to sunrise or sunset (se_rest.md §2)
+            st = self.g.type('y', enter=False); hours = 0
+        elif st.get('rest') != 1:
             self.log('  rest refused: %r' % st['msg']); self.idle(); return st['msg']
-        st = self.g.type(str(hours), enter=False)                       # one key, no Enter: Enter at "Who will guard?" names the Avatar
+        else: st = self.g.type(str(hours), enter=False)                 # one key, no Enter: Enter at "Who will guard?" names the Avatar
         if st.get('rest') == 2:                                          # a guard: unguarded sleepers are slain in their sleep (rest.md §4b)
             alive = [i for i, m in enumerate(st['party']) if m['id'] != 1 and m['hp'] > 0 and i + 1 < len(st['party'])]   # a digit up to the size less one (rest.md §7)
             g_ = max(alive, key=lambda i: st['party'][i]['hp']) + 1 if alive else 0
