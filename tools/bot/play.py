@@ -596,6 +596,28 @@ class Player:
             else: return self.key('ret', 'pick %s' % row.get('name', ''))
         self.issue('display', 'the crosshair never reached %r (k %d)' % (row.get('name'), k)); return None
 
+    DOLL = ((0xc8, 0x10), (0xb0, 0x18), (0xe0, 0x28), (0xe0, 0x18), (0xb0, 0x38), (0xb0, 0x28), (0xe0, 0x38), (0xc8, 0x40))
+    # the figure's places (@E slot order: head, neck, body, arm, arm2, hand, hand2, foot), SE's 8 px to the right
+
+    def doll_pick(self, who, slot, se=False):
+        """the display's crosshair onto a readied place of member who's figure and Enter (equipment.md §5: a verb armed,
+        it acts on the readied thing); the crosshair steps 16 px from the first pack cell (0xf8,0x20) and picks at +4"""
+        st = self.g.state
+        if not st.get('pf'): st = self.key('tab', 'the display')
+        ids = [m['id'] for m in st['party']]
+        if who not in ids: self.log('  doll: %d not in %s' % (who, ids)); return None
+        for _ in range(10):
+            if st.get('sa') == who or st.get('sa') not in ids: break
+            st = self.key('plus' if ids.index(who) > ids.index(st['sa']) else 'minus', 'the holder')
+        if st.get('sa') != who: self.log('  doll: shows %s, not %d (pf %s inv %s)' % (st.get('sa'), who, st.get('pf'), st.get('inv'))); return None
+        sx, sy = self.DOLL[slot]; sx += 8 if se else 0
+        tx = next(x for x in range(0xf8, 0xaf, -16) if sx <= x + 4 < sx + 16)
+        ty = next(y for y in range(0x00, 0x60, 16) if sy <= y + 4 < sy + 16)
+        for _ in range(20):
+            if st['pfx'] == tx and st['pfy'] == ty: return self.key('ret', 'the readied place')
+            st = self.key('left' if st['pfx'] > tx else 'right' if st['pfx'] < tx else 'up' if st['pfy'] > ty else 'down', 'to the figure')
+        self.issue('display', 'the crosshair never reached slot %d (at %s,%s)' % (slot, st.get('pfx'), st.get('pfy'))); return None
+
     def use_pack(self, obj_n, name=''):
         """U)se a carried item (whose name holds `name`): U, the crosshair on it in the display, Enter; the state after"""
         _, inv = self.g.objects()

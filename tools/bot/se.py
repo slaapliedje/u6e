@@ -236,6 +236,7 @@ def keep_party(p):
             gather(p, r=3, turns=6)
         return False
     def walk(tx, ty, **kw):
+        if getattr(p, 'solo', False): return orig(tx, ty, **kw)              # one member alone: nobody follows
         lv = p.g.state['L']; leg = LEG; backs = 0
         for _ in range(120):
             x, y = p.nav.pos()
@@ -257,6 +258,7 @@ def keep_party(p):
 
 def gather(p, r=3, turns=12):
     """pass turns until every member stands within r of the Avatar (a hand-over is refused out of reach: 'Out of range!')"""
+    if getattr(p, 'solo', False): return True
     for _ in range(turns):
         x, y = p.nav.pos(); ids = {m['id'] for m in p.g.state['party']} - {1}
         far = [a['id'] for a in p.g.actors() if a['id'] in ids and max(abs(a['x'] - x), abs(a['y'] - y)) > r]
@@ -425,6 +427,11 @@ def ride(p, q, rush=False):
     ends a combat, se_levels.md §1b): the hub's egg (177,458) hatches drones on arrival 1 time in 4 (se_eggs.md §2)"""
     p.nav.avoid |= {(0, x, y) for x, y in PLATES.values()}         # never onto a plate by the way
     x, y = PLATES[q]; tx, ty = PLATES[q + 7 if q <= 7 else q - 7]
+    if p.nav.pos() == (x, y):                                      # standing on it already (where the last ride ended): a step off first
+        for d, (dx, dy) in ((d, v) for v, d in VDIR.items()):
+            if p.nav.cost(x + dx, y + dy) is not None and p.nav.step_ok(x, y, x + dx, y + dy):
+                p.key(d, 'off the plate')
+                if p.nav.pos() != (x, y): break
     if not rush and max(abs(p.nav.pos()[0] - x), abs(p.nav.pos()[1] - y)) > 1:
         p.walk(x, y, adj=True)                                     # fighting on the way, as any walk
     p.nav.goto(x, y)                                               # the last step(s) alone: the jump ends it (walk would walk back)
@@ -553,7 +560,7 @@ def deal_paddles(p):
     ids = [m['id'] for m in p.g.state['party']]
     p.log('  paddles: %s' % {i: paddles(p, i) for i in ids}); return False
 
-def raft_route(p, start, goal):
+def raft_route(p, start, goal, refused=()):
     """the raft's steps (se_use.md §5w: N E S W, the two tiles of its leading edge water) from start (its tile, the
     bottom-right one) to a place where one of its four tiles touches a tile of goal; the list of places, or None"""
     import collections
@@ -570,23 +577,24 @@ def raft_route(p, start, goal):
             return path[::-1]
         for (dx, dy), lead in edge.items():
             n = ((c[0] + dx) % S, (c[1] + dy) % S)
-            if n in came or not all(wet(c[0] + a, c[1] + b) for a, b in lead): continue
+            if n in came or (c, n) in refused or not all(wet(c[0] + a, c[1] + b) for a, b in lead): continue
             came[n] = c; q.append(n)
     return None
 
-def paddle_to(p, goal, tries=6):
+def paddle_to(p, goal, tries=10):
     """aboard the raft: paddle to the goal's shore and land (U)se on the raft's own tile); a place that will not land
     (`Only next to land.`) is left for the next; True when ashore on goal"""
-    bad = set()
+    bad = set(); refused = set()
     for _ in range(tries):
         start = p.nav.pos()
-        path = raft_route(p, start, goal - bad)
+        path = raft_route(p, start, goal - bad, refused)
         if not path: p.issue('route', 'no raft route from %s' % (start,)); return False
         p.log('  paddling %d steps from %s to %s' % (len(path), start, path[-1]))
         for nx, ny in path:
             x, y = p.nav.pos()
             p.key(VDIR[(nx - x, ny - y)], 'paddle')
-            if p.nav.pos() != (nx, ny): p.log('  the raft stopped at %s (%r)' % (p.nav.pos(), p.g.state['msg'][-50:])); break
+            if p.nav.pos() != (nx, ny):                              # something in the way the pass map does not show: route round it
+                refused.add(((x, y), (nx, ny))); p.log('  the raft stopped at %s (%r)' % (p.nav.pos(), p.g.state['msg'][-50:])); break
         else:
             p.key('u'); st = p.key('ret', 'land')
             p.log('  land: %r at (%d,%d) veh=%s' % (st['msg'][-50:], st['X'], st['Y'], st.get('veh')))
@@ -631,6 +639,92 @@ def seg_topuru(p, kw):
     r = (out or [''])[0]
     p.log('  Topuru: %r' % r[-200:])
     if 'stone' not in r.lower(): p.issue('route', 'Topuru said nothing of a stone')
+    set_close(p)
+
+RAFT, BLUE_STONE, METAL_HAMMER, TURTLE_BAIT = 233, 58, 119, 47
+BOULDERS = ((116, 603), (169, 600), (160, 618))           # the blue boulders (172) on the surface near plate 12 (the new game's object list)
+DOCK = (283, 194)                                         # Barako's shore by the raft's first place (282,193)
+
+def raft_off(p, goal):
+    """from where the raft was left: board it (U)se, a tile off) and paddle to the goal's shore"""
+    rafts = [o for o in p.g.objects()[0] if o['obj'] == RAFT]
+    if not rafts:                                                # the objects reported reach 24 tiles: to the dock, where it is left
+        p.walk(*DOCK, near=2); rafts = [o for o in p.g.objects()[0] if o['obj'] == RAFT]
+    if not rafts: p.issue('route', 'no raft near %s' % (p.nav.pos(),)); return False
+    o = min(rafts, key=lambda o: abs(o['x'] - p.nav.pos()[0]) + abs(o['y'] - p.nav.pos()[1]))
+    gather(p)
+    cells = {(o['x'] - i, o['y'] - j) for i in (0, 1) for j in (0, 1)}
+    p.walk(o['x'], o['y'], adj=True); x, y = p.nav.pos()
+    c = next(((cx - x, cy - y) for cx, cy in cells if (cx - x, cy - y) in VDIR), None)
+    if c is None: p.issue('route', 'not beside the raft at (%d,%d): at %s' % (o['x'], o['y'], (x, y))); return False
+    st = p.act('u', VDIR[c], 'board the raft')
+    p.log('  raft (%d,%d): %r veh=%s' % (o['x'], o['y'], st['msg'][-60:], st.get('veh')))
+    if not st.get('veh'): p.issue('route', 'could not board the raft: %r' % st['msg'][-80:]); return False
+    return paddle_to(p, goal)
+
+def hammer_stone(p, tries=20):
+    """Rafkin alone (solo: the hammer works from its holder, a tile off, se_use.md §5g) beside a blue boulder, U)se the
+    readied metal hammer, the crosshair on the boulder; until a blue stone flakes off. True with a stone"""
+    p.g.objects(); ids = [m['id'] for m in p.g.state['party']]
+    eq = [(r['id'], r['slot']) for r in p.g.ready if r['obj'] == METAL_HAMMER]
+    if not eq: p.issue('route', 'no readied metal hammer'); return False
+    who, slot = eq[0]
+    home = p.nav.pos()                                           # where the others wait (party mode wants them all within 8 tiles)
+    st = p.key(str(ids.index(who) + 1), 'solo'); p.log('  solo %d: %r' % (who, st['msg'][-40:])); p.nav.refresh(); p.solo = True
+    try:
+        for bx, by in BOULDERS:
+            try: p.walk(bx, by, adj=True)
+            except NavError as e: p.log('  boulder (%d,%d): %s' % (bx, by, e)); continue
+            x, y = p.nav.pos()
+            if (bx - x, by - y) not in VDIR: continue
+            for _ in range(tries):
+                if count(p, BLUE_STONE): return True
+                p.idle(); p.key('u'); st = p.doll_pick(1, slot, se=True)      # (solo swaps the soloist into slot 1: the display's 1 is them)
+                if not st or not asks_on(st): p.log('  hammer: %r verb %r' % (st and st['msg'][-60:], st and st.get('verb'))); p.idle(); break
+                st = p.at(VDIR[(bx - x, by - y)], 'the blue boulder')
+                p.log('  hammer: %r' % st['msg'][-60:])
+                if 'No effect' in st['msg'] or 'Out of range' in st['msg']: break
+            if count(p, BLUE_STONE): return True
+        return False
+    finally:
+        p.idle()
+        try: p.walk(home[0], home[1], near=2)
+        except NavError as e: p.log('  back to the others: %s' % e)
+        p.solo = False
+        p.idle(); st = p.key('0', 'party mode'); p.log('  %r' % st['msg'][-40:]); p.nav.refresh()
+        if 'Party mode' not in st['msg']: p.issue('route', 'back to party mode: %r' % st['msg'][-60:])
+
+def seg_bluestone(p, kw):
+    """Topuru's mind: a blue stone off a blue boulder by plate 12 in the south-west (the metal hammer, se_use.md §5g),
+    back to his island; his `Has the spirit-stranger found Topuru's mind?` answered y: he swallows the stone; `turt`
+    and y: turtle bait (8, to a member with room); `hidd`: the Urali's cave"""
+    from run import region
+    arm(p); set_close(p)
+    x, y = p.nav.pos()
+    if not count(p, BLUE_STONE):
+        if 262 <= x <= 274 and 179 <= y <= 190:                              # on Topuru's island: the raft back to Barako
+            retried(p, 'raft back', lambda: raft_off(p, region(p, *DOCK)))
+        if p.nav.pos()[1] < 300: hub(p, ((14, True), (5, True)))            # Barako's plate, the hub, out at plate 12 (103,615)
+        def get():
+            gather(p)
+            if not hammer_stone(p): p.issue('route', 'no blue stone off the boulders')
+        retried(p, 'boulder', get)
+        if not count(p, BLUE_STONE): return
+        hub(p, ((12, True), (7, True)))                                          # back: plate 12 to the hub, the hub to Barako
+    out = []
+    def go():
+        out[:] = []
+        if not deal_paddles(p): p.issue('route', 'not four paddlers')
+        p.rest_if_hurt(0.6)
+        x, y = p.nav.pos()
+        if not (262 <= x <= 274 and 179 <= y <= 190) and not raft_off(p, region(p, 268, 185)): return
+        if not wait_for_day(p, 50): p.issue('route', 'Topuru still asleep after resting')
+        out.append(say(p, 50, ['turt', 'hidd'], yes=True))     # y to `found Topuru's mind?` and to `Want some turtle food?`
+    retried(p, 'raft', go)
+    r = (out or [''])[0]
+    p.log('  Topuru: %r' % r[-300:])
+    if count(p, BLUE_STONE): p.issue('route', 'Topuru did not take the blue stone')
+    if not count(p, TURTLE_BAIT): p.issue('route', 'no turtle bait from Topuru')
     set_close(p)
 
 APHAZZ, PINDE = 88, 55
@@ -771,7 +865,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, gear=seg_gear, members=seg_members, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, gear=seg_gear, members=seg_members, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
