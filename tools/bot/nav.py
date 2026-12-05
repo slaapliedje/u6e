@@ -7,7 +7,9 @@ import heapq
 
 DIRV = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}
 EBIT = {(0, -1): 1, (1, 0): 2, (0, 1): 4, (-1, 0): 8}     # BOTEDGE.BIN's bits (SE's open edges: the step decides, not the tile)
-VDIR = {v: k for k, v in DIRV.items()}
+DIAG = {'upright': (1, -1), 'downright': (1, 1), 'downleft': (-1, 1), 'upleft': (-1, -1)}
+DBIT = {(1, -1): 16, (1, 1): 32, (-1, 1): 64, (-1, -1): 128}   # BOTEDGE.BIN's bits 4-7: the diagonals (SE only)
+VDIR = {v: k for k, v in list(DIRV.items()) + list(DIAG.items())}
 
 class NavError(Exception): pass
 
@@ -41,7 +43,7 @@ class Nav:
         if (self.level, x, y) in self.avoid and (x, y) != self.goal_tile: return None   # a floor plate (SE): only when it is the goal          # a cave mouth or hole changes the level: only when it is the goal
         if self.edges is not None and not v & 1:                    # an edge tile (a bank): the step's bit decides
             e = 0
-            for (dx, dy), b in EBIT.items():                         # walkable when some neighbour may step onto it
+            for (dx, dy), b in list(EBIT.items()) + list(DBIT.items()):   # walkable when some neighbour may step onto it
                 if self.edges[((y - dy) % self.span) * self.span + (x - dx) % self.span] & b: e = 1; break
             c = (25 if v & 4 else 1) if e else None
         else: c = (25 if v & 4 else 1) if v & 1 else None
@@ -50,8 +52,10 @@ class Nav:
 
     def step_ok(self, x, y, nx, ny):
         """the step's own test (SE's open edges); a door is the door's matter"""
-        if self.edges is None or (nx, ny) in self.doors: return True
         d = ((nx - x + self.span // 2) % self.span - self.span // 2, (ny - y + self.span // 2) % self.span - self.span // 2)
+        if d in DBIT:                                               # a diagonal (SE): never through a door
+            return self.edges is not None and (nx, ny) not in self.doors and (x, y) not in self.doors and bool(self.edges[y * self.span + x] & DBIT[d])
+        if self.edges is None or (nx, ny) in self.doors: return True
         return bool(self.edges[y * self.span + x] & EBIT[d])
 
     def route(self, sx, sy, goal, keys=False, limit=400000):
@@ -71,10 +75,11 @@ class Nav:
             n += 1
             if n > limit: break
             if gc > best.get((x, y), 1 << 30): continue
-            for dx, dy in DIRV.values():
+            for dx, dy in (list(DIRV.values()) + list(DBIT) if self.edges is not None else DIRV.values()):
                 nx, ny = (x + dx) % S, (y + dy) % S
                 c = self.cost(nx, ny, keys)
                 if c is None or not self.step_ok(x, y, nx, ny): continue
+                if dx and dy: c += 3                                # a diagonal (SE's stepping stones): dearer than two straight steps
                 ng = gc + (c or 1)
                 if ng < best.get((nx, ny), 1 << 30):
                     best[(nx, ny)] = ng; came[(nx, ny)] = (x, y)

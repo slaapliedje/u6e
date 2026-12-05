@@ -9,7 +9,7 @@
 > - Validated by  : the first milestone run (castle, drawbridge, Britain) on an emulated stock
 >                   4 MB Falcon, 2026-10-30: 3,600 keys, 22 NPCs talked through every keyword.
 > - Confidence   : confirmed (the harness works); the walkthrough itself is in progress.
-> - Last updated : 2026-12-01 (§5b: SE's crafting through the display's containers; pass_unhurt)
+> - Last updated : 2026-12-04 (BOTEDGE.BIN's diagonal bits; 2026-12-01 §5b: SE's crafting through the display's containers; pass_unhurt)
 
 ## 1. Purpose
 
@@ -43,7 +43,9 @@ run.py (segments of the walkthrough)
   tiles plus the pack and every member's readied things (`@E id slot obj`), F4 the passability file `BOTPASS.BIN` (one byte per tile: bit0 walkable as
   the player's step decides, bit3 water) and `BOTDOOR.TXT` (every door: x y frame); a game with its own step rule
   (SE's open edges) also writes `BOTEDGE.BIN` (one byte per tile: bits 0-3 a step up / right / down / left from it
-  passes the game's step test), which nav then uses for every step. SE's state line adds each member's combat mode
+  passes the game's step test, bits 4-7 a step up-right / down-right / down-left / up-left), which nav then uses for every
+  step; in SE nav also steps diagonally (dearer than two straight steps, never through a door): the stepping stones
+  to the cave south of the Urali village, (986,415) to (987,414), are crossed only that way. SE's state line adds each member's combat mode
   (`id:hp/max:...:cm`); U6's stays as it was. SE/MD's F2 rows for party members add what followers_walk asks
   (`wn` worktype, `sl` asleep, `pa` paralysed, `z` level).
 - **Output channel**: `BOT.REQ` holding `n` sends the lines through Hatari's NatFeats `NF_STDERR`

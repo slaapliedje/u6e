@@ -845,6 +845,69 @@ def seg_fabozz(p, kw):
     if w and w[2] == 2: p.issue('route', 'the stone head is still in the cave at %s' % (w,))
     set_close(p)
 
+FABOZZ_UP, AIELA_CAVE, CAGE, AIELA, DARDEN, GEM, WAMAP_AT = (20, 219), (986, 412), (116, 163), 2, 23, 6, (951, 331)
+SWAMP_BRANCHES = ((986, 314),)                            # a tree branch (206) east of Wamap's village (the new game's object list; the one at (986,338) is in a hut)
+# the head's cave up (227 quality 119) to (956,235); the cave south of the Urali village (163 quality 106) down to
+# level 2 (74,196), the one way to Aiela's cage (the swinging door 275); she stands inside at (116,162)
+
+def down_or_up(p, cave, want, via=()):
+    """walk onto a cave (by the tiles via: a long swamp walk is more than the route search's limit) and check the
+    level it took the party to"""
+    for t in via: p.walk(*t, near=2); gather(p)
+    p.walk(*cave); p.idle()
+    st = p.g.state; p.log('  cave (%d,%d): L%d (%d,%d)' % (cave + (st['L'], st['X'], st['Y'])))
+    if st['L'] != want: p.issue('route', 'the cave (%d,%d) did not lead to level %d: L%d (%d,%d)' % (cave + (want, st['L'], st['X'], st['Y']))); return False
+    return True
+
+def seg_aiela(p, kw):
+    """Aiela's cage: a village woman's `aiel` tells of the cave south of the village (lore only, not said). Opening
+    the swinging door with Aiela no more than 2 tiles west and north of it plays her scene (se_use.md §4, se_scenes.md
+    §3): she joins with the giant gem, and Darden (23) is put at (115,168) to fight; his death sets Wamap's talk flag 5
+    (se_combat.md §3d), which Wamap's `unit` asks for"""
+    arm(p); set_close(p)
+    def there():                                                     # to the cage: a reload if a member dies on the way
+        gather(p); p.rest_if_hurt(0.6)
+        if p.g.state['L'] == 2 and max(abs(p.nav.pos()[0] - CAGE[0]), abs(p.nav.pos()[1] - CAGE[1])) > 60:
+            light(p)
+            if not down_or_up(p, FABOZZ_UP, 0): return
+            gather(p)
+        if p.g.state['L'] == 0:
+            for x, y in SWAMP_BRANCHES:                              # torches for the dark: a tarred strip on a branch (se_use.md §5s)
+                if count(p, 191) < 1 or count(p, TORCH) >= 3: break
+                if get_at(p, x, y, 206, tries=3): use_on_pack(p, 191, 206, 'a torch')
+            p.log('  torches %d, tarred strips %d' % (count(p, TORCH), count(p, 191)))
+            if not down_or_up(p, AIELA_CAVE, 2, via=(WAMAP_AT,)): return
+            gather(p)
+        light(p); p.walk(CAGE[0], CAGE[1] + 1); p.idle(); gather(p, r=2)
+    retried(p, 'cage', there)
+    if p.nav.pos() != (CAGE[0], CAGE[1] + 1): p.issue('route', 'not at the cage door: at %s L%d' % (p.nav.pos(), p.g.state['L'])); return
+    out = []
+    def scene():
+        out[:] = []
+        st = p.act('u', 'up', 'the cage door'); p.idle(); st = p.g.state
+        p.log('  door: %r talk=%s ask=%s conv=%r' % (st['msg'][-80:], st.get('talk'), st.get('ask'), st.get('conv', '')[-160:]))
+        if st.get('ask'): out.extend(p._converse(AIELA, st, [], 'Aiela', False))
+        for _ in range(4):                                           # the scene's pages
+            if not (p.g.state.get('talk') or p.g.state.get('more')): break
+            p.key('space', 'the scene'); out.append(('', p.g.state.get('conv', '')))
+        p.idle()
+        if not in_party(p, AIELA): p.issue('route', 'Aiela did not join: %r' % p.g.state['msg'][-80:]); return
+        d = p.g.where(DARDEN); p.log('  Darden at %s' % (d,))
+        for _ in range(3):
+            fs = [a for a in p.foes() if a['id'] == DARDEN]
+            if not fs: break
+            p.fight(loot=False)
+        p.idle()
+    retried(p, 'darden', scene)
+    p.log('  scene: %r' % ' '.join(r for _, r in out)[-300:])
+    p.log('  party %s; gem %d' % ([m['id'] for m in p.g.state['party']], count(p, GEM)))
+    if not count(p, GEM): p.issue('route', 'no giant gem in the party')
+    a = p.actor(DARDEN)
+    fl = p.g.flags().get(53, (0, 0))[0]
+    p.log('  Darden %s; Wamap flags %#x' % (a and (a['x'], a['y'], a['hp']), fl))
+    if not fl & 0x20: p.issue('route', 'Wamap\'s flag 5 not set (flags %#x): Darden lives' % fl)
+    set_close(p)
+
 APHAZZ, PINDE = 88, 55
 
 def invoke_heal(p, frac=0.6, tries=8):
@@ -993,7 +1056,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None

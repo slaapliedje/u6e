@@ -16155,7 +16155,8 @@ static void bot_dump_pass(const world_t*w)
     }
     plat_fclose(f);
     /* BOTEDGE.BIN (a game with its own step rule, SE's open edges: movement_turns.md §4): one byte per tile, bit0..3 =
-     * a step up / right / down / left from it is allowed (world_step_ok: the ground both ways and dst's objects). The
+     * a step up / right / down / left from it is allowed, bit4..7 up-right / down-right / down-left / up-left (the
+     * diagonals: SE's stepping stones need them, (986,415) to (987,414)) (world_step_ok: the ground both ways and dst's objects). The
      * full test runs only where an Impassable, Wall or Wet tile or a forced one is involved; elsewhere dst's passability decides. */
     if(w->terrain_step && (f=plat_fcreate("BOTEDGE.BIN"))>=0){
         static uint8_t raw[3][U6_SURFACE_TILES]; static const int8_t ddx[4]={0,1,0,-1}, ddy[4]={-1,0,1,0}; int m=span-1;
@@ -16166,6 +16167,10 @@ static void bot_dump_pass(const world_t*w)
                 for(int d=0;d<4;d++){ int nx=(x+ddx[d])&m, ny=(y+ddy[d])&m; uint8_t t=raw[(y+1+ddy[d])%3][nx];
                     int okd = ((c&3)||(t&6)||force_pass_at(nx,ny)) ? world_step_ok(w,x,y,nx,ny) : world_is_passable(w,nx,ny);   /* a forced tile (a bridge on water) by its own rule */
                     if(okd) b|=(uint8_t)(1u<<d); }
+                for(int d=0;d<4;d++){ int dx=(d==0||d==1)?1:-1, dy=(d==1||d==2)?1:-1;   /* bit4..7 = up-right, down-right, down-left, up-left */
+                    int nx=(x+dx)&m, ny=(y+dy)&m; uint8_t t=raw[(y+1+dy)%3][nx], sa=raw[(y+1)%3][nx], sd=raw[(y+1+dy)%3][x];
+                    int okd = ((c&3)||(t&6)||(sa&2)||(sd&2)||force_pass_at(nx,ny)) ? world_step_ok(w,x,y,nx,ny) : world_is_passable(w,nx,ny);
+                    if(okd) b|=(uint8_t)(16u<<d); }
                 row[x]=b; }
             plat_fwrite(f,row,span); }
         plat_fclose(f); }
