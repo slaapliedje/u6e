@@ -14,7 +14,7 @@ compiled for target), /render gamedemo.c `load_game()`.
 >   fold parity host-vs-target (§3); §5 write-back proven by LOAD.REQ modes 2/3 (two save->load
 >   cycles) and by loading the target-written file in real ScummVM (tools/savecheck.sh).
 > - Confidence   : confirmed
-> - Last updated : 2026-11-30 (§5 every moved object registers; SE's doors)
+> - Last updated : 2026-12-04 (§5 SE writes every live actor's position)
 
 ## 1. What loading restores (the exact mutable set the save carries)
 
@@ -176,6 +176,13 @@ in this order (each later step looks for what an earlier one produced):
    is then an ordinary on-map record (dirty → STATE), so a later GET flips it like any other.
 5. **Actors**: party positions (aboard a boat: all at the boat), stats, experience; the ridden
    horse (absorbed) or the last dismounted horse gets its position; clock; created-avatar id.
+   **The Savage Empire** also writes every other live actor's position (not the dead, already
+   written above, and not the egg-hatched temporaries, which a save does not keep): DOS's
+   objlist holds every actor's place, and SE's scripts move people for good (EVENT 175 takes
+   the Fabozz head (25) from its cave on level 2 to (997,339) on the surface, converse.md §6c).
+   Without it a load put the head back in the cave with its talk flag already set. Found
+   2026-12-04 by the bot (se_walkthrough.md, fabozz). U6 keeps writing only the above: its
+   people walk their schedules from where the save last had them.
 
 Region walked by steps 3-4: the actor-inventory chunk, the eggs chunk and the 64 surface
 chunks (`[4, surface_end)`), ~10 k records; container links are chunk-local record indices.

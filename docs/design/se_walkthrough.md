@@ -6,7 +6,7 @@
 >   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
 >   docs/formats/converse.md §6c.
 > - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
-> - Last updated: 2026-12-02 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali played by the bot). U6's route: bot_walkthrough.md.
+> - Last updated: 2026-12-02 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali, fabozz played by the bot). U6's route: bot_walkthrough.md.
 
 Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
 in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
@@ -48,7 +48,7 @@ Where each bit comes from (read from the scripts and docs):
 | topuru | 4 paddles from Pindiro's gate (570,117-118), one M)oved to each of 4 members; back over the bridge to plate 13 (534,286), the hub, plate 7 to Barako (376,173); the raft (282,193) west along the river and north up the channel to the island's east shore (274,190); Topuru (50) at (268,185) sleeps at night (rest till sunrise, more than 5 tiles from anyone awake: swimmers lie off the island); `blue`/`ston`: his mind is in a small blue stone, which Balakai of the Barrab has. Gorillas roam Barako's shore: the stretch is retried from a save | se_use.md §5w; se_invoke.md §2 (Triolo heals with Aphazz and pinde) |
 | bluestone | the raft back from the island to Barako's shore (it is left where it landed, (277,188)); Barako's plate 14 to the hub, the hub's plate 5 out to plate 12 (103,615); Rafkin alone (solo: the hammer works from its holder, a tile off) beside the blue boulder (116,603), U)se his readied metal hammer on it -> a blue stone (58), then back to the others (party mode wants everyone within 8 tiles); plate 12 to the hub, plate 7 to Barako, the raft to the island. Topuru: `Has the spirit-stranger found Topuru's mind?` y: he takes the stone; `turt` and y: 8 turtle bait (47); `hidd`: the second cave from the north, north-east of the Nahuatla city, is the tunnel to the Urali. Other blue boulders: (169,600), (160,618), and four on level 2. objfind finds no blue stone (58) in the new game's objects, so the walkthroughs' "Balakai has one" is not a thing to pick up | se_use.md §5g, §5w |
 | urali | Barako's plate 14 to the hub, the hub's plate 6 out to (534,286); east to Topuru's cave (685,373) (163 quality 114, the second from the north of the five north-east of the Nahuatla city) down to level 2 (13,244); through the caves to the cave up (149,236) (227 quality 105), out at (821,349) on the swamp's west edge, past the Mighty Lizard; Wamap (53) near (951,330): `ques` gives the Fabozz quest. Not this way: the cave up (13,245) beside the landing leads back out, and (20,219) (quality 119, out at (956,236)) is walled off from the landing on level 2. No turtles needed; the bait stays for later | se_levels.md §2 (the link list); se_use.md §5w |
-| fabozz | Wamap (53) `fabo`, `stat`. The cave north of the village: U)se the camera (or a magnesium ribbon, 10) within 2 tiles of the stone head; it talks; EVENT 175 moves it away | actor 25 at (48,206) L2; flag 53 0x80 |
+| fabozz | fetch Jimmy (the swamp walk leaves followers behind) and M)ove his camera (51) to the Avatar, so the flash is at the leader's tile; the cave north of the village (956,235) (163 quality 119) down to level 2 (20,218); light a torch (the caves are dark); to (46,205) beside the stone head (actor 25, 2x2 at (48,206)); U)se the camera: the head talks, Wamap's flag 0x80 (his bit), EVENT 175 takes the head to (997,339) on the surface. Wamap's `fabo`/`stat` are lore only | actor 25 at (48,206) L2; se_use.md §5e; converse.md §6c |
 | aiela | a village woman/`aiel` -> the cave south of the village; open Aiela's cage door (275) with Aiela within 2 tiles: her scene, she joins (Aloron's bit); Darden (23) appears; kill him (sets Wamap's flag 5, which Wamap's `unit` checks). Aiela carries the giant gem (6): keep it | cage door 275 at (116,163) L2; se_scenes.md §3; Darden placed at (115,168); se_combat.md §3d |
 | kurak | back to Aloron (16): `unit` (bit already set by the scene) | flag 16 |
 | barako | Halawa (29) `hali`. Waterfall north of the village: a grenade blast at the boulder above the falls dams them; through the cave behind to the plateau; kill the gorillas; talk to Halisa (30): sets Halawa's bit. Halawa `unit` | boulder egg (295,64)/(299,65), boulder from (292,64), falls (292,66), cave (293,67); se_use.md §5c, se_levels.md §1 |
@@ -206,6 +206,14 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   a reload got through, as a player would. A retry now waits a few turns after the reload. Open: early tries in
   one session lost the same members to the same blows several times over; a later test showed reloads do vary.
   The loot pass after the hub fight took 8 minutes of real time over the drones' remains.
+
+- 2026-12-04: fabozz plays (from the urali save). Two engine faults found on the way. (1) The save wrote only
+  the party's places, so a load put the Fabozz head back in its cave, its flag already set: SE now writes every
+  live actor's place (save_load.md §5). (2) The same Enter that U)sed the camera from the inventory display
+  opened the head's talk and closed it at once, its words never shown: only a talk open before the key closes
+  now (converse.md §6d). The bot learned to fetch a straggler before a hand-over ("That person isn't here!"
+  beyond 4 tiles), and to light a torch below ground: in the dark it could not reach a warrior by the head.
+  Open: one torch is left; Rafkin stays stuck at (864,345) in the swamp until a level change gathers him.
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)

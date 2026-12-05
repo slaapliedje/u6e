@@ -14006,6 +14006,9 @@ static int do_save(const world_t *w)
                 d[off+0x400+i*2]=(uint8_t)(g_se_don[i]&0xff); d[off+0x401+i*2]=(uint8_t)(((g_se_don[i]>>8)&3)|(g_se_dfr[i]<<2)); }
             else if(g_gd==&gamedef_se && g_se_dl[i]==2) sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], 6);   /* none: on level 6 (0xa5d:0x19bf) */
             else sav_set_actor_pos(d, off, i, 0, 0, 0); } }
+    if(g_gd==&gamedef_se)                                 /* SE: everyone else where they are now (a script's move, EVENT 175, lasts: save_load.md §5) */
+        for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && !g_adead[i] && !g_temp[i] && g_actz[i]!=0xff && !is_party_member(i))
+            sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], g_actz[i]);
     sav_set_alcohol(d, off+OL_GLOB, g_alcohol);
     sav_set_avatar_name(d, off, g_avatar_name[0] ? g_avatar_name : "Avatar");
     if(g_gl->ol_talk){ for(int i=0;i<256;i++){ d[off+g_gl->ol_talk+i]=g_cg.talk_flags[i]; d[off+g_gl->ol_talk_hi+i]=g_cg.talk_flags_hi[i]; } }   /* SE: its own places (converse.md §6c) */
@@ -22785,6 +22788,7 @@ int main(int argc, char **argv)
                     static const uint8_t altsc[]={0x1E,0x2E,0x14,0x26,0x22,0x20,0x32,0x16,0x13,0x30};   /* A C T L G D M U R B: the icons in order */
                     int sc=(key>>8)&0xFF;
                     for(int k=0;k<10;k++) if(sc==altsc[k]){ g_default_verb=cmd_verb(k); redraw=1; a=0; in=IN_NONE; dx=dy=0; key=0; break; } }
+                int talk0=g_talking;                                /* a talk this key opens (U)se from the display: the Fabozz head's) stays up for the next */
                 { int fk=(key>>8)&0xFF;                             /* the status display's keys (equipment.md §5) */
                   if(!g_bot && fk>=0x3B && fk<=0x42 && !g_pending_verb && !g_talking){ int m=fk-0x3B; if(m<g_nparty){ g_status_actor=g_party[m].actor; g_show_status=1; g_inv_open=0; g_show_inv=0; g_pan_focus=0; redraw=1; } a=0; in=IN_NONE; dx=dy=0; key=0; }
                   else if(fk==0x44 && !g_talking){ g_show_status=0; g_inv_open=0; g_show_inv=0; g_pan_focus=0; redraw=1; a=0; in=IN_NONE; dx=dy=0; }
@@ -22802,7 +22806,7 @@ int main(int argc, char **argv)
                       else if(grid && dy<0 && g_pan_y==IVG_Y && g_inv_first>0) g_inv_first-=IVG_COLS;
                       else { if(nx>=0xb0&&nx<=0x128) g_pan_x=nx; if(ny>=0x10&&ny<IVB_Y+16) g_pan_y=ny; } redraw=1; a=0; in=IN_NONE; dx=dy=0; }
                   else if(g_pan_focus && a==0x0d){ if(panel_action(&w,g_pan_x+4,g_pan_y+4)){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } redraw=1; a=0; in=IN_NONE; dx=dy=0; } }
-                if (g_talking && !g_await_input) { end_talk(); redraw=1; }   /* a finished conversation stays up until the next key, which then still acts */
+                if (talk0 && g_talking && !g_await_input) { end_talk(); redraw=1; }   /* a finished conversation stays up until the next key, which then still acts */
                 if (g_pending_verb) {                /* armed verb awaiting a direction */
                     if (g_pending_verb=='V'){ g_pending_verb=0;                /* "Direction-": a direction key, else nowhere */
                         if(dx||dy) (void)dir_verb(&w,dx,dy); else msgcat(0,"nowhere.");

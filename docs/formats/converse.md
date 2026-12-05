@@ -238,6 +238,11 @@ stay in the transcript (the bot and the tests read it whole) and are not drawn. 
 2 starting SE's blue input line) take no column when a row is wrapped (fixed 2026-11-22: they took one, so a row
 with a keyword wrapped a column early).
 
+A script that ends without asking (the Fabozz head's, opened by the camera's flash, se_use.md §5e) leaves its
+talk up, its last page waiting, until the next key, which closes it and still acts. Only a talk open before
+that key closes: until 2026-12-04 the same Enter that U)sed the camera from the inventory display opened the
+head's talk and closed it at once, so its words were never seen.
+
 ## 7. Status
 Savage Empire (2026-11-07): its scripts run on the same VM in SE's dialect (§6c), in the game and on
 the host (`build/convvm TALK.LZC <actor> kw...`); `make check-se-talk` drives one in the game.

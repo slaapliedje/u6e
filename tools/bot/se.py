@@ -778,6 +778,73 @@ def seg_urali(p, kw):
     if 'quest' not in (out or [''])[0].lower(): p.issue('route', 'Wamap said nothing of a quest')
     set_close(p)
 
+def collect(p, rounds=4, only=None):
+    """walk back to each member left behind (nearest first) until all stand within 4 of the Avatar: a follower more than
+    a few tiles off a wall or a wood is left where it stands, as in DOS (movement_turns.md §3c); a player fetches it"""
+    for _ in range(rounds):
+        far = [t for t in far_members(p, 4) if only is None or t[0] == only]
+        if not far: return True
+        x, y = p.nav.pos(); aid, mx, my = min(far, key=lambda t: max(abs(t[1] - x), abs(t[2] - y)))
+        p.log('  fetching %d at (%d,%d)' % (aid, mx, my))
+        try: p.walk(mx, my, near=1)
+        except NavError as e: p.log('  (%s)' % e); return False
+        gather(p, r=4, turns=8)
+    return not [t for t in far_members(p, 4) if only is None or t[0] == only]
+
+TORCH, LIT_TORCH = 208, 209
+
+def light(p):
+    """underground, a lit torch in someone's hand (se_use.md §5t: U)se a torch, it is readied lit in a free arm; it
+    lights the dark, lighting.md): the party sees, and fights, only what it can see"""
+    if p.g.state['L'] == 0: return True
+    p.g.objects()
+    if any(r['obj'] == LIT_TORCH for r in p.g.ready): return True
+    st = p.use_pack(TORCH); p.idle()
+    p.g.objects(); ok = any(r['obj'] == LIT_TORCH for r in p.g.ready)
+    p.log('  torch: %r lit=%s (torches left %d)' % (st and st['msg'][-50:], ok, count(p, TORCH)))
+    return ok
+
+CAMERA, FABOZZ_CAVE, FABOZZ_AT = 51, (956, 235), (46, 205)
+# the cave north of the Urali village (163 quality 119) to level 2 (20,218); the stone head (actor 25, 2x2 anchored at
+# (48,206)) wakes to a flash within 2 tiles west or north of it, or 1 east or south (se_use.md §5e)
+
+def seg_fabozz(p, kw):
+    """the Great Fabozz: the cave north of the Urali village (Wamap's `fabo` tells of it; lore only, not said); the camera's flash (Jimmy's,
+    handed to the Avatar so the flash is at the leader's tile) beside the stone head: it talks, sets Wamap's flag
+    (53, 0x80) and fades away to its place in the sun (EVENT 175)"""
+    arm(p); set_close(p)
+    if not count(p, CAMERA, 1):                                     # fetch the holder (the swamp walk leaves followers behind) and take it there
+        own = [r.get('own', 1) for r in p.g.objects()[1] if r['obj'] == CAMERA]
+        if own:
+            collect(p, only=own[0]); give_one(p, CAMERA, own[0], 1)
+    if not count(p, CAMERA, 1): p.issue('route', 'the Avatar has no camera'); return
+    out = []
+    def go():
+        out[:] = []; gather(p); p.rest_if_hurt(0.6)
+        if p.g.state['L'] == 0:
+            p.walk(*FABOZZ_CAVE); p.idle()
+            st = p.g.state; p.log('  down: L%d (%d,%d)' % (st['L'], st['X'], st['Y']))
+            if st['L'] != 2: p.issue('route', 'the cave (%d,%d) did not lead down: L%d (%d,%d)' % (FABOZZ_CAVE + (st['L'], st['X'], st['Y']))); return
+        light(p); gather(p); p.walk(*FABOZZ_AT); p.idle()
+        if p.nav.pos() != FABOZZ_AT: p.issue('route', 'not beside the stone head: at %s' % (p.nav.pos(),)); return
+        st = p.use_pack(CAMERA)
+        if st is None: return
+        p.log('  camera: %r talk=%s ask=%s conv=%r' % (st['msg'][-80:], st.get('talk'), st.get('ask'), st.get('conv', '')[-120:]))
+        if os.environ.get('SE_SHOTS'):
+            p.g.shot('flash0.png')
+            for i in range(3): st = p.g.key('space'); p.log('  after flash key %d: talk=%s ask=%s more=%s conv=%r' % (i, st.get('talk'), st.get('ask'), st.get('more'), st.get('conv', '')[-120:])); p.g.shot('flash%d.png' % (i + 1))
+        if st.get('ask'): out.extend(p._converse(25, st, [], 'Fabozz', False))
+        else: out.append(('', st.get('conv', '') + ' ' + st['msg']))
+    retried(p, 'head', go)
+    said = ' '.join(r for _, r in out)
+    p.log('  Fabozz: %r' % said[-300:])
+    fl = p.g.flags().get(53, (0, 0))[0]
+    if not fl & 0x80: p.issue('route', 'Wamap\'s flag 0x80 not set (flags %#x): the head did not wake' % fl)
+    w = p.g.where(25)
+    p.log('  the head now at %s' % (w,))
+    if w and w[2] == 2: p.issue('route', 'the stone head is still in the cave at %s' % (w,))
+    set_close(p)
+
 APHAZZ, PINDE = 88, 55
 
 def invoke_heal(p, frac=0.6, tries=8):
@@ -926,7 +993,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
