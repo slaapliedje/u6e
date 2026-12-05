@@ -164,6 +164,10 @@ class Nav:
                     self.denied.add((self.level, nx, ny)); self.log('  (%d,%d): %r, keeping off it' % (nx, ny, st['msg'][-40:])); break
                 self.log('  step %s (%d,%d)->(%d,%d) failed: at (%d,%d) pm=%d door=%s msg=%r' % (d, x, y, nx, ny, st['X'], st['Y'],
                          self.pm[ny * self.span + nx], self.doors.get((nx, ny)), st['msg'][:60]))
+                if not refreshed and any((a['x'], a['y']) == (nx, ny) for a in self.g.actors()):
+                    refreshed = None                                    # someone stands there: wait, then go round (a fresh pass map, minutes on SE's surface, would not help)
+                    if fails <= 2: self.keyfn('space'); break
+                    self.temp[(nx, ny)] = 1; fails = 0; break
                 if not refreshed:                                       # the map may have changed under us
                     refreshed = True; keep = self.temp; self.refresh(); self.temp = keep; break
                 if fails <= 2: self.keyfn('space'); break

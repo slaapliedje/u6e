@@ -956,6 +956,92 @@ def seg_kurak(p, kw):
     if 'rescued aiela' not in r.lower(): p.issue('route', 'Aloron did not speak of Aiela\'s rescue')
     set_close(p)
 
+HALAWA, HALISA, GRENADE, LIT_GRENADE, BOULDER = 29, 30, 137, 138, 167
+BOULDER_EGG, BLAST_AT, FALLS, FALLS_CAVE, PLATEAU_UP, FALLS_FOOT = (295, 64), (296, 64), (292, 66), (293, 67), (25, 132), (292, 67)
+PLATEAU_DOWN, FALLS_UP = (272, 68), (45, 131)                 # the plateau's cave down, level 2's cave up to the falls
+# the waterfall north of Barako (se_use.md §5c): the egg (295,64) hatches a boulder there (chance 201) once the party
+# comes within its window but more than 8 tiles off; a blast centred one east of its anchor pushes it west, three
+# steps on the no-east ground, onto (292,64): it dams the falls (292,66) and the cave behind (293,67) opens (163
+# quality 101, to level 2 (45,131)); the cave up (25,132) (quality 102) to the gorillas' plateau (272,68), Halisa (30)
+
+def throw_at(p, obj_n, tx, ty):
+    """D)rop one obj_n onto (tx,ty) (range 8, the line clear: se_move.md §6): D, the thing in the display, the
+    crosshair from the leader to the tile, Enter"""
+    rows = [r for r in p.g.objects()[1] if r['obj'] == obj_n and not r.get('in', 0)]
+    if not rows: p.log('  throw: no %d loose' % obj_n); return None
+    p.idle(); p.key('d', 'throw'); st = p.display_pick(rows[0])
+    if st is None: p.idle(); return None
+    if 'How many' in st['msg']: p.g.type('1'); st = p.g.state
+    x, y = p.nav.pos(); dx, dy = tx - x, ty - y
+    for _ in range(abs(dx)): st = p.key('right' if dx > 0 else 'left', 'aim')
+    for _ in range(abs(dy)): st = p.key('down' if dy > 0 else 'up', 'aim')
+    st = p.key('ret', 'throw'); p.log('  throw %d at (%d,%d): %r' % (obj_n, tx, ty, st['msg'][-60:])); p.idle()
+    return st
+
+def boulder_at(p):
+    return [(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == BOULDER]
+
+def seg_barako(p, kw):
+    """Halawa (29), queen of the Barakos: `hali`, her daughter taken by gorillas. The boulder above the waterfall,
+    blasted onto the falls, dams them; through the cave behind and level 2 to the plateau; the gorillas fought;
+    Halisa's greeting (her rescue) sets Halawa's bit; Halawa's `unit`"""
+    arm(p); set_close(p)
+    x, y = p.nav.pos()
+    if p.g.state['L'] == 0 and y > 230: hub(p, ((13, False), (7, False)))     # Kurak to plate 13, the hub, out at Barako's plate 14 (376,173)
+    out = {}
+    def halawa():
+        w = p.g.where(HALAWA)
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, HALAWA)
+        out['hali'] = say(p, HALAWA, ['hali'])
+    x, y = p.nav.pos()
+    past = HALAWA in chiefs(p) or p.g.state['L'] == 2 or (abs(x - 273) < 15 and 68 < y < 112)   # Halisa found already, or on the way there
+    if not past: retried(p, 'halawa', halawa); p.log('  Halawa: %r' % out.get('hali', '')[-300:])
+    def dam():
+        gather(p)
+        p.walk(*FALLS_FOOT); gather(p, r=4)                             # the walk in from the south passes the egg's window more than 8 off
+        b = boulder_at(p); p.log('  boulders %s' % b)
+        if BOULDER_EGG not in b: p.issue('route', 'no boulder hatched at %s (%s)' % (BOULDER_EGG, b)); return
+        st = p.use_pack(GRENADE); p.log('  grenade: %r' % (st and st['msg'][-60:]))
+        st = throw_at(p, LIT_GRENADE, *BLAST_AT)                        # up onto the ledge: a lit grenade thrown bursts where it lands (se_move.md §6)
+        for _ in range(5):
+            if not count(p, LIT_GRENADE) and not [o for o in p.g.objects()[0] if o['obj'] == LIT_GRENADE]: break
+            p.key('space', 'the fuse')
+        p.idle(); b = boulder_at(p)
+        falls = [o for o in p.g.objects()[0] if o['obj'] == 150 and (o['x'], o['y']) == FALLS]
+        p.log('  after the blast: boulders %s, waterfall %s: %r' % (b, 'there' if falls else 'gone', p.g.state['msg'][-80:]))
+        if falls: p.issue('route', 'the falls are not dammed (boulders %s)' % b)
+    if not past: retried(p, 'falls', dam)
+    def plateau():
+        gather(p); p.nav.refresh()
+        if p.g.state['L'] == 0 and p.nav.pos()[1] < 90 and abs(p.nav.pos()[0] - 280) < 30 and not (abs(p.nav.pos()[0] - 273) < 15 and p.nav.pos()[1] > 68):
+            if not down_or_up(p, FALLS_CAVE, 2): return
+            gather(p)
+        if p.g.state['L'] == 2:
+            if not down_or_up(p, PLATEAU_UP, 0): return
+            gather(p)
+        w = p.g.where(HALISA); p.log('  Halisa at %s' % (w,))
+        if w: p.walk(w[0], w[1], near=4)
+        if p.foes(): p.fight(loot=False)
+        out['halisa'] = say(p, HALISA, [])
+    if HALAWA not in chiefs(p): retried(p, 'plateau', plateau); p.log('  Halisa: %r' % out.get('halisa', '')[-300:])
+    def unite():
+        x, y = p.nav.pos()
+        if p.g.state['L'] == 0 and abs(x - 273) < 15 and 68 < y < 112:  # the plateau is closed in: back the way in
+            if not down_or_up(p, PLATEAU_DOWN, 2): return
+            gather(p)
+        if p.g.state['L'] == 2:
+            if not down_or_up(p, FALLS_UP, 0): return
+            gather(p)
+        w = p.g.where(HALAWA)
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, HALAWA)
+        out['unit'] = say(p, HALAWA, ['unit'], yes=True)
+    retried(p, 'barako', unite)
+    p.log('  Halawa: %r' % out.get('unit', '')[-400:])
+    if HALAWA not in chiefs(p): p.issue('route', 'Barako has not joined (chiefs %s)' % [CHIEFS[c] for c in chiefs(p)])
+    set_close(p)
+
 APHAZZ, PINDE = 88, 55
 
 def invoke_heal(p, frac=0.6, tries=8):
@@ -1104,7 +1190,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None

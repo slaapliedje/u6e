@@ -6,7 +6,7 @@
 >   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
 >   docs/formats/converse.md §6c.
 > - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
-> - Last updated: 2026-12-02 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali, fabozz, aiela, kurak played by the bot). U6's route: bot_walkthrough.md.
+> - Last updated: 2026-12-02 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali, fabozz, aiela, kurak, barako played by the bot). U6's route: bot_walkthrough.md.
 
 Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
 in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
@@ -51,7 +51,7 @@ Where each bit comes from (read from the scripts and docs):
 | fabozz | fetch Jimmy (the swamp walk leaves followers behind) and M)ove his camera (51) to the Avatar, so the flash is at the leader's tile; the cave north of the village (956,235) (163 quality 119) down to level 2 (20,218); light a torch (the caves are dark); to (46,205) beside the stone head (actor 25, 2x2 at (48,206)); U)se the camera: the head talks, Wamap's flag 0x80 (his bit), EVENT 175 takes the head to (997,339) on the surface. Wamap's `fabo`/`stat` are lore only | actor 25 at (48,206) L2; se_use.md §5e; converse.md §6c |
 | aiela | up the head's cave (20,219) to (956,236); a torch from the tree branch at (986,314) and a tarred strip; by Wamap's village (a long swamp walk is past the route search's limit) to the cave south of the village (986,412) (163 quality 106), the one way to Aiela's cage: from the south over the stepping stones (986,416), (986,415), diagonally to (987,414), then (987,413), (986,413); down to level 2 (74,195); to (116,164), south of the cage door (275) at (116,163) with Aiela inside at (116,162); U)se it: her scene, she joins (Aloron's bit) with the giant gem (6); Darden (23) stands at (115,168): kill him (Wamap's flag 5, which his `unit` checks). A village woman's `aiel` is lore only | cage door 275 at (116,163) L2; stepping stones 154 (objfind); se_use.md §4; se_scenes.md §3; se_combat.md §3d |
 | kurak | back from the cage: the cave up (74,196) to (986,413) over the stepping stones; by Wamap's village to the swamp's cave (821,349) (163 quality 105) down to level 2 by (149,236); the cave up (13,245) (227 quality 114) to Topuru's tunnel mouth (685,374); west by Yolaru (600,330) to Aloron (16) at (409,284) in Kurak. He sleeps past sunrise: a rest to sunrise, then turns until he wakes. `unit`, `y`: "Aloron has already told Avatar how to enlist the aid of the Kuraks: Rescue Aiela"; Kurak's bit (flag 7 of 16) was set by her scene | flag 16; se_rest.md §2 |
-| barako | Halawa (29) `hali`. Waterfall north of the village: a grenade blast at the boulder above the falls dams them; through the cave behind to the plateau; kill the gorillas; talk to Halisa (30): sets Halawa's bit. Halawa `unit` | boulder egg (295,64)/(299,65), boulder from (292,64), falls (292,66), cave (293,67); se_use.md §5c, se_levels.md §1 |
+| barako | Kurak east to plate 13 (534,286), the hub, plate 7 out at Barako's plate 14 (376,173); Halawa (29) at (337,202): `hali` (Halisa held on a ledge by an ape; lore). The ledge above the falls can't be walked to: walking in from the south to the falls' foot (292,67) hatches the boulders (eggs (295,64), (299,65), chance 201, from more than 8 tiles off); light a grenade (137) and D)rop the lit one (138) onto (296,64), one east of the boulder's anchor: it bursts there (the engine's reading, se_deviations.md 5), the boulder goes west onto (292,64), and the falls (292,66) are gone. The cave behind (293,67) (163 quality 101) down to level 2 (45,130); the cave up (25,132) (quality 102) to the plateau (272,69), closed in; a gorilla; Halisa (30) at (273,99): her greeting is the rescue (Halawa's bit). Back the same way (272,68) down, (45,131) up, to Halawa: `unit`, `y`: Barako joins | boulder eggs (295,64)/(299,65); falls (292,66), cave (293,67); se_use.md §5b-5c; se_move.md §6; se_levels.md §1 |
 | disquiqui | Chafblum (20) `unit`: drink the plachta (`y`, in talk); he gives a bell (43, walkthrough) and plachta. U)se the jug of plachta (63) on a spear (26) -> spear of Shamap (1); attack Sharptooth until it sleeps; U)se the bell on it | tyrannosaurus actor 181 at (421,584); se_use.md §5m, §5i; se_combat.md §3c |
 | jukari | Jumu (34) `hide`. U)se the extinguisher on the lava east of the village; the sacred cave: the sacred hide (19); also diamonds/emeralds; back: Jumu `unit` | sacred hide 19 at (170,100) L2; se_use.md §5o |
 | haakur | Grugorr (27) `unit`, `kruk`. Spider caves south of Haakur: burn webs with a lit torch (209) or grenade; the Shield of Krukk under a web; back to Grugorr | se_combat.md §3b (webs), se_use.md §5t |
@@ -226,6 +226,11 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   leg (500,300) found no route; it goes by Yolaru and then straight to Aloron. He sleeps past sunrise: after the
   rest to sunrise the bot asked to rest again, which in daytime rests until sunset; now, by day, it waits turn by
   turn for a sleeper to wake. No torches were left for the tunnel; the walk and a fight there went without one.
+
+- 2026-12-05: barako plays (from the kurak save). The ledge with the boulder is out of reach on foot, so the lit
+  grenade is thrown up onto it from the falls' foot. The plateau beyond the cave is closed in: the way back is
+  the caves again. Slow walks found: on a walk's first failed step nav fetched a fresh pass map, about 2 minutes on
+  SE's surface each time; most failures are a villager in the way, so nav now checks for someone on the tile first.
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)
