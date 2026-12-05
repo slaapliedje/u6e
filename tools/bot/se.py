@@ -486,6 +486,15 @@ def wait_for_day(p, aid, tries=4):
         a = p.actor(aid)
         if not a or a.get('wt') != ASLEEP: return True
         st = p.key('r', 'rest'); p.log('  rest: %r' % st['msg'][-60:])
+        if 'sunset' in st['msg']:                                         # day already, but aid sleeps on (a schedule of their own): turns, not a rest
+            p.g.type('n', enter=False); p.idle()
+            for i in range(240):
+                p.key('space', 'waiting for them to wake')
+                if p.g.state.get('foes'): p.fight()
+                if i % 10 == 9:
+                    a = p.actor(aid)
+                    if not a or a.get('wt') != ASLEEP: break
+            p.log('  waited for %d to wake: min %s' % (aid, p.g.state.get('min'))); continue
         if 'sunrise' in st['msg']:
             p.g.type('y', enter=False)
             for _ in range(400):
@@ -908,6 +917,45 @@ def seg_aiela(p, kw):
     if not fl & 0x20: p.issue('route', 'Wamap\'s flag 5 not set (flags %#x): Darden lives' % fl)
     set_close(p)
 
+AIELA_UP, URALI_BACK, URALI_OUT, KURAK = (74, 196), (821, 349), (13, 245), (409, 284)
+# back from the cage: the cave up (227 quality 106) to (986,413) over the stepping stones; the swamp's cave
+# (163 quality 105) down to level 2 by (149,236); the cave up (227 quality 114) to Topuru's tunnel mouth (685,373);
+# west overland to Aloron (16) in Kurak
+
+def seg_kurak(p, kw):
+    """back to Aloron with Aiela: his `unit` (yes): Kurak's bit was set by her scene (se_scenes.md §3); his talk
+    says so ("rescued Aiela"). He sleeps past sunrise: the bot waits turn by turn for him to wake"""
+    arm(p); set_close(p)
+    def back():
+        gather(p); p.rest_if_hurt(0.6)
+        if p.g.state['L'] == 2 and p.nav.pos()[0] > 60:              # by the cage
+            light(p)
+            if not down_or_up(p, AIELA_UP, 0): return
+            gather(p)
+        if p.g.state['L'] == 0 and p.nav.pos()[0] > 800:
+            if not down_or_up(p, URALI_BACK, 2, via=(WAMAP_AT,)): return
+            gather(p)
+        if p.g.state['L'] == 2:
+            light(p)
+            if not down_or_up(p, URALI_OUT, 0): return
+            gather(p)
+    retried(p, 'swamp back', back)
+    if p.g.state['L'] != 0 or p.nav.pos()[0] > 800: p.issue('route', 'not out of the swamp: L%d %s' % (p.g.state['L'], p.nav.pos())); return
+    out = []
+    def aloron():
+        for t in ((600, 330),):                                        # the long walk west by Yolaru (the route search's limit)
+            if p.nav.pos()[0] > t[0] + 20: p.walk(*t, near=3); gather(p)
+        w = p.g.where(16)
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, 16)                                            # asleep at night (worktype 0x91): rest till sunrise
+        out[:] = [say(p, 16, ['unit'], yes=True)]
+    retried(p, 'kurak', aloron)
+    r = (out or [''])[0]
+    p.log('  Aloron: %r' % r[-400:])
+    if 16 not in chiefs(p): p.issue('route', 'Kurak has not joined (chiefs %s)' % [CHIEFS[c] for c in chiefs(p)])
+    if 'rescued aiela' not in r.lower(): p.issue('route', 'Aloron did not speak of Aiela\'s rescue')
+    set_close(p)
+
 APHAZZ, PINDE = 88, 55
 
 def invoke_heal(p, frac=0.6, tries=8):
@@ -1056,7 +1104,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
