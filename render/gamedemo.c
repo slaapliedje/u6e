@@ -16108,6 +16108,7 @@ static void bot_dump_actors(const world_t*w)
         n=bot_kv(n,"hp",g_ahp[i]); n=bot_kv(n,"max",g_amaxhp[i]); n=bot_kv(n,"tile",g_atile[i]);
         n=bot_kv(n,"hostile",actor_hostile(i)); n=bot_kv(n,"wt",i>1?npc_live_worktype(i):0);
         if(g_gl->ol_talk && i>1 && member(i)){ n=bot_kv(n,"wn",wt_now(i)); n=bot_kv(n,"sl",g_asleep[i]); n=bot_kv(n,"pa",g_paralyze[i]); n=bot_kv(n,"z",g_actz[i]); }   /* SE/MD members: what followers_walk asks */
+        else if(g_gl->ol_talk && i>1){ n=bot_kv(n,"sl",g_asleep[i]); n=bot_kv(n,"on",actor_objn(i)); }   /* SE/MD others: asleep (a beast the spear of Shamap felled), and its kind */
         bot_flush(n); }
     for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && (int)g_actz[i]!=g_cur_level){   /* the others, on other levels: "@B id x y z" */
         int n=bot_put(0,"@B"); n=bot_kv(n,"id",i); n=bot_kv(n,"x",g_actx[i]); n=bot_kv(n,"y",g_acty[i]); n=bot_kv(n,"z",g_actz[i]); bot_flush(n); }

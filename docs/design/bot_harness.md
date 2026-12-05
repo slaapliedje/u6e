@@ -47,7 +47,7 @@ run.py (segments of the walkthrough)
   step; in SE nav also steps diagonally (dearer than two straight steps, never through a door): the stepping stones
   to the cave south of the Urali village, (986,415) to (987,414), are crossed only that way. SE's state line adds each member's combat mode
   (`id:hp/max:...:cm`); U6's stays as it was. SE/MD's F2 rows for party members add what followers_walk asks
-  (`wn` worktype, `sl` asleep, `pa` paralysed, `z` level).
+  (`wn` worktype, `sl` asleep, `pa` paralysed, `z` level); SE/MD's other actors add `sl` (asleep) and `on` (their kind's object number).
 - **Output channel**: `BOT.REQ` holding `n` sends the lines through Hatari's NatFeats `NF_STDERR`
   (opcodes $7300 / $7301), which never touches the screen; otherwise GEMDOS `Cconws` (the VT-52
   would draw over the game).

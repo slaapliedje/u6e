@@ -1042,6 +1042,101 @@ def seg_barako(p, kw):
     if HALAWA not in chiefs(p): p.issue('route', 'Barako has not joined (chiefs %s)' % [CHIEFS[c] for c in chiefs(p)])
     set_close(p)
 
+CHAFBLUM, SHARPTOOTH, BELL, PLACHTA, SPEAR, SHAMAP_SPEAR = 20, 181, 43, 63, 26, 1
+DISQ_SPEAR = (378, 564)                                   # a spear (26) lying in Disquiqui (the new game's object list)
+LIGHTEN = (128, 124, 177)                                 # the bamboo pole, the rattle, the wire screen: to Aiela when the Avatar is laden
+
+def swap_weapon(p, obj_n):
+    """ready obj_n on the Avatar; a weapon in hand comes off first (a readied place selected with no verb armed
+    unreadies it, equipment.md §5; a taken place says `No place to put!`)"""
+    p.g.objects()
+    for r in [r for r in p.g.ready if r['id'] == 1 and r['obj'] in WEAPONS and r['obj'] != obj_n]:
+        p.idle()
+        if p.g.state.get('inv') or p.g.state.get('pf'): p.key('f10', 'the display shut first')   # left open by earlier display work, its crosshair may not reach the figure
+        st = p.doll_pick(1, r['slot'], se=True); p.log('  unready %d: %r' % (r['obj'], st and st['msg'][-40:])); p.idle()
+    ready(p, obj_n); p.g.objects()
+    p.log('  readied: %s' % [(r['id'], r['obj']) for r in p.g.ready if r['id'] == 1])
+    return any(r['id'] == 1 and r['obj'] == obj_n for r in p.g.ready)
+
+def seg_disquiqui(p, kw):
+    """Chafblum (20), Disquiqui's chief: `unit`, the plachta drunk (y): the bell (43) and a jug of plachta (63).
+    The jug on a spear (26): the spear of Shamap (1) (se_use.md §5m). Readied, one blow that lands puts Sharptooth
+    (181, the tyrannosaurus at (421,584)) to sleep (se_combat.md §3c); the bell on its neck (§5i) sets Chafblum's bit"""
+    arm(p); set_close(p)
+    x, y = p.nav.pos()
+    if p.g.state['L'] == 0 and y < 300: hub(p, ((14, False), (2, False)))      # Barako's plate 14, the hub, out at plate 9 (369,604)
+    me = p.g.state['party'][0]
+    if me.get('lim') and me['wt'] > me['lim'] * 0.7 and in_party(p, AIELA):
+        for o in LIGHTEN: give_one(p, o, 1, AIELA)
+    out = {}
+    def chafblum():
+        if count(p, BELL) and count(p, PLACHTA): return
+        w = p.g.where(CHAFBLUM)
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, CHAFBLUM)
+        out['unit'] = say(p, CHAFBLUM, ['unit'], yes=True)
+        if not count(p, SPEAR) and not count(p, SHAMAP_SPEAR): get_at(p, DISQ_SPEAR[0], DISQ_SPEAR[1], SPEAR, tries=3)
+    retried(p, 'chafblum', chafblum)
+    p.log('  Chafblum: %r' % out.get('unit', '')[-400:])
+    p.log('  bell %d, plachta %d, spear %d' % (count(p, BELL), count(p, PLACHTA), count(p, SPEAR)))
+    if not count(p, SHAMAP_SPEAR) and not any(r['obj'] == SHAMAP_SPEAR for r in p.g.ready):
+        if not (count(p, PLACHTA) and count(p, SPEAR, 1)): p.issue('route', 'no plachta or spear for the spear of Shamap'); return
+        use_on_pack(p, PLACHTA, SPEAR, 'the spear of Shamap')
+    if not count(p, SHAMAP_SPEAR): p.issue('route', 'no spear of Shamap'); return
+    def shamap():                                                    # carried or readied (count sees only the pack)
+        p.g.objects(); return count(p, SHAMAP_SPEAR) + sum(1 for r in p.g.ready if r['obj'] == SHAMAP_SPEAR)
+    def sharptooth():
+        shun, hz = p.shun, p.nav.hazard_fn
+        p.shun = None; p.nav.hazard_fn = None; p.nav.hazard = set()      # this one is fought
+        home = None
+        try:
+            w = p.g.where(SHARPTOOTH)
+            if not w: p.issue('route', 'no Sharptooth'); return
+            p.walk(w[0] - 10, w[1], near=3); gather(p, r=3)              # the others wait out of its reach
+            home = p.nav.pos()
+            swap_weapon(p, SHAMAP_SPEAR)                                 # only now: its one blow is spent on whatever it lands on (a lesser foe on the way dies of it)
+            st = p.key('1', 'solo'); p.solo = True; p.nav.refresh(); p.log('  solo: %r' % st['msg'][-40:])
+            if not p.g.state['combat']: p.key('b', 'combat on')
+            for _ in range(80):                                          # the spear of Shamap becomes a plain spear when its blow lands
+                if not shamap() or p.g.state['over']: break
+                a = p.actor(SHARPTOOTH)
+                if not a: p.log('  Sharptooth out of sight'); break
+                x, y = p.nav.pos()
+                if max(abs(a['x'] - x), abs(a['y'] - y)) <= 1:              # a blow finds it at its own tile (its other cells are only drawn)
+                    p.key('a', 'attack'); st = p.aim_fire(a['x'] - x, a['y'] - y, 'Sharptooth')
+                    a = p.actor(SHARPTOOTH); p.log('  blow: %r; Sharptooth %s' % (st['msg'][-60:], a and {k: a.get(k) for k in ('x', 'y', 'hp', 'sl', 'on')}))
+                else:
+                    body = {(a['x'] + dx, a['y'] + dy) for dx in (-1, 0) for dy in (-1, 0, 1, 2)}   # it fills (x-1,y-1)..(x,y+2): no way through
+                    keep = p.nav.temp; p.nav.temp = {**keep, **{t: 1 for t in body}}
+                    try: path = p.nav.route(x, y, {(a['x'] + dx, a['y'] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - body, limit=20000)
+                    finally: p.nav.temp = keep
+                    p.key(VDIR[(path[0][0] - x, path[0][1] - y)] if path else 'space', 'close in')
+            if p.g.state['combat']: p.key('b', 'combat off')
+            a = p.actor(SHARPTOOTH); p.log('  Sharptooth after the spear: %s; spear of Shamap %d' % (a and {k: a.get(k) for k in ('x', 'y', 'sl', 'on')}, shamap()))
+            if shamap(): p.issue('route', 'the spear of Shamap never landed'); return
+            x, y = p.nav.pos()
+            if a and max(abs(a['x'] - x), abs(a['y'] - y)) <= 1:            # the bell on its own tile, from the tile beside it
+                st = p.use_pack(BELL)
+                if st and asks_on(st):
+                    for _ in range(abs(a['x'] - x)): st = p.key('right' if a['x'] > x else 'left', 'aim')
+                    for _ in range(abs(a['y'] - y)): st = p.key('down' if a['y'] > y else 'up', 'aim')
+                    st = p.key('ret', 'the bell')
+                p.log('  bell: %r' % (st and st['msg'][-80:])); p.idle()
+            else: p.issue('route', 'not beside Sharptooth for the bell: at (%d,%d), it %s' % (x, y, a and (a['x'], a['y'])))
+        finally:
+            p.shun, p.nav.hazard_fn = shun, hz
+            if getattr(p, 'solo', False):
+                p.idle()
+                try: p.walk(home[0], home[1], near=2)
+                except NavError as e: p.log('  back to the others: %s' % e)
+                p.solo = False
+                st = p.key('0', 'party mode'); p.log('  %r' % st['msg'][-40:]); p.nav.refresh()
+    retried(p, 'sharptooth', sharptooth)
+    if count(p, 118): swap_weapon(p, 118)                          # the fire axe back in hand
+    p.log('  Chafblum flags %#x' % p.g.flags().get(CHAFBLUM, (0, 0))[0])
+    if CHAFBLUM not in chiefs(p): p.issue('route', 'Disquiqui has not joined (chiefs %s)' % [CHIEFS[c] for c in chiefs(p)])
+    set_close(p)
+
 APHAZZ, PINDE = 88, 55
 
 def invoke_heal(p, frac=0.6, tries=8):
@@ -1159,11 +1254,21 @@ def seg_reload(p, kw):
     """dev: Ctrl-R slot 1 (after a save:NAME)"""
     restore(p, 'slot 1')
 
+def seg_swap(p, kw):
+    """dev: swap_weapon to SE_OBJ, the state logged per key"""
+    w = p.watch if hasattr(p, 'watch') else None
+    orig = p.g.key
+    def k(code, *a, **kw2):
+        st = orig(code, *a, **kw2); p.log('    key %s: pf=%s pfx=%s pfy=%s inv=%s stat=%s sa=%s verb=%r msg=%r' % (code, st.get('pf'), st.get('pfx'), st.get('pfy'), st.get('inv'), st.get('stat'), st.get('sa'), st.get('verb'), st['msg'][-40:])); return st
+    p.g.key = k
+    try: swap_weapon(p, int(os.environ.get('SE_OBJ', '1')))
+    finally: p.g.key = orig
+
 def seg_keys(p, kw):
     """dev: press the keys in SE_KEYS (space separated), a shot after each (keyNN.png)"""
     if os.environ.get('SE_AT'): p.walk(*map(int, os.environ['SE_AT'].split(',')))
     for i, k in enumerate(os.environ.get('SE_KEYS', '').split()):
-        st = p.key(k, 'key'); p.log('  key %s: L%d (%d,%d) msg=%r' % (k, st['L'], st['X'], st['Y'], st['msg'][-80:])); p.g.shot('key%02d.png' % i)
+        st = p.key(k, 'key'); p.log('  key %s: L%d (%d,%d) pf=%s pfx=%s pfy=%s inv=%s stat=%s msg=%r' % (k, st['L'], st['X'], st['Y'], st.get('pf'), st.get('pfx'), st.get('pfy'), st.get('inv'), st.get('stat'), st['msg'][-80:])); p.g.shot('key%02d.png' % i)
 
 # ---- talk sweep -------------------------------------------------------------------------------
 def talk(p, kw):
@@ -1190,7 +1295,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, swap=seg_swap, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
