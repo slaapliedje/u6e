@@ -6,7 +6,7 @@
 >   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
 >   docs/formats/converse.md §6c.
 > - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
-> - Last updated: 2026-12-02 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali, fabozz, aiela, kurak, barako, disquiqui played by the bot). U6's route: bot_walkthrough.md.
+> - Last updated: 2026-12-05 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali, fabozz, aiela, kurak, barako, disquiqui, jukari played by the bot). U6's route: bot_walkthrough.md.
 
 Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
 in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
@@ -53,7 +53,7 @@ Where each bit comes from (read from the scripts and docs):
 | kurak | back from the cage: the cave up (74,196) to (986,413) over the stepping stones; by Wamap's village to the swamp's cave (821,349) (163 quality 105) down to level 2 by (149,236); the cave up (13,245) (227 quality 114) to Topuru's tunnel mouth (685,374); west by Yolaru (600,330) to Aloron (16) at (409,284) in Kurak. He sleeps past sunrise: a rest to sunrise, then turns until he wakes. `unit`, `y`: "Aloron has already told Avatar how to enlist the aid of the Kuraks: Rescue Aiela"; Kurak's bit (flag 7 of 16) was set by her scene | flag 16; se_rest.md §2 |
 | barako | Kurak east to plate 13 (534,286), the hub, plate 7 out at Barako's plate 14 (376,173); Halawa (29) at (337,202): `hali` (Halisa held on a ledge by an ape; lore). The ledge above the falls can't be walked to: walking in from the south to the falls' foot (292,67) hatches the boulders (eggs (295,64), (299,65), chance 201, from more than 8 tiles off); light a grenade (137) and D)rop the lit one (138) onto (296,64), one east of the boulder's anchor: it bursts there (the engine's reading, se_deviations.md 5), the boulder goes west onto (292,64), and the falls (292,66) are gone. The cave behind (293,67) (163 quality 101) down to level 2 (45,130); the cave up (25,132) (quality 102) to the plateau (272,69), closed in; a gorilla; Halisa (30) at (273,99): her greeting is the rescue (Halawa's bit). Back the same way (272,68) down, (45,131) up, to Halawa: `unit`, `y`: Barako joins | boulder eggs (295,64)/(299,65); falls (292,66), cave (293,67); se_use.md §5b-5c; se_move.md §6; se_levels.md §1 |
 | disquiqui | Barako's plate 14, the hub, plate 2 out at plate 9 (369,604); Chafblum (20) at (383,559): `unit`, `y` to the plachta: the bell (43) and a jug of plachta (63) (too laden and he says "he's got too much stuff": the Avatar's bamboo pole, rattle and wire screen go to Aiela first); a spear (26) lies at (378,564); the jug on it (`On `) makes the spear of Shamap (1). The fire axe comes off (its readied place picked with no verb armed), the spear goes on. The party waits 10 tiles west of Sharptooth (181, the tyrannosaurus at (421,584)); the Avatar goes alone (solo, 1): one blow that lands, aimed at its own tile (its other cells are only drawn), puts it to sleep; the bell on that tile: "You put the bell on the dinosaur's neck.", Chafblum's bit. Party mode (0), the axe back | tyrannosaurus actor 181 at (421,584); se_use.md §5m, §5i; se_combat.md §3c |
-| jukari | Jumu (34) `hide`. U)se the extinguisher on the lava east of the village; the sacred cave: the sacred hide (19); also diamonds/emeralds; back: Jumu `unit` | sacred hide 19 at (170,100) L2; se_use.md §5o |
+| jukari | Disquiqui's plate 9, the hub, plate 3 out at plate 10 (689,775); Jumu (34) at (684,838): `hide` (lore). The flowing rock is a lava belt east of the village: from its west edge (761,835) the Avatar's fire extinguisher (94), U)sed on each of (762..765,835) in turn, hardens it (frozen lava 57, stays), a step onto each; out at (766,835) the way leads on to the sacred cave (929,844) (163 quality 120) down to level 2 (177,131); the sacred hide (19) at (170,100), no more lava there. Back up the same cave and over the hardened tiles to Jumu: he takes the hide; `unit`, `y`: Jukari joins. Jaguars and a pteranodon on the way: a reload if a member dies | sacred hide 19 at (170,100) L2; se_use.md §5o |
 | haakur | Grugorr (27) `unit`, `kruk`. Spider caves south of Haakur: burn webs with a lit torch (209) or grenade; the Shield of Krukk under a web; back to Grugorr | se_combat.md §3b (webs), se_use.md §5t |
 | sakkhra | Sysskarr (48) `unit`, `thun`. Up the vines north of the main teleporter area to the ledge over the Thunderer; blast the boulder so it rolls onto him; his death sets the bit | actor 180; se_use.md §5c (crush); se_combat.md §3d |
 | barrab | Balakai (19) `naka`, `root`. Lesser Mesa: fell the tall tree with the fire axe (bridge); the carnivorous orchid (292): kill its heads; the bulb (78); bring it to Balakai | se_combat.md §3b (tree 263), se_eggs.md §5 |
@@ -238,6 +238,13 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   pack, not readied things; it aimed at Sharptooth's drawn cells, which are only grass to a blow; and it routed
   through Sharptooth's body. With the whole party there the beast killed Aiela or Jimmy on every try, so the
   Avatar goes in alone. The engine's F2 rows now give, for SE's other actors, their sleep (`sl`) and kind (`on`).
+- 2026-12-05: jukari plays (from the disquiqui save). The walk from the village to the cave found no route: the land
+  east of the village is cut off by a lava belt, the flowing rock of Jumu's talk, and the step test (edges) stops
+  at its rim. Four hardened tiles at (762..765,835) cross it at its narrowest; the bot walks back over them with no
+  special care (the pass map after the level change sees them). The dev pass map now marks harmful ground (`+`) and,
+  with SE_FLOOD (and SE_FROM), the tiles the bot's own step test reaches (`o`): a plain flood over walkable tiles
+  had said the cave was reachable. A jaguar killed Rafkin on one try; the reload got through. Food is running low
+  (Shamuru had none on day 13).
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)

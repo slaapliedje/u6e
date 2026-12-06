@@ -1205,10 +1205,19 @@ def seg_reach(p, kw):
             b = min(seen, key=lambda t: abs(t[0] - tx) + abs(t[1] - ty)); p.log('    nearest of %d walkable: %s' % (len(seen), b))
 
 def seg_passmap(p, kw):
-    """dev: the pass map over SE_BOX x0,y0,x1,y1 into passmap.txt (. walkable, ~ water, # neither), then a walk to SE_SHOT x,y and a shot"""
+    """dev: the pass map over SE_BOX x0,y0,x1,y1 into passmap.txt (. walkable, + walkable but harmful, ~ water, # neither), then a walk to SE_SHOT x,y and a shot"""
     p.nav.refresh(); x0, y0, x1, y1 = map(int, os.environ['SE_BOX'].split(','))
+    reach = set()
+    if os.environ.get('SE_FLOOD'):                                   # o: reached from here by the bot's own step test (edges, diagonals)
+        from nav import DIRV, DBIT
+        q = [tuple(map(int, os.environ['SE_FROM'].split(','))) if os.environ.get('SE_FROM') else p.nav.pos()]; reach = set(q)
+        for cx, cy in q:
+            for dx, dy in list(DIRV.values()) + list(DBIT):
+                n = (cx + dx, cy + dy)
+                if n in reach or not (x0 <= n[0] <= x1 and y0 <= n[1] <= y1): continue
+                if p.nav.cost(*n) is not None and p.nav.step_ok(cx, cy, *n): reach.add(n); q.append(n)
     with open(os.path.join(p.g.out, 'passmap.txt'), 'w') as f:
-        for y in range(y0, y1 + 1): f.write('%4d ' % y + ''.join('.' if p.nav.cost(x, y) is not None else '~' if p.nav.pm[(y % p.nav.span) * p.nav.span + x % p.nav.span] & 8 else '#' for x in range(x0, x1 + 1)) + '\n')
+        for y in range(y0, y1 + 1): f.write('%4d ' % y + ''.join('o' if (x, y) in reach else {None: None, 25: '+'}.get(p.nav.cost(x, y), '.') or ( '~' if p.nav.pm[(y % p.nav.span) * p.nav.span + x % p.nav.span] & 8 else '#') for x in range(x0, x1 + 1)) + '\n')
     if os.environ.get('SE_SHOT'):
         tx, ty = map(int, os.environ['SE_SHOT'].split(',')); p.walk(tx, ty); p.idle(); p.g.shot('there.png')
 
@@ -1254,6 +1263,73 @@ def seg_reload(p, kw):
     """dev: Ctrl-R slot 1 (after a save:NAME)"""
     restore(p, 'slot 1')
 
+JUMU, HIDE, EXTINGUISHER, FROZEN_LAVA = 34, 19, 94, 57
+LAVA_EDGE, LAVA_WAY = (761, 835), ((762, 835), (763, 835), (764, 835), (765, 835))   # the flowing rock east of the village: four tiles hardened, one by one, from the west
+HIDE_AT, SACRED_CAVE, SACRED_VIA, SACRED_UP = (170, 100), (929, 844), (), (177, 132)   # the sacred hide on level 2; the cave far east of the village (163 quality 120, to (177,132))
+
+def probe_box(p):
+    """dev (SE_BOX set): the pass map where the party stands into passmap.txt, then the segment ends"""
+    if not os.environ.get('SE_BOX'): return False
+    seg_passmap(p, {}); return True
+
+def seg_jukari(p, kw):
+    """Jumu (34), chief of the Jukari: `hide`, the sacred hide (19) lost beyond the flowing rock. The fire
+    extinguisher (94, the Avatar's) U)sed on lava hardens it (se_use.md §5o): the way to the hide on level 2;
+    back with it, Jumu's `unit` (yes)"""
+    arm(p); set_close(p)
+    x, y = p.nav.pos()
+    if p.g.state['L'] == 0 and x < 600: hub(p, ((9, False), (3, False)))     # Disquiqui's plate 9 to the hub, the hub's plate 3 out at plate 10 (689,775)
+    out = {}
+    def jumu():
+        w = p.g.where(JUMU)
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, JUMU)
+        out['hide'] = say(p, JUMU, ['hide'])
+    if count(p, HIDE) == 0 and p.g.state['L'] == 0 and p.nav.pos()[0] < 800:
+        retried(p, 'jumu', jumu); p.log('  Jumu: %r' % out.get('hide', '')[-300:])
+    def cross():
+        gather(p); p.rest_if_hurt(0.6)
+        p.walk(*LAVA_EDGE); gather(p, r=2)
+        for tx, ty in LAVA_WAY:
+            x, y = p.nav.pos()
+            if (x, y) == (tx, ty) or x > tx: continue
+            if (tx - x, ty - y) not in VDIR: p.issue('route', 'not beside the lava (%d,%d): at (%d,%d)' % (tx, ty, x, y)); return
+            st = p.use_pack(EXTINGUISHER)
+            if st and asks_on(st):
+                for _ in range(tx - x): st = p.key('right', 'aim')
+                st = p.key('ret', 'the lava')
+            p.log('  extinguisher on (%d,%d): %r' % (tx, ty, st and st['msg'][-60:])); p.idle()
+            st = p.key(VDIR[(tx - x, ty - y)], 'onto the hardened lava')
+            if p.nav.pos() != (tx, ty): p.issue('route', 'could not step onto the hardened lava (%d,%d): %r' % (tx, ty, st['msg'][-60:])); return
+        st = p.key('right', 'off the lava'); p.log('  over the lava: at %s' % (p.nav.pos(),))
+        p.nav.refresh()                                                # the hardened tiles are walkable now
+    if count(p, HIDE) == 0 and p.g.state['L'] == 0 and p.nav.pos()[0] < LAVA_EDGE[0] + 2: retried(p, 'lava', cross)
+    def down():
+        gather(p); p.rest_if_hurt(0.6)
+        if p.g.state['L'] == 0 and not down_or_up(p, SACRED_CAVE, 2, via=SACRED_VIA): return   # round the mountains: the route search's limit
+        gather(p); light(p)
+    if count(p, HIDE) == 0: retried(p, 'sacred cave', down)
+    if probe_box(p): return
+    def hide():
+        if p.g.state['L'] != 2: p.issue('route', 'not on level 2 for the hide: L%d' % p.g.state['L']); return
+        get_at(p, *HIDE_AT, HIDE)
+    if count(p, HIDE) == 0: retried(p, 'hide', hide)
+    p.log('  sacred hide %d' % count(p, HIDE))
+    if count(p, HIDE) == 0: p.issue('route', 'no sacred hide'); return
+    def back():
+        gather(p); p.rest_if_hurt(0.6)
+        if p.g.state['L'] == 2 and not down_or_up(p, SACRED_UP, 0): return
+        gather(p)
+        w = p.g.where(JUMU)
+        if w: p.walk(w[0], w[1], near=3)                              # back over the hardened lava
+        wait_for_day(p, JUMU)
+        out['unit'] = say(p, JUMU, ['unit'], yes=True)
+    retried(p, 'jumu again', back)
+    r = out.get('unit', ''); p.log('  Jumu: %r' % r[-400:])
+    if JUMU not in chiefs(p): p.issue('route', 'Jukari has not joined (chiefs %s)' % [CHIEFS[c] for c in chiefs(p)])
+    if 'sacred hide' not in r.lower(): p.issue('route', 'Jumu did not speak of the sacred hide')
+    set_close(p)
+
 def seg_swap(p, kw):
     """dev: swap_weapon to SE_OBJ, the state logged per key"""
     w = p.watch if hasattr(p, 'watch') else None
@@ -1295,7 +1371,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, swap=seg_swap, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, swap=seg_swap, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
