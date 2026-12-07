@@ -6,7 +6,7 @@
 >   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
 >   docs/formats/converse.md §6c.
 > - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
-> - Last updated: 2026-12-05 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali, fabozz, aiela, kurak, barako, disquiqui, jukari played by the bot). U6's route: bot_walkthrough.md.
+> - Last updated: 2026-12-06 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali, fabozz, aiela, kurak, barako, disquiqui, jukari, haakur played by the bot). U6's route: bot_walkthrough.md.
 
 Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
 in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
@@ -54,7 +54,7 @@ Where each bit comes from (read from the scripts and docs):
 | barako | Kurak east to plate 13 (534,286), the hub, plate 7 out at Barako's plate 14 (376,173); Halawa (29) at (337,202): `hali` (Halisa held on a ledge by an ape; lore). The ledge above the falls can't be walked to: walking in from the south to the falls' foot (292,67) hatches the boulders (eggs (295,64), (299,65), chance 201, from more than 8 tiles off); light a grenade (137) and D)rop the lit one (138) onto (296,64), one east of the boulder's anchor: it bursts there (the engine's reading, se_deviations.md 5), the boulder goes west onto (292,64), and the falls (292,66) are gone. The cave behind (293,67) (163 quality 101) down to level 2 (45,130); the cave up (25,132) (quality 102) to the plateau (272,69), closed in; a gorilla; Halisa (30) at (273,99): her greeting is the rescue (Halawa's bit). Back the same way (272,68) down, (45,131) up, to Halawa: `unit`, `y`: Barako joins | boulder eggs (295,64)/(299,65); falls (292,66), cave (293,67); se_use.md §5b-5c; se_move.md §6; se_levels.md §1 |
 | disquiqui | Barako's plate 14, the hub, plate 2 out at plate 9 (369,604); Chafblum (20) at (383,559): `unit`, `y` to the plachta: the bell (43) and a jug of plachta (63) (too laden and he says "he's got too much stuff": the Avatar's bamboo pole, rattle and wire screen go to Aiela first); a spear (26) lies at (378,564); the jug on it (`On `) makes the spear of Shamap (1). The fire axe comes off (its readied place picked with no verb armed), the spear goes on. The party waits 10 tiles west of Sharptooth (181, the tyrannosaurus at (421,584)); the Avatar goes alone (solo, 1): one blow that lands, aimed at its own tile (its other cells are only drawn), puts it to sleep; the bell on that tile: "You put the bell on the dinosaur's neck.", Chafblum's bit. Party mode (0), the axe back | tyrannosaurus actor 181 at (421,584); se_use.md §5m, §5i; se_combat.md §3c |
 | jukari | Disquiqui's plate 9, the hub, plate 3 out at plate 10 (689,775); Jumu (34) at (684,838): `hide` (lore). The flowing rock is a lava belt east of the village: from its west edge (761,835) the Avatar's fire extinguisher (94), U)sed on each of (762..765,835) in turn, hardens it (frozen lava 57, stays), a step onto each; out at (766,835) the way leads on to the sacred cave (929,844) (163 quality 120) down to level 2 (177,131); the sacred hide (19) at (170,100), no more lava there. Back up the same cave and over the hardened tiles to Jumu: he takes the hide; `unit`, `y`: Jukari joins. Jaguars and a pteranodon on the way: a reload if a member dies | sacred hide 19 at (170,100) L2; se_use.md §5o |
-| haakur | Grugorr (27) `unit`, `kruk`. Spider caves south of Haakur: burn webs with a lit torch (209) or grenade; the Shield of Krukk under a web; back to Grugorr | se_combat.md §3b (webs), se_use.md §5t |
+| haakur | From Jukari: the heavy tools M)oved to Jimmy; food from the Jukari huts (666-670,810-812); Jukari's plate 10, the hub, plate 7 to Barako (376,173) for the pile of 17 pinde at (390,201) (a lit torch lies on each sliding door there: G)et it, then U)se the door), and back. Three torches from the tree by the Haakur cave (843,655), a tarred strip on each branch. The spiders' cave (905,748) to (209,92) L2: every web on the way and under any spider within 6 is burnt with a lit torch in the Avatar's own hand (webs kept off every walk: a step on one may hold the walker, and the lead passes on); the shield of Krukk (2) at (229,44) under a web. Back up, the cave (845,653) to (141,60) L2, the party trailing in party mode (behind that cave's foot lies a pocket reached only over its tile); Grugorr (27) at (141,39): the first talk sets the task, the second (`Does Avatar have shield?` yes) takes the shield: Haakur joins. Out through (141,61): the climb gathers every member | se_combat.md §3b, §3h; se_use.md §4, §5s, §5t; se_rest.md §4; se_levels.md §1, §3 |
 | sakkhra | Sysskarr (48) `unit`, `thun`. Up the vines north of the main teleporter area to the ledge over the Thunderer; blast the boulder so it rolls onto him; his death sets the bit | actor 180; se_use.md §5c (crush); se_combat.md §3d |
 | barrab | Balakai (19) `naka`, `root`. Lesser Mesa: fell the tall tree with the fire axe (bridge); the carnivorous orchid (292): kill its heads; the bulb (78); bring it to Balakai | se_combat.md §3b (tree 263), se_eggs.md §5 |
 | yolaru | Apaton (17) `unit`, `y`, `myrm` (the reason), then bring 10 obsidian swords (33): from Nahuatla warriors (Huitlapacti's `Guards!` spawns them, each carries a sword) or bought from Atlipacta (18) for emeralds | convkw 17; se_eggs.md §4 kit; EVENT 1 |
@@ -245,6 +245,31 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   with SE_FLOOD (and SE_FROM), the tiles the bot's own step test reaches (`o`): a plain flood over walkable tiles
   had said the cave was reachable. A jaguar killed Rafkin on one try; the reload got through. Food is running low
   (Shamuru had none on day 13).
+
+- 2026-12-06: jukari's proof of 2026-12-05 (26cdcc2) was hollow: after the climb out of the sacred cave the
+  companions never moved again and the Avatar finished alone. The arrival puts everyone on the landing, then the
+  followers' routine five times; Triolo took the cave's tile, the others stood beside him and stay put (movement_turns.md
+  §3c). DOS does the same: only the leader's step changes the level (0x1553a) and a follower's step uses the walker's own
+  test, so a follower may stand on a cave tile; the engine matches. The bot now walks a member off the cave tile after an
+  arrival, fetches stuck members one by one in solo (a soloist passes through members but may not enter a cave tile),
+  and reports anyone left behind at the end of every segment. Re-proved from the disquiqui save: 0 issues, the party
+  together.
+- 2026-12-06: haakur plays (from the jukari save). Found on the way:
+  - SE hands a thing (M)ove) only to a member within 4 tiles on a tile that is seen: at night a torch first.
+  - U)se snaps the display back to the Avatar, so only a torch in the Avatar's own hand can be picked to burn a web;
+    the bot lights the Avatar's own torch.
+  - A spider on a web cannot be struck (the blow lands on the web); the bot burns the web under it instead.
+  - A step onto a web may hold the walker (se_combat.md §3h); held, the Avatar passes the lead to the next member and
+    the bot was driving Triolo. Webs are now kept off every walk in the spider caves, and a hold is waited out.
+  - With no food and no pinde nothing healed, and every trip through the spiders killed members. The bot now stocks
+    food at the Jukari huts (most of it lies on tables, reached from any side) and fetches the 17 pinde by Barako.
+  - Barako's sliding doors each have a lit torch lying on them, and U)se in a direction takes the top thing: the bot
+    cancels the torch's `On`, gets it, then opens the door.
+  - Grugorr's cave foot has a pocket behind it reached only over the cave tile; no solo fetch there, and the party
+    leaves through the cave, whose climb gathers everyone.
+  - A foe the party could not reach was fought 29 times over; the SE bot now walks past after one stalled fight.
+  - Hatari was ended from outside several times (a plain kill signal: it shuts down cleanly with `Floppy B: has been
+    removed`), sender not found; the bot now relaunches itself up to 3 times, and on a hang too.
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)

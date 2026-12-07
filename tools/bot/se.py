@@ -13,8 +13,8 @@ import json, os, shutil, signal, subprocess, sys, time
 from u6bot import Game
 from play import Player, keywords, SKIP_WORDS, Danger
 from nav import NavError
-from run import checkpoint, restore, ckpt_dir, CKPT_FILES, ready, get_at, count, drop_here
-from nav import VDIR
+from run import checkpoint as _checkpoint, restore, ckpt_dir, CKPT_FILES, ready, get_at, count, drop_here
+from nav import VDIR, DIRV
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -22,6 +22,17 @@ REF = os.path.join(ROOT, os.environ.get('SE_REFDATA', 'refdata/dos/savage/SAVAGE
 VM_ERRORS = ('unknown command', 'control char', 'error')        # the interpreter's own complaints (converse.md §6c)
 
 MACHINE = os.environ.get('BOT_MACHINE', 'falcon')    # st / tt / falcon
+
+
+def checkpoint(p, hd, out, name):
+    """run.checkpoint, made sure: a stray key ('1' with the slot page not open puts the Avatar alone) is undone and
+    the save tried again; an issue if it never says saved"""
+    for t in range(3):
+        _checkpoint(p, hd, out, name); msg = p.g.state['msg']
+        if 'saved' in msg.lower(): return True
+        if 'Solo' in msg: p.key('0', 'party mode')
+        p.idle(); p.key('space', 'settle')
+    p.issue('save', 'checkpoint %s never saved: %r' % (name, p.g.state['msg'][-40:])); return False
 
 def prepare(hd, tough, start=None):
     """the drive: build/SE.PAK, or with start='x,y' a pack whose party starts there (mkworld's start, as
@@ -219,22 +230,79 @@ def far_members(p, r):
     x, y = p.nav.pos(); ids = {m['id'] for m in p.g.state['party']} - {1}
     return [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in ids and max(abs(a['x'] - x), abs(a['y'] - y)) > r]
 
+def off_cave(p):
+    """after an arrival a follower may stand on the cave's tile (its place behind the leader), boxed in by the others,
+    who stay beside it (movement_turns.md §3c): each such member in solo, walked off beside the Avatar (stepping off a
+    cave is allowed, onto one is not, se_levels.md §1), then party mode"""
+    lv = p.g.state['L']; party = p.g.state['party']
+    on = [(k, a) for k, m in enumerate(party) for a in p.g.actors() if a['id'] == m['id'] and a['id'] != 1 and (lv, a['x'], a['y']) in p.nav.avoid]
+    if not on: return
+    home = p.nav.pos(); p.idle(); p.log('  on the cave tile: %s' % [(a['id'], a['x'], a['y']) for _, a in on])
+    try:
+        for k, a in on:
+            st = p.key(str(k + 1), 'solo'); p.solo = True
+            if 'Solo' not in st['msg']: continue
+            try: p.walk(home[0], home[1], near=1)
+            except NavError as e: p.log('  off the cave %d: %s' % (a['id'], e))
+    finally:
+        st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']
+        if p.solo: p.issue('party', 'party mode refused off the cave: %r' % st['msg'][-40:])
+
+def fetch(p, walk, r=4, only=None):
+    """the followers jammed (the first boxed in by the others, who stay as they stand beside it; or caught in a pocket,
+    movement_turns.md §3c): each far member in solo (key 1 + its place), walked to beside the Avatar (a soloist passes
+    through the others), then party mode (0), as a player would"""
+    home = p.nav.pos(); party = [m for m in p.g.state['party']]
+    far = {aid for aid, _, _ in far_members(p, r)}
+    if only is not None: far &= set(only)
+    if not far: return True
+    p.log('  fetching %s to %s' % (sorted(far), home))
+    p.idle()
+    try:
+        for k, m in enumerate(party):
+            if m['id'] not in far or m.get('hp', 1) <= 0: continue
+            st = p.key(str(k + 1), 'solo'); p.solo = True
+            if 'Solo' not in st['msg']: p.log('  solo %d: %r' % (m['id'], st['msg'][-40:])); continue
+            try: walk(home[0], home[1], near=2)
+            except NavError as e: p.log('  fetch %d: %s' % (m['id'], e))
+    finally:
+        st = p.key('0', 'party mode')
+        if 'Not everyone' in st['msg']:                              # a soloist more than 8 off: the Avatar goes to it, then party mode
+            p.key('1', 'solo'); fm = far_members(p, 6)
+            if fm:
+                try: walk(fm[0][1], fm[0][2], near=3)
+                except NavError as e: p.log('  to %d: %s' % (fm[0][0], e))
+            st = p.key('0', 'party mode')
+        p.solo = 'Party' not in st['msg']
+        p.log('  %r; far now %s' % (st['msg'][-30:], far_members(p, r)))
+        if p.solo: p.issue('party', 'party mode refused after the fetch: %r' % st['msg'][-40:])
+    for aid, mx, my in [m for m in far_members(p, r) if only is None or m[0] in only][:1]:   # cut off but for a cave's tile (a soloist may not enter it): led over it instead
+        try: walk(mx, my, near=2)
+        except NavError as e: p.log('  lead %d: %s' % (aid, e)); break
+        shuffle(p, 8); p.log('  led: far now %s' % far_members(p, r))
+    return not [m for m in far_members(p, r) if only is None or m[0] in only]
+
+def shuffle(p, n):
+    """the Avatar steps to a free neighbour and back, n steps: the followers move only when the leader steps (movement_turns.md §3c)"""
+    x, y = p.nav.pos(); occ = {(a['x'], a['y']) for a in p.g.actors()}
+    for d, (dx, dy) in ((d, v) for v, d in VDIR.items() if abs(v[0]) + abs(v[1]) == 1):
+        if (x + dx, y + dy) not in occ and p.nav.cost(x + dx, y + dy) is not None and p.nav.step_ok(x, y, x + dx, y + dy):
+            back = VDIR[(-dx, -dy)]
+            for i in range(n): p.key(d if i % 2 == 0 else back, 'shuffle')
+            return
+    for _ in range(n): p.key('space', 'shuffle')
+
 def keep_party(p):
     """p.walk in legs, the party gathered after each: a follower only scores its eight neighbours (movement_turns.md
-    §3c) and is caught on a wall or in a wood by a long walk, as in DOS; a player walks back for it and leads it on in
-    short steps. A leg is LEG tiles, halved (to 1) after a gather that fails and grown back after one that holds; after
+    §3c) and is caught on a wall or in a wood by a long walk, as in DOS, or the line jams (the first boxed in by the
+    others, who stay beside it); a player fetches each in solo (walking back to lead them failed: they jam again). A leg is LEG tiles, halved (to 1) after a gather that fails and grown back after one that holds; after
     12 walks back a straggler is left (a plate's gather brings it, se_levels.md §1b). Wraps p.walk (talk_to and get_at
     walk through it)"""
     orig = p.walk
     def regroup():
+        if getattr(p, 'loose', False): return True                    # where a climb will gather them (se_levels.md §3: the gather brings every member along)
         if gather(p, r=4, turns=4): return True
-        for aid, mx, my in far_members(p, 4):
-            if max(abs(mx - p.nav.pos()[0]), abs(my - p.nav.pos()[1])) > 40: continue      # out of DOS's reach: it does not move
-            p.log('  back for %d at (%d,%d)' % (aid, mx, my))
-            try: orig(mx, my, near=1)
-            except NavError as e: p.log('  (%s)' % e); continue
-            gather(p, r=3, turns=6)
-        return False
+        return fetch(p, orig)                                        # caught or jammed (a follower moves only beside those before it): each fetched in solo
     def walk(tx, ty, **kw):
         if getattr(p, 'solo', False): return orig(tx, ty, **kw)              # one member alone: nobody follows
         lv = p.g.state['L']; leg = LEG; backs = 0
@@ -461,6 +529,8 @@ def retried(p, name, fn, tries=4):
         try: fn()
         except Danger as e:                                                # a member near death with no heal: the walk gives up; a reload
             danger = e; held.append(('danger', str(e)))
+        except NavError as e:                                              # stuck on the way (a foe that keeps the way, a jam): a reload too
+            danger = e; held.append(('route', 'NavError: %s' % e))
         finally: p.issue = real
         lost = ids - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0}
         if danger and t == tries - 1: raise danger
@@ -802,13 +872,19 @@ def collect(p, rounds=4, only=None):
 
 TORCH, LIT_TORCH = 208, 209
 
-def light(p):
-    """underground, a lit torch in someone's hand (se_use.md §5t: U)se a torch, it is readied lit in a free arm; it
-    lights the dark, lighting.md): the party sees, and fights, only what it can see"""
-    if p.g.state['L'] == 0: return True
+def light(p, force=False):
+    """underground (or force: night on the surface), a lit torch in someone's hand (se_use.md §5t: U)se a torch, it is
+    readied lit in a free arm; it lights the dark, lighting.md): the party sees, and fights, only what it can see"""
+    if p.g.state['L'] == 0 and not force: return True
     p.g.objects()
     if any(r['obj'] == LIT_TORCH for r in p.g.ready): return True
-    st = p.use_pack(TORCH); p.idle()
+    mine = [r for r in p.g.objects()[1] if r['obj'] == TORCH and r.get('own', 1) == 1 and not r.get('in', 0)]
+    if mine:                                                        # the Avatar's own first: only a torch in the Avatar's hand can burn a web (U)se snaps the display back to the Avatar)
+        p.key('u'); st = p.display_pick(mine[0])
+        if st is None: p.idle()
+    else: st = p.use_pack(TORCH)
+    p.idle()
+    if p.g.state.get('pf'): p.key('f10', 'shut the display')     # left open ("No place to put!"), the arrows would move its crosshair, not the party
     p.g.objects(); ok = any(r['obj'] == LIT_TORCH for r in p.g.ready)
     p.log('  torch: %r lit=%s (torches left %d)' % (st and st['msg'][-50:], ok, count(p, TORCH)))
     return ok
@@ -859,13 +935,22 @@ SWAMP_BRANCHES = ((986, 314),)                            # a tree branch (206) 
 # the head's cave up (227 quality 119) to (956,235); the cave south of the Urali village (163 quality 106) down to
 # level 2 (74,196), the one way to Aiela's cage (the swinging door 275); she stands inside at (116,162)
 
-def down_or_up(p, cave, want, via=()):
+def down_or_up(p, cave, want, via=(), step=None):
     """walk onto a cave (by the tiles via: a long swamp walk is more than the route search's limit) and check the
-    level it took the party to"""
+    level it took the party to. step: the direction of the last step onto it; the members arrive behind the leader's
+    facing (movement_turns.md §3c), so it picks the side they land on (a pocket behind a cave reached only through it)"""
     for t in via: p.walk(*t, near=2); gather(p)
-    p.walk(*cave); p.idle()
+    if step:
+        dx, dy = DIRV[step]; before = (cave[0] - dx, cave[1] - dy)
+        try: p.walk(*before); p.idle(); p.key(step, 'onto the cave')
+        except NavError as e: p.log('  to %s before the cave: %s' % (before, e))
+    if p.g.state['L'] != want: p.walk(*cave)
+    p.idle()
     st = p.g.state; p.log('  cave (%d,%d): L%d (%d,%d)' % (cave + (st['L'], st['X'], st['Y'])))
     if st['L'] != want: p.issue('route', 'the cave (%d,%d) did not lead to level %d: L%d (%d,%d)' % (cave + (want, st['L'], st['X'], st['Y']))); return False
+    if getattr(p, 'loose', False): return True                       # the members trail in party mode (followers may cross the cave's tile; a soloist may not)
+    off_cave(p)
+    if not gather(p, r=4, turns=4): fetch(p, p.walk)   # the arrival may jam the line at a cave mouth (Triolo on the cave tile, boxed in)
     return True
 
 def seg_aiela(p, kw):
@@ -1330,6 +1415,283 @@ def seg_jukari(p, kw):
     if 'sacred hide' not in r.lower(): p.issue('route', 'Jumu did not speak of the sacred hide')
     set_close(p)
 
+GRUGORR, KRUKK_SHIELD, WEB, BRANCH, TARRED = 27, 2, 17, 206, 191
+SHIELD_AT, HAAKUR_CAVE, HAAKUR_VIA = (229, 44), (845, 653), ((762, 768), (814, 711))   # the shield under a web on level 2; the cave (163 quality 110) to Grugorr's caves (141,61)
+JIMMY = 4
+HAAKUR_LIGHTEN = (136, 177, 124, 94)                       # the bucket, the wire screen, the rattle, the extinguisher (done with): to Jimmy
+SPIDER_CAVE, SPIDER_UP, GRUGORR_UP = (905, 748), (209, 92), (141, 61)   # the spiders' cave (163 quality 104) to (209,92) on level 2, and the caves up
+HAAKUR_TREE = ((843, 655), (844, 655))                    # a tree by the cave, and the tile beside it to pull branches from (se_use.md §1)
+
+def torches(p, want=3):
+    """torches for the dark and for the webs: branches pulled from a tree (U)se on the tree's tile), a tarred strip on each (§5s)"""
+    (tx, ty), (sx, sy) = HAAKUR_TREE
+    while count(p, TORCH) < want and count(p, TARRED) > 0:
+        if count(p, BRANCH) == 0:
+            p.walk(sx, sy); p.idle()
+            if p.nav.pos() != (sx, sy): p.issue('route', 'not beside the tree: at %s' % (p.nav.pos(),)); return
+            st = p.key('u', 'use'); st = p.key(VDIR[(tx - sx, ty - sy)], 'the tree'); p.idle()
+            p.log('  tree: %r' % st['msg'][-60:])
+            if count(p, BRANCH) == 0: p.issue('route', 'no branch from the tree: %r' % st['msg'][-60:]); return
+        c = count(p, TORCH); use_on_pack(p, TARRED, BRANCH, 'a torch')
+        if count(p, TORCH) <= c: p.issue('route', 'no torch made'); return
+    p.log('  torches %d, tarred strips %d' % (count(p, TORCH), count(p, TARRED)))
+
+FOODS = (61, 62, 93, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 113, 114, 120, 197, 213, 214)   # se_rest.md §4
+JUKARI_STORE, PINDE_PILE = (668, 811), (390, 201)   # (the pile: 17 pinde loose on the ground, the new game's object list)                                    # loose meat, fish, chops and roast pteranodon by the Jukari huts (666-670, 810-812)
+
+def provision(p, at, want=12, r=3):
+    """G)et loose food lying within r of `at` until the party carries `want` (se_rest.md §4: a rest of more than 4
+    hours eats one each and heals 5 HP; the pack's food runs out on the long walks)"""
+    have = lambda: sum(count(p, f) for f in FOODS)
+    n0 = have(); skip = set()
+    if n0 >= want: return
+    try: p.walk(*at, near=r + 1)                                       # the objects are listed only round the party: there first
+    except NavError as e: p.log('  provision: to %s: %s' % (at, e)); return
+    for _ in range(want * 2):
+        if have() >= want: break
+        av = [m for m in p.g.state['party'] if m['id'] == 1][0]
+        if av.get('wt', 0) > 0.85 * av.get('lim', 1): p.log('  provision: the Avatar is full'); break
+        fs = [o for o in p.g.objects()[0] if o['obj'] in FOODS and max(abs(o['x'] - at[0]), abs(o['y'] - at[1])) <= r and not o.get('in') and (o['x'], o['y']) not in skip]
+        if not fs: break
+        x, y = p.nav.pos(); o = min(fs, key=lambda o: abs(o['x'] - x) + abs(o['y'] - y))
+        c0 = have()
+        try: p.walk(o['x'], o['y'], near=1)                          # on a table: G)et reaches it from any side, the diagonals too
+        except NavError as e: p.log('  provision: %s' % e); skip.add((o['x'], o['y'])); continue
+        x, y = p.nav.pos(); d = VDIR.get((o['x'] - x, o['y'] - y))
+        if d: st = p.act('g', d, 'get food'); p.log('  get at (%d,%d): %r' % (o['x'], o['y'], st['msg'][-60:]))
+        if have() <= c0: skip.add((o['x'], o['y']))
+    p.log('  provision: food %d -> %d' % (n0, have()))
+
+def seg_haakur(p, kw):
+    try: _seg_haakur(p, kw)
+    finally: p.shun = None; web_avoid(p, ())
+
+def _seg_haakur(p, kw):
+    """Grugorr (27), chief of the Haakur, in the caves on level 2: `unit`, `kruk`: the spiders' cave, the shield of
+    Krukk (2) under a web. A lit torch on a web burns it and every web touching it, wave after wave (se_use.md §5s,
+    §5t); the shield taken back to Grugorr: Haakur joins"""
+    p.shun = web_shun(p)
+    arm(p); set_close(p)
+    def tree():
+        gather(p); p.rest_if_hurt(0.6)
+        for t in HAAKUR_VIA:
+            if p.nav.pos()[1] > t[1] + 20: p.walk(*t, near=3); gather(p)
+        torches(p)
+        if count(p, TORCH) + count(p, LIT_TORCH) < 2: raise NavError('only %d torches made' % count(p, TORCH))   # a reload: the spiders' cave without them is death
+        hand_over()
+    def hand_over():
+        me = next(m for m in p.g.state['party'] if m['id'] == 1)
+        if me.get('lim') and me['wt'] > me['lim'] * 0.7 and in_party(p, JIMMY):   # the Avatar laden: the shield would be "too heavy"; in daylight, all in view
+            if not 6 * 60 <= p.g.state.get('min', 720) < 19 * 60: light(p, force=True)   # a member is "here" only on a tile seen (se_move.md §5): at night, a torch
+            for o in HAAKUR_LIGHTEN:
+                if not count(p, o, 1): continue
+                j = p.actor(JIMMY)
+                if j and max(abs(j['x'] - p.nav.pos()[0]), abs(j['y'] - p.nav.pos()[1])) > 1:   # M)ove to a member: beside it only ("Out of range!")
+                    try: p.walk(j['x'], j['y'], near=1)
+                    except NavError as e: p.log('  to Jimmy: %s' % e)
+                show(p, 1); p.key('f10', 'shut the display')               # its pack stays the listed one; open, the M)ove's crosshair would start in it
+                give_one(p, o, 1, JIMMY)
+            p.log('  loads: %s' % ' '.join('%d:%s/%s' % (m['id'], m.get('wt'), m.get('lim')) for m in p.g.state['party']))
+    def restock():                                                   # Aphazz's offering for the spiders' bites: the pile of 17 pinde by Barako
+        if p.nav.pos()[0] > 600: hub(p, ((10, False), (7, False)))    # Jukari's plate 10 (689,775), the hub, out at Barako's plate 14 (376,173)
+        if not get_at(p, *PINDE_PILE, PINDE, tries=3): p.issue('route', 'no pinde at %s' % (PINDE_PILE,))
+        p.log('  pinde %d' % count(p, PINDE))
+        hub(p, ((14, False), (3, False)))                              # back: plate 14, the hub, out at plate 10 by Jukari
+    if p.g.state['L'] == 0 and count(p, KRUKK_SHIELD) == 0 and count(p, PINDE) < 5: hand_over(); retried(p, 'pinde', restock)
+    if p.g.state['L'] == 0 and count(p, KRUKK_SHIELD) == 0 and p.nav.pos()[0] < 760: provision(p, JUKARI_STORE); p.rest_if_hurt(0.8)
+    if p.g.state['L'] == 0 and count(p, KRUKK_SHIELD) == 0: retried(p, 'torches', tree)
+    def down():
+        gather(p); p.rest_if_hurt(0.6)
+        p.loose = True                                               # the spiders' caves: no fetching there, the climb out gathers the party
+        if p.g.state['L'] == 0 and not down_or_up(p, SPIDER_CAVE, 2): return
+        light(p)
+    if count(p, KRUKK_SHIELD) == 0: retried(p, 'spider cave', down)
+    if probe_box(p): return
+    def shield():
+        if p.g.state['L'] != 2: p.issue('route', 'not on level 2 for the shield: L%d' % p.g.state['L']); return
+        light(p); p.loose = True
+        if not through_webs(p, SHIELD_AT): return
+        p.loose = True; get_at(p, *SHIELD_AT, KRUKK_SHIELD)
+    if count(p, KRUKK_SHIELD) == 0: retried(p, 'shield', shield)
+    p.log('  shield of Krukk %d' % count(p, KRUKK_SHIELD))
+    if count(p, KRUKK_SHIELD) == 0: p.issue('route', 'no shield of Krukk'); return
+    out = {}
+    def back():
+        gather(p); p.rest_if_hurt(0.6)
+        if p.g.state['L'] == 2 and p.nav.pos()[0] > 180:
+            light(p); p.loose = True
+            try:
+                if not through_webs(p, SPIDER_UP): return                # past the spiders on their webs (burnt, not fought), beside the cave
+                p.loose = True
+                if not down_or_up(p, SPIDER_UP, 0): return
+            finally: p.loose = False
+            if not gather(p, r=4, turns=4): fetch(p, p.walk)
+        if p.g.state['L'] == 0:
+            p.loose = True                                             # behind this cave's foot lies a pocket reached only over its tile: no solo fetch there
+            try:
+                if not down_or_up(p, HAAKUR_CAVE, 2): return
+                for _ in range(6): p.key('up', 'off the cave foot')   # north a few steps in party mode: the followers come over the cave's tile
+            finally: p.loose = False
+        gather(p); light(p)
+        w = p.g.where(GRUGORR)
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, GRUGORR)
+        out['unit'] = say(p, GRUGORR, ['unit'], yes=True)
+        for _ in range(3):                                             # the first talk sets the task; the next greets "Does <P> have shield?": yes
+            if 'takes the shield' in out['unit'] or GRUGORR in chiefs(p): break
+            p.idle(); p.key('space', 'the talk\'s last words'); p.idle()
+            out['unit'] += ' ' + say(p, GRUGORR, ['unit'], yes=True)
+        if GRUGORR in chiefs(p):                                       # out to the surface: the climb gathers every member (se_levels.md §3),
+            p.idle(); p.loose = True                                   # the ones left in the pocket behind the cave's foot too (no solo fetch: a soloist may not enter)
+            try: down_or_up(p, GRUGORR_UP, 0)
+            finally: p.loose = False
+            gather(p, r=4, turns=4) or fetch(p, p.walk)
+    retried(p, 'grugorr', back)
+    r = out.get('unit', ''); p.log('  Grugorr: %r' % r[-400:])
+    if GRUGORR not in chiefs(p): p.issue('route', 'Haakur has not joined (chiefs %s)' % [CHIEFS[c] for c in chiefs(p)])
+    if 'shield' not in r.lower(): p.issue('route', 'Grugorr did not speak of the shield')
+    set_close(p)
+
+def show(p, who):
+    """the display open on member who (its pack is the one the bot's object list gives)"""
+    p.idle(); st = p.g.state
+    if not st.get('pf'): st = p.key('tab', 'the display')
+    ids = [m['id'] for m in st['party']]
+    for _ in range(8):
+        if st.get('sa') == who or who not in ids: break
+        st = p.key('plus' if ids.index(who) > ids.index(st.get('sa', ids[0]) if st.get('sa') in ids else 0) else 'minus', 'the member')
+    return st.get('sa') == who
+
+def burn_web(p, wx, wy):
+    """the readied lit torch U)sed on a web beside its holder: a fire, and every web touching it burns, wave after wave (se_use.md §5t)"""
+    p.g.objects(); mine = lambda: [(r['id'], r['slot']) for r in p.g.ready if r['obj'] == LIT_TORCH and r['id'] == 1]
+    lit = mine()
+    if not lit and count(p, TORCH, 1):                              # U)se snaps the display back to the Avatar: only a torch in the Avatar's own hand can be picked
+        row = [r for r in p.g.objects()[1] if r['obj'] == TORCH and r.get('own', 1) == 1 and not r.get('in', 0)][0]
+        p.key('u'); p.display_pick(row); p.idle(); p.g.objects(); lit = mine()
+    if not lit: p.issue('route', 'no lit torch in the Avatar\'s hand for the web (%s)' % [(r['id'], r['obj']) for r in p.g.ready if r['obj'] == LIT_TORCH]); return None
+    x, y = p.nav.pos(); d = VDIR.get((wx - x, wy - y))
+    if not d: p.log('  web (%d,%d): not beside it, at (%d,%d)' % (wx, wy, x, y)); return False
+    who, slot = lit[0]
+    p.idle(); p.key('u'); st = p.doll_pick(who, slot, se=True)
+    if not st or not asks_on(st): p.log('  torch: %r verb %r' % (st and st['msg'][-60:], st and st.get('verb'))); p.idle(); return None
+    st = p.at(d, 'the web'); p.log('  web (%d,%d): %r' % (wx, wy, st['msg'][-60:])); p.idle()
+    for _ in range(3): p.key('space', 'the fire burns out')
+    return True
+
+def web_shun(p):
+    """p.shun for the spider caves: a foe on a web is not fought (a blow there strikes the web, se_combat.md §3b);
+    the webs' tiles read once a turn"""
+    memo = {}
+    def shun(a):
+        k = p.g.state['k']
+        if memo.get('k') != k: memo['k'] = k; memo['w'] = {(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == WEB}; web_avoid(p, memo['w'])
+        return (a['x'], a['y']) in memo['w']
+    return shun
+
+def web_avoid(p, webs):
+    """the webs kept off every walk (a step onto one may hold the walker fast, se_combat.md §3h: held, the Avatar
+    gives the lead to the next member); a burnt web's tile freed again"""
+    lv = p.g.state['L']; old = getattr(p, 'web_tiles', set())
+    new = {(lv, x, y) for x, y in webs}
+    p.nav.avoid -= (old - new); p.nav.avoid |= new; p.web_tiles = new
+
+def unstick(p, n=80):
+    """held in a web the Avatar gives the lead to the next member (se_combat.md §3h): turns pass till the hold ends"""
+    for i in range(n):
+        st = p.g.state
+        if not st['party'] or st['party'][0]['id'] == 1: return i == 0 or p.log('  the Avatar free after %d turns' % i) or True
+        p.key('space', 'held in a web')
+    p.issue('combat', 'the Avatar still held in a web after %d turns' % n); return False
+
+def through_webs(p, goal, tries=40):
+    """walk to beside goal; a web (17) on the way is burnt from the tile before it (walking into one may hold a
+    member fast, se_combat.md §3h); the goal's own web too"""
+    orig_foes = p.foes; webs = set()
+    p.foes = lambda: [a for a in orig_foes() if (a['x'], a['y']) not in webs]   # a spider on a web: a blow there strikes the web (se_combat.md §3b), fire only
+    p.loose = True                                                   # no fetching in the webs: the climb out gathers the party
+    try: return _through_webs(p, goal, tries, webs)
+    finally: p.foes = orig_foes; p.loose = False
+
+def _through_webs(p, goal, tries, webs):
+    for _ in range(tries):
+        if not getattr(p, 'solo', False): unstick(p)
+        webs.clear(); webs.update((o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == WEB); web_avoid(p, webs)
+        x, y = p.nav.pos()
+        on_web = [(a['x'], a['y']) for a in p.g.actors() if a.get('hostile') and a['hp'] > 0 and (a['x'], a['y']) in webs and max(abs(a['x'] - x), abs(a['y'] - y)) <= 6]   # hunted with fire: left, it bites from its web unharmed
+        if on_web:                                                   # its web burnt from beside it: the fire on its tile burns the spider too
+            fx, fy = min(on_web, key=lambda t: max(abs(t[0] - x), abs(t[1] - y)))
+            if (fx - x, fy - y) in VDIR:
+                if burn_web(p, fx, fy) is None: p.issue('route', 'the torch would not burn the web at %s' % ((fx, fy),)); return False
+                continue
+            near = [(fx + dx, fy + dy) for dx, dy in VDIR if (fx + dx, fy + dy) not in webs and p.nav.cost(fx + dx, fy + dy) is not None]
+            if near:
+                try: p.walk(*min(near, key=lambda t: abs(t[0] - x) + abs(t[1] - y))); continue
+                except NavError as e: p.log('  to the spider at %s: %s' % ((fx, fy), e))
+        if max(abs(goal[0] - x), abs(goal[1] - y)) <= 1 and (goal[0] - x, goal[1] - y) in VDIR:
+            if goal in webs:
+                if burn_web(p, *goal) is None: p.issue('route', 'the torch would not burn the web at %s' % (goal,)); return False
+                continue
+            return True
+        p.nav.ensure(); p.nav.goal_tile = goal
+        adj = {(goal[0] + dx, goal[1] + dy) for dx, dy in VDIR if abs(dx) + abs(dy) == 1}
+        held = p.web_tiles; web_avoid(p, ())                        # the plan goes through webs (each burnt before it is stepped on)
+        try: path = p.nav.route(x, y, {t for t in adj if p.nav.cost(*t) is not None} or adj)
+        finally: web_avoid(p, {(wx, wy) for _, wx, wy in held})
+        if not path: p.issue('route', 'no way to %s through the webs from (%d,%d)' % (goal, x, y)); return False
+        k = next((i for i, t in enumerate(path) if t in webs), None)
+        if k is None: p.walk(*path[-1]); continue
+        stop = path[k - 1] if k else (x, y)
+        if (x, y) != stop: p.walk(*stop); continue
+        if burn_web(p, *path[k]) is None: p.issue('route', 'the torch would not burn the web at %s' % (path[k],)); return False
+    p.issue('route', 'too many webs on the way to %s' % (goal,)); return False
+
+def seg_give(p, kw):
+    """dev: hand SE_OBJ from the Avatar to SE_WHO, logging each key"""
+    o, who = int(os.environ['SE_OBJ']), int(os.environ['SE_WHO'])
+    p.log('  at %s; %d at %s; pf %s sa %s' % (p.nav.pos(), who, p.actor(who) and (p.actor(who)['x'], p.actor(who)['y']), p.g.state.get('pf'), p.g.state.get('sa')))
+    rows = [r for r in p.g.objects()[1] if r['obj'] == o]
+    p.log('  rows %s' % rows)
+    p.idle(); st = p.key('m', 'move'); p.log('  m: pf %s msg %r' % (st.get('pf'), st['msg'][-30:]))
+    st = p.display_pick(rows[0]); p.log('  picked: pf %s inv %s msg %r verb %r' % (st.get('pf'), st.get('inv'), st['msg'][-40:], st.get('verb')))
+    if 'How many' in st['msg']: p.g.type('1')
+    a = p.actor(who); x, y = p.nav.pos(); p.log('  cursor %s,%s; avatar (%d,%d) %d (%d,%d)' % (st.get('cx'), st.get('cy'), x, y, who, a['x'], a['y']))
+    for _ in range(abs(a['x'] - x)): st = p.key('right' if a['x'] > x else 'left', 'to'); p.log('   cursor %s,%s' % (st.get('cx'), st.get('cy')))
+    for _ in range(abs(a['y'] - y)): st = p.key('down' if a['y'] > y else 'up', 'to'); p.log('   cursor %s,%s' % (st.get('cx'), st.get('cy')))
+    st = p.key('ret', 'to'); p.log('  to: %r' % st['msg'][-60:])
+
+def seg_follow(p, kw):
+    """dev: do the members follow? their places, their rows in the state line, then turns and steps (after a walk to SE_GO x,y)"""
+    if os.environ.get('SE_GO'):
+        try: st = p.walk(*map(int, os.environ['SE_GO'].split(',')), near=int(os.environ.get('SE_NEAR', '0'))); p.log('  walked: at %s msg %r' % (p.nav.pos(), st and st['msg'][-60:]))
+        except Exception as e: p.log('  walk: %s: %s' % (type(e).__name__, e))
+        p.idle()
+    p.log('  party %s' % p.g.state['party'])
+    p.log('  far %s' % far_members(p, 0)); p.g.shot('follow.png')
+    ids = {m['id'] for m in p.g.state['party']}
+    p.log('  rows %s' % [{k: a.get(k) for k in ('id', 'x', 'y', 'wn', 'sl', 'pa', 'z', 'hp')} for a in p.g.actors() if a['id'] in ids])
+    for _ in range(4): p.key('space', 'turn')
+    p.log('  after turns: far %s' % far_members(p, 0))
+    x, y = p.nav.pos()
+    for d in (os.environ.get('SE_STEPS') or 'left left up up right').split():
+        st = p.key(d, 'step'); p.log('  %s -> %s %r; members %s' % (d, p.nav.pos(), st['msg'][-30:], [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in ids and a['id'] != 1]))
+    p.log('  after steps from (%d,%d) to %s: far %s' % (x, y, p.nav.pos(), far_members(p, 0)))
+
+def seg_show(p, kw):
+    """dev: the display onto SE_WHO, each key logged"""
+    who = int(os.environ['SE_WHO']); light(p); p.g.objects()
+    p.log('  ready %s' % [(r['id'], r['slot'], r['obj']) for r in p.g.ready])
+    p.idle(); st = p.g.state; p.log('  start pf %s sa %s inv %s party %s' % (st.get('pf'), st.get('sa'), st.get('inv'), [m['id'] for m in st['party']]))
+    if not st.get('pf'): st = p.key('tab', 'display'); p.log('  tab: pf %s sa %s' % (st.get('pf'), st.get('sa')))
+    for k in ('plus', 'plus', 'minus'):
+        st = p.key(k, k); p.log('  %s: pf %s sa %s msg %r' % (k, st.get('pf'), st.get('sa'), st['msg'][-30:]))
+
+def seg_lightdbg(p, kw):
+    """dev: light, then the ready lists after a few turns and a few steps"""
+    light(p); p.log('  after light %s' % [(r['id'], r['slot'], r['obj']) for r in p.g.ready])
+    for k in ('space', 'space', 'down', 'down', 'down'):
+        p.key(k, k); p.g.objects(); p.log('  %s: %s party %s' % (k, [(r['id'], r['slot'], r['obj']) for r in p.g.ready], [m['id'] for m in p.g.state['party']]))
+
 def seg_swap(p, kw):
     """dev: swap_weapon to SE_OBJ, the state logged per key"""
     w = p.watch if hasattr(p, 'watch') else None
@@ -1371,7 +1733,7 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, swap=seg_swap, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -1390,8 +1752,22 @@ def main():
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
     p.heal_up = lambda frac=0.6, tries=8: invoke_heal(p, frac, tries)
+    if os.environ.get('SE_WATCH'):                                  # dev: the first key after which the roster no longer leads with the Avatar
+        okey = g.key; seen = []
+        def wkey(k, *a, **kw):
+            st = okey(k, *a, **kw); why = ''
+            if not seen and st['party'] and st['party'][0]['id'] != 1:
+                seen.append(k); import traceback; p.log('  WATCH: key %r (%s) put %d first: %r\n%s' % (k, why, st['party'][0]['id'], st['msg'][-60:], ''.join(traceback.format_stack(limit=8))))
+            return st
+        g.key = wkey
     p.shun = shun_trex; p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p) if p.g.state.get('foes') else set()
     keep_party(p); p.nav.avoid |= level_changes()
+    def on_door(x, y, d, st):                                          # U)se in a direction takes the tile's top thing: a torch lying on a door (Barako's) is
+        if 'door' in st['msg'].lower() or 'Use-' not in st['msg']: return st   # picked up first, then the door turned (se_use.md §4)
+        if asks_on(st): p.key('esc', 'not on anything')               # a lit torch asks "On" (se_use.md §5t)
+        p.idle(); g2 = p.act('g', d, 'off the door'); p.log('  off the door (%d,%d): %r' % (x, y, g2['msg'][-40:]))
+        st = p.key('u'); st = p.key(d); p.log('  door (%d,%d) again: %s' % (x, y, st['msg'][-40:])); return st
+    p.nav.on_door = on_door; p.mark_stale = True
     t0 = time.time()
     try:
         wake(p)                                                       # the fresh boot's talk first: keys sent into it would answer him
@@ -1401,6 +1777,8 @@ def main():
             log('== segment %s' % s); ts = time.time()
             try: SEGS[s](p, kw)
             except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+            far = far_members(p, 8) if s not in ('passmap', 'edges', 'where', 'gear', 'actors', 'state', 'follow', 'give', 'keys', 'reach') else []
+            if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
             st = g.state
             log('== %s done in %.0fs: L%d (%d,%d) keys %d issues %d chiefs %s' % (s, time.time() - ts, st['L'], st['X'], st['Y'], st['k'],
                 len(p.issues), [CHIEFS[c] for c in chiefs(p)] if s not in ('smoke', 'talk') else '-'))
@@ -1412,4 +1790,10 @@ def main():
         log('run %.0fs, %d issues' % (time.time() - t0, len(p.issues)))
     return 1 if p.issues else 0
 
-if __name__ == '__main__': sys.exit(main())
+if __name__ == '__main__':
+    try: sys.exit(main())
+    except (RuntimeError, TimeoutError) as e:                                          # Hatari ended from outside (a plain kill signal: it shuts down cleanly,
+        n = int(os.environ.get('SE_RELAUNCH', '0'))                    # 'Floppy B: has been removed'): the run again from its start save
+        if not ('hatari exited' in str(e) or isinstance(e, TimeoutError) and 'no report' in str(e)) or n >= 3: raise
+        print('%s hatari ended from outside: relaunch %d' % (time.strftime('%H:%M:%S'), n + 1), flush=True)
+        os.environ['SE_RELAUNCH'] = str(n + 1); os.execv(sys.executable, [sys.executable] + sys.argv)

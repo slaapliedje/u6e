@@ -91,6 +91,7 @@ class Nav:
     def open_door(self, x, y, d):
         st = self.keyfn('u'); st = self.keyfn(d)                   # U)se acts at once on a direction (usecode_use.md)
         self.log('  door (%d,%d): %s' % (x, y, st['msg']))
+        if getattr(self, 'on_door', None): st = self.on_door(x, y, d, st)   # (SE: a thing lying on the door's tile is used first)
         if 'locked' in st['msg'].lower() and getattr(self, 'unlock', None) and self.unlock(x, y, 'magic' in st['msg'].lower()):
             st = self.keyfn('u'); st = self.keyfn(d); self.log('  door (%d,%d) unlocked: %s' % (x, y, st['msg']))
         fr = self.doors.get((x, y))

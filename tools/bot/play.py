@@ -305,6 +305,10 @@ class Player:
                 who = ', '.join('%d@%d,%d hp%d' % (a['id'], a['x'], a['y'], a['hp']) for a in fs[:4])
                 if misses >= 20: self.log('  the Avatar missed %d times running (%s): too nimble for him (combat.md §2), moving on' % (misses, who))
                 elif all(a['max'] and a['hp'] * 3 <= a['max'] for a in fs): self.log('  the foes left are badly hurt and keep away (%s): fleeing, moving on' % who)
+                elif getattr(self, 'mark_stale', False):                 # (SE) walked past for a while, not fought over and over
+                    self.log('  no foe hurt in 40 turns (%s): walking past them' % who)
+                    if not hasattr(self, 'unhurt'): self.unhurt = {}
+                    self.unhurt.update({a['id']: self.g.state['k'] for a in fs})
                 else: self.issue('combat', 'no foe hurt in 40 turns (%s)' % who)
                 break
             f = fs[0]; x, y = self.nav.pos(); dx, dy = f['x'] - x, f['y'] - y
