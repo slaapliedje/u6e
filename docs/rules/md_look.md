@@ -8,9 +8,9 @@
 > - Tools        : objdump (8086), the RE workspace's mdread.py / fndiff.py / twin.py; tools/objsurvey
 > - Validated by : `make check-md-use` (the game booted on MD.PAK on an emulated Falcon; §6)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-07
+> - Last updated : 2026-12-07 (G)et added)
 
-Implemented in render/gamedemo.c (`md_look`, `md_look_pack`, `md_counted`), the gl_md game layer.
+Implemented in render/gamedemo.c (`md_look`, `md_look_pack`, `md_counted`, `md_get`), the gl_md game layer.
 
 ## 1. What is looked at
 
@@ -70,20 +70,52 @@ rounds, 60 elephant gun rounds, 63 sling stones, 64 arrows, 124 cans of lamp oil
 blobs of oxium, 73, 74, 75, 76, 77 berries, 449 chips of radium, 24 dollars, 132 rubles, 158 wormsbane seeds, 122
 pages, 324 oxygenated air bottles. The same list is what readying splits one from (md_combat.md §1.3).
 
-## 5. Slips and open questions
+## 5. G)et (0x63ae)
+
+The leader takes. An ignored thing gives way to the thing under it, as SE. None, or a thing in a pack or readied
+(status 0x18): `nothing!`. A counted thing with a count of 0 is made 1. Then its count or article and name, a new
+line, then:
+1. **Reach:** beside the leader; or, when the leader has the far-reaching power (the low nibble of its word at
+   DS:0x16b0 and its byte in the far table DS:0x4eb6 both set: md_powers, item 13e), within reach (0xb2b8) and in
+   the line of sight (`Blocked!` when not). Otherwise `Out of range!`.
+2. **Weight:** a body (341) its own; anything else its own and what it holds. `That is not possible.` for weight
+   255, for an actor, and for weight 0 unless the kind is one of the light things taken anyway (DS:0xdb2: 57-60
+   rounds and shells, 63 sling stones, 64 arrows, 91 pocketwatch, 93 spectacles, 92 masonic symbol, 107 matches,
+   131 oxium, 73-75 and 77 berries, 331 dreamstuff, 24 dollars, 132 rubles).
+3. The leader's room is its effective strength (md_combat.md, the CANCARRY note) × 20: over it, `\nThe total is
+   too heavy.`
+4. From afar, sound 50 and the thing flies to the leader. The take costs the leader 3 movement points (0x17938, as
+   SE's 0x14ebc).
+5. **Radium** (448 block, 449 chips), unless the leader has the power above, is actor 6, or holds the tongs (136)
+   in a hand: the leader flashes as if struck, is poisoned (actor status 0x08, probable) and `OUCH. It is very
+   hot.` The radium is still taken.
+6. By kind:
+   - a counted kind: the whole stack to the leader's pack;
+   - a body (341): what it holds goes out onto its tile, `\nSearching the body, you find A, B and C.` (or
+     `nothing!`), then the body is taken;
+   - 411 switch bar, 458 panel, 314 tracking motor, 206 tiffany lens: taken only when loose (quality odd), keeping
+     its quality; else `Won't budge !`;
+   - a lit light (110, 112, 114, 116, 118): `\nYour hands are full.` with both hands taken; else readied in a hand;
+     a lit torch's fuel is set to 180 minutes;
+   - anything else: taken; a chunk of ice (256) adds `The ice is melting.`
+   A take the pack refuses: `You are carrying too much already.`
+
+## 6. Slips and open questions
 
 - The ray guns show the Belgian combine's settings (`It is set to 'Rifle'`): DOS uses the same three strings for
   both. Kept as DOS until it is seen running.
 - The brass plaque's quality 1 reads `Test Plaque` (the table entry after `Olympus Mons`); no plaque in the
   world was checked yet.
+- Not built: G)et from afar (the power belongs with MD's powers, item 13e: the engine says `Out of range!`);
+  the leader's effective strength (plain strength is used).
 - Not built: the obelisk's picture, the broken strap's scene, and turning the leader to face an adjacent target
   (as SE, se_look.md §7).
 
-## 6. Test hook
+## 7. Test hook
 
 `make check-md-use` (MDUSE.BIN staged, MD.PAK booted): `MD look lamp fuel`, `lamp empty`, `candle plenty`,
 `lantern low`, `wheelbarrow`, `rail car empty`, `door rusted`, `door locked`, `ray gun`, `cabinet`, `panel loose`,
-`panel in pack`, `seed ripe`, `look counted`. Not tested by a want: the marker flag's latitude, the search.
+`panel in pack`, `seed ripe`, `look counted`, `get panel won't budge`, `get ice melts`, `get radium burns`. Not tested by a want: the marker flag's latitude, the search, the body.
 
 ## Status
 

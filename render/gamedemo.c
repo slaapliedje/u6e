@@ -17145,12 +17145,44 @@ static void md_look_pack(const invitem_t*it)
 {   int n=msgcat(0,"You see "), on=it->obj_n;
     n=look_thing(n,on,it->tile,it->qty,0);
     (void)md_look_tail(n,on,(int)it->tile-basetile(on),it->quality,it->qty,1); }
+/* MD's G)et (md_look.md §5) */
+static const uint16_t MD_LIGHT_TAKEN[]={57,58,59,60,63,64,91,93,92,107,131,73,74,75,77,331,24,132};
+static int se_take(int idx,int a);
+static int md_get(world_t*w,int dx,int dy)
+{   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), a=use_actor(), hx, hy;
+    int idx=se_under(tx,ty), n=msgcat(0,"Get-");
+    if(idx<0){ msgcat(n,"nothing!"); g_verb_pts=0; return 0; }
+    int on=g_wobj[idx].obj_n, q=g_wobj[idx].qty, qual=g_wobj[idx].quality;
+    if(md_counted(on) && !q) g_wobj[idx].qty=(uint16_t)(q=1);
+    n=look_thing(n,on,g_wobj[idx].tile,q,0); n=msgcat(n,"\n");
+    se_leader_pos(&hx,&hy);
+    if(tx-hx<-1||tx-hx>1||ty-hy<-1||ty-hy>1){ msgcat(n,"Out of range!"); return 0; }   /* from afar: md_powers (13e) */
+    int own=obj_weight10(on,md_counted(on)?q:1), wt=own+(on==341?0:look_held(idx,0));
+    if(own>=255 || (own==0 && !on_list(MD_LIGHT_TAKEN,(int)(sizeof MD_LIGHT_TAKEN/sizeof*MD_LIGHT_TAKEN),on))){ msgcat(n,"That is not possible."); return 0; }
+    if(carry_over(a,wt)){ msgcat(n,"\nThe total is too heavy."); return 0; }
+    g_verb_pts=3;
+    if((on==448||on==449) && a!=6 && g_aready[a][EQ_ARM]!=136 && g_aready[a][EQ_ARM2]!=136){
+        g_poison[a]=1; n=msgcat(n,"OUCH. It is very hot.\n"); }
+    if(on==341){ int any=0;
+        for(int j=0;j<g_ow.nobjs&&!any;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)idx) any=1;
+        n=msgcat(n,"\nSearching the body, you find ");
+        if(any){ (void)spill_container(idx,&n); n=msgcat(n,"."); } else n=msgcat(n,"nothing!");
+        if(!se_take(idx,a)) msgcat(n,"\nYou are carrying too much already.");
+        build_blocked(); return 1; }
+    if((on==411||on==458||on==314||on==206) && !(qual&1)){ msgcat(n,"Won't budge !"); g_verb_pts=0; return 0; }
+    if(on==110||on==112||on==114||on==116||on==118){
+        if(g_aready[a][EQ_ARM] && g_aready[a][EQ_ARM2]){ msgcat(n,"\nYour hands are full."); return 0; }
+        if(equip_ready(g_aready[a],on)<0){ msgcat(n,"That is not possible."); return 0; }
+        g_torch_fuel[a]=(uint8_t)(on==110?180:qual>255?255:qual); obj_destroy(idx); equip_refold(a); build_blocked(); return 1; }
+    if(!se_take(idx,a)){ msgcat(n,"You are carrying too much already."); return 0; }
+    if(on==256) msgcat(n,"The ice is melting.");
+    return 1; }
 /* MD: what readying does besides (md_combat.md §1.4): the red throw rug is worn as a red cape; the tongs speak */
 static void md_ready_on(int a,int on)
 {   if(on==161) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==161) g_aready[a][sl]=162;
     if(on==136){ int n=(int)strlen(g_msg); msgcat(n,"\nThe tongs will now protect your hands."); } }
 static const GameLayer gl_md = {
-    .on=&objs_none, .talk=md_talk, .ready_on=md_ready_on, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .nothing="nothing!", .see="You see ", .gold_pool=1,
+    .on=&objs_none, .talk=md_talk, .ready_on=md_ready_on, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .nothing="nothing!", .see="You see ", .gold_pool=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -20670,6 +20702,17 @@ int main(int argc, char **argv)
             { g_transcript[0]=0; md_talk(2); dbg_num("MD talk runs the script=", strstr(g_transcript,"Yes, Avatar?")!=0); end_talk(); }
             { int d=obj_idx_at(711,476,152); dbg_num("MD event door found=", d>=0);
               if(d>=0){ md_event(7); dbg_num("MD event 7 opens the door=", (int)g_wobj[d].tile-basetile(152)==7); } }
+            { int g=-1; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE && objworld_can_get(&g_ow,g_wobj[i].obj_n)){ g=i; break; }
+              #define MDG(on_,qu_) do{ g_wobj[g].obj_n=(on_); g_wobj[g].tile=(uint16_t)basetile(on_); g_wobj[g].quality=(qu_); g_wobj[g].qty=0; \
+                  g_wobj[g].x=(uint16_t)((w.px+1)&1023); g_wobj[g].y=w.py; g_wobj[g].alive=1; g_wobj[g].parent=WOBJ_PARENT_NONE; build_blocked(); g_msg[0]=0; }while(0)
+              if(g>=0){ int pz=g_poison[use_actor()];
+                MDG(458,0); (void)md_get(&w,1,0); dbg_num("MD get panel won't budge=", strstr(g_msg,"Won't budge !")!=0 && g_wobj[g].alive);
+                MDG(256,0); (void)md_get(&w,1,0); dbg_num("MD get ice melts=", strstr(g_msg,"The ice is melting.")!=0 && !g_wobj[g].alive);
+                g=-1; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE && objworld_can_get(&g_ow,g_wobj[i].obj_n)){ g=i; break; }
+                if(g>=0){ MDG(449,0); (void)md_get(&w,1,0); dbg_num("MD get radium burns=", strstr(g_msg,"OUCH. It is very hot.")!=0 && g_poison[use_actor()]); }
+                g_poison[use_actor()]=(uint8_t)pz; }
+              #undef MDG
+            }
             dbg_num("MD look counted=", md_counted(24) && md_counted(324) && !md_counted(80));
             dbg_num("MD join full=", ({ int np=g_nparty, r; while(g_nparty<MAXPARTY && g_nparty<6){ g_party[g_nparty].actor=(uint8_t)(100+g_nparty); g_nparty++; } r=vm_join(50); g_nparty=np; r==2; }));
         } }
