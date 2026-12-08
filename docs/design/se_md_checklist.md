@@ -55,7 +55,7 @@ list once SE's seams exist.
       EVENT table, flags, and what differs from SE (converse.md §6d). A census of every script; a host check
       like `make check-se-scripts`.
     - 13c. **Objects.** The ready table, weapons and armour, look and search texts, weights, containers. 2026-12-07: built (md_combat.md §1-2, md_look.md, md_move.md: L)ook, G)et, D)rop, M)ove, containers); left for 13e: the far-reaching power and effective strength; for 13j: the rail car pushed on its track.
-    - 13d. **U)se.** MD's whole use switch, case by case (the machines, tools, the rail cars, the berries' use).
+    - 13d. **U)se.** MD's whole use switch, case by case (the machines, tools, the rail cars, the berries' use).  2026-12-08: MD's U)se is a TABLE (125 kinds, 75 rules with On/To lists, ~65 handlers), not a switch: the dispatch and the table built (md_use.md); handlers built: containers, doors, automatic doors, the gate; the rest one by one.
     - 13e. **Combat and powers.** MD's combat numbers, ranged weapons and ammunition, the creatures' table,
       the berries' effects, the dream powers, death and bodies, the hazards.
     - 13f. **Rest and food.** MD's rest rules, food and drink.

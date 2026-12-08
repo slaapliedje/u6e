@@ -692,9 +692,11 @@ static char           g_atk_prompt[40];    /* "Attack with sword-" */
 static int msgcat(int n,const char*s);     /* fwd: append to g_msg (defined below)  */
 static const char* rest_prompt_text(void);  /* fwd: the R)est prompt line (rest.md §2) */
 static int            g_pending_verb;      /* 0/'L'/'G'/'U'/'T'/'M' awaiting a target */
+#define SEON_MD   18                                        /* MD's "On - " (md_use.md §2) */
+#define SEON_MDTO 19                                        /* MD's "To -" */
 #define SEON_OFFER 16                                       /* the totems' offering (0x12ef7, se_invoke.md) */
 static int g_se_on;                                       /* SE's "On " prompt (se_use.md §5): which handler asks */
-static int se_on_map(world_t*w,int dx,int dy); static int se_on_pack(world_t*w,int row);
+static int se_on_map(world_t*w,int dx,int dy); static int se_on_pack(world_t*w,int row); static int md_use_target(int idx,int row,int act); static int se_under(int tx,int ty);
 static int            g_fx_on;             /* one-tile overlay drawn over everything: a cannonball in flight / a burst (cannons.md §1) */
 #define TILE_TARGET_CURSOR 365               /* the A)ttack crosshair (combat.md §6b) */
 /* the moongate walk (moongates.md §2b): phases 0 none, 1 walking in, 2 a member dissolving on the gate,
@@ -6246,7 +6248,7 @@ static const char* pending_text(void)
 {   return g_pending_verb=='R'?rest_prompt_text():g_pending_verb=='O'?"Where:":g_pending_verb=='P'?"On whom:":g_pending_verb=='A'?g_atk_prompt:g_pending_verb=='L'?"Look-":
                            g_pending_verb=='G'?"Get-":g_pending_verb=='U'?"Use-":
                            g_pending_verb=='C'?(spell_prompt(g_cast_spell)?spell_prompt(g_cast_spell):"Cast-"):g_pending_verb=='H'?"To phase ":
-                           g_pending_verb=='T'?"Talk-":g_pending_verb=='N'||g_pending_verb=='W'?(g_tk_move?"Direction-":g_gl->to_word?g_gl->to_word:"To "):g_pending_verb=='Q'?"(y/n)":g_pending_verb=='J'?"(y/n)":g_pending_verb=='K'?"On ":g_pending_verb=='X'?(g_se_on==SEON_OFFER?"offering-- ":"On "):g_pending_verb=='V'?(g_dir_verb==154?"Direction-":"Direction:"):g_pending_verb=='Y'?"Make a wish?":"Move-"; }
+                           g_pending_verb=='T'?"Talk-":g_pending_verb=='N'||g_pending_verb=='W'?(g_tk_move?"Direction-":g_gl->to_word?g_gl->to_word:"To "):g_pending_verb=='Q'?"(y/n)":g_pending_verb=='J'?"(y/n)":g_pending_verb=='K'?"On ":g_pending_verb=='X'?(g_se_on==SEON_OFFER?"offering-- ":g_se_on==SEON_MD?"On - ":g_se_on==SEON_MDTO?"To -\n":"On "):g_pending_verb=='V'?(g_dir_verb==154?"Direction-":"Direction:"):g_pending_verb=='Y'?"Make a wish?":"Move-"; }
 
 static char g_mcbase[512];                                /* this command's earlier words (a verb's first step) */
 static char g_mshadow[1024]; static int g_msh_len; static uint32_t g_msh_sum;   /* g_msg as last seen: its tail, length, sum */
@@ -7916,11 +7918,12 @@ static int se_on_target(int idx,int row)
 }
 static int se_on_map(world_t*w,int dx,int dy)
 {   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1));
+    if(g_se_on==SEON_MD||g_se_on==SEON_MDTO){ int id=npc_at(w,tx,ty); return md_use_target(id<0?se_under(tx,ty):-1,-1,id); }   /* MD's targets (md_use.md §2) */
     if(g_se_on==SEON_BELL){ int id=npc_at(w,tx,ty), n=msgcat(msg_end(),"\nOn "); g_se_on=0; g_verb_pts=5; return se_bell_on(id,id<0?objworld_at(&g_ow,tx,ty):-1,-1,n); }
     if(g_se_on==SEON_STRIPS||g_se_on==SEON_CRYSTAL){ int id=npc_at(w,tx,ty), n=msgcat(msg_end(),"\nOn "), k=g_se_on; g_se_on=0; g_verb_pts=5;   /* a person, or what lies there */
         return k==SEON_STRIPS?se_strips_on(id,id<0?objworld_at(&g_ow,tx,ty):-1,-1,n):se_crystal_on(id,id<0?objworld_at(&g_ow,tx,ty):-1,-1,n); }
     g_se_on_tx=tx; g_se_on_ty=ty; { int r=se_on_target(objworld_at(&g_ow,tx,ty),-1); g_se_on_tx=-1; return r; } }
-static int se_on_pack(world_t*w,int row){ (void)w; g_se_on_tx=-1; if(g_se_on==SEON_BELL){ int n=msgcat(msg_end(),"\nOn "); g_se_on=0; g_verb_pts=5; return se_bell_on(-1,-1,row,n); } if(g_se_on==SEON_STRIPS||g_se_on==SEON_CRYSTAL){ int n=msgcat(msg_end(),"\nOn "), k=g_se_on; g_se_on=0; return k==SEON_STRIPS?se_strips_on(-1,-1,row,n):se_crystal_on(-1,-1,row,n); } return se_on_target(-1,row); }
+static int se_on_pack(world_t*w,int row){ (void)w; g_se_on_tx=-1; if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) return md_use_target(-1,row,-1); if(g_se_on==SEON_BELL){ int n=msgcat(msg_end(),"\nOn "); g_se_on=0; g_verb_pts=5; return se_bell_on(-1,-1,row,n); } if(g_se_on==SEON_STRIPS||g_se_on==SEON_CRYSTAL){ int n=msgcat(msg_end(),"\nOn "), k=g_se_on; g_se_on=0; return k==SEON_STRIPS?se_strips_on(-1,-1,row,n):se_crystal_on(-1,-1,row,n); } return se_on_target(-1,row); }
 /* ---- the giant gem (se_use.md §5d, 0x24302; M)ove onto the stand does the same) ---- */
 static void sched_pass(const world_t*w);
 /* time passes in one step of n minutes (0x359:0x11b6): the fuse runs down by n, the schedules catch up */
@@ -17062,7 +17065,8 @@ static const GameLayer gl_se = {
     .on=&objs_se, .talk=se_talk, .use=se_use_object, .usable=se_usable, .bot_door=se_bot_door, .use_at=se_use_at, .use_ground=se_use_ground, .use_pack=se_use_pack, .rides=se_rides, .veh_move=se_raft_move, .lead_step=se_lead_step, .can_enter=se_can_enter, .burn_tick=se_fuse_tick, .touch=se_creature_touch, .ready_ok=se_ready_ok, .ready_on=se_ready_on, .unreadied=se_unreadied, .ready_fr=se_ready_fr, .atk_check=se_atk_check, .hit_rule=se_hit_rule, .blow=se_blow, .wound_to=se_wound_to, .shot_spend=se_shot_spend, .no_scatter=1, .death_words=se_death_words, .dying=se_dying, .kill_exp=se_kill_exp, .wound_own=se_orchid_own, .wt_act=se_wt_act, .cmode_name=SE_CMODE, .cmode_next=se_cmode_next, .status_tick=se_status_tick, .big_step=se_big_step, .terrain_step=se_terrain_step, .actor_tile=se_actor_tile, .sleep_body=se_sleep_body, .wake_odds=21, .look=se_look, .look_pack=se_look_pack, .get=se_get, .counted=se_counted, .hazard=se_hazard_hit, .hazard_obj_first=1, .eggs=se_eggs_update, .exp_cap=9999, .avatar_death=se_avatar_death, .push_select=se_push_select, .push_to=se_push_to, .move_to=se_move_to, .move_into=se_move_into, .store=se_store, .drop_ok=se_drop_ok, .dropped=se_dropped, .notposs="Not possible.", .asks_count=1, .stagger8=1, .nothing="nothing!", .unusable="\nNot possible.", .see="You see ", .ending=se_ending, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=se_load_reset, .rest=se_rest, .rest_tick=se_rest_tick, .rest_key=se_rest_key,
 };
 /* ---- Martian Dreams L)ook (md_look.md) ---- */
-static uint8_t g_md_flags;     /* MD's flag byte DS:0x6f04 (bit 0x20: the sprayer's rubber must be flesh-coloured); kept by MD's saves, item 13i */
+static uint8_t g_md_gf[0x40];  /* MD's game flags DS:0x6f04.. (0x6f04 bit 0x20: the sprayer's rubber must be flesh-coloured; 0x6f39: the power to the doors); kept by MD's saves, item 13i */
+#define g_md_flags g_md_gf[0]
 static const uint16_t MD_COUNTED[]={57,58,59,60,63,64,124,107,109,131,73,74,75,77,449,24,132,158,122,76,324};
 static int md_counted(int on){ return on_list(MD_COUNTED,(int)(sizeof MD_COUNTED/sizeof*MD_COUNTED),on); }
 static const uint16_t MD_CONTAINERS[]={80,81,82,83,85,86,87,89,304,139,341,257,104,284,285};
@@ -17296,12 +17300,99 @@ static int md_move_into(world_t*w,int t)
     g_verb_pts=5;
     if(on==256 && ton==160){ g_ow.inv[t].tile=(uint16_t)(basetile(160)+2); pack_row_take(r,1); return 1; }   /* the ice melts into the bucket */
     pack_rows_into(r,t,0); return 1; }
+/* ---- MD's U)se (md_use.md): a table of rules, each with an On list, a To list and a handler ---- */
+typedef struct { int16_t on[9], to[9]; } MdRule;            /* -1 ends a list; -2 = anything */
+typedef struct { uint16_t obj; uint8_t r[11]; } MdUse;      /* 255 ends */
+static const MdRule MD_RULES[75]={
+{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{298,-1},{-1}},{{411,-1},{-1}},{{440,-1},{-1}},{{458,-1},{-1}},{{404,-1},{405,-1}},{{199,-1},{201,215,-1}},{{257,255,-1},{-1}},{{251,-1},{-1}},{{-2,-1},{-1}},{{442,443,444,-1},{-2,-1}},{{258,442,443,444,-1},{268,410,-1}},{{268,410,-1},{-2,-1}},{{258,-1},{-2,-1}},{{444,-1},{233,-1}},{{86,-1},{-1}},{{427,-1},{-1}},{{-2,-1},{-1}},{{251,-1},{-1}},{{130,-1},{-1}},{{83,85,87,304,-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{111,113,117,115,109,-1},{-1}},{{117,118,115,116,-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{251,-1},{-1}},{{202,-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{333,-1},{-1}},{{-2,-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{192,-1},{-1}},{{240,241,-1},{-1}},{{129,261,-1},{-1}},{{-2,-1},{-1}},{{-1},{-1}},{{276,-1},{-1}},{{288,289,-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-2,-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{-2,-1},{-1}},{{290,448,-1},{-1}},{{258,-1},{257,-1}},{{118,112,114,116,110,-1},{-1}},{{-1},{-1}},{{287,-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{84,-1},{-1}},{{-1},{-1}},{{-1},{-1}},{{160,-1},{-1}},{{-1},{-1}},{{358,-1},{-1}},{{-2,-1},{-1}}};
+static const MdUse MD_USES[125]={
+{283,{57,255}},{441,{39,255}},{50,{20,255}},{51,{21,22,255}},{418,{23,255}},{104,{34,255}},{45,{40,255}},{455,{54,255}},{448,{61,255}},{87,{34,255}},{323,{64,255}},{148,{1,255}},{235,{37,60,255}},{83,{34,255}},{304,{34,255}},{77,{64,255}},{160,{42,71,255}},{75,{26,255}},{199,{64,255}},{184,{64,255}},{124,{30,60,255}},{113,{28,255}},{111,{28,255}},{333,{25,255}},{222,{44,255}},{444,{64,255}},{70,{255}},{280,{57,255}},{288,{64,255}},{331,{53,255}},{440,{64,255}},{282,{57,255}},{121,{55,255}},{144,{46,255}},{241,{40,255}},{152,{44,255}},{181,{70,255}},{231,{3,21,22,255}},{119,{48,255}},{427,{64,255}},{147,{69,255}},{426,{65,255}},{240,{40,255}},{67,{9,10,11,255}},{296,{52,255}},{443,{64,255}},{54,{20,255}},{117,{28,255}},{114,{29,19,63,255}},{112,{29,19,63,255}},{118,{29,19,63,255}},{116,{29,19,63,255}},{110,{29,19,63,255}},{196,{24,255}},{272,{17,18,255}},{293,{64,255}},{284,{34,255}},{273,{21,22,17,255}},{263,{9,10,11,255}},{264,{20,255}},{267,{9,10,11,12,13,14,15,16,62,255}},{327,{9,10,11,255}},{265,{255}},{242,{20,255}},{266,{255}},{261,{49,255}},{55,{20,255}},{227,{56,255}},{88,{68,255}},{150,{43,255}},{107,{29,19,255}},{151,{1,255}},{85,{34,255}},{115,{28,255}},{131,{64,255}},{212,{50,255}},{324,{74,255}},{74,{26,255}},{458,{45,255}},{65,{9,10,11,255}},{165,{36,255}},{69,{255}},{53,{8,255}},{401,{2,255}},{399,{35,255}},{102,{17,18,255}},{449,{47,73,255}},{68,{255}},{123,{51,255}},{442,{64,255}},{78,{64,255}},{332,{51,255}},{38,{2,255}},{12,{67,255}},{72,{20,255}},{243,{1,255}},{71,{20,255}},{96,{33,255}},{409,{36,255}},{421,{44,255}},{66,{9,10,11,12,13,14,15,16,62,255}},{52,{7,21,22,255}},{179,{56,255}},{76,{26,255}},{286,{66,255}},{94,{32,255}},{138,{41,255}},{311,{24,255}},{312,{24,255}},{411,{31,255}},{106,{0,255}},{73,{26,255}},{281,{57,255}},{206,{38,255}},{108,{29,19,255}},{136,{2,255}},{109,{28,255}},{314,{38,255}},{220,{72,255}},{129,{49,255}},{128,{48,255}},{86,{34,255}},{157,{58,255}},{158,{59,255}},{135,{4,5,6,255}}};
+
+static int md_search(int idx,int n);
+static struct { int idx, row, nc, on_n, on_idx, on_row, on_act; uint8_t c[10]; } g_mdu;
+static int md_rule_asks(int r,int to){ return (to?MD_RULES[r].to:MD_RULES[r].on)[0]!=-1; }
+static int md_rule_takes(const int16_t*l,int on){ if(l[0]==-2) return 1; if(l[0]==-1) return on<0; for(int i=0;l[i]!=-1;i++) if(l[i]==on) return 1; return 0; }
+static int md_list_score(const int16_t*l){ return l[0]==-2?0:l[0]==-1?1:2; }
+static void md_use_name(int n0,int*n,int idx,int row,int act){   /* the article and the name (0x4bb6 + 0x1f7e9) */
+    uint16_t t=act>=0?npc_tile(act):idx>=0?g_wobj[idx].tile:g_ow.inv[row].tile; char nm[40]; (void)n0;
+    *n=msgcat(*n,look_article(t)); obj_name(t,nm,sizeof nm); *n=msgcat(*n,nm); }
+/* the handlers built (§3) */
+static int md_h_container(int idx,int row,int n){
+    int on=idx>=0?g_wobj[idx].obj_n:g_ow.inv[row].obj_n, fr=idx>=0?se_frame(idx):(int)g_ow.inv[row].tile-basetile(on);
+    if(fr==2){ msgcat(n,(on==86||on==284)?"It is nailed shut.":"It is locked."); return 0; }
+    if(idx>=0){ g_wobj[idx].tile=(uint16_t)(basetile(on)+(fr==1?0:1)); build_blocked(); if(fr==1) (void)md_search(idx,n); }
+    else g_ow.inv[row].tile=(uint16_t)(basetile(on)+(fr==1?0:1));
+    return 1; }
+static int md_h_door(int idx,int n){
+    if(idx<0) return 0;
+    if(g_wobj[idx].quality&0x80){ msgcat(n,"It is locked."); return 0; }
+    if(npc_at((world_t*)g_wp,g_wobj[idx].x,g_wobj[idx].y)>=0){ msgcat(n,"Blocked!"); return 0; }
+    sfx_play(49,0); g_wobj[idx].tile=(uint16_t)(basetile(g_wobj[idx].obj_n)+(se_frame(idx)^2)); build_blocked(); return 1; }
+static int md_h_autodoor(int idx,int n){
+    int on=g_wobj[idx].obj_n, q=g_wobj[idx].quality;
+    n=msgcat(n,"It is automatic and can't be opened by hand.\n");
+    if((q&0xc0)==0xc0) msgcat(n,"It is apparently rusted shut.");
+    else if(q&0x80) msgcat(n,"It is apparently locked.");
+    else if((on==227 && !(g_md_gf[0x35]&0x04)) || (on==179 && !(g_md_gf[0x35]&0x10))) msgcat(n,"It has no power.");
+    return 0; }
+static int md_h_gate(int idx,int n){
+    if(g_wobj[idx].quality&0x80){ msgcat(n,"It is apparently locked."); return 0; }
+    static const int8_t NF[8]={3,3,1,1,7,7,5,5}, MX[8]={0,-1,1,1,0,0,0,0};
+    int fr=se_frame(idx)&7; moved_register(idx);
+    g_wobj[idx].tile=(uint16_t)(basetile(181)+NF[fr]); g_wobj[idx].x=(uint16_t)((g_wobj[idx].x+MX[fr])&1023);
+    if(g_wobj[idx].dirty!=WOBJ_DIRTY_DROPPED) g_wobj[idx].dirty=WOBJ_DIRTY_STATE;
+    build_blocked(); return 1; }
+static int md_use_run(int r,int n){
+    int idx=g_mdu.idx, row=g_mdu.row;
+    switch(r){
+    case 34: return md_h_container(idx,row,n);
+    case 44: return md_h_door(idx,n);
+    case 56: return idx>=0?md_h_autodoor(idx,n):0;
+    case 70: return idx>=0?md_h_gate(idx,n):0;
+    default: msgcat(n,"Nothing happens."); return 0; } }   /* not yet read (md_use.md §6) */
+static int md_use_go(int n){   /* §2 step 4: the most particular rule left */
+    int best=-1, bs=-1;
+    for(int i=0;i<g_mdu.nc;i++){ int r=g_mdu.c[i], sc=md_list_score(MD_RULES[r].on)+md_list_score(MD_RULES[r].to); if(sc>=bs){ bs=sc; best=r; } }
+    g_verb_pts=5; return best<0?0:md_use_run(best,n); }
+static int md_use_begin(int idx,int row,int n){
+    int on=idx>=0?g_wobj[idx].obj_n:g_ow.inv[row].obj_n, ask=0; char nm[40];
+    g_mdu.idx=idx; g_mdu.row=row; g_mdu.nc=0; g_mdu.on_n=-1; g_mdu.on_idx=g_mdu.on_row=g_mdu.on_act=-1;
+    for(int k=0;k<(int)(sizeof MD_USES/sizeof*MD_USES);k++) if(MD_USES[k].obj==on)
+        for(int j=0;MD_USES[k].r[j]!=255&&g_mdu.nc<10;j++){ int d=0; for(int i=0;i<g_mdu.nc;i++) if(g_mdu.c[i]==MD_USES[k].r[j]) d=1; if(!d) g_mdu.c[g_mdu.nc++]=MD_USES[k].r[j]; }
+    if(!g_mdu.nc){ obj_name(idx>=0?g_wobj[idx].tile:g_ow.inv[row].tile,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," can't be used."); g_verb_pts=0; return 0; }
+    for(int i=0;i<g_mdu.nc;i++) if(md_rule_asks(g_mdu.c[i],0)) ask=1;
+    if(ask){ g_se_on=SEON_MD; g_next_verb='X'; return 0; }
+    return md_use_go(n); }
+/* "On - " / "To -" answered: an actor, a thing on the map, or a pack row (idx, row, act; all -1 = nothing) */
+static int md_use_target(int idx,int row,int act){
+    int to=g_se_on==SEON_MDTO, tn=act>=0?actor_objn(act):idx>=0?g_wobj[idx].obj_n:row>=0?g_ow.inv[row].obj_n:-1, k=0, n=msg_end(), ask=0;
+    g_se_on=0;
+    if(tn<0){ msgcat(n,"nothing!"); return 0; }
+    for(int i=0;i<g_mdu.nc;i++){ int r=g_mdu.c[i]; if(md_rule_takes(to?MD_RULES[r].to:MD_RULES[r].on,tn)) g_mdu.c[k++]=(uint8_t)r; }
+    g_mdu.nc=k;
+    if(!k){ n=msgcat(n,"\n"); md_use_name(0,&n,g_mdu.idx,g_mdu.row,-1);
+        if(!to){ n=msgcat(n," has no effect on "); md_use_name(0,&n,idx,row,act); msgcat(n,"."); }
+        else { n=msgcat(n," on "); md_use_name(0,&n,g_mdu.on_idx,g_mdu.on_row,g_mdu.on_act); n=msgcat(n," to "); md_use_name(0,&n,idx,row,act); msgcat(n," has no effect."); }
+        g_verb_pts=5; return 0; }
+    if(!to){ g_mdu.on_n=tn; g_mdu.on_idx=idx; g_mdu.on_row=row; g_mdu.on_act=act;
+        for(int i=0;i<g_mdu.nc;i++) if(md_rule_asks(g_mdu.c[i],1)) ask=1;
+        if(ask){ g_se_on=SEON_MDTO; g_next_verb='X'; return 0; } }
+    return md_use_go(msgcat(n,"\n")); }
+static int md_use_map(int idx){ return md_use_begin(idx,-1,msgcat(msg_end(),"\n")); }
+static int md_use_pack(world_t*w,int on){
+    int row=-1, a=g_status_actor>=1?g_status_actor:1; (void)w;
+    if(g_use_readied){ for(int k=0;k<g_ow.ninv&&row<0;k++) if(g_ow.inv[k].obj_n==on && (g_ow.inv[k].owner?g_ow.inv[k].owner:1)==a) row=k; }   /* a readied thing: the engine keeps it off the rows; use its kind */
+    else { if(g_inv_sel>=0 && g_inv_sel<g_ow.ninv && g_ow.inv[g_inv_sel].obj_n==on) row=g_inv_sel;
+        else for(int k=0;k<g_ow.ninv && row<0;k++) if(g_ow.inv[k].obj_n==on) row=k; }
+    { char nm[40]; int n=msgcat(0,"Use-"); obj_name(row>=0?g_ow.inv[row].tile:(uint16_t)basetile(on),nm,sizeof nm); n=msgcat(n,nm); n=msgcat(n,"\n");
+      if(row<0){ int ok=0; for(int k=0;k<(int)(sizeof MD_USES/sizeof*MD_USES);k++) if(MD_USES[k].obj==on) ok=1; if(!ok){ n=msgcat(n,nm); msgcat(n," can't be used."); return 0; } msgcat(n,"Nothing happens."); return 0; }
+      return md_use_begin(-1,row,n); } }
 /* MD: what readying does besides (md_combat.md §1.4): the red throw rug is worn as a red cape; the tongs speak */
 static void md_ready_on(int a,int on)
 {   if(on==161) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==161) g_aready[a][sl]=162;
     if(on==136){ int n=(int)strlen(g_msg); msgcat(n,"\nThe tongs will now protect your hands."); } }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -20846,6 +20937,18 @@ int main(int argc, char **argv)
                 g_wobj[g].obj_n=314; g_wobj[g].tile=(uint16_t)basetile(314); g_wobj[g].quality=1; build_blocked(); g_msg[0]=0;
                 (void)md_push_select(&w,mx,my); g_msg[0]=0; (void)md_push_to(&w,2*mx,2*my);
                 dbg_num("MD move motor needs a surface=", strstr(g_msg,"cannot be moved onto the ground.")!=0 || drop_surface((int)((w.px+2*mx)&1023),(int)((w.py+2*my)&1023))); } }
+            { int g=-1; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE){ g=i; break; }
+              if(g>=0){ int ox=g_wobj[g].x, oy=g_wobj[g].y;
+                #define MDU(on_,fr_,q_) do{ g_wobj[g].obj_n=(on_); g_wobj[g].tile=(uint16_t)(basetile(on_)+(fr_)); g_wobj[g].quality=(q_); g_wobj[g].x=(uint16_t)ox; g_wobj[g].y=(uint16_t)oy; build_blocked(); g_msg[0]=0; g_se_on=0; g_next_verb=0; }while(0)
+                MDU(86,1,0); (void)md_use_map(g); dbg_num("MD use crate opens=", se_frame(g)==0);
+                MDU(86,2,0); (void)md_use_map(g); dbg_num("MD use crate nailed=", strstr(g_msg,"It is nailed shut.")!=0);
+                MDU(152,0,0); (void)md_use_map(g); { int f1=se_frame(g); dbg_num("MD use door opens=", f1==2 || npc_at(&w,ox,oy)>=0); }
+                MDU(227,0,0); g_md_gf[0x35]=0; (void)md_use_map(g); dbg_num("MD use automatic door=", strstr(g_msg,"It has no power.")!=0 && strstr(g_msg,"automatic")!=0);
+                MDU(181,2,0); (void)md_use_map(g); dbg_num("MD use gate=", se_frame(g)==1 && g_wobj[g].x==(uint16_t)((ox+1)&1023));
+                MDU(69,0,0); (void)md_use_map(g); dbg_num("MD use can't be used=", strstr(g_msg,"pitchfork can't be used.")!=0);
+                MDU(267,0,0); (void)md_use_map(g); dbg_num("MD use shovel asks On=", g_next_verb=='X' && g_se_on==SEON_MD); g_next_verb=0; g_se_on=0;
+                #undef MDU
+              } }
             dbg_num("MD move prompt=", g_gl->to_word && !strcmp(g_gl->to_word,"Where? "));
             dbg_num("MD look counted=", md_counted(24) && md_counted(324) && !md_counted(80));
             dbg_num("MD join full=", ({ int np=g_nparty, r; while(g_nparty<MAXPARTY && g_nparty<6){ g_party[g_nparty].actor=(uint8_t)(100+g_nparty); g_nparty++; } r=vm_join(50); g_nparty=np; r==2; }));
