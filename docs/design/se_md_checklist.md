@@ -54,7 +54,7 @@ list once SE's seams exist.
       Chsheket answer name and job, 2026-12-07). Read MD's talk driver: the statement and value-op switches, its
       EVENT table, flags, and what differs from SE (converse.md §6d). A census of every script; a host check
       like `make check-se-scripts`.
-    - 13c. **Objects.** The ready table, weapons and armour, look and search texts, weights, containers.
+    - 13c. **Objects.** The ready table, weapons and armour, look and search texts, weights, containers. 2026-12-07: built (md_combat.md §1-2, md_look.md, md_move.md: L)ook, G)et, D)rop, M)ove, containers); left for 13e: the far-reaching power and effective strength; for 13j: the rail car pushed on its track.
     - 13d. **U)se.** MD's whole use switch, case by case (the machines, tools, the rail cars, the berries' use).
     - 13e. **Combat and powers.** MD's combat numbers, ranged weapons and ammunition, the creatures' table,
       the berries' effects, the dream powers, death and bodies, the hazards.
