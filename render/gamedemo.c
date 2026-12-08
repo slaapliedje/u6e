@@ -17045,12 +17045,98 @@ static int se_get(world_t*w,int dx,int dy)
 static const GameLayer gl_se = {
     .on=&objs_se, .talk=se_talk, .use=se_use_object, .usable=se_usable, .bot_door=se_bot_door, .use_at=se_use_at, .use_ground=se_use_ground, .use_pack=se_use_pack, .rides=se_rides, .veh_move=se_raft_move, .lead_step=se_lead_step, .can_enter=se_can_enter, .burn_tick=se_fuse_tick, .touch=se_creature_touch, .ready_ok=se_ready_ok, .ready_on=se_ready_on, .unreadied=se_unreadied, .ready_fr=se_ready_fr, .atk_check=se_atk_check, .hit_rule=se_hit_rule, .blow=se_blow, .wound_to=se_wound_to, .shot_spend=se_shot_spend, .no_scatter=1, .death_words=se_death_words, .dying=se_dying, .kill_exp=se_kill_exp, .wound_own=se_orchid_own, .wt_act=se_wt_act, .cmode_name=SE_CMODE, .cmode_next=se_cmode_next, .status_tick=se_status_tick, .big_step=se_big_step, .terrain_step=se_terrain_step, .actor_tile=se_actor_tile, .sleep_body=se_sleep_body, .wake_odds=21, .look=se_look, .look_pack=se_look_pack, .get=se_get, .counted=se_counted, .hazard=se_hazard_hit, .hazard_obj_first=1, .eggs=se_eggs_update, .exp_cap=9999, .avatar_death=se_avatar_death, .push_select=se_push_select, .push_to=se_push_to, .move_to=se_move_to, .move_into=se_move_into, .store=se_store, .drop_ok=se_drop_ok, .dropped=se_dropped, .notposs="Not possible.", .asks_count=1, .stagger8=1, .nothing="nothing!", .unusable="\nNot possible.", .see="You see ", .ending=se_ending, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=se_load_reset, .rest=se_rest, .rest_tick=se_rest_tick, .rest_key=se_rest_key,
 };
+/* ---- Martian Dreams L)ook (md_look.md) ---- */
+static uint8_t g_md_flags;     /* MD's flag byte DS:0x6f04 (bit 0x20: the sprayer's rubber must be flesh-coloured); kept by MD's saves, item 13i */
+static const uint16_t MD_COUNTED[]={57,58,59,60,63,64,124,107,109,131,73,74,75,77,449,24,132,158,122,76,324};
+static int md_counted(int on){ return on_list(MD_COUNTED,(int)(sizeof MD_COUNTED/sizeof*MD_COUNTED),on); }
+static const uint16_t MD_CONTAINERS[]={80,81,82,83,85,86,87,89,304,139,341,257,104,284,285};
+static int md_container(int on){ return on_list(MD_CONTAINERS,(int)(sizeof MD_CONTAINERS/sizeof*MD_CONTAINERS),on); }
+static const char*const MD_PLACES[13]={"","Coprates Chasma","Arsia Mons","Pavonis Mons","Ascraeus Mons","Alber Tholus","Elysium Mons","Hecates Tholus","Terra Sirenum","Noctis Labyrinthus","Deuteronicus Mensae","Syrtis Major Planum","Olympus Mons"};
+static int md_plural(int n,int c,const char*one,const char*many){ n=msgcat_int(n,c); return msgcat(n,c==1?one:many); }
+static int md_setting(int n,int q){ n=msgcat(n,"It is set to '"); n=msgcat(n,q==0?"Combination":q==1?"Rifle":"Shotgun"); return msgcat(n,"'"); }
+/* what follows the "." and new line of a thing looked at (§2); inpack: in a pack or readied (status 0x18) */
+static int md_look_tail(int n,int on,int fr,int q,int qty,int inpack)
+{   char nm[40]; n=msgcat(n,".\n");
+    if(on==251 && fr<=3) return msgcat(n,q==15?"It is growing.":q==16?"It is ripe.":"It is not growing.");
+    if(on>=109 && on<=118){ int lamp=on>=115;
+        if((on==109||on==110) && qty>1) return n;
+        n=msgcat(n,q>30?"Plenty of ":q>6?"":q>0?"It's almost out of ":lamp?"No ":"Plenty of ");
+        if(q>6 && q<=30){ n=msgcat(n,"It has "); n=msgcat_int(n,q); n=msgcat(n," more minutes of "); }
+        return msgcat(n,lamp?"fuel.":"wick."); }
+    if(on==411) return q==1?msgcat(n,"It seems to be loose."):q==2?msgcat(n,"It is not installed."):n;
+    if(on==287) return q?msgcat(n,"It has a heartstone."):n;
+    if(on==410||on==268){ if(!qty) return msgcat(n,"It is empty."); n=msgcat(n,"It has "); n=md_plural(n,qty," load of "," loads of ");
+        return q>=1&&q<=4?msgcat(n,q==1?"dirt.":q==2?"rock.":q==3?"iron ore.":"coal."):n; }
+    if(on==91||on==98){ int h=g_hour, mm=g_minutes%60; n=msgcat(n,"\nThe time is "); n=msgcat_int(n,h==0?12:h>12?h-12:h); n=msgcat(n,":");
+        g_msg[n++]=(char)('0'+mm/10); g_msg[n++]=(char)('0'+mm%10); g_msg[n]=0; return msgcat(n,h<12?" A.M.":" P.M."); }
+    if(on==45){ n=md_setting(n,q); return msgcat(n,".\n"); }
+    if(on==240||on==241){ n=md_setting(n,q); n=msgcat(n,", and has "); return md_plural(n,qty," charge left."," charges left."); }
+    if(on==129||on==261){ obj_name(basetile(q?119:128),nm,sizeof nm); n=msgcat(n,"It's loaded with "); n=msgcat(n,nm); n=msgcat(n,", and has ");
+        return md_plural(n,qty," charge left."," charges left."); }
+    if(on==314){ if((q&1)&&!inpack) n=msgcat(n,"It appears to be loose.\n"); if(q&2) n=msgcat(n,"It appears to be broken."); return n; }
+    if(on==458){ static const char*const c[4]={"These appear to be mechanical controls.","These appear to be valve controls.","These appear to be electrical controls.",""};
+        static const char*const s4[4]={"It appears to control a dream machine.","It appears to control a spray system.","It appears to control the ruby lens system.","It appears to control the cistern valves."};
+        if(qty==0){ if(fr<=2) n=msgcat(n,c[fr]); } else if(qty>=4&&qty<=7) n=msgcat(n,s4[qty-4]); else n=msgcat(n,"You cannot decipher its purpose.");
+        if((q&1)&&!inpack) n=msgcat(n,"\nThe panel is loose."); if(q&2) n=msgcat(n,"\nThe panel is broken."); return n; }
+    if(on==457){ static const char*const c[7]={"a mechanical system.","a valve system.","an electrical system.","this dream machine.","this spray system.","the ruby lens system.","the cistern valves."};
+        if(q>=1&&q<=7){ n=msgcat(n,"It appears to control "); return msgcat(n,c[q-1]); } return msgcat(n,"You cannot decipher what it controls."); }
+    if(on==276){ int flesh=(g_md_flags&0x20)!=0;
+        if(!(q&1)){ n=msgcat(n,"There is no rubber in the sprayer system."); if(flesh&&!(q&2)) n=msgcat(n,"\nIt is also not flesh-colored."); return n; }
+        return msgcat(n,flesh&&!(q&2)?"The rubber in the sprayer system is not flesh-colored.":"It is ready to use."); }
+    if((on==179||on==227) && (q&0x80)) return msgcat(n,(q-128)>=64?"It is apparently rusted shut.":"It is apparently locked.");
+    if(on==172 && g_cur_level==0){ int x,y; se_leader_pos(&x,&y);
+        if(q>12) return msgcat(n,"Aargh!");
+        if(q) n=msgcat(n,MD_PLACES[q]);
+        { int la=(y-512)*240/1024, lo=(x-512)*360/1024;
+          if(la>0){ n=msgcat(n," "); n=msgcat_int(n,la); n=msgcat(n,"S "); } else if(la<0){ n=msgcat(n," "); n=msgcat_int(n,-la); n=msgcat(n,"N "); } else n=msgcat(n," 0 ");
+          if(lo==180||lo==-180||lo==0){ n=msgcat_int(n,lo); n=msgcat(n,"\n"); }
+          if(lo>0){ n=msgcat(n," "); n=msgcat_int(n,180-lo); n=msgcat(n,"W"); } else if(lo<0){ n=msgcat(n," "); n=msgcat_int(n,lo+180); n=msgcat(n,"E"); } }
+        return n; }
+    if(on==232) return q==1?msgcat(n,"Test Plaque"):q>1?msgcat(n,"Aargh!"):n;
+    if(on==333) return q?msgcat(n,"The cannon will fire steel cannon balls."):n;
+    return n; }
+static int md_search(int idx,int n)
+{   int on=g_wobj[idx].obj_n, any=0;
+    if(!md_container(on) || (on<337 && g_wobj[idx].tile!=basetile(on))) return 0;
+    for(int j=0;j<g_ow.nobjs&&!any;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)idx) any=1;
+    if(!any){ msgcat(n,"\nSearching here, you find nothing."); return 0; }
+    n=msgcat(n,"\nSearching here, you find "); (void)spill_container(idx,&n); msgcat(n,".");
+    return 1; }
+static int md_look(world_t*w,int dx,int dy)
+{   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), hx, hy, n=msgcat(0,"You see ");
+    char nm[40];
+    { static uint8_t pl[VT*VT],pv[VT*VT]; int vx=VT/2+dx,vy=VT/2+dy;
+      compute_predim_light(w,pl,pv);
+      if(vx>=0&&vx<VT&&vy>=0&&vy<VT&&!pl[vy*VT+vx]){ msgcat(n,"darkness."); return 0; } }
+    int id=(dx||dy)?npc_at(w,tx,ty):(veh_aboard()?-1:use_actor());
+    int idx=use_under(tx,ty,-1);
+    if(id>=0){
+        if(id<=1){ msgcat(n,"Yourself"); return 1; }
+        if(is_party_member(id)) actor_name(id,nm,sizeof nm);
+        else { int t=npc_tile(id); n=msgcat(n,look_article(t)); obj_name(t,nm,sizeof nm); }
+        n=msgcat(n,nm); msgcat(n,".");
+        look_view(id,0,nm);
+        return 1; }
+    if(idx<0){ int t=world_tile(w,tx,ty);
+        obj_name(t,nm,sizeof nm); n=msgcat(n,nm[0]?look_article(t):""); n=msgcat(n,nm[0]?nm:"nothing"); msgcat(n,".");
+        return 0; }
+    int on=g_wobj[idx].obj_n, t=g_wobj[idx].tile;
+    if(md_counted(on) && !g_wobj[idx].qty) g_wobj[idx].qty=1;
+    n=look_thing(n,on,t,g_wobj[idx].qty,0);
+    n=md_look_tail(n,on,t-basetile(on),g_wobj[idx].quality,g_wobj[idx].qty,0);
+    se_leader_pos(&hx,&hy);
+    if(tx-hx<-1||tx-hx>1||ty-hy<-1||ty-hy>1) return 0;
+    return md_search(idx,n); }
+static void md_look_pack(const invitem_t*it)
+{   int n=msgcat(0,"You see "), on=it->obj_n;
+    n=look_thing(n,on,it->tile,it->qty,0);
+    (void)md_look_tail(n,on,(int)it->tile-basetile(on),it->quality,it->qty,1); }
 /* MD: what readying does besides (md_combat.md §1.4): the red throw rug is worn as a red cape; the tongs speak */
 static void md_ready_on(int a,int on)
 {   if(on==161) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==161) g_aready[a][sl]=162;
     if(on==136){ int n=(int)strlen(g_msg); msgcat(n,"\nThe tongs will now protect your hands."); } }
 static const GameLayer gl_md = {
-    .on=&objs_none, .talk=md_talk, .ready_on=md_ready_on, .see="You see ", .gold_pool=1,
+    .on=&objs_none, .talk=md_talk, .ready_on=md_ready_on, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .nothing="nothing!", .see="You see ", .gold_pool=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -20547,6 +20633,29 @@ int main(int argc, char **argv)
     {   int32_t sl=0; uint8_t*sb=(uint8_t*)TEST_REQ("SEINVV.BIN",&sl);           /* and an inventory (default Triolo's) */
         if(sb && g_gd==&gamedef_se){ g_status_actor=sl>0&&sb[0]>0&&sb[0]!='x'?sb[0]:9; g_show_inv=1; } }
 
+    /* headless validation of MARTIAN DREAMS (booted on MD.PAK, MDUSE.BIN staged; make check-md-use) */
+    {   int32_t sl=0; void*sb=TEST_REQ("MDUSE.BIN",&sl);
+        if(sb){
+            dbg_num("MD game==martian=", g_gd==&gamedef_md && rules_game()==RULES_MD);
+            dbg_num("MD ready class gloves=", equip_class(36)==EQ_HAND && equip_class(28)==EQ_HAND2 && equip_class(116)==EQ_CLS_OFFHAND);
+            #define MDT(nm,on,fr,q,qty,inp,want) do{ g_msg[0]=0; g_msg_append=0; (void)md_look_tail(msgcat(0,"x"),on,fr,q,qty,inp); dbg_num("MD look " nm "=", strstr(g_msg,want)!=0); }while(0)
+            MDT("lamp fuel",116,0,20,1,0,"It has 20 more minutes of fuel.");
+            MDT("lamp empty",115,0,0,1,0,"No fuel.");
+            MDT("candle plenty",111,0,0,1,0,"Plenty of wick.");
+            MDT("lantern low",118,0,3,1,0,"It's almost out of fuel.");
+            MDT("wheelbarrow",268,0,4,3,0,"It has 3 loads of coal.");
+            MDT("rail car empty",410,0,2,0,0,"It is empty.");
+            MDT("door rusted",179,0,0x80+70,0,0,"It is apparently rusted shut.");
+            MDT("door locked",227,0,0x81,0,0,"It is apparently locked.");
+            MDT("ray gun",240,0,1,1,0,"It is set to 'Rifle', and has 1 charge left.");
+            MDT("cabinet",457,0,6,0,0,"It appears to control the ruby lens system.");
+            MDT("panel loose",458,1,1,0,0,"These appear to be valve controls.\nThe panel is loose.");
+            MDT("panel in pack",458,1,1,0,1,"valve controls.");
+            MDT("seed ripe",251,0,16,0,0,"It is ripe.");
+            #undef MDT
+            dbg_num("MD look counted=", md_counted(24) && md_counted(324) && !md_counted(80));
+            dbg_num("MD join full=", ({ int np=g_nparty, r; while(g_nparty<MAXPARTY && g_nparty<6){ g_party[g_nparty].actor=(uint8_t)(100+g_nparty); g_nparty++; } r=vm_join(50); g_nparty=np; r==2; }));
+        } }
     /* headless validation of SAVAGE-EMPIRE USE (only meaningful when booted on SE.PAK; g_gd==savage).
      * FOOD: force a gettable world obj to SE fruit (obj_n 197), USE twice -> qty 2->1 then alive->0 +
      * food up (proves se_is_food + the g_gd dispatch to se_use_object). CONTAINER: force an obj to an

@@ -68,7 +68,7 @@ AUTO_PRG := c:\\$(notdir $(SELFTEST_PRG))
 # common Hatari invocation: mount build/ as C:, autostart the .PRG
 HATARI_COMMON = --harddrive $(BUILD) --auto '$(AUTO_PRG)'
 
-.PHONY: check-se-scripts check-md-scripts check-se-use all clean run run-st run-ste run-tt run-falcon shot check check-st check-tt trace dftest mapdump objrender convspike convtest enginetest savetest wtrun pack rdemo run-rdemo bench bench-intro m3 world world-svm gamedata game run-game m5 m5-svm uipreview portdump bmpdump npcsheet convvm cvmtest npcsched convkw refshot save-roundtrip save-check save-engine m6-anim m6-npc convert check-se-talk objfind bot-smoke
+.PHONY: check-se-scripts check-md-scripts check-md-use check-se-use all clean run run-st run-ste run-tt run-falcon shot check check-st check-tt trace dftest mapdump objrender convspike convtest enginetest savetest wtrun pack rdemo run-rdemo bench bench-intro m3 world world-svm gamedata game run-game m5 m5-svm uipreview portdump bmpdump npcsheet convvm cvmtest npcsched convkw refshot save-roundtrip save-check save-engine m6-anim m6-npc convert check-se-talk objfind bot-smoke
 
 all: $(SELFTEST_PRG)
 
@@ -1074,6 +1074,21 @@ check-se-talk: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 
 # SE U)se (docs/rules/se_use.md): stage SEUSE.BIN; the engine eats, searches a crate, works a sliding door
 # (open, shut, blocked), checks the usable list, and gets an item and gold.
+# Martian Dreams: the game layer's self-tests on MD.PAK (md_look.md, md_combat.md)
+check-md-use: world-md $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
+	rm -rf $(BUILD)/md-use && mkdir -p $(BUILD)/md-use
+	cp $(BUILD)/MD.PAK $(BUILD)/md-use/U6.PAK && cp $(BUILD)/SAVE.MD $(BUILD)/md-use/SAVE.000
+	cp $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF $(BUILD)/md-use/
+	printf 'x' > $(BUILD)/md-use/MDUSE.BIN
+	-$(HL) $(HATARI) --machine falcon --fast-boot on --conout 2 \
+	          --tos '$(TOS_FALC)' --harddrive $(BUILD)/md-use --auto 'C:\GAMEF.PRG' \
+	          --fast-forward on --run-vbls 15000 </dev/null 2>/dev/null | tr -d '\r' > $(BUILD)/md-use/console.txt
+	@grep -a "MD " $(BUILD)/md-use/console.txt
+	@for want in 'game==martian=1' 'ready class gloves=1' 'look lamp fuel=1' 'look lamp empty=1' 'look candle plenty=1' \
+	             'look lantern low=1' 'look wheelbarrow=1' 'look rail car empty=1' 'look door rusted=1' 'look door locked=1' \
+	             'look ray gun=1' 'look cabinet=1' 'look panel loose=1' 'look panel in pack=1' 'look seed ripe=1' \
+	             'look counted=1' 'join full=1'; do \
+	  grep -aq "MD $$want" $(BUILD)/md-use/console.txt || { echo "FAIL: MD $$want"; exit 1; }; done; echo "MD USE: ALL PASS"
 check-se-use: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	rm -rf $(BUILD)/se-use && mkdir -p $(BUILD)/se-use
 	cp $(BUILD)/SE.PAK $(BUILD)/se-use/U6.PAK && cp $(BUILD)/SAVE.SE $(BUILD)/se-use/SAVE.000
