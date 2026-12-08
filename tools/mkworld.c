@@ -3061,7 +3061,7 @@ int main(int argc, char **argv)
     if(!u6){ long tail=ftell(f);                     /* the library tail: a 4 MB machine reads it on demand (memory_streaming.md) */
              cv_step("Portraits"); if(gp->faces) convert_faces(dir, gp->faces, marker, f);
              if(marker==U6LZC_COMP_SE) convert_bkgrnd(dir, marker, f);
-             cv_step("Conversation art"); if(gp->talk){ convert_talk(dir, gp->talk, marker, f); if(marker==U6LZC_COMP_SE) convert_talk_scripts(dir, gp->talk, marker, f); }   /* MD scripts: item 13 */
+             cv_step("Conversation art"); if(gp->talk){ convert_talk(dir, gp->talk, marker, f); convert_talk_scripts(dir, gp->talk, marker, f); }   /* SE and MD: their scripts run (converse.md §6e) */
              if(marker==U6LZC_COMP_SE){ convert_sefe(dir, marker, f);        /* the front end's art, then the scenes': never read with the tail */
                  convert_midgame(dir, marker, f); }   /* (rules/se_scenes.md §4) */
              be32(f,(unsigned long)tail); fwrite("CLIB",1,4,f); }   /* footer: [u32 tail offset]["CLIB"] */

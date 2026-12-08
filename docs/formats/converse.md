@@ -252,7 +252,7 @@ head's talk and closed it at once, so its words were never seen.
 >                  overlay 91 (stub 0x2f83 entry 5, linear 0x5829a). Compared handler by handler with SE's
 >                  (§6c): addresses and data offsets set aside, the instruction sequences.
 > - Validated by : MD's scripts run in the SE dialect on the host (convvm: Johann, Nellie Bly, Dibbs, Sherman,
->                  Chsheket); the census below. tools/md_scripts_check.sh (`make check-md-scripts`). Behaviour in play: NOT YET compared against DOS running.
+>                  Chsheket); the census below. tools/md_scripts_check.sh (`make check-md-scripts`). `make check-md-use` (MD.PAK booted: Spector's script runs, event 7). Behaviour in play: NOT YET compared against DOS running.
 > - Confidence   : probable for what is listed as the same; the differences are being read
 > - Last updated : 2026-12-07 (first reading)
 
@@ -271,8 +271,43 @@ and 0xD7 are SE's.
 **EVENT (0xD1)**: 31 numbers in the routine's switch: 1–11, 51–57, 101–111, 254, 255. The scripts use 28 of them
 (by actor): 1 (57), 2 (60), 3 (43), 5 (24, 33), 6 (54), 7 (59), 8 and 9 (58), 10 and 11 (32), 51 and 57 (90),
 52 (92), 53 and 54 (82), 55 (86), 56 (85), 57 (90), 101 (107), 102 (106), 103 and 107 (104), 104 and 111 (108),
-105 (103), 106 (109), 108–110 (102). 4, 254 and 255 are in the switch but no script uses them. What each does:
-not yet read.
+105 (103), 106 (109), 108–110 (102). 4, 254 and 255 are in the switch but no script uses them. A number not in
+the switch prints `CallGuards(N)!` (a leftover name; SE prints nothing). Failures print `Aargh!`.
+
+Many events only store a number (DS:0x247a) that the talk entry acts on after the conversation closes (the
+*deferred* actions, a 10-case switch). The talk flags 0-7 are the bytes at DS:0x6ec6 + actor. Actor 0 is the
+Avatar's dream self. Read from the code (the RE workspace's dos/md_events_spec.md has the full reading):
+
+| Event | Who | What | Built |
+|---|---|---|---|
+| 1 | Edison | every panel (458) the party carries (not readied): sound 4, quality bit 0x02 cleared, count 4; two or more set Edison's flags | no |
+| 2 | Jean | Jean (60) dies | no |
+| 3 | Melies | nothing | yes (nothing) |
+| 4 | — | actors 24 and 30 come back (status bit 0x80 cleared) | no |
+| 5 | Cooter, 33 | Cooter (24) leaves: off the map at (24,24,6), worktype 0 | no |
+| 6 | Nathaniel | the gate (181) at (707,499) to frame 3 and moved to (706,499); the gate at (708,499) to frame 7 | yes |
+| 7 | Legrande | the door (152) at (711,476) to frame 7 | yes |
+| 8 | Carnegie | a rail car (410) in x 154-170, y 187-203 with frame over 3 and quality 3 sets Carnegie's flag 0x04 | yes |
+| 9 | Carnegie | deferred: the game ends, MARTIAN.EXE runs (the ending) | no |
+| 10 | Tekapesh | deferred: the MIDGAMEA scenes and the world change after them | no |
+| 11 | Tekapesh | the door (152) at (319,404) to frame 7, quality 0 | yes |
+| 51 | Auctioneer | the hitching post (79) at (9,31) to frame 1 | yes |
+| 52, 54 | Marshall, Wells | the dream rescue of 92 / 82, then deferred: `You wake up.` | no |
+| 53 | Wells | six creatures (145) on the party's tile for Wells' dream | no |
+| 55 | Carver | Carver's dream garden: 86 moved, temporaries removed, seeds and a knife into actor 0's pack | no |
+| 56 | Lenin | Lenin's ruble puzzle judged (rubles 132 in x 73-87, y 48-81), his flags; deferred: wake | no |
+| 57 | Auctioneer | the horse trader (91) raised from his body (341) in x 8-22, y 24-57 | no |
+| 101, 102, 104 | the Shadowlords | deferred: an obelisk (292) and a dream teleporter (461) made | no |
+| 103 | Tarpch | deferred: Tarpch kills the next figure on the slabs | no |
+| 105 | Shartek | sound 50; the door (219) at (59,12) or (43,15) by Shartek's place | no |
+| 106 | Spector | the party moved to the dream respawn point | no |
+| 107 | Tarpch | temporaries removed, the party to (106,44), actor 0's things deleted, the respawn point set | no |
+| 108-110 | Raxachk | combat on, the party moved (110,23) / (122,13) / (130,24), bridges (224), the foe count | no |
+| 111 | Nosfentor | the dream self healed to the Avatar's maximum | no |
+| 254 | — | adds 1 to DS:0x1686 | no |
+| 255 | — | quits to DOS | no |
+
+The rest wait for their machinery: scenes (item 13h), the dream world and temporary actors (13j).
 
 ## 7. Status
 Savage Empire (2026-11-07): its scripts run on the same VM in SE's dialect (§6c), in the game and on

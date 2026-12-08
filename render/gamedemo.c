@@ -6776,13 +6776,9 @@ static void se_talk_plain(int id)
     else    { tl=tappend(tl,"\n\""); tl=tappend(tl,nm); tappend(tl," greets thee.\""); }
 }
 
-/* MD: its scripts are not read yet (se_md_checklist.md item 13): the name and look line */
-static void md_talk(int id)
-{
-    g_talk_actor=id; g_talk_face=id; g_have_pc=0;
-    se_talk_plain(id);
-    g_talking=1; g_await_input=0; g_inlen=0; g_inbuf[0]=0;
-}
+/* MD: its scripts run on SE's interpreter (converse.md §6e); who answers as SE (se_talk below) */
+static void se_talk(int id);
+static void md_talk(int id){ se_talk(id); }
 
 /* SE's scripted events, EVENT n (0xD1; converse.md §6c) */
 static int npc_at(const world_t*w,int x,int y); static void se_door_vanish(int idx); static int use_actor_fwd(void);
@@ -6861,6 +6857,24 @@ static int32_t se_script(int id)
                 else if(L<=(int32_t)sizeof g_script_buf){ for(int32_t k=0;k<L;k++) g_script_buf[k]=e[5+k]; got=L; } } } }
     return got;
 }
+/* MD's scripted events, EVENT n (converse.md §6e). Built: the ones that set a door, gate or post, or a flag;
+ * the rest (scenes, the dream world, the deferred actions after the talk) wait for their machinery (item 13). */
+static int md_set_frame(int x,int y,int on,int fr)
+{   int i=obj_idx_at(x,y,on); if(i<0){ msgcat((int)strlen(g_msg),"Aargh!\n"); return -1; }
+    g_wobj[i].tile=(uint16_t)(basetile(on)+fr); build_blocked(); return i; }
+static void md_event(int n)
+{
+    switch(n){
+    case 6: { int i=md_set_frame(707,499,181,3); if(i>=0){ g_wobj[i].x=706; build_blocked(); } (void)md_set_frame(708,499,181,7); } break;   /* Nathaniel opens the gates */
+    case 7: (void)md_set_frame(711,476,152,7); break;                                       /* Legrande's door */
+    case 11: { int i=md_set_frame(319,404,152,7); if(i>=0) g_wobj[i].quality=0; } break;      /* Tekapesh's door, unlocked */
+    case 51: (void)md_set_frame(9,31,79,1); break;                                          /* the auctioneer's hitching post */
+    case 8: for(int i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i];                         /* Carnegie: a loaded rail car in the yard */
+                if(o->alive && o->parent==WOBJ_PARENT_NONE && o->obj_n==410 && o->x>=154&&o->x<=170 && o->y>=187&&o->y<=203
+                   && (int)o->tile-basetile(410)>3 && o->quality==3){ g_cg.talk_flags[58]|=0x04; break; } } break;
+    default: break;                                                                          /* not yet built (converse.md §6e) */
+    }
+}
 /* the conversation itself, past who answers */
 static void se_talk_open(int id)
 {
@@ -6869,7 +6883,7 @@ static void se_talk_open(int id)
     if(got<=0){
         if(!g_setsc_off){ se_talk_plain(id); g_talking=1; g_await_input=0; g_inlen=0; g_inbuf[0]=0; return; }
         msgcat(0,"No response."); return; }
-    g_cg.dialect=CVM_DIALECT_SE; g_cg.event=se_event; g_cg.per_ten=per_ten; g_cg.portrait_npc=-1;
+    g_cg.dialect=CVM_DIALECT_SE; g_cg.event=g_gd==&gamedef_md?md_event:se_event; g_cg.per_ten=per_ten; g_cg.portrait_npc=-1;
     cvm_status st=talk_vm(id,got,1);
     if(g_cg.portrait_npc>=0) g_talk_face=g_cg.portrait_npc;
     g_talking=1;
@@ -20653,6 +20667,9 @@ int main(int argc, char **argv)
             MDT("panel in pack",458,1,1,0,1,"valve controls.");
             MDT("seed ripe",251,0,16,0,0,"It is ripe.");
             #undef MDT
+            { g_transcript[0]=0; md_talk(2); dbg_num("MD talk runs the script=", strstr(g_transcript,"Yes, Avatar?")!=0); end_talk(); }
+            { int d=obj_idx_at(711,476,152); dbg_num("MD event door found=", d>=0);
+              if(d>=0){ md_event(7); dbg_num("MD event 7 opens the door=", (int)g_wobj[d].tile-basetile(152)==7); } }
             dbg_num("MD look counted=", md_counted(24) && md_counted(324) && !md_counted(80));
             dbg_num("MD join full=", ({ int np=g_nparty, r; while(g_nparty<MAXPARTY && g_nparty<6){ g_party[g_nparty].actor=(uint8_t)(100+g_nparty); g_nparty++; } r=vm_join(50); g_nparty=np; r==2; }));
         } }
