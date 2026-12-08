@@ -1087,7 +1087,7 @@ check-md-use: world-md $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	@for want in 'game==martian=1' 'ready class gloves=1' 'look lamp fuel=1' 'look lamp empty=1' 'look candle plenty=1' \
 	             'look lantern low=1' 'look wheelbarrow=1' 'look rail car empty=1' 'look door rusted=1' 'look door locked=1' \
 	             'look ray gun=1' 'look cabinet=1' 'look panel loose=1' 'look panel in pack=1' 'look seed ripe=1' \
-	             'look counted=1' 'join full=1' 'talk runs the script=1' 'event door found=1' 'event 7 opens the door=1' 'get panel won'"'"'t budge=1' 'get ice melts=1' 'get radium burns=1' 'drop bucket takes ice=1' 'drop ice fills the bucket=1' 'drop no pack in a pack=1'; do \
+	             'look counted=1' 'join full=1' 'talk runs the script=1' 'event door found=1' 'event 7 opens the door=1' 'get panel won'"'"'t budge=1' 'get ice melts=1' 'get radium burns=1' 'drop bucket takes ice=1' 'drop ice fills the bucket=1' 'drop no pack in a pack=1' 'move fastened=1' 'move motor needs a surface=1' 'move prompt=1'; do \
 	  grep -aq "MD $$want" $(BUILD)/md-use/console.txt || { echo "FAIL: MD $$want"; exit 1; }; done; echo "MD USE: ALL PASS"
 check-se-use: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	rm -rf $(BUILD)/se-use && mkdir -p $(BUILD)/se-use

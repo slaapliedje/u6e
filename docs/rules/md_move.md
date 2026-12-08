@@ -1,7 +1,8 @@
-# Rules: Martian Dreams D)rop and what a container takes
+# Rules: Martian Dreams D)rop, M)ove and what a container takes
 
 > Provenance
-> - Derived from : the user's own DOS Martian Dreams GAME.EXE (md.bin): D)rop 0x5bfe; the tests it calls:
+> - Derived from : the user's own DOS Martian Dreams GAME.EXE (md.bin): D)rop 0x5bfe, M)ove 0x6e45 (its push
+>                  check 0x6aec, the strength test 0x4814); the tests it calls:
 >                  0x5b65 (a tile that swallows), 0x5913 (a surface), 0x5ac5 (can stand there), 0x485a (a
 >                  container takes a thing), the lists 0xd60 (containers), 0xd7e (breakable), 0xe5c.
 > - References   : se_move.md (Savage Empire's, the same codebase)
@@ -10,7 +11,8 @@
 > - Confidence   : probable (read, not yet watched in DOS)
 > - Last updated : 2026-12-07
 
-Implemented in render/gamedemo.c (`md_drop_ok`, `md_dropped`, `md_store`, `md_takes`, `objs_md`).
+Implemented in render/gamedemo.c (`md_drop_ok`, `md_dropped`, `md_store`, `md_takes`, `objs_md`, `md_push_select`,
+`md_push_to`, `md_move_to`, `md_move_into`).
 
 ## 1. D)rop (0x5bfe)
 
@@ -42,19 +44,59 @@ A thing (not an actor) goes into a container on the map when the container holds
 the chunk of ice into an empty bucket in frame 0; or the container is on the list (md_look.md §3), in frame 0,
 not a body (341), and the thing is not itself a container (and not an unlit light in a frame above 0).
 
-## 3. Slips and open questions
+## 3. M)ove (0x6e45)
+
+The words differ from SE's: the target is asked with `Where? ` (SE: `To `), and the refusals read `Nobody.`,
+`Yourself`, `An item can't be placed inside itself!`, `It's already full.`
+
+### 3a. A thing on the map
+1. Nothing: `nothing!`. Else its name and a new line. Out of reach (beside the leader, or the far-reaching
+   power's reach, md_look.md §5.1): `Out of range!`
+2. Radium burns as G)et (md_look.md §5.5). The switch bar (411) and the panel (458) not loose (quality even):
+   `It is fastened securely.`
+3. `Where? ` and a direction; anything else `nowhere.`; a direction prints its name and `.`
+4. Weight 0, not on the light-things list (md_look.md §5.2): `That is not possible.`
+5. **An actor:** `Failed.` when it is the leader, when it lies (frame & 3 = 3) and is not a body (341), or when
+   the strength test fails (a roll of 1-30 below ((its strength / 2 + 30) - the leader's strength) / 2, as SE).
+6. The leader pays 5.
+7. The tile it goes to swallows (§1.6): a thing is gone (the plank stays); an actor `Failed.`
+8. The tracking motor and the lens onto no surface: `The <name> cannot be moved onto the ground.`
+9. Ice onto an empty bucket: the bucket of water (§1.10). A container there that takes it (§2), the weight not
+   255, and not a hole (257, which lets the thing onto its tile): into it.
+10. Else the push check (0x6aec): `Blocked!`, or for the rail car (410) pushed across its track
+    `It won't go in that direction!` (the rail car's rule, with the vehicles, item 13j); else it moves.
+
+### 3b. A thing in a pack
+1. Radium burns (as above). A readied thing comes off first (0x2213d may refuse).
+2. The owner not here: `That person isn't here!` A counted thing asks how many.
+3. `Where? ` and the crosshair; nothing: `Nobody.`; a thing on the map out of reach: `Out of range!`
+4. **An actor:** the owner itself: `Yourself` (5 points). Else its name and `.`: not here `That person isn't
+   here!`; not in the party `Only within the party!`; its strength × 20 below what it carries and the thing,
+   or 16 things carried: `<name> is carrying too much already.` Else the thing goes to it (a lit light is
+   readied by it). 5 points.
+5. **Another thing:** not carried: `Nobody.` Else, after the container's name and two new lines:
+   - the two not carried by the same one: `That container belongs to someone else!`;
+   - readied: `You have to unready it first.`; the container itself: `An item can't be placed inside itself!`;
+   - the thing in it: `out of <container>`: up a level (to its holder, `You are carrying too much already.`
+     when that one has 16 things);
+   - else `into <container>`: 16 things there `It's already full.`; it doesn't take it (§2) `You can't do
+     that!`; the ice into an empty bucket makes the bucket of water. 5 points.
+
+## 4. Slips and open questions
 
 - The radium burns when the leader drops it in DOS before `Location: ` is asked; the engine burns it when it
   lands (same effect, the words come later).
 - Not built: the devil pod bursting (with md_combat.md §3); the sound of a swallowed thing; 0x2213d's refusal to
   take a readied thing off.
-- The carried containers that take pack things (the engine's holder list): backpack, large sack, small pouch,
-  brass chest, obsidian box, steamer trunk, carpet bag, lead box, bag. The pack side of M)ove in MD is not yet
-  read; this list is an engine choice until it is.
+- A pack container takes what §2 allows (any container on the list); the engine's holder list (backpack, large
+  sack, small pouch, brass chest, obsidian box, steamer trunk, carpet bag, lead box, bag) only decides which
+  rows show as bags in the pack.
+- Not built: the rail car's push along its track (13j); a lit light handed over readied; the far-reaching power.
+- The strength used is plain strength until MD's effective strength (md_combat.md) is built.
 
-## 4. Test hook
+## 5. Test hook
 
-`make check-md-use`: `MD drop bucket takes ice`, `MD drop ice fills the bucket`, `MD drop no pack in a pack`.
+`make check-md-use`: `MD drop bucket takes ice`, `MD drop ice fills the bucket`, `MD drop no pack in a pack`, `MD move fastened`, `MD move motor needs a surface`, `MD move prompt`.
 
 ## Status
 

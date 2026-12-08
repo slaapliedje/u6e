@@ -154,6 +154,7 @@ typedef struct GameLayer {
     int  (*push_to)(world_t *w, int dx, int dy);                /* M)ove's "To ": push it a tile; NULL = U6's */
     int  (*move_to)(world_t *w, int dx, int dy);                /* M)ove's "To " for a thing in the pack, at the crosshair; NULL = U6's (equipment.md §5) */
     int  (*move_into)(world_t *w, int t);                       /* M)ove's "To " a thing in the pack: into it or out of it; NULL = U6's */
+    const char *to_word;                                        /* M)ove's prompt for the target: NULL = "To " (MD: "Where? ") */
     int  (*store)(int ci, int i);                               /* may map container ci take world object i; NULL = U6's can_store */
     int  (*drop_ok)(const world_t *w, int tx, int ty, int top, int row);   /* D)rop: may pack row land at (tx,ty), top the first thing there; NULL = U6's (usecode_use.md) */
     int  (*dropped)(world_t *w, int slot, int top, int far, int n);  /* D)rop: what happens where it lands (lost, broken, into a container, a blast); 1 = all done; NULL = U6's */
@@ -6245,7 +6246,7 @@ static const char* pending_text(void)
 {   return g_pending_verb=='R'?rest_prompt_text():g_pending_verb=='O'?"Where:":g_pending_verb=='P'?"On whom:":g_pending_verb=='A'?g_atk_prompt:g_pending_verb=='L'?"Look-":
                            g_pending_verb=='G'?"Get-":g_pending_verb=='U'?"Use-":
                            g_pending_verb=='C'?(spell_prompt(g_cast_spell)?spell_prompt(g_cast_spell):"Cast-"):g_pending_verb=='H'?"To phase ":
-                           g_pending_verb=='T'?"Talk-":g_pending_verb=='N'||g_pending_verb=='W'?(g_tk_move?"Direction-":"To "):g_pending_verb=='Q'?"(y/n)":g_pending_verb=='J'?"(y/n)":g_pending_verb=='K'?"On ":g_pending_verb=='X'?(g_se_on==SEON_OFFER?"offering-- ":"On "):g_pending_verb=='V'?(g_dir_verb==154?"Direction-":"Direction:"):g_pending_verb=='Y'?"Make a wish?":"Move-"; }
+                           g_pending_verb=='T'?"Talk-":g_pending_verb=='N'||g_pending_verb=='W'?(g_tk_move?"Direction-":g_gl->to_word?g_gl->to_word:"To "):g_pending_verb=='Q'?"(y/n)":g_pending_verb=='J'?"(y/n)":g_pending_verb=='K'?"On ":g_pending_verb=='X'?(g_se_on==SEON_OFFER?"offering-- ":"On "):g_pending_verb=='V'?(g_dir_verb==154?"Direction-":"Direction:"):g_pending_verb=='Y'?"Make a wish?":"Move-"; }
 
 static char g_mcbase[512];                                /* this command's earlier words (a verb's first step) */
 static char g_mshadow[1024]; static int g_msh_len; static uint32_t g_msh_sum;   /* g_msg as last seen: its tail, length, sum */
@@ -16322,7 +16323,6 @@ static int first_start(void)
 }
 
 /* the game layers (docs/design/game_layer.md) */
-static const GameObjs objs_none;                    /* a game with no U6 object numbers */
 static const GameObjs objs_md = { .holder={80,81,82,83,85,87,89,139,285}, .container={80,81,82,83,85,86,87,89,304,139,341,257,104,284,285} };   /* MD's containers (md_look.md §3, DS:0xd60); the carried ones take pack things */
 static const GameObjs objs_se = { .use_takes={302,307}, .str_weapons={24,29,33,34,94,118,119}, .boomerang=39, .body=249, .body_first=249, .body_n=1, .deep_sleeper=294, .holder={59,60,258,181,188,183,182,184,97}, .egg=230 };   /* SE's named objects, as its GAME.EXE is read (se_md_checklist.md) */
 static const GameLayer gl_u6 = {
@@ -17206,12 +17206,102 @@ static int md_dropped(world_t*w,int slot,int top,int far,int n)
         obj_destroy(slot); g_wobj[top].tile=(uint16_t)(basetile(160)+2); build_blocked(); return 1; }
     if(top>=0 && g_wobj[top].alive && md_store(top,slot)){ contain_obj(slot,top); return 1; }
     return 1; }
+/* MD's M)ove (md_move.md §4-5): on the map, and from the pack */
+static int md_hot(int on){ int a=use_actor();               /* radium burns the leader unless it holds the tongs (md_look.md §5.5) */
+    if((on==448||on==449) && a!=6 && g_aready[a][EQ_ARM]!=136 && g_aready[a][EQ_ARM2]!=136){ g_poison[a]=1; return 1; } return 0; }
+static int md_push_select(world_t*w,int dx,int dy)
+{   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), id, idx=-1, n, on; char nm[40];
+    g_push_idx=-1; g_push_act=-1;
+    id=tile_seen(w,dx,dy)?npc_at(w,tx,ty):-1;
+    if(id<0 && tile_seen(w,dx,dy)) idx=se_under(tx,ty);
+    if(id<0 && idx<0){ msgcat(0,"Move-nothing!"); return 0; }
+    on=id>=0?actor_objn(id):g_wobj[idx].obj_n;
+    obj_name(id>=0?npc_tile(id):g_wobj[idx].tile,nm,sizeof nm); n=msgcat(0,"Move-"); n=msgcat(n,nm); n=msgcat(n,"\n");
+    if(dx<-1||dx>1||dy<-1||dy>1){ msgcat(n,"Out of range!"); return 0; }   /* from afar: md_powers (13e) */
+    if(id<0 && md_hot(on)) n=msgcat(n,"OUCH. It is very hot.\n");
+    if(id<0 && (on==411||on==458) && !(g_wobj[idx].quality&1)){ msgcat(n,"It is fastened securely."); return 0; }
+    g_push_act=id; g_push_idx=idx; g_push_x=tx; g_push_y=ty;
+    g_next_verb='N'; return 0; }
+static int md_push_to(world_t*w,int dx,int dy)
+{   int sx=dx<0?-1:(dx>0?1:0), sy=dy<0?-1:(dy>0?1:0), lead=g_nparty?g_party[0].actor:1;
+    if(g_push_act<0 && g_push_idx<0){ msgcat(0,"nothing!"); return 0; }
+    if(g_mouse_target){
+        int cx=(int)((w->px+dx)&(U6_SURFACE_TILES-1))-g_push_x, cy=(int)((w->py+dy)&(U6_SURFACE_TILES-1))-g_push_y;
+        if(cx>1) cx-=U6_SURFACE_TILES; if(cx<-1) cx+=U6_SURFACE_TILES; if(cy>1) cy-=U6_SURFACE_TILES; if(cy<-1) cy+=U6_SURFACE_TILES;
+        sx=cx<0?-1:(cx>0?1:0); sy=cy<0?-1:(cy>0?1:0); }
+    if(!sx && !sy){ msgcat(0,"nowhere."); return 0; }
+    int n=msgcat(0,dir_name(sx,sy)); n=msgcat(n,".\n");
+    int span=(w->level==0)?U6_SURFACE_TILES:256, tx=(g_push_x+sx)&(span-1), ty=(g_push_y+sy)&(span-1);
+    int on=g_push_act>=0?actor_objn(g_push_act):g_wobj[g_push_idx].obj_n;
+    if(obj_weight10(on,1)==0 && !on_list(MD_LIGHT_TAKEN,(int)(sizeof MD_LIGHT_TAKEN/sizeof*MD_LIGHT_TAKEN),on)){ msgcat(n,"That is not possible."); return 0; }
+    if(g_push_act>=0){ int id=g_push_act;
+        int roll=(g_astr[id]/2+30-g_astr[lead])/2 > se_rand(1,30);
+        if(roll || id==lead || (((npc_tile(id)-basetile(on))&3)==3 && on!=341)){ msgcat(n,"Failed."); return 0; }
+        pay(lead,5);
+        if(md_lost(w,tx,ty)){ msgcat(n,"Failed."); return 0; }
+        if(!push_good(w,id,-1,g_push_x,g_push_y,tx,ty,sx,sy)){ msgcat(n,"Blocked!"); sched_run(w); return 0; }
+        g_actx[id]=(uint16_t)tx; g_acty[id]=(uint16_t)ty; sched_run(w); return 1; }
+    { wobj_t*o=&g_wobj[g_push_idx]; int ti, raise=-1; if(!o->alive){ msgcat(n,"nothing!"); return 0; }
+      pay(lead,5);
+      if(md_lost(w,tx,ty) && on!=395){ se_destroy_all(g_push_idx); g_push_idx=-1; build_blocked(); sched_run(w); return 1; }   /* gone in the deep water (the plank floats) */
+      ti=se_under(tx,ty);
+      if((on==314||on==206) && !drop_surface(tx,ty)){ char dn[40]; obj_name(basetile(on),dn,sizeof dn); n=msgcat(n,"The "); n=msgcat(n,dn); msgcat(n," cannot be moved onto the ground."); return 0; }
+      if(on==256 && ti>=0 && g_wobj[ti].obj_n==160 && se_frame(ti)==0){ obj_destroy(g_push_idx); g_push_idx=-1; g_wobj[ti].tile=(uint16_t)(basetile(160)+2); build_blocked(); sched_run(w); return 1; }
+      if(ti>=0 && obj_weight10(on,1)<255 && g_wobj[ti].obj_n!=257 && md_store(ti,g_push_idx)){ contain_obj(g_push_idx,ti); sched_run(w); return 1; }
+      if(!push_good(w,-1,g_push_idx,g_push_x,g_push_y,tx,ty,sx,sy)){ msgcat(n,on==410?"It won't go in that direction!":"Blocked!"); sched_run(w); return 0; }
+      if(ti>=0) raise=ti;
+      moved_register(g_push_idx); o->x=(uint16_t)tx; o->y=(uint16_t)ty; if(o->dirty!=WOBJ_DIRTY_DROPPED) o->dirty=WOBJ_DIRTY_STATE;
+      if(raise>=0) g_push_idx=wobj_raise(g_push_idx,raise);
+      build_blocked(); sched_run(w); return 1; } }
+/* a pack row (container) and how many rows it holds */
+static int md_row_holds(int t){ int c=0; for(int k=0;g_ow.inv[t].id&&k<g_ow.ninv;k++) if(g_ow.inv[k].in==g_ow.inv[t].id) c++; return c; }
+static int md_takes_kind(int cn,int fr,int on,int held){
+    if(held>=16) return 0;
+    if(on==256 && cn==160 && fr==0) return 1;
+    return md_container(cn) && fr==0 && cn!=341 && !md_container(on); }
+static int md_move_to(world_t*w,int dx,int dy)
+{   int r=g_inv_sel; if(r<0||r>=g_ow.ninv) return 0;
+    int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), own=g_ow.inv[r].owner?g_ow.inv[r].owner:1;
+    int id=(dx||dy)?npc_at(w,tx,ty):own, cnt=g_count&&g_count<g_ow.inv[r].qty?g_count:(g_ow.inv[r].qty?g_ow.inv[r].qty:1), n=0;
+    if(!g_count && !g_ow.inv[r].id && !is_stackable(g_ow.inv[r].obj_n) && g_ow.inv[r].qty>1) cnt=1;
+    if(md_hot(g_ow.inv[r].obj_n)) n=msgcat(0,"OUCH. It is very hot.\n");
+    if(!se_here(w,own)){ msgcat(n,"\nThat person isn't here!"); return 0; }
+    n=msgcat(n,"Where? ");
+    if(id<0){ msgcat(n,"Nobody."); return 0; }
+    if(!se_here(w,id) && (dx<-1||dx>1||dy<-1||dy>1)){ msgcat(n,"Out of range!"); return 0; }
+    if(id==own){ msgcat(n,"Yourself"); g_verb_pts=5; return 1; }
+    { char nm[24]; actor_name(id,nm,sizeof nm); n=msgcat(n,nm); n=msgcat(n,".");
+      if(!se_here(w,id)){ msgcat(n,"\nThat person isn't here!"); return 0; }
+      if(id!=1 && !is_party_member(id)){ msgcat(n,"\nOnly within the party!"); return 0; }
+      if((g_weights && (int32_t)g_astr[id]*20<actor_carried(id)+(cnt<g_ow.inv[r].qty?obj_weight10(g_ow.inv[r].obj_n,cnt):row_weight(r))) || se_things(id)>=16){
+          n=msgcat(n,"\n"); n=msgcat(n,nm); msgcat(n," is carrying too much already."); return 0; }
+      if(cnt<g_ow.inv[r].qty){ g_add_to=id; g_cg.player_objq[g_ow.inv[r].obj_n<1024?g_ow.inv[r].obj_n:0]=(uint8_t)g_ow.inv[r].quality; inv_add_objn(g_ow.inv[r].obj_n,cnt); g_cg.player_objq[g_ow.inv[r].obj_n<1024?g_ow.inv[r].obj_n:0]=0; g_add_to=1; g_ow.inv[r].qty=(uint16_t)(g_ow.inv[r].qty-cnt); }
+      else { invitem_t it=g_ow.inv[r]; int merged=0;
+          for(int k=0;k<g_ow.ninv;k++) if(k!=r && !it.id && !g_ow.inv[k].in && g_ow.inv[k].obj_n==it.obj_n && g_ow.inv[k].quality==it.quality && (g_ow.inv[k].tile==it.tile||is_stackable(it.obj_n)) && (g_ow.inv[k].owner?g_ow.inv[k].owner:1)==id){ g_ow.inv[k].qty=(uint16_t)(g_ow.inv[k].qty+it.qty); merged=1; break; }
+          if(merged) pack_row_take(r,it.qty?it.qty:1); else { g_ow.inv[r].owner=(uint8_t)id; g_ow.inv[r].in=0; g_ow.inv[r].seq=0; if(it.id) rows_rehome(it.id,id); } }
+      g_verb_pts=5; return 1; } }
+static int md_move_into(world_t*w,int t)
+{   int r=g_inv_sel; (void)w; if(r<0||r>=g_ow.ninv||t<0||t>=g_ow.ninv) return 0;
+    invitem_t*src=&g_ow.inv[r]; const invitem_t*to=&g_ow.inv[t]; int ton=to->obj_n, on=src->obj_n, n; char nm[40];
+    obj_name(to->tile,nm,sizeof nm);
+    n=0; if(md_hot(on)) n=msgcat(0,"OUCH. It is very hot.\n");
+    n=msgcat(n,"Where? ");
+    if((src->owner?src->owner:1)!=(to->owner?to->owner:1)){ n=msgcat(n,nm); msgcat(n,"\n\nThat container belongs to someone else!"); return 0; }
+    if(t==r){ msgcat(n,"\n\nAn item can't be placed inside itself!"); return 0; }
+    int out=to->id&&src->in==to->id;
+    if(out){ n=msgcat(n,"out of "); n=msgcat(n,nm); n=msgcat(n,"\n"); pack_rows_into(r,t,1); g_verb_pts=5; return 1; }
+    n=msgcat(n,"into "); n=msgcat(n,nm); n=msgcat(n,"\n");
+    if(md_row_holds(t)>=16){ msgcat(n,"It's already full."); return 0; }
+    if(!md_takes_kind(ton,(int)to->tile-basetile(ton),on,md_row_holds(t))){ msgcat(n,"\nYou can't do that!"); return 0; }
+    g_verb_pts=5;
+    if(on==256 && ton==160){ g_ow.inv[t].tile=(uint16_t)(basetile(160)+2); pack_row_take(r,1); return 1; }   /* the ice melts into the bucket */
+    pack_rows_into(r,t,0); return 1; }
 /* MD: what readying does besides (md_combat.md §1.4): the red throw rug is worn as a red cape; the tongs speak */
 static void md_ready_on(int a,int on)
 {   if(on==161) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==161) g_aready[a][sl]=162;
     if(on==136){ int n=(int)strlen(g_msg); msgcat(n,"\nThe tongs will now protect your hands."); } }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -20747,6 +20837,16 @@ int main(int argc, char **argv)
                 g_wobj[c].x=g_wobj[b].x; g_wobj[c].y=g_wobj[b].y; dbg_num("MD drop bucket takes ice=", md_store(b,c));
                 (void)md_dropped(&w,c,b,0,0); dbg_num("MD drop ice fills the bucket=", !g_wobj[c].alive && se_frame(b)==2);
                 g_wobj[b].obj_n=80; g_wobj[b].tile=(uint16_t)basetile(80); dbg_num("MD drop no pack in a pack=", !md_takes(b,81) && md_takes(b,57)); } }
+            { int g=-1, mx=0, my=0; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE){ g=i; break; }
+              static const int8_t DD[4][2]={{1,0},{-1,0},{0,1},{0,-1}};
+              for(int d=0;d<4&&!mx&&!my;d++){ int x1=(int)((w.px+DD[d][0])&1023), y1=(int)((w.py+DD[d][1])&1023), x2=(int)((w.px+2*DD[d][0])&1023), y2=(int)((w.py+2*DD[d][1])&1023);
+                  if(npc_at(&w,x1,y1)<0 && npc_at(&w,x2,y2)<0 && world_is_passable(&w,x2,y2) && tile_seen(&w,DD[d][0],DD[d][1])){ mx=DD[d][0]; my=DD[d][1]; } }
+              if(g>=0 && (mx||my)){ g_wobj[g].obj_n=411; g_wobj[g].tile=(uint16_t)basetile(411); g_wobj[g].quality=0; g_wobj[g].x=(uint16_t)((w.px+mx)&1023); g_wobj[g].y=(uint16_t)((w.py+my)&1023); build_blocked(); g_msg[0]=0;
+                (void)md_push_select(&w,mx,my); dbg_num("MD move fastened=", strstr(g_msg,"It is fastened securely.")!=0 && g_push_idx<0);
+                g_wobj[g].obj_n=314; g_wobj[g].tile=(uint16_t)basetile(314); g_wobj[g].quality=1; build_blocked(); g_msg[0]=0;
+                (void)md_push_select(&w,mx,my); g_msg[0]=0; (void)md_push_to(&w,2*mx,2*my);
+                dbg_num("MD move motor needs a surface=", strstr(g_msg,"cannot be moved onto the ground.")!=0 || drop_surface((int)((w.px+2*mx)&1023),(int)((w.py+2*my)&1023))); } }
+            dbg_num("MD move prompt=", g_gl->to_word && !strcmp(g_gl->to_word,"Where? "));
             dbg_num("MD look counted=", md_counted(24) && md_counted(324) && !md_counted(80));
             dbg_num("MD join full=", ({ int np=g_nparty, r; while(g_nparty<MAXPARTY && g_nparty<6){ g_party[g_nparty].actor=(uint8_t)(100+g_nparty); g_nparty++; } r=vm_join(50); g_nparty=np; r==2; }));
         } }
