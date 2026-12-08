@@ -685,6 +685,7 @@ static int            g_help_on=1;          /* Ctrl-H: conversation keywords in 
 static int            g_msg_skip, g_msg_more, g_msg_page;   /* the scroll's page: rows skipped, more to come, rows per page */
 static char           g_msg[4096];          /* latest verb result line              */
 static int msg_end(void){ int n=0; while(g_msg[n]) n++; return n; }
+static int            g_drop_why;          /* MD: D)rop refused for a kind that needs a surface (md_move.md); its obj_n */
 static int            g_msg_append;        /* while set, msgcat(0,..) adds a line (a foe answers an attack: combat.md §6c) */
 static char           g_atk_prompt[40];    /* "Attack with sword-" */
 static int msgcat(int n,const char*s);     /* fwd: append to g_msg (defined below)  */
@@ -9456,7 +9457,7 @@ static int do_verb_at(world_t*w,int verb,int dx,int dy)
             int s=g_inv_sel; if(s<0||s>=g_ow.ninv) s=0;
             char dn[40]; obj_name(g_ow.inv[s].tile,dn,sizeof dn);
             int top_=objworld_at(&g_ow,tx,ty), adx_=dx<0?-dx:dx, ady_=dy<0?-dy:dy;   /* a tile to stand on, a surface, or a holder; within 8 and a clear line (usecode_use.md) */
-            if(!(g_gl->drop_ok ? g_gl->drop_ok(w,tx,ty,top_,s) : (world_is_passable(w,tx,ty) || drop_surface(tx,ty) || (top_>=0&&drop_holder(top_)))) || (adx_<8&&ady_<8?combat_dist(adx_,ady_):9)>8 || ((dx||dy) && !missile_reaches(w,(int)w->px,(int)w->py,tx,ty))){ n=msgcat(0,"Drop-"); n=msgcat(n,dn); n=msgcat(n,"\n\n"); msgcat(n,g_gl->notposs?g_gl->notposs:"Not possible"); }
+            if(!(g_gl->drop_ok ? g_gl->drop_ok(w,tx,ty,top_,s) : (world_is_passable(w,tx,ty) || drop_surface(tx,ty) || (top_>=0&&drop_holder(top_)))) || (adx_<8&&ady_<8?combat_dist(adx_,ady_):9)>8 || ((dx||dy) && !missile_reaches(w,(int)w->px,(int)w->py,tx,ty))){ n=msgcat(0,"Drop-"); n=msgcat(n,dn); n=msgcat(n,"\n\n"); if(g_drop_why){ char dn2[40]; obj_name(basetile(g_drop_why),dn2,sizeof dn2); n=msgcat(n,"The "); n=msgcat(n,dn2); msgcat(n," cannot be dropped on the ground."); g_drop_why=0; } else msgcat(n,g_gl->notposs?g_gl->notposs:"Not possible"); }
             else {
                 int slot=-1;                                     /* a free world-object slot: append, else reuse a truly-dead one */
                 if(g_ow.nobjs<MAXWOBJ) slot=(int)g_ow.nobjs++;
@@ -16321,7 +16322,8 @@ static int first_start(void)
 }
 
 /* the game layers (docs/design/game_layer.md) */
-static const GameObjs objs_none;                    /* MD: no U6 object numbers; its own land with item 13 */
+static const GameObjs objs_none;                    /* a game with no U6 object numbers */
+static const GameObjs objs_md = { .holder={80,81,82,83,85,87,89,139,285}, .container={80,81,82,83,85,86,87,89,304,139,341,257,104,284,285} };   /* MD's containers (md_look.md §3, DS:0xd60); the carried ones take pack things */
 static const GameObjs objs_se = { .use_takes={302,307}, .str_weapons={24,29,33,34,94,118,119}, .boomerang=39, .body=249, .body_first=249, .body_n=1, .deep_sleeper=294, .holder={59,60,258,181,188,183,182,184,97}, .egg=230 };   /* SE's named objects, as its GAME.EXE is read (se_md_checklist.md) */
 static const GameLayer gl_u6 = {
     .on=&objs_u6, .talk=u6_talk, .use=use_object_inner, .asks_count=1, .see="Thou dost see ", .rest=u6_rest, .use_pack=u6_use_pack,
@@ -17177,12 +17179,39 @@ static int md_get(world_t*w,int dx,int dy)
     if(!se_take(idx,a)){ msgcat(n,"You are carrying too much already."); return 0; }
     if(on==256) msgcat(n,"The ice is melting.");
     return 1; }
+/* MD's D)rop (md_move.md): deep water swallows, the tracking motor and the lens need a surface, the ice fills an
+ * empty bucket, the radium burns, a devil pod thrown far bursts (not yet built: md_combat.md §3) */
+static int md_lost(const world_t*w,int x,int y){ int t=world_tile(w,x,y)&0x7ff; return (g_tflags1[t]&3)==3 && use_under(x,y,-1)<0; }
+static int md_holds(int ci){ int n=0; for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)ci) n++; return n; }
+static int md_takes(int ci,int on){   /* may container ci (a map object) take a thing of kind on (0x485a) */
+    int cn=g_wobj[ci].obj_n, fr=se_frame(ci);
+    if(md_holds(ci)>=16) return 0;
+    if(on==256 && cn==160 && fr==0) return 1;
+    return md_container(cn) && fr==0 && cn!=341 && !md_container(on); }
+static int md_store(int ci,int i){ return ci!=i && md_takes(ci,g_wobj[i].obj_n); }
+static int md_drop_ok(const world_t*w,int tx,int ty,int top,int row)
+{   int on=g_ow.inv[row].obj_n;
+    if(npc_at(w,tx,ty)>=0) return 0;
+    if(md_lost(w,tx,ty)) return 1;
+    if((on==314||on==206) && !drop_surface(tx,ty)){ g_drop_why=on; return 0; }
+    if(world_is_passable(w,tx,ty) || drop_surface(tx,ty)) return 1;
+    return top>=0 && md_takes(top,on); }
+static int md_dropped(world_t*w,int slot,int top,int far,int n)
+{   wobj_t*o=&g_wobj[slot]; int on=o->obj_n, x=o->x, y=o->y, a=use_actor(), lost;
+    (void)far;
+    if((on==448||on==449) && a!=6 && g_aready[a][EQ_ARM]!=136 && g_aready[a][EQ_ARM2]!=136){ g_poison[a]=1; n=msgcat(n,"\nOUCH. It is very hot."); }
+    o->alive=0; lost=md_lost(w,x,y); o->alive=1;
+    if(lost){ se_destroy_all(slot); return 1; }
+    if(on==256 && top>=0 && g_wobj[top].alive && g_wobj[top].obj_n==160 && se_frame(top)==0){   /* the ice melts into the bucket */
+        obj_destroy(slot); g_wobj[top].tile=(uint16_t)(basetile(160)+2); build_blocked(); return 1; }
+    if(top>=0 && g_wobj[top].alive && md_store(top,slot)){ contain_obj(slot,top); return 1; }
+    return 1; }
 /* MD: what readying does besides (md_combat.md §1.4): the red throw rug is worn as a red cape; the tongs speak */
 static void md_ready_on(int a,int on)
 {   if(on==161) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==161) g_aready[a][sl]=162;
     if(on==136){ int n=(int)strlen(g_msg); msgcat(n,"\nThe tongs will now protect your hands."); } }
 static const GameLayer gl_md = {
-    .on=&objs_none, .talk=md_talk, .ready_on=md_ready_on, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .nothing="nothing!", .see="You see ", .gold_pool=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -20713,6 +20742,11 @@ int main(int argc, char **argv)
                 g_poison[use_actor()]=(uint8_t)pz; }
               #undef MDG
             }
+            { int b=-1,c=-1; for(int i=g_ow.nobjs-1;i>=0&&c<0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE){ if(b<0) b=i; else c=i; }
+              if(c>=0){ g_wobj[b].obj_n=160; g_wobj[b].tile=(uint16_t)basetile(160); g_wobj[c].obj_n=256; g_wobj[c].tile=(uint16_t)basetile(256);
+                g_wobj[c].x=g_wobj[b].x; g_wobj[c].y=g_wobj[b].y; dbg_num("MD drop bucket takes ice=", md_store(b,c));
+                (void)md_dropped(&w,c,b,0,0); dbg_num("MD drop ice fills the bucket=", !g_wobj[c].alive && se_frame(b)==2);
+                g_wobj[b].obj_n=80; g_wobj[b].tile=(uint16_t)basetile(80); dbg_num("MD drop no pack in a pack=", !md_takes(b,81) && md_takes(b,57)); } }
             dbg_num("MD look counted=", md_counted(24) && md_counted(324) && !md_counted(80));
             dbg_num("MD join full=", ({ int np=g_nparty, r; while(g_nparty<MAXPARTY && g_nparty<6){ g_party[g_nparty].actor=(uint8_t)(100+g_nparty); g_nparty++; } r=vm_join(50); g_nparty=np; r==2; }));
         } }
