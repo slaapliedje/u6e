@@ -7,7 +7,7 @@
 #include "rng.h"
 
 /* Whose tables these answer with (docs/rules/se_combat.md): the game is chosen at load. */
-enum { RULES_U6 = 0, RULES_SE = 1 };
+enum { RULES_U6 = 0, RULES_SE = 1, RULES_MD = 2 };
 void rules_select(int game);
 int  rules_game(void);
 

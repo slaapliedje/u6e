@@ -46,6 +46,27 @@ list once SE's seams exist.
 ## Martian Dreams
 13. Items 3-12 again against MD's GAME.EXE (its overlay after the MZ image included), plus what
     MD alone has: the era technology, berries, the Lowell interview at creation, the many scenes.
+    Broken down 2026-12-07 (the user: build SE's gaps and MD before more bot runs):
+    - 13a. **Reading MD.** GAME.EXE is an MZ image (271,024 bytes, `md.bin`) plus 70,688 bytes of Borland
+      VROOMM overlays (`FBOV`). Extract the overlay segments, map each stub to its code, disassemble, in the
+      RE workspace (outside the repo). Done when every overlaid routine has an address we can read.
+    - 13b. **Conversation.** MD's TALK.LZC already runs in the SE dialect (Johann, Nellie Bly, Dibbs, Sherman,
+      Chsheket answer name and job, 2026-12-07). Read MD's talk driver: the statement and value-op switches, its
+      EVENT table, flags, and what differs from SE (converse.md §6d). A census of every script; a host check
+      like `make check-se-scripts`.
+    - 13c. **Objects.** The ready table, weapons and armour, look and search texts, weights, containers.
+    - 13d. **U)se.** MD's whole use switch, case by case (the machines, tools, the rail cars, the berries' use).
+    - 13e. **Combat and powers.** MD's combat numbers, ranged weapons and ammunition, the creatures' table,
+      the berries' effects, the dream powers, death and bodies, the hazards.
+    - 13f. **Rest and food.** MD's rest rules, food and drink.
+    - 13g. **Panel and screens.** MDSCREEN, MDBACK, MDINV, MDFACES, FONTS, MDCURSOR as DOS draws them.
+    - 13h. **Front end and scenes.** TITLE, the intro, character creation with the Lowell interview
+      (LOWELL.LZC), the MIDGAME1-D and SCENE scenes, FLASH, FLIGHT, FAIR, CABIN, MOONGATE, ENDGAME, CREDITS,
+      MUSIC and the music drivers' data.
+    - 13i. **Saves.** MD's objlist layout and slots.
+    - 13j. **Levels and travel.** The underground, caves and level changes, the dream world, and MD's
+      vehicles (rail cars, barges, the airship), the eggs.
+    - 13k. **Register.** MD's own deviations list, worked to zero (rules/md_deviations.md).
 
 ## Status
 - 2026-11-06: list written. Item 1 done: SE and MD boot from full packs (Kurak hut with the
@@ -270,3 +291,12 @@ list once SE's seams exist.
   scenes, the tremor shown moved from the planar composite. Plain 8 MHz ST, a walk in Kurak: a step 1276 -> 666 ms
   (compose 421 -> 251, present 354 -> 48, NPC turns 489 -> 356 through two exact fixes to the turn picker, which U6
   shares); the map pixel-identical to the chunky path's.
+- 2026-12-07: MD broken down into 13a-13k (the user: SE's gaps and MD built before more bot runs). 13a done: the
+  17 VROOMM overlays (66,603 bytes of code, 153 entries, every entry on a function prologue) extracted with a map
+  from each stub entry to its code, in the RE workspace (tools/md_overlays.py). MD's talk scripts already run in
+  the SE dialect; 13b next.
+- 2026-12-07: 13b: MD's talk interpreter is SE's (statements and value ops compared handler by handler); the
+  differences are its EVENT table (31 numbers, 28 used; being read), CANCARRY's effective strength, and JOIN
+  (no SE exceptions). JOIN's answer (0 / 2 full) is now built for SE and MD (`vm_join`); `make check-md-scripts`.
+  13c started: md_combat.md §1 readying (MD's eight places, the red cape, the tongs) and §2 weapons, range,
+  armour, in equip.c/combat.c under RULES_MD. The RE workspace's u6fnmatch.py pairs MD's functions with SE's.

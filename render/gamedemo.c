@@ -6674,6 +6674,14 @@ static int vm_seen(int a)
 {   int x,y; if(veh_aboard()||a==1||!g_wp) return 1; if(!actor_pos(a,&x,&y)) return 0;
     { int dx=x-(int)g_wp->px, dy=y-(int)g_wp->py; return dx>=-5&&dx<=5&&dy>=-5&&dy<=5; } }
 
+/* SE/MD JOIN's answer (converse.md §6e): already in = 0; five members besides the leader, SE not counting
+ * Aiela, Yunapotli and Johann (0xf8d:0x290; MD 0x57ff5 counts everyone) -> 2 */
+static int vm_join(int id)
+{   int room=5, se=g_gd==&gamedef_se;
+    if(is_party_member(id)) return 0;
+    for(int j=0;j<g_nparty;j++){ int a=g_party[j].actor; if(!se||(a!=2&&a!=11&&a!=5)) room--; }
+    if(room<1 && !(se&&(id==2||id==11||id==5))) return 2;
+    return g_nparty>=MAXPARTY ? 2 : 0; }
 static void vm_resurrect(int carrier)
 {   for(int k=0;k<g_ow.ninv;k++) if(g_on.body&&g_ow.inv[k].obj_n==g_on.body&&(g_ow.inv[k].owner?g_ow.inv[k].owner:1)==carrier){ int id=g_ow.inv[k].quality;
         if(id<2||id>=U6_MAX_ACTORS||g_atile[id]!=0xffff||g_armageddon||g_res_n>=8) return;
@@ -6881,6 +6889,7 @@ static cvm_status talk_vm(int id,int32_t got,int look)
 {
     g_cg.kw_mark=1;
     if(g_gd==&gamedef_u6 || g_gl!=&gl_u6){ g_cg.inv_count=vm_count; g_cg.inv_new=vm_new; g_cg.inv_del=vm_del; g_cg.inv_give=vm_give; g_cg.inv_room=vm_room; g_cg.inv_seen=vm_seen; g_cg.inv_resurrect=vm_resurrect; }
+    g_cg.join = g_gl!=&gl_u6 ? vm_join : 0;
     sync_party_in(); if(!g_cg.inv_count) sync_inv_in(); sync_carry_in(); sync_worktype_in(); sync_nearby_in(id);   /* persistent g_cg + real party + inventory + live worktypes + who is near */
     g_cg.hour=(uint8_t)g_hour;                   /* $T greeting word tracks the game clock */
     cvm_init(&g_cv,g_script_buf,got,&g_cg,id,g_avatar_name,g_avatar_title);
@@ -17036,8 +17045,12 @@ static int se_get(world_t*w,int dx,int dy)
 static const GameLayer gl_se = {
     .on=&objs_se, .talk=se_talk, .use=se_use_object, .usable=se_usable, .bot_door=se_bot_door, .use_at=se_use_at, .use_ground=se_use_ground, .use_pack=se_use_pack, .rides=se_rides, .veh_move=se_raft_move, .lead_step=se_lead_step, .can_enter=se_can_enter, .burn_tick=se_fuse_tick, .touch=se_creature_touch, .ready_ok=se_ready_ok, .ready_on=se_ready_on, .unreadied=se_unreadied, .ready_fr=se_ready_fr, .atk_check=se_atk_check, .hit_rule=se_hit_rule, .blow=se_blow, .wound_to=se_wound_to, .shot_spend=se_shot_spend, .no_scatter=1, .death_words=se_death_words, .dying=se_dying, .kill_exp=se_kill_exp, .wound_own=se_orchid_own, .wt_act=se_wt_act, .cmode_name=SE_CMODE, .cmode_next=se_cmode_next, .status_tick=se_status_tick, .big_step=se_big_step, .terrain_step=se_terrain_step, .actor_tile=se_actor_tile, .sleep_body=se_sleep_body, .wake_odds=21, .look=se_look, .look_pack=se_look_pack, .get=se_get, .counted=se_counted, .hazard=se_hazard_hit, .hazard_obj_first=1, .eggs=se_eggs_update, .exp_cap=9999, .avatar_death=se_avatar_death, .push_select=se_push_select, .push_to=se_push_to, .move_to=se_move_to, .move_into=se_move_into, .store=se_store, .drop_ok=se_drop_ok, .dropped=se_dropped, .notposs="Not possible.", .asks_count=1, .stagger8=1, .nothing="nothing!", .unusable="\nNot possible.", .see="You see ", .ending=se_ending, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=se_load_reset, .rest=se_rest, .rest_tick=se_rest_tick, .rest_key=se_rest_key,
 };
+/* MD: what readying does besides (md_combat.md §1.4): the red throw rug is worn as a red cape; the tongs speak */
+static void md_ready_on(int a,int on)
+{   if(on==161) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==161) g_aready[a][sl]=162;
+    if(on==136){ int n=(int)strlen(g_msg); msgcat(n,"\nThe tongs will now protect your hands."); } }
 static const GameLayer gl_md = {
-    .on=&objs_none, .talk=md_talk, .see="You see ", .gold_pool=1,
+    .on=&objs_none, .talk=md_talk, .ready_on=md_ready_on, .see="You see ", .gold_pool=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -17921,7 +17934,7 @@ int main(int argc, char **argv)
 #ifdef HAVE_RDR_ST
     rdr_planar_geom(g_mo,g_mx0,g_mx1,g_my0,g_my1);       /* the ST's planar map shows there too (native-planar-st.md §9) */
 #endif
-    rules_select(g_gd==&gamedef_se ? RULES_SE : RULES_U6);                    /* whose weapon, armour and creature tables (se_combat.md) */
+    rules_select(g_gd==&gamedef_se ? RULES_SE : g_gd==&gamedef_md ? RULES_MD : RULES_U6);                    /* whose weapon, armour and creature tables (se_combat.md) */
     g_on = *g_gl->on;
     const uint8_t *gettable;
     const uint8_t *after_actors = NULL;

@@ -78,6 +78,13 @@ int main(void){
       CHECK(monster_exp_se(296)==95 && monster_exp_se(294)==(60*150+(255+255)*5)/16 && monster_exp_se(323)==(45*10+(10+8)*45)/16 && monster_exp_se(999)==0, "SE experience"); }
     hits=0; for(int i=0;i<N;i++) hits += combat_hit(16,16,&r);    /* threshold 15: rolls 15..30 hit, 16 in 30 */
     { double p=100.0*hits/N; printf("SE hit%% 16v16 = %.1f (expect ~53.3)\n", p); CHECK(p>50.5 && p<56, "SE hits on the threshold"); }
+    /* Martian Dreams (md_combat.md §1): its ready classes and places */
+    rules_select(RULES_MD);
+    CHECK(equip_class(3)==EQ_HEAD && equip_class(234)==EQ_NECK && equip_class(36)==EQ_HAND && equip_class(28)==EQ_HAND2 && equip_class(11)==EQ_FOOT && equip_class(90)==EQ_BODY, "MD ready classes: clothes");
+    CHECK(equip_class(44)==EQ_ARM2 && equip_class(161)==EQ_ARM2 && equip_class(42)==EQ_ARM && equip_class(116)==EQ_CLS_OFFHAND && equip_class(24)<0 && equip_class(16)==EQ_ARM, "MD ready classes: hands");
+    { uint16_t set[EQ_NSLOTS]={0}; CHECK(equip_ready(set,36)==EQ_HAND && equip_ready(set,38)==EQUIP_EFULL && equip_ready(set,110)==EQ_ARM2 && equip_ready(set,42)==EQ_ARM && equip_ready(set,44)==EQUIP_EFULL, "MD places: one pair of gloves, light in the off hand"); }
+    CHECK(weapon_dmg(46)==45 && weapon_range(46)==9 && weapon_dmg(66)==8 && weapon_range(66)==1 && weapon_dmg(313)==254 && weapon_range(386)==4 && weapon_dmg(53)==0, "MD weapons: elephant gun 45/9, shovel 8, M60 254, sand trapper reaches 4");
+    CHECK(armour_ac(39)==3 && armour_ac(4)==2 && armour_ac(1)==0 && armour_ac(22)==2, "MD armour: welding gloves 3, military helmet 2");
     rules_select(RULES_U6);
     CHECK(weapon_dmg(43)==15 && armour_ac(22)==7 && equip_class(22)==EQ_BODY, "U6 tables back");
     CHECK(weapon_ammo(41)==0 && weapon_missile(41)==566 && weapon_shoots(41), "U6 shooting back");

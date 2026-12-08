@@ -68,7 +68,7 @@ AUTO_PRG := c:\\$(notdir $(SELFTEST_PRG))
 # common Hatari invocation: mount build/ as C:, autostart the .PRG
 HATARI_COMMON = --harddrive $(BUILD) --auto '$(AUTO_PRG)'
 
-.PHONY: check-se-scripts check-se-use all clean run run-st run-ste run-tt run-falcon shot check check-st check-tt trace dftest mapdump objrender convspike convtest enginetest savetest wtrun pack rdemo run-rdemo bench bench-intro m3 world world-svm gamedata game run-game m5 m5-svm uipreview portdump bmpdump npcsheet convvm cvmtest npcsched convkw refshot save-roundtrip save-check save-engine m6-anim m6-npc convert check-se-talk objfind bot-smoke
+.PHONY: check-se-scripts check-md-scripts check-se-use all clean run run-st run-ste run-tt run-falcon shot check check-st check-tt trace dftest mapdump objrender convspike convtest enginetest savetest wtrun pack rdemo run-rdemo bench bench-intro m3 world world-svm gamedata game run-game m5 m5-svm uipreview portdump bmpdump npcsheet convvm cvmtest npcsched convkw refshot save-roundtrip save-check save-engine m6-anim m6-npc convert check-se-talk objfind bot-smoke
 
 all: $(SELFTEST_PRG)
 
@@ -481,6 +481,8 @@ $(BUILD)/convtest: tools/convtest.c dataformats/u6lzw.c dataformats/u6conv.c
 	$(HOSTCC) $(HOSTCFLAGS) -o $@ $^
 check-se-scripts: $(BUILD)/convvm
 	sh tools/se_scripts_check.sh $(BUILD)/convvm $(SE_REFDATA)/TALK.LZC
+check-md-scripts: $(BUILD)/convvm
+	sh tools/md_scripts_check.sh $(BUILD)/convvm $(MD_REFDATA)/TALK.LZC
 
 convtest: $(BUILD)/convtest
 	$(BUILD)/convtest $(REFDATA)

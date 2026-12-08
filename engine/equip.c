@@ -40,8 +40,29 @@ static const eqent_t SE_EQTAB[] = {
     {52,EQ_ARM},{119,EQ_ARM},{137,EQ_ARM},{177,EQ_ARM},{208,EQ_ARM},{206,EQ_ARM},{240,EQ_ARM},{21,EQ_ARM},{138,EQ_ARM},{209,EQ_ARM},{241,EQ_ARM},
 };
 
+/* Martian Dreams' classes (md_combat.md §1, 0x10370). MD's places map onto the engine's eight: gloves = EQ_HAND,
+ * legs = EQ_HAND2 (MD has no rings), feet = EQ_FOOT; its lights go to the off hand first, as shields do. */
+static const uint16_t MD_TWO[]  = {43,44,45,46,47,48,52,65,66,67,68,69,70,71,72,401,240,241,313,162,161,40};
+static const uint16_t MD_ONE[]  = {41,42,49,50,51,54,55,56,16,242,129,261,136,102};
+static const uint16_t MD_OFF[]  = {109,111,113,115,117,110,112,114,116,118};
+static int in_list(const uint16_t *l, unsigned n, int o){ for(unsigned i=0;i<n;i++) if(l[i]==(uint16_t)o) return 1; return 0; }
+static int md_class(int o)
+{
+    if (o>=1&&o<=5) return EQ_HEAD;
+    if ((o>=6&&o<=8)||o==234) return EQ_NECK;
+    if (o>=9&&o<=15) return EQ_FOOT;
+    if ((o>=17&&o<=23)||o==90) return EQ_BODY;
+    if (o>=25&&o<=30) return EQ_HAND2;
+    if (o>=33&&o<=39) return EQ_HAND;
+    if (in_list(MD_TWO,sizeof MD_TWO/2,o)) return EQ_ARM2;
+    if (in_list(MD_ONE,sizeof MD_ONE/2,o)) return EQ_ARM;
+    if (in_list(MD_OFF,sizeof MD_OFF/2,o)) return EQ_CLS_OFFHAND;
+    return -1;
+}
+
 int equip_class(int obj_n)
 {
+    if (rules_game() == RULES_MD) return md_class(obj_n);
     if (rules_game() == RULES_SE){
         for (unsigned i = 0; i < sizeof SE_EQTAB / sizeof SE_EQTAB[0]; i++)
             if (SE_EQTAB[i].obj_n == (uint16_t)obj_n) return SE_EQTAB[i].cls;
@@ -78,8 +99,8 @@ int equip_ready(uint16_t set[EQ_NSLOTS], int obj_n)
         if (set[EQ_ARM] || set[EQ_ARM2]) return EQUIP_EFULL;
         slot = EQ_ARM;                             /* occupies ARM; class marks it two-handed */
         break;
-    case EQ_HAND:                                  /* rings: two fingers */
-        if (set[EQ_HAND]) slot = EQ_HAND2;
+    case EQ_HAND:                                  /* rings: two fingers (MD: gloves, one place) */
+        if (set[EQ_HAND] && rules_game() != RULES_MD) slot = EQ_HAND2;
         break;
     default: break;                                /* HEAD/NECK/BODY/FOOT: exactly that slot */
     }

@@ -65,6 +65,7 @@ typedef struct {
     int32_t (*inv_room)(int actor);
     int     (*inv_seen)(int actor);          /* in view of the leader */
     void    (*inv_resurrect)(int carrier);
+    int     (*join)(int actor);             /* SE/MD JOIN's answer: 0 joined, 1 not now, 2 the party is full; NULL = always 0 */
     int32_t  party_room;       /* CANCARRY for a party member: the whole party's room, 0.1 stone */
     int     (*per_ten)(int obj);             /* weighed per ten (WEIGHT), or NULL for U6's gold + reagents */
     /* the game's own talk driver (converse.md §6c): 0 = U6, 1 = Savage Empire */

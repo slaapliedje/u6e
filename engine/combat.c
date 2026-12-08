@@ -23,6 +23,21 @@ static int se_armour(int obj_n)
     }
 }
 
+/* Martian Dreams' tables (md_combat.md §2): damage (DS:0xbb2/0xbf2), range (DS:0xc12/0xc36, others 1), armour (DS:0xc48/0xc64) */
+static const struct { uint16_t obj_n; uint8_t dmg; } MD_WEAP[] = {
+    {41,15},{42,18},{43,20},{44,30},{45,30},{46,45},{47,8},{48,12},{49,15},{50,20},{51,10},{52,25},{54,10},{55,20},{56,25},
+    {65,15},{66,8},{67,10},{68,10},{69,15},{70,12},{71,20},{72,10},{401,12},{240,20},{241,15},{102,12},{129,60},{261,60},
+    {313,254},{40,1},{16,30},
+};
+static const struct { uint16_t obj_n; uint8_t range; } MD_RANGE[] = {
+    {41,4},{42,5},{43,4},{44,9},{45,9},{46,9},{47,4},{48,5},{240,6},{241,6},{129,2},{261,2},{313,9},{40,6},
+    {366,3},{386,4},{364,3},{384,2},
+};
+static const struct { uint16_t obj_n; uint8_t ac; } MD_ARM[] = {
+    {3,1},{4,2},{11,1},{14,3},{13,2},{21,1},{22,2},{23,2},{27,1},{30,3},{34,1},{36,2},{38,1},{39,3},
+};
+#define MD_LOOK(T,f,o,d) do{ for (unsigned i_ = 0; i_ < sizeof T / sizeof T[0]; i_++) if (T[i_].obj_n == (o)) return T[i_].f; return (d); }while(0)
+
 /* §2: MISS if floor((foe_dex + 30 - attack_role) / 2) >= rand(1..30), else HIT. */
 int combat_hit(int attack_role, int foe_dex, rng_t *r)
 {
@@ -48,6 +63,7 @@ int combat_damage(int weapon_max, int ac, rng_t *r)
 int weapon_dmg(int obj_n)
 {
     if (g_rules == RULES_SE){ int k = se_weap(obj_n); return k < 0 ? 0 : SE_WEAP[k].dmg; }
+    if (g_rules == RULES_MD) MD_LOOK(MD_WEAP,dmg,obj_n,0);
     switch (obj_n){
     case 4: return 4;    case 13: return 4;   case 33: return 6;   case 34: return 8;
     case 35: return 8;   case 36: return 10;  case 37: return 10;  case 38: return 6;
@@ -67,6 +83,7 @@ int weapon_dmg(int obj_n)
 int weapon_range(int obj_n)
 {
     if (g_rules == RULES_SE){ int k = se_weap(obj_n); return k < 0 ? 1 : SE_WEAP[k].range; }
+    if (g_rules == RULES_MD) MD_LOOK(MD_RANGE,range,obj_n,1);
     switch (obj_n){
     case 40: case 47: return 2;   /* morning star, halberd */
     case 37: case 38: return 3;   /* throwing axe, dagger  */
@@ -83,6 +100,7 @@ int weapon_is(int obj_n){ return (obj_n==91 && g_rules==RULES_U6) || weapon_dmg(
 /* §6c: never mind the distance, this weapon shoots (the morning star and halberd never do) */
 int weapon_shoots(int obj_n)
 {
+    if (g_rules == RULES_MD) return weapon_range(obj_n) > 1 && weapon_dmg(obj_n) > 0;   /* MD: provisional until md_combat.md §3 is read */
     if (g_rules == RULES_SE) switch (obj_n){     /* se_combat.md §3a 6 (the charged staff: the game layer) */
         case 31: case 32: case 37: case 39: case 40: case 50: case 137: case 138: case 240: case 241: return 1;
         default: return 0; }
@@ -112,6 +130,7 @@ int combat_dist(int dx,int dy)
 /* §6b the tile a weapon throws or shoots (0 = not a missile weapon). */
 int weapon_missile(int obj_n)
 {
+    if (g_rules == RULES_MD) return 0;           /* MD's missiles: md_combat.md §3, not yet read */
     if (g_rules == RULES_SE) switch (obj_n){     /* se_combat.md §3b */
         case 31: return 566;   /* bow: an arrow       */
         case 37: case 26: return 547;   /* atl atl, spear: a spear */
@@ -143,6 +162,7 @@ int weapon_missile(int obj_n)
 int armour_ac(int obj_n)
 {
     if (g_rules == RULES_SE) return se_armour(obj_n);
+    if (g_rules == RULES_MD) MD_LOOK(MD_ARM,ac,obj_n,0);
     switch (obj_n){
     case 1: return 1;   case 2: return 2;   case 3: return 3;   case 4: return 3;
     case 5: return 2;   case 6: return 2;   case 7: return 3;   case 8: return 5;

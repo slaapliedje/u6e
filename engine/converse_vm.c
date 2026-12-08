@@ -62,7 +62,7 @@ void cvm_game_init(cvm_game_t*g,uint32_t seed){
         g->str[i]=g->dex[i]=g->intel[i]=0; g->level[i]=1; g->exp[i]=0; }
     for(int i=0;i<1024;i++){ g->player_obj[i]=0; g->player_objq[i]=0; }
     for(int i=0;i<16;i++){ g->party_actor[i]=0; g->party_name[i][0]=0; } g->nparty=0;
-    g->obj_weight=0; g->per_ten=0; g->inv_count=0; g->inv_new=0; g->inv_del=0; g->inv_give=0; g->inv_room=0; g->inv_seen=0; g->inv_resurrect=0; g->dialect=0; g->event=0; for(int i=0;i<256;i++) g->talk_flags_hi[i]=0;
+    g->obj_weight=0; g->per_ten=0; g->inv_count=0; g->inv_new=0; g->inv_del=0; g->inv_give=0; g->inv_room=0; g->inv_seen=0; g->inv_resurrect=0; g->join=0; g->dialect=0; g->event=0; for(int i=0;i<256;i++) g->talk_flags_hi[i]=0;
     g->party_room=1000; g->lost_body=0; g->resurrect_req=0;
     for(int i=0;i<64;i++) g->var[i]=0;
     g->rng = seed ? seed : 0x1234567u;
@@ -169,7 +169,8 @@ static int evop(cvm_t*vm,uint32_t*st,int sp){
       case OP_VAR:{ a=POP(); int32_t sv; if(sysvar(vm,a,&sv)) PUSH((uint32_t)sv);
                     else PUSH(a<64?(uint32_t)vm->g->var[a]:0); } break;
       case OP_INPARTY:{ a=POP(); PUSH(vm->g->in_party[npc_num(vm,a)&0xff]?1:0); } break;
-      case OP_JOIN:{ a=POP(); vm->g->in_party[npc_num(vm,a)&0xff]=1; vm->g->mutations++; PUSH(0); } break;
+      case OP_JOIN:{ int r=0; a=POP(); if(vm->g->join) r=vm->g->join(npc_num(vm,a)&0xff);
+          if(!r){ vm->g->in_party[npc_num(vm,a)&0xff]=1; vm->g->mutations++; } PUSH(r); } break;
       case OP_LEAVE:{ a=POP(); vm->g->in_party[npc_num(vm,a)&0xff]=0; vm->g->mutations++; PUSH(0); } break;
       case OP_NPC:{ uint32_t ig=POP(), pi=POP(); (void)ig;            /* NPC(party index, ?) -> that member's actor number (§6c) */
                     PUSH(pi<(uint32_t)vm->g->nparty ? (uint32_t)vm->g->party_actor[pi] : 0u); } break;

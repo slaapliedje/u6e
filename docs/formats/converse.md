@@ -244,6 +244,36 @@ talk up, its last page waiting, until the next key, which closes it and still ac
 that key closes: until 2026-12-04 the same Enter that U)sed the camera from the inventory display opened the
 head's talk and closed it at once, so its words were never seen.
 
+## 6e. Martian Dreams' talk driver (GAME.EXE, in an overlay)
+
+> Provenance
+> - Derived from : the user's own DOS Martian Dreams GAME.EXE: the talk driver sits in overlay 92 (VROOMM;
+>                  the RE workspace's tools/md_overlays.py places it at linear 0x58de0), the event routine in
+>                  overlay 91 (stub 0x2f83 entry 5, linear 0x5829a). Compared handler by handler with SE's
+>                  (§6c): addresses and data offsets set aside, the instruction sequences.
+> - Validated by : MD's scripts run in the SE dialect on the host (convvm: Johann, Nellie Bly, Dibbs, Sherman,
+>                  Chsheket); the census below. tools/md_scripts_check.sh (`make check-md-scripts`). Behaviour in play: NOT YET compared against DOS running.
+> - Confidence   : probable for what is listed as the same; the differences are being read
+> - Last updated : 2026-12-07 (first reading)
+
+MD's interpreter is SE's. The statement switch (0x9C–0xDF, 68 entries, table cs:0x16ce) has the same handlers
+as SE's but for the calls they make: EVENT (0xD1) calls MD's own event routine, and 0xD8 another routine. The
+value-op switch has the same 41 cases (table cs:0xf6d); six handlers differ from SE's:
+
+| Op | What differs (being read) |
+|----|---------------------------|
+| 0x9A CANCARRY | the room is the effective strength × 200 (a routine, 0x7d1:0x521: strength, −3 with flag 0x40, −3 more for actors 1–15 when the low nibble of their word at DS:0x16b0 is set, +3 with flag 0x80, then 1–30); SE reads the strength itself |
+| 0xCA JOIN | the join routine (overlay 91 entry 0, 0x57ff5) is SE's (0xf8d:0x290) without SE's three exceptions: already in the party → 0; five rows of the party list counting everyone (SE does not count Aiela 2, Yunapotli 11 or Johann 5, and lets them join a full party) → 2 when none is left; DS:0x167a (SE DS:0x27f2, the member who moves alone) equal to the party count → 1; otherwise the actor joins and the answer is 0. Scripts test the answer: Dibbs (5) says "There seems to be an adequate number of people in your group already." on 2. The engine's `vm_join` answers for SE and MD; answer 1 is not built (its condition is being read) |
+
+With calls compared as calls (a near call in SE where MD calls through an overlay stub), INPARTY, OBJINPARTY, LEAVE
+and 0xD7 are SE's.
+
+**EVENT (0xD1)**: 31 numbers in the routine's switch: 1–11, 51–57, 101–111, 254, 255. The scripts use 28 of them
+(by actor): 1 (57), 2 (60), 3 (43), 5 (24, 33), 6 (54), 7 (59), 8 and 9 (58), 10 and 11 (32), 51 and 57 (90),
+52 (92), 53 and 54 (82), 55 (86), 56 (85), 57 (90), 101 (107), 102 (106), 103 and 107 (104), 104 and 111 (108),
+105 (103), 106 (109), 108–110 (102). 4, 254 and 255 are in the switch but no script uses them. What each does:
+not yet read.
+
 ## 7. Status
 Savage Empire (2026-11-07): its scripts run on the same VM in SE's dialect (§6c), in the game and on
 the host (`build/convvm TALK.LZC <actor> kw...`); `make check-se-talk` drives one in the game.
