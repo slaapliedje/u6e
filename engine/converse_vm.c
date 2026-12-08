@@ -418,8 +418,10 @@ static void do_ctrl(cvm_t*vm){
                      if(is_player(vm,fr)&&cnt(vm,o)>0) add(vm,o,0,-1);
                      vm->g->mutations++; } break;
       case OP_NEW:{ int np=npc_num(vm,ARG()); uint32_t o=ARG(), ql=ARG(); uint32_t q=ARG();  /* npc,obj,qual,quant */
-                    if(vm->g->inv_new){ vm->g->inv_new(actor_of(vm,np),(int)(o&0x3ff),(int)ql,(int)q); vm->g->mutations++; break; }
-                    if(is_player(vm,np)) add(vm,o,ql,(int32_t)q);
+                    int ok=1;
+                    if(vm->g->inv_new) ok=vm->g->inv_new(actor_of(vm,np),(int)(o&0x3ff),(int)ql,(int)q);
+                    else if(is_player(vm,np)) add(vm,o,ql,(int32_t)q);
+                    if(vm->g->dialect==CVM_DIALECT_SE) vm->g->var[0x1d]=ok;   /* SE: NEW's outcome in variable 0x1D (§6c) */
                     vm->g->mutations++; } break;
       case OP_DELETE:{ int np=npc_num(vm,ARG()); uint32_t o=ARG(); uint32_t dq=ARG(); uint32_t q=ARG();  /* npc,obj,qual,quant */
                        if(vm->g->inv_del){ vm->g->inv_del(actor_of(vm,np),(int)(o&0x3ff),dq?(int)dq:-1,(int)q); vm->g->mutations++; break; }

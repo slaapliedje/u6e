@@ -6,7 +6,7 @@
 >   to stdout only, to see which flag a script sets and which object it checks), and docs/rules/se_*.md plus
 >   docs/formats/converse.md §6c.
 > - Coordinates: our docs, and `objfind` on the new-game object lists (LZOBJBLK/LZDNGBLK; x,y,level).
-> - Last updated: 2026-12-06 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali, fabozz, aiela, kurak, barako, disquiqui, jukari, haakur played by the bot). U6's route: bot_walkthrough.md.
+> - Last updated: 2026-12-07 (start, rafkin, lab, grenades, jimmy, party, pindiro, topuru, bluestone, urali, fabozz, aiela, kurak, barako, disquiqui, jukari, haakur played by the bot; sakkhra not yet proven). U6's route: bot_walkthrough.md.
 
 Step 2 of the SE plan (se_md_checklist.md): the bot plays SE's main quest with real keys, as it did U6's,
 in chapters that end in a save (bot_walkthrough.md §2). Where it fails, the game is fixed first.
@@ -55,7 +55,7 @@ Where each bit comes from (read from the scripts and docs):
 | disquiqui | Barako's plate 14, the hub, plate 2 out at plate 9 (369,604); Chafblum (20) at (383,559): `unit`, `y` to the plachta: the bell (43) and a jug of plachta (63) (too laden and he says "he's got too much stuff": the Avatar's bamboo pole, rattle and wire screen go to Aiela first); a spear (26) lies at (378,564); the jug on it (`On `) makes the spear of Shamap (1). The fire axe comes off (its readied place picked with no verb armed), the spear goes on. The party waits 10 tiles west of Sharptooth (181, the tyrannosaurus at (421,584)); the Avatar goes alone (solo, 1): one blow that lands, aimed at its own tile (its other cells are only drawn), puts it to sleep; the bell on that tile: "You put the bell on the dinosaur's neck.", Chafblum's bit. Party mode (0), the axe back | tyrannosaurus actor 181 at (421,584); se_use.md §5m, §5i; se_combat.md §3c |
 | jukari | Disquiqui's plate 9, the hub, plate 3 out at plate 10 (689,775); Jumu (34) at (684,838): `hide` (lore). The flowing rock is a lava belt east of the village: from its west edge (761,835) the Avatar's fire extinguisher (94), U)sed on each of (762..765,835) in turn, hardens it (frozen lava 57, stays), a step onto each; out at (766,835) the way leads on to the sacred cave (929,844) (163 quality 120) down to level 2 (177,131); the sacred hide (19) at (170,100), no more lava there. Back up the same cave and over the hardened tiles to Jumu: he takes the hide; `unit`, `y`: Jukari joins. Jaguars and a pteranodon on the way: a reload if a member dies | sacred hide 19 at (170,100) L2; se_use.md §5o |
 | haakur | From Jukari: the heavy tools M)oved to Jimmy; food from the Jukari huts (666-670,810-812); Jukari's plate 10, the hub, plate 7 to Barako (376,173) for the pile of 17 pinde at (390,201) (a lit torch lies on each sliding door there: G)et it, then U)se the door), and back. Three torches from the tree by the Haakur cave (843,655), a tarred strip on each branch. The spiders' cave (905,748) to (209,92) L2: every web on the way and under any spider within 6 is burnt with a lit torch in the Avatar's own hand (webs kept off every walk: a step on one may hold the walker, and the lead passes on); the shield of Krukk (2) at (229,44) under a web. Back up, the cave (845,653) to (141,60) L2, the party trailing in party mode (behind that cave's foot lies a pocket reached only over its tile); Grugorr (27) at (141,39): the first talk sets the task, the second (`Does Avatar have shield?` yes) takes the shield: Haakur joins. Out through (141,61): the climb gathers every member | se_combat.md §3b, §3h; se_use.md §4, §5s, §5t; se_rest.md §4; se_levels.md §1, §3 |
-| sakkhra | Sysskarr (48) `unit`, `thun`. Up the vines north of the main teleporter area to the ledge over the Thunderer; blast the boulder so it rolls onto him; his death sets the bit | actor 180; se_use.md §5c (crush); se_combat.md §3d |
+| sakkhra | From Haakur: back through HAAKUR_VIA, Jukari's plate 10, the hub, plate 4 out at plate 11 (619,602); the armour lying west of it at (580-581,572-573) taken and readied (leather armour on Rafkin, Jimmy, Aiela; leather shields on Jimmy and Aiela, Rafkin is too weak for one; the cloth armour on the Avatar; the spare knife to Jimmy, the throwing axe to Aiela). Plate 11, the hub, plate 5 out at plate 12 (103,615); the cave (124,597) down to Sysskarr (48) on L2: `unit`, `thun`. Up again; the drones' country on foot from the hub to the ledge (211,400) north of the Thunderer's canyon (the weak in FLEE, the rest fight; the eggs west of the hub shunned; the only way passes the egg at (145,418)). A lit grenade thrown at (212,402) blasts the boulder (211,403) south over the cliff onto the Thunderer (actor 180) as he stands below: crushed, he dies (no immunity spares a crush), which sets Sysskarr's talk flag 7. After a restore the boulder is gone (its egg stays hatched in the save) until the party walks up the valley to (216,375) and back. Sysskarr again: `unit`, and Sakkhra joins | actor 180; se_use.md §5c (crush); se_combat.md §1, §3d; se_eggs.md §2-3; se_ai.md §5 |
 | barrab | Balakai (19) `naka`, `root`. Lesser Mesa: fell the tall tree with the fire axe (bridge); the carnivorous orchid (292): kill its heads; the bulb (78); bring it to Balakai | se_combat.md §3b (tree 263), se_eggs.md §5 |
 | yolaru | Apaton (17) `unit`, `y`, `myrm` (the reason), then bring 10 obsidian swords (33): from Nahuatla warriors (Huitlapacti's `Guards!` spawns them, each carries a sword) or bought from Atlipacta (18) for emeralds | convkw 17; se_eggs.md §4 kit; EVENT 1 |
 | nahuatla prep | Tichticatl: Oaxtepac (44) in prison (`unit`, `gian`, `gem`), Moctapotl (40) in Disquiqui (`huit`, `unit`: he joins after Huitlapacti falls). Fritz (26) west of Pindiro: the crystal brain (optional). The metal head (190) from Huitlapacti's treasure room (walkthrough) | metal head 190 at (553,527) |
@@ -98,34 +98,37 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
 | barrab | felling the tree to a bridge; orchid heads/root; bulb | se_combat.md §3b, 206-213; se_eggs.md §5 |
 | barrab | Nakai healed in Balakai's talk | script only |
 | yolaru | warriors' kit (obsidian sword), remains keep things; EVENT 1 spawns | se_eggs.md §4; se_combat.md §3e; converse.md §6c |
-| yolaru | buying from Atlipacta (trade in emeralds) | **not found in docs** (SE trade/buy in talk) |
-| nahuatla prep | metal head in a treasure room: how to get in (lock? key?) | **not found in docs** (SE U)se has no key/lock case) |
+| yolaru | buying from Atlipacta (trade in emeralds) | script only: her menus, a count, OBJCOUNT of emeralds (73), NEW then DELETE; NEW's outcome in variable 0x1D, what the pack refuses lies at the buyer's feet (converse.md §6c, built 2026-12-07) |
+| nahuatla prep | metal head in a treasure room: how to get in | no lock: the room (550-556,527-528: the head 190 and gems 69-74) is shut by plain sliding doors (234 at (555,526) frame 5, (552,525) frame 7) that U)se opens (se_use.md §4); SE has no locks. Read from the map 2026-12-07 |
 | gem | gem stand, noon, trap door | se_use.md §5d |
 | kotl | trap door down; floor plates (teleporters, mode 1) | se_levels.md §1-§2, §1b |
 | kotl | metal head / statue -> Yunapotli; door 161; EVENT 222 | se_use.md §4, §5s; converse.md §6c |
 | kotl | Katalkotl's hologram (35) talk | script only |
-| kotl loot | the device/locator ("points to the moonstone") | **not found in docs** (no U)se case, look or ready rule names it) |
+| kotl loot | the pointing device | object 267 ("device"; 240 is the explosive one) at (197,53) L3: carried by the leader its tile shows an arrow to the level's target, on level 1 the dark moonstone (se_use.md §5x, read and built 2026-12-07) |
 | panel | panel breaks, scene 3, deaths, Johann joins, plates go inert | se_combat.md §3g |
 | panel | stairs out, trap door sealed | se_levels.md §2 |
 | drum | knife on a tiger -> folded skin | se_use.md §5f |
 | drum | EVENT 150 makes the drum | converse.md §6c |
 | march | drum gate (11 bits + small bones), scene 4, level 1 | se_use.md §5r; se_scenes.md §3; se_levels.md §1 |
-| march | where the small bones (91) come from | **not found in docs or walkthroughs** |
+| march | where the small bones (91) come from | they lie on the map: 12 of them, 11 on the surface, the nearest to Drum Hill at (585,323) and (590,324); G)et them (read from the map 2026-12-07) |
 | queen | black staff charge, devices, drones; EVENT 2/5 drone spawns unless Moctapotl's flag 7 | se_combat.md §3a-3b; converse.md §6c; se_eggs.md (drone eggs after the drum) |
-| queen | the queen's place on level 1 | **not found in docs** |
+| queen | the queen's place on level 1 | actor 54 (obj 328, frame 4) at (67,74) on level 1, just south of the dark moonstone (67,67); hits on a 328 go to actor 54 (se_combat.md §3c). Read from the new game's actor list 2026-12-07 |
 | ending | moonstone breaks, scene 5, ending | se_combat.md §3g; design/se_front_end.md |
 | ending | the way back up the rope (only after going down it) | se_levels.md §2 (rope/hole quality) |
 
 ## 3. Open points for the bot
-1. The scripts' item checks and takes (hide, skin, shield, bulb, 10 swords, blue stone) and gifts (turtle
-   bait, bell, plachta) have not been played in SE: the first chapters that need them test them.
-2. Not found in our docs, to read in DOS when the route reaches them: buying from Atlipacta with emeralds,
-   getting into Huitlapacti's treasure room, the vines up to the Thunderer's ledge, Halisa going home, the
-   device/locator from the Kotl city.
+1. The scripts' item checks and takes: hide, shield, blue stone, turtle bait, bell and plachta played in the bot's
+   chapters; the later ones (the orchid bulb to Balakai, 10 swords to Apaton, Atlipacta's trade, the folded skin to
+   Tuomaxx and EVENT 150, Yunapotli's EVENT 222, Moctapotl's unit) pass on the host: `make check-se-scripts`
+   (tools/se_scripts_check.sh, 2026-12-07).
+2. Read in DOS or the map 2026-12-07: buying from Atlipacta (NEW's variable 0x1D, built), Huitlapacti's treasure
+   room (plain sliding doors), the pointing device (267, built), the small bones (on the map), the queen (actor 54 at
+   (67,74) L1). The vines to the Thunderer's ledge were not needed (the ledge is reached on foot), and Halisa's
+   going home played in the barako chapter.
 3. Places still unknown: Topuru's island (found), the Urali cave mouth (found: (685,373)), the Shield of Krukk, the Thunderer's
    boulder, the orchid's place (292 at (175,509) lies inside a container), Drum Hill (the drum lands at
    (533,453)), the queen (an actor: the game's actor dump gives her place).
-4. Apaton's swords: the script's count check and whether it takes them.
+4. Apaton's swords: he takes all 10 and sets his flag 0x80 (`make check-se-scripts`).
 
 ## 4. What the first SE runs found
 - 2026-11-28, at 8e03cee (smoke + talk sweep from the waking hut, Falcon): smoke clean; 18 actors talked to
@@ -270,6 +273,25 @@ Oloro lore, Jimmy's notebook. Tristia/Aiela only change the ending's companion (
   - A foe the party could not reach was fought 29 times over; the SE bot now walks past after one stalled fight.
   - Hatari was ended from outside several times (a plain kill signal: it shuts down cleanly with `Floppy B: has been
     removed`), sender not found; the bot now relaunches itself up to 3 times, and on a hang too.
+
+- 2026-12-07: sakkhra, not yet proven (from the haakur save; one early pass, then the drones on the walk from the hub
+  to the ledge kept killing members: the bot runs wait until the build-out is done). Found on the way:
+  - The boulder did not kill the Thunderer: our crush went through the wound, where his immunity held. DOS's crush
+    (0x19201) calls the death routine itself (0x1a6ad), so nothing is spared. Fixed in the engine (se_crush_die).
+  - A grenade thrown onto a boulder's own cell is refused ("Not possible"); thrown at (212,402), north-east of the
+    boulder, its blast pushes the boulder south over the cliff.
+  - A save keeps a hatched egg hatched, and nothing hatches on a load: after a restore at the ledge the boulder was
+    gone. The bot walks up the valley until the egg leaves the 40x40 window (re-armed) and back (se_eggs.md §2-3).
+  - The myrmidex drones (dex 45, damage 1-10) killed the weak, unarmoured members on the walk from the hub. The weak now
+    flee there, the eggs west of the hub are shunned, and the party first takes the armour lying by plate 11.
+  - M)ove hands over every row in our bot's give_to; the outfit hands over one piece at a time. Followers step only
+    when the leader steps, so waiting does not bring them near for a hand-over: the bot fetches them.
+  - At night M)ove reaches only a member on a lit tile; with no torch left the bot rests till sunrise first.
+  - The drones are DOS's (dexterity 45, armour 8): every egg between the hub, Sysskarr's cave and the ledge holds
+    them. The bot rerolls the hub's egg (straight back out by plate 12) and keeps the weak fighting there, not fleeing
+    (fleeing members were left at the hub by the plate).
+  - Bot faults found: a retry reloaded save slot 1 (whatever was saved last, here a hub save with two members dead)
+    instead of its own checkpoint; losses on a last try raised no issue. Both fixed for every chapter.
 
 ## 5. Sources read
 - https://ultimacodex.com/archive/savage/sewalk.html (Shrapnel Dragon's walkthrough, v1.2)

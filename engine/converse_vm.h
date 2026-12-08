@@ -59,7 +59,7 @@ typedef struct {
     const uint8_t *obj_weight; /* [1024] raw weights by obj_n (TILEFLAG; 0.1 stone), or NULL */
     /* the engine's own packs, when it has them: each actor answers for itself (usecode_vm.md §6c). quality<0 = any */
     int32_t (*inv_count)(int actor,int obj,int quality);
-    void    (*inv_new)(int actor,int obj,int quality,int qty);
+    int     (*inv_new)(int actor,int obj,int quality,int qty);   /* 1 given (SE: maybe onto the ground), 0 failed */
     void    (*inv_del)(int actor,int obj,int quality,int qty);
     void    (*inv_give)(int from,int to,int obj,int quality);
     int32_t (*inv_room)(int actor);

@@ -12,7 +12,7 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 5
 > - Tools        : objdump -m i8086; our objsurvey for the object names (se_md_objn.md)
 > - Validated by : doors — `make bot-smoke` (SE leaves the waking hut); `make check-se-use` (SEUSE.BIN) for the doors, ground, fire, food, crate, grenades, gunpowder, the boulder, the giant gem, the ribbon, the knives, the hammers, the vine, the notebook, the flintlock, the camera, the mortar, the stalks, the bones, the plachta, the skin, the extinguisher, the liquor, the digging stick, the strips, the bucket, the machine, the loom, the wire screen, the crate's opening, the brazier, the burnt logs, the metal head, the tarred strips, the clay, the gunpowder, the torches, the fishing pole, the crystal garden, the tar pit, the statue and the crystals; not yet against DOS running
 > - Confidence   : confirmed for the dispatcher, the usable list and the doors; the rest is a map
-> - Last updated : 2026-11-11 (the giant gem, the magnesium ribbon, the knives, the hammers, the vine, the notebook, the flintlock, the camera, the mortar, the stalks, the bones, the plachta, the skin, the extinguisher, the liquor, the digging stick, the strips, the bucket, the machine, the loom, the wire screen, the crate, the brazier, the logs, the head, the tarred strips, the clay, the gunpowder, the torches, the fishing pole, the crystal garden, the tar pit, the statue, the crystals)
+> - Last updated : 2026-12-07 (the pointing device 267, §5x; the boulder crushes through immunity; 2026-11-11: the giant gem, the magnesium ribbon, the knives, the hammers, the vine, the notebook, the flintlock, the camera, the mortar, the stalks, the bones, the plachta, the skin, the extinguisher, the liquor, the digging stick, the strips, the bucket, the machine, the loom, the wire screen, the crate, the brazier, the logs, the head, the tarred strips, the clay, the gunpowder, the torches, the fishing pole, the crystal garden, the tar pit, the statue, the crystals)
 
 ## 1. The dispatcher (image 0x25e46)
 
@@ -228,7 +228,9 @@ tree), or a tree (260-266) or waterfall (150, 151) object at (x-1, y-1), (x-1, y
 (DOS's own cells). Then what is under the 2x2 (0x19201): another boulder is blasted on from that cell
 (if it can't go, the step fails unless forced); an actor, or a big creature's other tile (284 285 289
 290 293-295 297 298 303-306, whose quality is its actor), is crushed on a step that may push actors,
-else moved to the first free tile around (column by column) and hurt 1-30, crushed if none is free;
+else moved to the first free tile around (column by column) and hurt 1-30 (the wound 0x1a99b), crushed if none is free.
+Crushed is the death itself (0x1810:0x25ad = 0x1a6ad, se_combat.md §3d), not a wound: no immunity spares it, so
+the boulder kills even the tyrannosaurus (the Thunderer, Sysskarr's task) that blows cannot hurt;
 other things are destroyed, except 249, 280 and those whose tileflags3 has bit 0x20 (DOS reads that
 byte by the thing's index in its object list, not its tile: a slip, se_deviations.md 29; the engine reads the tile). Then
 the boulder moves, and:
@@ -681,6 +683,26 @@ before that counts as "near water".
 - Taken, but the holder is outside x 0x335-0x3ed or y 0xe7-0x1e7: the turtle goes, `Nothing takes the
   bait.` Either way one bait goes and the view is drawn again. A taken turtle in that part of the sea
   stays, without words.
+
+### 5x. The pointing device (267), not a use
+
+Object 267 is the other "device" (240 is the explosive one); one lies in the Kotl city at (197,53) on level 3.
+It has no U)se case. The animation step (image 0x35c0, after the animated tiles) looks for a 267 that the
+leader has (0xa5d:0xa45, any quality). If there is one, its target is chosen by the level (jump table cs:0xa76):
+
+| level | target |
+|-------|--------|
+| 0 (surface) | (368,336) |
+| 1 | (67,67): the dark moonstone (se_combat.md §3g) |
+| 2 | none: the picture stays as it is |
+| 3 (the Kotl city) | (157,137): where the trap door lands |
+
+With A = the party's x − the target's x and B = the target's y − the party's y (both 0: nothing changes), the
+direction d is: 4 (south) if 2|A| ≤ B; 0 (north) if 2|A| ≤ −B; else, A > 0: 5 if 2B ≥ A, 6 if 2B ≥ −A, else 7;
+A ≤ 0: 3 if 2B ≥ −A, 2 if 2B ≥ A, else 1 (0 north, clockwise to 7 north-west). When d differs from the last one
+drawn (DS:0x210), the picture of map tile 0x158 + d (an arrow) is copied into the device's own tile (its base tile
++ its frame), wherever that tile is drawn (the map and the inventory), and d is kept. The game's walkthroughs:
+"Follow the pointer on the device until you find the queen."
 
 ## 6. Open questions
 - Whether actors are in the map window's object index (0xa72c) that the blocked test walks. Taken as

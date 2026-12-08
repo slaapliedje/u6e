@@ -13,7 +13,7 @@ import json, os, shutil, signal, subprocess, sys, time
 from u6bot import Game
 from play import Player, keywords, SKIP_WORDS, Danger
 from nav import NavError
-from run import checkpoint as _checkpoint, restore, ckpt_dir, CKPT_FILES, ready, get_at, count, drop_here
+from run import checkpoint as _checkpoint, restore as _restore, ckpt_dir, CKPT_FILES, ready, get_at, count, drop_here
 from nav import VDIR, DIRV
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,6 +23,14 @@ VM_ERRORS = ('unknown command', 'control char', 'error')        # the interprete
 
 MACHINE = os.environ.get('BOT_MACHINE', 'falcon')    # st / tt / falcon
 
+
+def restore(p, name):
+    """the named checkpoint back into the drive's slot 1, then run.restore: slot 1 holds whatever was saved last, and a
+    checkpoint taken inside a retried walk (the hub's) would otherwise stand in for the walk's own"""
+    d = ckpt_dir(p.g.out, name)
+    if name != 'slot 1' and all(os.path.isfile(os.path.join(d, f)) for f in CKPT_FILES):
+        for f in CKPT_FILES: shutil.copyfile(os.path.join(d, f), os.path.join(p.g.hd, f))
+    _restore(p, name)
 
 def checkpoint(p, hd, out, name):
     """run.checkpoint, made sure: a stray key ('1' with the slot page not open puts the Avatar alone) is undone and
@@ -147,7 +155,7 @@ def seg_rafkin(p, kw):
     if not in_party(p, 7): p.issue('route', 'Rafkin did not join (party %s)' % [m['id'] for m in p.g.state['party']])
 
 
-CLOSE, RANGE = 8, 4                                       # combat modes (se_ai.md §1)
+CLOSE, RANGE, FLEE = 8, 4, 7                              # combat modes (se_ai.md §1)
 RANGED = (31, 32, 39, 40, 50)                             # bow, blowgun, boomerang, rifle, flintlock: worth RANGE
 ARMS = ((44, 1), (31, 2))                                 # the start's knife on the Avatar, Triolo's bow on Triolo (roster order)
 WEAPONS = (1, 21, 24, 25, 26, 27, 28, 29, 31, 32, 33, 34, 37, 39, 40, 44, 50, 118, 119)   # held to fight (se_combat.md §1)
@@ -162,10 +170,15 @@ def arm(p):
 
 def set_close(p):
     """every companion in RANGE goes to CLOSE, as a player would at the inventory's mode button: RANGE without a
-    ranged weapon only steps back and says it has none (se_ai.md §3: Triolo died that way to a jaguar). Keys:
-    Tab (the crosshair in the display), + / - to the member, down to the button row, Enter steps the mode"""
+    ranged weapon only steps back and says it has none (se_ai.md §3: Triolo died that way to a jaguar)"""
     p.g.objects(); shooters = {r['id'] for r in p.g.ready if r['obj'] in RANGED}
-    todo = [m['id'] for m in p.g.state['party'] if m['id'] != 1 and m.get('cm') == RANGE and m['id'] not in shooters]
+    set_modes(p, {m['id']: CLOSE for m in p.g.state['party'] if m['id'] != 1 and m.get('cm') == RANGE and m['id'] not in shooters})
+
+def set_modes(p, want):
+    """{member: combat mode} at the inventory's mode button (CMND, RANGE, FLEE, CLOSE and round; se_ai.md §1). Keys:
+    Tab (the crosshair in the display), + / - to the member, down to the button row, Enter steps the mode"""
+    have = {m['id']: m.get('cm') for m in p.g.state['party']}
+    todo = [a for a, cm in want.items() if a in have and a != 1 and have[a] != cm]
     if not todo: return
     st = p.key('tab', 'the display')
     for aid in todo:
@@ -178,11 +191,11 @@ def set_close(p):
             st = p.key('down', 'to the mode button')
         for _ in range(5):
             cm = next((m.get('cm') for m in st['party'] if m['id'] == aid), None)
-            if cm == CLOSE: break
+            if cm == want[aid]: break
             st = p.key('ret', 'the next mode')
         cm = next((m.get('cm') for m in st['party'] if m['id'] == aid), None)
         p.log('  %d combat mode %s' % (aid, cm))
-        if cm != CLOSE: p.issue('route', 'could not set %d to CLOSE (mode %s)' % (aid, cm))
+        if cm != want[aid]: p.issue('route', 'could not set %d to mode %d (mode %s)' % (aid, want[aid], cm))
         if st.get('pfy', 0) >= 0x66: st = p.key('up', 'off the buttons')
     if st.get('pf'): st = p.key('tab', 'back to the map')
     p.key('f10', 'party view'); p.idle()
@@ -540,6 +553,7 @@ def retried(p, name, fn, tries=4):
         for _ in range(5 * (t + 1)): p.key('space', 'a few turns')     # the save replays the same dice: a few turns' wait so the next try differs
         p.idle()
     for kind, detail in held: p.issue(kind, detail)
+    if lost: p.issue('party', '%s: the last try lost %s' % (name, sorted(lost)))
 
 def hub(p, legs, tries=4):
     """plate rides through the hub: every surface ride passes the hub and its egg's 6 drones hatch 1 time in 4 on
@@ -1733,7 +1747,153 @@ def talk(p, kw):
     p.log('talk sweep: %d talked, %d not reached %s, %d on other levels %s' % (len(talked), len(unreached), unreached,
           len(elsewhere), elsewhere))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SYSSKARR, THUNDERER = 48, 180
+SAKKHRA_CAVE, SAKKHRA_UP = (124, 597), (228, 181)         # cave pair 108: by plate 12 down to level 2 near Sysskarr (204,162)
+THUNDER_VIA = ()                                         # (the hub reaches the ledge round the cliff's west end; the east end is cut off by its edges)
+THUNDER_SHUN = {(0, x, y) for x in range(110, 168) for y in range(446, 476)}   # west of the hub the drone eggs at (137-141,455-466) come into the window: no chase there
+# (the only way to the ledge passes the egg at (145,418), 6 drones 60%: the strong fight them, the weak flee)
+THUNDER_FLEE = (4, 2, 7)                                  # Jimmy and Aiela (no weapon), Rafkin (40 HP): drones overwhelm them in CLOSE
+THUNDER_AWAY = (216, 375)                                 # up the valley north of the ledge (no drones): the egg's window centre 31 off, so it is re-armed
+THUNDER_BOULDER, THUNDER_BLAST, THUNDER_LEDGE = (211, 403), (212, 402), (211, 400)                               # the boulder (167, an egg's) on the ledge over the Thunderer's canyon (the new game's object list)
+
+ARMOURY = ((580, 572, (14, 8)), (581, 572, (14, 8)), (581, 573, (8,)), (580, 573, (7,)))   # (Rafkin cannot bear a shield: "Too heavy!")
+# leather shields (14), leather armour (8) and cloth armour (7) lying west of plate 11 (the new game's object list)
+OUTFIT = ((8, 7), (8, 4), (8, 2), (7, 1), (14, 4), (14, 2), (44, 4), (27, 2))
+# (thing, actor): Rafkin, Jimmy and Aiela get the leather and the shields, the Avatar the cloth; Jimmy the spare
+# knife, Aiela the throwing axe. Unarmoured, a drone pack (dex 45, damage 10, se_combat.md §4) kills them in turns;
+# armour takes 1-a off each blow (§1)
+
+def outfitted(p):
+    p.g.objects(); return any(r['id'] == 7 and r['obj'] == 8 for r in p.g.ready)
+
+def outfit(p):
+    for x, y, objs in ARMOURY:
+        for o in objs:
+            try: get_at(p, x, y, o)
+            except NavError as e: p.log('  outfit: %s' % e)
+    if not any(r['obj'] == LIT_TORCH for r in p.g.ready) and not light(p, force=True):   # at night M)ove reaches only a member on a lit tile
+        st = p.key('r', 'rest'); p.log('  outfit rest: %r' % st['msg'][-60:])
+        if 'sunrise' in st['msg']:                                     # night: rest till day (no torch left after the spiders)
+            p.g.type('y', enter=False)
+            for _ in range(400):
+                if not p.g.state['busy']: break
+                p.key('space', 'resting')
+        elif 'sunset' in st['msg']: p.g.type('n', enter=False)        # day already
+        p.idle()
+    fetch(p, p.walk, r=2); p.idle()                                    # M)ove to a member needs them near and seen (se_here); the followers
+    p.log('  outfit: Avatar %s, members %s' % (p.nav.pos(), far_members(p, 0)))   # step only when the leader does, so waiting does not gather them
+    for obj, aid in OUTFIT:
+        ids = [m['id'] for m in p.g.state['party']]
+        if aid not in ids: continue
+        def on(): p.g.objects(); return sum(1 for r in p.g.ready if r['id'] == aid and r['obj'] == obj)
+        n0 = on()
+        for _ in range(2):
+            if aid != 1 and not any(r['obj'] == obj and r.get('own', 1) == aid and not r.get('in', 0) for r in p.g.objects()[1]):
+                give_one(p, obj, 1, aid)                               # one piece only (give_to hands over every row)
+            ready(p, obj, ids.index(aid) + 1)
+            if on() > n0: break
+            fetch(p, p.walk, r=1)
+        p.log('  ready %d on %d: %s' % (obj, aid, on() > n0))
+    p.g.objects(); p.log('  readied: %s' % sorted((r['id'], r['obj']) for r in p.g.ready))
+
+def seg_sakkhra(p, kw):
+    """Sysskarr (48), chief of the Sakkhra, in the caves on level 2: `unit` sets the task, the Thunderer (actor 180)
+    in the canyon north of the hub; a boulder blasted onto him (se_use.md §5c); his death sets Sysskarr's talk flag 7
+    (se_combat.md §3d), and Sakkhra joins"""
+    arm(p); set_close(p)
+    out = {}
+    def to_sysskarr():
+        gather(p); p.rest_if_hurt(0.6)
+        if p.g.state['L'] == 0 and p.nav.pos()[0] > 600:
+            for t in reversed(HAAKUR_VIA): p.walk(*t, near=3); gather(p)
+            if outfitted(p): hub(p, ((10, False), (5, False)))       # Jukari's plate 10, the hub, plate 5 out at plate 12 (103,615)
+            else:
+                hub(p, ((10, False), (4, False)))                      # the hub's plate 4 out at plate 11 (619,602): the armour there
+                outfit(p)
+                hub(p, ((11, False), (5, False)))
+        if p.g.state['L'] == 0:
+            if not down_or_up(p, SAKKHRA_CAVE, 2): return
+        light(p)
+        w = p.g.where(SYSSKARR); p.log('  Sysskarr at %s' % (w,))
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, SYSSKARR)
+        out['unit'] = say(p, SYSSKARR, ['unit', 'thun'])
+    if SYSSKARR not in chiefs(p) and not p.g.flags().get(SYSSKARR, (0, 0))[0] & 0x40: retried(p, 'sysskarr', to_sysskarr)   # (0x40: the task given, by the look of it)
+    p.log('  Sysskarr: %r' % out.get('unit', '')[-300:])
+    if probe_box(p): return
+    def drone_walk(fn):                                                # the drones' country: the unarmed and the weak flee (se_ai.md §5), the rest fight
+        try: p.nav.avoid |= THUNDER_SHUN; set_modes(p, {a: FLEE for a in THUNDER_FLEE}); fn()
+        finally: p.nav.avoid -= THUNDER_SHUN; set_modes(p, {a: CLOSE for a in THUNDER_FLEE})
+    def thunderer(): drone_walk(_thunderer)
+    def _thunderer():
+        ids = {m['id'] for m in p.g.state['party']}
+        gather(p); p.rest_if_hurt(0.7)
+        if p.g.state['L'] == 2:
+            if not down_or_up(p, SAKKHRA_UP, 0): return
+            gather(p)
+        near_ledge = lambda: max(abs(p.nav.pos()[0] - THUNDER_LEDGE[0]), abs(p.nav.pos()[1] - THUNDER_LEDGE[1])) <= 1
+        if not near_ledge():
+            if p.nav.pos()[1] > 560:
+                set_modes(p, {a: CLOSE for a in THUNDER_FLEE})         # (the fleeing would run from the hub's drones and be left there by the plate)
+                for k in range(6):                                     # plate 12 (103,615) to the hub's plate 5 (182,454); its egg's 6 drones
+                    hub(p, ((12, False),)); p.key('space', 'the hub')  # hatch 1 time in 4 on arrival: then straight back out (the egg is
+                    if not p.g.state.get('foes'): break                # re-armed once the party is far, se_eggs.md §2) and in again
+                    p.log('  drones at the hub: back out to plate 12 and in again')
+                    ride(p, 5, True)
+                set_modes(p, {a: FLEE for a in THUNDER_FLEE})
+                lost = ids - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0}
+                if lost: raise NavError('lost %s at the hub' % sorted(lost))
+            for t in THUNDER_VIA: p.walk(*t, near=2); gather(p)
+            p.walk(*THUNDER_LEDGE); p.idle(); gather(p, r=3)
+            if not near_ledge(): raise NavError('not on the ledge: at %s' % (p.nav.pos(),))
+            lost = ids - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0}
+            if lost: raise NavError('lost %s on the way to the ledge' % sorted(lost))
+            checkpoint(p, p.g.hd, p.g.out, 'thunderer')                # the drones on the way kill: later tries go on from the ledge
+        b = boulder_at(p)
+        for k in range(3):                                             # the egg hatches it as the party comes from afar (se_eggs.md §2-3): a save keeps
+            for _ in range(4):                                         # it hatched and no boulder; it is re-armed once more than 20 tiles off the
+                if THUNDER_BOULDER in b: break                         # window's centre, so after a restore: west along the ledge and back
+                p.key('space', 'the egg'); b = boulder_at(p)
+            if THUNDER_BOULDER in b: break
+            try: p.walk(*THUNDER_AWAY, near=2); p.idle(); p.walk(*THUNDER_LEDGE); p.idle(); gather(p, r=3)
+            except NavError as e: p.log('  off and back: %s' % e)
+            b = boulder_at(p)
+        p.log('  boulders %s' % b)
+        if THUNDER_BOULDER not in b: p.issue('route', 'no boulder at %s (%s)' % (THUNDER_BOULDER, b)); return
+        p.log('  the Thunderer: %s' % p.actor(THUNDERER))
+        if not count(p, GRENADE): raise NavError('no grenade left')
+        for i in range(200):                                           # he waits at the cliff's foot, under the boulder (he does not come up)
+            t = p.actor(THUNDERER)
+            if t and 211 <= t['x'] <= 214 and 405 <= t['y'] <= 408: break
+            if i % 40 == 0: p.log('  Thunderer at %s' % ((t['x'], t['y'], t['hp']) if t else None,))
+            p.key('space', 'waiting for the Thunderer')
+        t = p.actor(THUNDERER); p.log('  Thunderer at %s: the blast' % ((t['x'], t['y'], t['hp']) if t else None,))
+        st = p.use_pack(GRENADE); p.log('  grenade: %r' % (st and st['msg'][-60:]))
+        throw_at(p, LIT_GRENADE, *THUNDER_BLAST)                       # east of it (dx 1): pushed west, then the slopes roll it on (se_use.md §5b, §5c; its own cells take no drop)
+        for _ in range(5):
+            if not count(p, LIT_GRENADE) and not [o for o in p.g.objects()[0] if o['obj'] == LIT_GRENADE]: break
+            p.key('space', 'the fuse')
+        p.idle(); t = p.actor(THUNDERER)
+        p.log('  after the blast: boulders %s, Thunderer %s: %r' % (boulder_at(p), (t['x'], t['y'], t['hp']) if t else None, p.g.state['msg'][-80:]))
+        fl = p.g.flags().get(SYSSKARR, (0, 0))[0]
+        if not fl & 0x80: p.issue('route', 'the Thunderer lives on (Sysskarr\'s flags 0x%x)' % fl)
+    if SYSSKARR not in chiefs(p) and not p.g.flags().get(SYSSKARR, (0, 0))[0] & 0x80: retried(p, 'thunderer', thunderer, 6)   # (the drones on the way: some tries are lost)
+    def sysskarr_again():                                              # his death set the flag (Sakkhra counts as joined); Sysskarr says so
+        gather(p); p.rest_if_hurt(0.6)
+        if p.g.state['L'] == 0:
+            if p.nav.pos()[1] < 560:
+                drone_walk(lambda: hub(p, ((5, False),)))              # the hub's plate 5 out at plate 12 (103,615)
+            if not down_or_up(p, SAKKHRA_CAVE, 2): return
+        w = p.g.where(SYSSKARR)
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, SYSSKARR)
+        out['again'] = say(p, SYSSKARR, ['unit'])
+    if p.g.flags().get(SYSSKARR, (0, 0))[0] & 0x80: retried(p, 'sysskarr again', sysskarr_again)
+    p.log('  Sysskarr again: %r' % out.get('again', '')[-300:])
+    if SYSSKARR not in chiefs(p): p.issue('route', 'Sakkhra has not joined (chiefs %s)' % [CHIEFS[c] for c in chiefs(p)])
+    elif 'Thunderer' not in out.get('again', ''): p.issue('route', 'Sysskarr did not speak of the Thunderer: %r' % out.get('again', '')[-200:])
+
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None

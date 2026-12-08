@@ -4336,9 +4336,11 @@ static int g_bell_ph;                                       /* a bell being rung
 /* SE's black staff (21) given the picture of tile 267 (dark) or 268 (its tip lit) by a climb (se_levels.md §2b); DOS
  * copies that tile over the staff's, so it shows on the map and in the inventory until the tiles are loaded again */
 static int g_se_staff_pic, g_se_staff_t;
+static int g_se_dev_pic, g_se_dev_t, g_se_dev_dir=-1;   /* the pointing device's arrow (se_use.md §5x) */
 static int anim_tile(int t)
 {
     if(g_se_staff_pic && t==g_se_staff_t) return g_se_staff_pic;
+    if(g_se_dev_pic && t==g_se_dev_t) return g_se_dev_pic;
     if(t>=0 && t<2048){ int e=g_anim_idx[t];
         if(g_bell_ph && e>=0 && t==basetile(236)) return (int)g_anim_src[e]+g_bell_ph-1;
         if(e>=0 && g_anim_n[e]>0){ g_view_has_anim=1;       /* an ANIMDATA tile is in view */
@@ -5786,6 +5788,7 @@ static int planar_static_inv(const world_t*w){
 static void blit_tile(int sx,int sy,int tile,int transp)
 {
     if(g_se_staff_pic && tile==g_se_staff_t) tile=g_se_staff_pic;     /* (the black staff's lent picture, in the inventory) */
+    if(g_se_dev_pic && tile==g_se_dev_t) tile=g_se_dev_pic;           /* (the device's arrow, §5x) */
     const uint8_t*src=g_tileset+(int32_t)tile*256;
     if(sx>=0 && sx+16<=LW && sy>=0 && sy+16<=LH){      /* wholly on screen: row pointers */
         uint8_t*d=ROW(sy)+sx;
@@ -6649,9 +6652,14 @@ static int32_t vm_count(int a,int on,int q)
     for(int i=0;i<g_ow.ninv;i++) if(g_ow.inv[i].obj_n==on&&(g_ow.inv[i].owner?g_ow.inv[i].owner:1)==a&&(q<0||g_ow.inv[i].quality==q)) c+=g_ow.inv[i].qty?g_ow.inv[i].qty:1;
     if(q<0) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==on) c++;
     return c; }
-static void vm_new(int a,int on,int q,int n)
-{   if(a<1||a>=U6_MAX_ACTORS) return; npc_pack(a); if(!is_party_member(a)&&a!=1) g_away[a]=1;
-    g_add_to=a; g_cg.player_objq[on]=(uint8_t)(is_stackable(on)?0:q); inv_add_objn(on,n?n:1); g_cg.player_objq[on]=0; g_add_to=1; }
+static int pack_new(int a,int on,int q,int n)                   /* things into actor a's pack, no limits (the engine's own gives) */
+{   if(a<1||a>=U6_MAX_ACTORS) return 0;
+    npc_pack(a); if(!is_party_member(a)&&a!=1) g_away[a]=1;
+    g_add_to=a; g_cg.player_objq[on]=(uint8_t)(is_stackable(on)?0:q); inv_add_objn(on,n?n:1); g_cg.player_objq[on]=0; g_add_to=1; return 1; }
+static int se_vm_new(int a,int on,int q,int n);
+static int vm_new(int a,int on,int q,int n)                    /* the talk's NEW: SE's pack refuses, onto the ground (§6c) */
+{   if(a<1||a>=U6_MAX_ACTORS) return 0;
+    return g_gl!=&gl_u6 ? se_vm_new(a,on,q,n) : pack_new(a,on,q,n); }
 static void vm_del(int a,int on,int q,int n)
 {   if(a<1||a>=U6_MAX_ACTORS) return; npc_pack(a);
     for(int i=g_ow.ninv-1;i>=0&&n>0;i--) if(g_ow.inv[i].obj_n==on&&(g_ow.inv[i].owner?g_ow.inv[i].owner:1)==a&&(q<0||g_ow.inv[i].quality==q)){ int h=g_ow.inv[i].qty?g_ow.inv[i].qty:1, t=h<n?h:n; n-=t; pack_row_take(i,t); }
@@ -6660,7 +6668,7 @@ static void vm_give(int from,int to,int on,int q)                /* the whole re
 {   if(from<1||from>=U6_MAX_ACTORS||to<1||to>=U6_MAX_ACTORS) return; npc_pack(from); npc_pack(to); if(!is_party_member(to)&&to!=1) g_away[to]=1;
     for(int i=0;i<g_ow.ninv;i++) if(g_ow.inv[i].obj_n==on&&(g_ow.inv[i].owner?g_ow.inv[i].owner:1)==from&&(q<0||g_ow.inv[i].quality==q)){
         g_ow.inv[i].owner=(uint8_t)to; g_ow.inv[i].in=0; if(g_ow.inv[i].id) rows_rehome_fwd(g_ow.inv[i].id,to); return; }
-    for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[from][sl]==on&&!(on==g_on.amulet&&on)){ g_aready[from][sl]=0; ready_fx_off(from,on); equip_refold(from); vm_new(to,on,0,1); return; } }
+    for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[from][sl]==on&&!(on==g_on.amulet&&on)){ g_aready[from][sl]=0; ready_fx_off(from,on); equip_refold(from); pack_new(to,on,0,1); return; } }
 static int32_t vm_room(int a){ if(a<1||a>=U6_MAX_ACTORS||!g_weights) return 1000; npc_pack(a); return (int32_t)g_astr[a]*20-actor_carried(a); }
 static int vm_seen(int a)
 {   int x,y; if(veh_aboard()||a==1||!g_wp) return 1; if(!actor_pos(a,&x,&y)) return 0;
@@ -7307,7 +7315,7 @@ static const uint16_t SE_TREES[]={50,51,64,65,66,67,68,69,70,71,72,192,193,194,1
 static const uint16_t SE_BURNS[]={4,5,13,7,9,36,39,42,17,45,134,183,180,191,210,171};               /* what a fire incinerates, DS:0x118a */
 static int on_list(const uint16_t*l,int n,int v){ for(int k=0;k<n;k++) if(l[k]==v) return 1; return 0; }
 /* a new thing for actor a's pack (0xa5d:0x102a): refused when strength x 20 can't take its weight */
-static int se_give(int a,int on,int q){ if(carry_over(a,obj_weight10(on,q))) return 0; vm_new(a,on,0,q); return 1; }
+static int se_give(int a,int on,int q){ if(carry_over(a,obj_weight10(on,q))) return 0; pack_new(a,on,0,q); return 1; }
 static void se_drop_new(int on,int q,int x,int y){ int i=persist_obj_new(on,0,x,y,0); if(i>=0){ g_wobj[i].qty=(uint16_t)q; build_blocked(); } }
 static void se_leader_pos(int*x,int*y){ int a=use_actor(); if(a==1||!actor_pos(a,x,y)){ *x=g_wp?(int)g_wp->px:0; *y=g_wp?(int)g_wp->py:0; } }
 /* one of a stack, or the whole thing, used up: on the map (idx) or in the pack (row) */
@@ -7344,6 +7352,14 @@ static int se_boulder(int b,int bx,int by,int depth);
 static int actor_on(const world_t*w,int x,int y);
 /* the other tiles of SE's big creatures (0xa5d:0xdef): their quality is the creature's actor */
 static int se_part_of(int on){ return on==284||on==285||on==289||on==290||(on>=293&&on<=295)||on==297||on==298||(on>=303&&on<=306); }
+/* crushed (0x19201 calls the death 0x1a6ad itself, not the wound 0x1a99b): no immunity, so even the
+ * tyrannosaurus dies; the words, no experience; the story and remains are actor_die's */
+static void se_crush_die(world_t*w,int id){ (void)w;
+    if(id<1||id>=U6_MAX_ACTORS||g_atile[id]==0xffff) return;
+    if(g_gl->death_words) g_gl->death_words(id);
+    g_ahp[id]=0;
+    if(id==1||is_party_member(id)){ sync_party_hp(); return; }   /* as actor_wound's death of a member */
+    g_charm[id]=0; g_ally[id]=0; actor_die(id); }
 /* an actor under the boulder: crushed (a = 1), or thrust to the first free tile around (column by column) and hurt
  * 1-30, crushed if there is none */
 static void se_crush(world_t*w,int id,int cx,int cy,int a){
@@ -7351,7 +7367,7 @@ static void se_crush(world_t*w,int id,int cx,int cy,int a){
         if(ix==1&&iy==1) continue;
         if(world_is_passable(w,tx,ty)&&!obj_blocks_at(tx,ty)&&actor_on(w,tx,ty)<0){ se_actor_put(id,tx,ty); se_sfx(31); actor_wound(-1,id,1+(int)rng_range(&g_crng,30),0); return; } }
     if(a!=1) se_sfx(31);                                          /* 0x19201: 31 when thrust aside or crushed for want of room, not when crushed outright */
-    actor_wound(-1,id,g_ahp[id]?g_ahp[id]:1,0); }
+    se_crush_die(w,id); }
 /* what is under the 2x2 ending at (x,y) as the boulder comes (0x19201): other boulders are pushed on; actors are
  * crushed (a = 1) or thrust to a free tile around and hurt 1-30, crushed if there is none; things go, except those
  * with tileflags3 bit 0x20 and 249 and 280 */
@@ -8647,6 +8663,19 @@ static int balloon_land(world_t*w)
 static int use_actor(void){ return g_solo_on&&g_solo_m>0?g_solo_m:g_nparty?g_party[0].actor:1; }   /* who acts */
 static int use_actor_fwd(void){ return use_actor(); }
 static int carry_over(int a,int extra){ return g_weights && (int32_t)g_astr[a]*20<actor_carried(a)+extra; }   /* over the limit, in 0.1 stones */
+/* SE's NEW (converse.md §6c: 0xa5d:0x21ac, the pack 0xb5fa): a stack at once, other kinds one by one; what the pack
+ * refuses (16 loose things, a container always taken; or past strength x 20) is made at the actor's feet, unsaid */
+static int se_loose(int a){ int c=0; for(int k=0;k<g_ow.ninv;k++) if((g_ow.inv[k].owner?g_ow.inv[k].owner:1)==a && !g_ow.inv[k].in)
+    c+=(is_stackable(g_ow.inv[k].obj_n)||g_ow.inv[k].id||g_ow.inv[k].qty<=1)?1:g_ow.inv[k].qty; return c; }
+static int se_vm_new(int a,int on,int q,int n)
+{   int x,y, k, st=is_stackable(on); if(n<1) n=1;
+    npc_pack(a); if(!is_party_member(a)&&a!=1) g_away[a]=1;
+    for(k=0;k<(st?1:n);k++){ int cnt=st?n:1;
+        if((se_loose(a)<16||is_container(on)) && !carry_over(a,obj_weight10(on,cnt))){
+            g_add_to=a; g_cg.player_objq[on]=(uint8_t)(st?0:q); inv_add_objn(on,cnt); g_cg.player_objq[on]=0; g_add_to=1; }
+        else { int i; se_actor_xy(a,&x,&y); i=persist_obj_new(on,0,x,y,st?0:q); if(i<0) return 0;
+            g_wobj[i].qty=(uint16_t)(st?cnt:0); build_blocked(); } }
+    return 1; }
 static int fill_bucket(int filled)
 {
     if(objworld_count(&g_ow,178)<=0){ msgcat(0,"You need a bucket."); return 0; }
@@ -11439,8 +11468,26 @@ static void to_keys(world_t*w,int a)
 {   a=actor_real(a); if(a==1){ solo_end(w); return; }
     solo_begin(w,a,0); { char nb[20]; actor_name(1,nb,sizeof nb); int n=msg_tail(); n=msgcat(n,nb); msgcat(n,":"); } }
 /* the world runs until someone is at the keys */
+static int has_readied_any(int a,int on);
+/* the pointing device (267, se_use.md §5x: image 0x35c0): on the leader, its tile shows an arrow to the level's target */
+static void se_device_point(const world_t*w)
+{   static const int16_t TX[4]={368,67,-1,157}, TY[4]={336,67,-1,137};
+    int a=use_actor(), k, lv=g_cur_level, A, B, d;
+    if(g_gl==&gl_u6 || lv<0 || lv>3 || TX[lv]<0) return;
+    int t=-1;
+    for(k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==267 && (g_ow.inv[k].owner?g_ow.inv[k].owner:1)==a){ t=g_ow.inv[k].tile; break; }
+    if(t<0 && has_readied_any(a,267)) t=basetile(267);
+    if(t<0) return;
+    A=(int)w->px-TX[lv]; B=TY[lv]-(int)w->py; if(!A && !B) return;
+    { int aa=A<0?-A:A;
+      if(2*aa<=B) d=4; else if(2*aa<=-B) d=0;
+      else if(A>0) d=(2*B>=A)?5:(2*B>=-A)?6:7;
+      else d=(2*B>=-A)?3:(2*B>=A)?2:1; }
+    if(d==g_se_dev_dir) return;
+    g_se_dev_t=t; g_se_dev_pic=0x158+d; g_se_dev_dir=d; g_tmp_valid=0; }
 static void sched_run(world_t*w)
 {   int minutes=0;
+    se_device_point(w);
     for(;;){
         if(g_solo_m && (g_ahp[1]==0 || g_ahp[g_solo_m]==0)) solo_end(w);   /* whoever fell is back in its own slot (the main loop's rule, here too) */
         if((g_ahp[1]==0&&!g_solo_m)||g_pending_verb=='J') return;
@@ -14695,6 +14742,7 @@ static int load_game(world_t *w)
     int32_t ol = sav_objlist_off(d, n), so = sav_surface_off(d, n), se = sav_surface_end(d, n);
     solo_end(w); if(ol>=0) actor_bytes_load(d+ol);
     g_se_staff_pic=0;                                              /* (DOS reads the tiles again: the black staff its own picture) */
+    g_se_dev_pic=0; g_se_dev_dir=-1;
     int32_t ive = sav_inv_end(d, n);
     if(ol < 0 || so < 0 || se <= so || ive < 0){ plat_chip_reset(mk); msgcat(0,"Save file is damaged."); return 0; }
 
@@ -20550,7 +20598,7 @@ int main(int argc, char **argv)
             { int ex=(int)w.px+1, ey=(int)w.py, f=-1;
               for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].x==ex && g_wobj[j].y==ey) g_wobj[j].alive=0;
               f=persist_obj_new(242,0,ex,ey,0); build_blocked();
-              vm_new(1,132,0,1); vm_new(1,206,0,1); vm_new(1,183,0,1);
+              pack_new(1,132,0,1); pack_new(1,206,0,1); pack_new(1,183,0,1);
               int p0=objworld_count(&g_ow,132), q0=objworld_count(&g_ow,133), c0=objworld_count(&g_ow,129), k0=objworld_count(&g_ow,183);
               g_msg[0]=0; g_next_verb=0; do_verb(&w,'U',1,0); dbg_num("SE fire asks On=", f>=0 && g_next_verb=='X'); g_next_verb=0;
               int row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==132) row=k;
@@ -20569,7 +20617,7 @@ int main(int argc, char **argv)
             { int gx=(int)w.px+1, gy=(int)w.py, wy=(int)w.py+1;
               for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].x==gx && (g_wobj[j].y==gy||g_wobj[j].y==wy)) g_wobj[j].alive=0;
               int mg=persist_obj_new(137,0,gx,gy,0), wb=persist_obj_new(17,0,gx,wy,0); build_blocked();
-              vm_new(1,137,0,2); int row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==137) row=k;
+              pack_new(1,137,0,2); int row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==137) row=k;
               g_ahp[1]=200; g_inv_sel=row; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,137);
               dbg_num("SE grenade lit msg=", strstr(g_msg,"Grenade lit!")!=0); dbg_num("SE grenade lit carried=", objworld_count(&g_ow,138));
               row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==137) row=k;
@@ -20578,7 +20626,7 @@ int main(int argc, char **argv)
               se_fuse_tick(&w); dbg_num("SE grenade blew=", objworld_count(&g_ow,138)==0 && g_se_fuse==0);
               dbg_num("SE grenade hurt the Avatar=", g_ahp[1]<200); dbg_num("SE grenade chained=", mg>=0 && !g_wobj[mg].alive);
               dbg_num("SE grenade web gone=", wb>=0 && !g_wobj[wb].alive);
-              int h0=g_ahp[1]; vm_new(1,204,0,3); row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==204) row=k;
+              int h0=g_ahp[1]; pack_new(1,204,0,3); row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==204) row=k;
               g_se_on=SEON_FIRE; if(row>=0) se_on_pack(&w,row);
               dbg_num("SE gunpowder blew=", objworld_count(&g_ow,204)==0 && g_ahp[1]<h0); g_ahp[1]=200; g_msg[0]=0; }
             /* BOULDER (se_use.md §5c): a blast on its east side pushes it a tile west on open ground; blasted west onto
@@ -20600,7 +20648,7 @@ int main(int argc, char **argv)
              * the clock runs on to noon, and the trap door opens at (192,460) — once */
             { uint16_t px0=w.px, py0=w.py; w.px=171; w.py=484;
               w.clock+=(uint32_t)((9*60+30-clock_minutes(&w)+1440)%1440); g_hour=clock_hour(&w); g_minutes=clock_minutes(&w);
-              vm_new(1,6,0,1); int row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==6) row=k;
+              pack_new(1,6,0,1); int row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==6) row=k;
               g_inv_sel=row; g_use_readied=0; g_msg[0]=0; int ok=se_use_pack(&w,6);
               int gi=obj_idx_at(169,482,6), td=obj_idx_at(192,460,160);
               dbg_num("SE gem placed=", ok && gi>=0 && objworld_count(&g_ow,6)==0);
@@ -20613,7 +20661,7 @@ int main(int argc, char **argv)
             { int hx,hy; uint16_t px0=w.px, py0=w.py, ax0=g_actx[25], ay0=g_acty[25]; uint8_t az0=g_actz[25];   /* the head is on level 2: brought up */
               g_actx[25]=(uint16_t)(px0+20); g_acty[25]=py0; g_actz[25]=(uint8_t)g_cur_level;
               dbg_num("SE ribbon head found=", actor_pos(25,&hx,&hy));
-              if(actor_pos(25,&hx,&hy)){ int row=-1; vm_new(1,10,0,3);
+              if(actor_pos(25,&hx,&hy)){ int row=-1; pack_new(1,10,0,3);
                   w.px=(uint16_t)(hx+3); w.py=(uint16_t)hy; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==10) row=k;
                   g_inv_sel=row; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,10);
                   dbg_num("SE ribbon used one=", objworld_count(&g_ow,10)==2); dbg_num("SE ribbon whisper=", strstr(g_msg,"Closer...")!=0);
@@ -20628,7 +20676,7 @@ int main(int argc, char **argv)
               for(int r=1;r<6&&ex<0;r++) for(int yy=-r;yy<=r&&ex<0;yy++) for(int xx=-r;xx<=r&&ex<0;xx++){ int cx=(int)w.px+xx, cy=(int)w.py+yy;
                   if((xx>=-1&&xx<=1&&yy>=-1&&yy<=1) && (xx||yy) && world_is_passable(&w,cx,cy) && world_is_passable(&w,cx-1,cy) && objworld_at(&g_ow,cx,cy)<0 && objworld_at(&g_ow,cx-1,cy)<0){ ex=cx; ey=cy; } }
               dbg_num("SE knife spot found=", ex>=0);
-              if(ex>=0){ int b=persist_obj_new(280,37,ex,ey,0); build_blocked(); vm_new(1,52,0,1);
+              if(ex>=0){ int b=persist_obj_new(280,37,ex,ey,0); build_blocked(); pack_new(1,52,0,1);
                   int m0=objworld_count(&g_ow,110), k0=objworld_count(&g_ow,92), row=-1;
                   for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==52) row=k;
                   g_inv_sel=row; g_use_readied=0; g_next_verb=0; g_msg[0]=0; se_use_pack(&w,52);
@@ -20641,7 +20689,7 @@ int main(int argc, char **argv)
                   { int i; while((i=obj_idx_at(ex,ey,82))>=0) obj_destroy(i); while((i=obj_idx_at(ex,ey,248))>=0) obj_destroy(i); while((i=obj_idx_at(ex-1,ey,248))>=0) obj_destroy(i); }
                   b=persist_obj_new(280,27,ex,ey,0); build_blocked(); g_se_on=SEON_KNIFE; g_se_on_actor=1; g_msg[0]=0; se_on_map(&w,ex-(int)w.px,ey-(int)w.py);
                   dbg_num("SE knife too tough=", b>=0 && g_wobj[b].alive && strstr(g_msg,"The hide is too tough.")!=0); if(b>=0) obj_destroy(b);
-                  vm_new(1,180,0,2); int s0=objworld_count(&g_ow,134); row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==180) row=k;
+                  pack_new(1,180,0,2); int s0=objworld_count(&g_ow,134); row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==180) row=k;
                   g_se_on=SEON_KNIFE; g_msg[0]=0; if(row>=0) se_on_pack(&w,row);
                   dbg_num("SE knife strips=", objworld_count(&g_ow,134)-s0); dbg_num("SE knife cloth left=", objworld_count(&g_ow,180));
                   /* HAMMER (§5g): burnt logs give 1..strength charcoal (onto the Avatar's stack, silently); the blue boulder
@@ -20661,7 +20709,7 @@ int main(int argc, char **argv)
                     if(bb>=0) obj_destroy(bb); build_blocked(); }
                   build_blocked(); g_msg[0]=0; } }
             /* VINE (se_use.md §5h): on the hole at (396,68) (quality 1) it becomes a rope at (395,67) with that quality */
-            { uint16_t px0=w.px, py0=w.py; w.px=397; w.py=69; vm_new(1,42,0,1); int row=-1;
+            { uint16_t px0=w.px, py0=w.py; w.px=397; w.py=69; pack_new(1,42,0,1); int row=-1;
               for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==42) row=k;
               g_inv_sel=row; g_use_readied=0; g_next_verb=0; g_msg[0]=0; se_use_pack(&w,42);
               dbg_num("SE vine asks On=", g_next_verb=='X' && g_se_on==SEON_VINE); g_next_verb=0;
@@ -20675,21 +20723,21 @@ int main(int argc, char **argv)
               int so=g_solo_on, sm=g_solo_m; g_solo_on=1; g_solo_m=4; g_msg[0]=0; se_notebook(); g_solo_on=so; g_solo_m=sm;
               dbg_num("SE notebook jimmy=", strstr(g_msg,"Why don't you just ask me")!=0); g_msg[0]=0; }
             /* FLINTLOCK (§5k): no gunpowder, then loaded with one, then already loaded */
-            { pack_take(1,204,objworld_count(&g_ow,204)); vm_new(1,50,0,1); int row=-1;
+            { pack_take(1,204,objworld_count(&g_ow,204)); pack_new(1,50,0,1); int row=-1;
               for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==50) row=k;
               g_inv_sel=row; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,50); dbg_num("SE flintlock no powder=", strstr(g_msg,"You don't have any gunpowder.")!=0);
-              vm_new(1,204,0,2); row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==50) row=k;
+              pack_new(1,204,0,2); row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==50) row=k;
               g_inv_sel=row; g_msg[0]=0; se_use_pack(&w,50); row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==50) row=k;
               dbg_num("SE flintlock loaded=", strstr(g_msg,"Flintlock loaded.")!=0 && row>=0 && g_ow.inv[row].tile==basetile(50)+1 && objworld_count(&g_ow,204)==1);
               g_inv_sel=row; g_msg[0]=0; se_use_pack(&w,50); dbg_num("SE flintlock already=", strstr(g_msg,"already loaded")!=0 && objworld_count(&g_ow,204)==1);
               pack_take(1,50,1); pack_take(1,204,1); g_msg[0]=0;
               {   uint16_t s0=g_aready[1][0]; int sa=g_status_actor, su=g_use_slot;   /* a readied one keeps its load by its holder, and shows it */
-                  g_aready[1][0]=50; g_se_flint[1]=0; g_status_actor=1; g_use_readied=1; g_use_slot=0; vm_new(1,204,0,1);
+                  g_aready[1][0]=50; g_se_flint[1]=0; g_status_actor=1; g_use_readied=1; g_use_slot=0; pack_new(1,204,0,1);
                   se_use_pack(&w,50);
                   dbg_num("SE flintlock readied loads=", strstr(g_msg,"Flintlock loaded.")!=0 && g_se_flint[1]==1 && se_ready_fr(1,50)==1 && objworld_count(&g_ow,204)==0);
                   g_aready[1][0]=s0; g_se_flint[1]=0; g_status_actor=sa; g_use_readied=0; g_use_slot=su; g_msg[0]=0; } }
             /* CAMERA (§5e): two films: a picture, then another, then out of film */
-            { vm_new(1,51,2,1); int row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==51) row=k;
+            { pack_new(1,51,2,1); int row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==51) row=k;
               int pics=0; for(int t=0;t<2;t++){ g_inv_sel=row; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,51); if(strstr(g_msg,"You take a picture.")) pics++; }
               g_inv_sel=row; g_msg[0]=0; se_use_pack(&w,51);
               dbg_num("SE camera pictures=", pics); dbg_num("SE camera out of film=", strstr(g_msg,"out of film, but the flash still works.")!=0 && row>=0 && g_ow.inv[row].quality==0);
@@ -20698,22 +20746,22 @@ int main(int argc, char **argv)
              * picture and its one kind; giving to a member; anything onto the gem stand; deep water swallows */
             { int pr=-1, cr=-1, mr=-1, kr=-1;
 #define SE_ROW(v,on) do{ v=-1; for(int k_=0;k_<g_ow.ninv;k_++) if(g_ow.inv[k_].obj_n==(on) && (g_ow.inv[k_].owner?g_ow.inv[k_].owner:1)==1) v=k_; }while(0)
-              vm_new(1,182,0,1); vm_new(1,109,0,3); SE_ROW(pr,182); SE_ROW(cr,109);
+              pack_new(1,182,0,1); pack_new(1,109,0,3); SE_ROW(pr,182); SE_ROW(cr,109);
               g_inv_sel=cr; g_count=0; g_msg[0]=0; se_move_into(&w,pr); SE_ROW(pr,182); SE_ROW(cr,109);
               dbg_num("SE move into pouch=", cr>=0 && pr>=0 && g_ow.inv[cr].in && g_ow.inv[cr].in==g_ow.inv[pr].id && strstr(g_msg,"To into pouch")!=0);
               g_inv_sel=cr; g_msg[0]=0; se_move_into(&w,pr); SE_ROW(cr,109);
               dbg_num("SE move out of pouch=", cr>=0 && g_ow.inv[cr].in==0 && strstr(g_msg,"To out of pouch")!=0);
-              vm_new(1,59,0,1); vm_new(1,52,0,1); SE_ROW(mr,59); SE_ROW(kr,52);
+              pack_new(1,59,0,1); pack_new(1,52,0,1); SE_ROW(mr,59); SE_ROW(kr,52);
               g_inv_sel=kr; g_msg[0]=0; se_move_into(&w,mr); dbg_num("SE move mortar refuses=", strstr(g_msg,"You can't do that!")!=0);
-              vm_new(1,123,0,3); vm_new(1,130,0,4); vm_new(1,129,0,2);
+              pack_new(1,123,0,3); pack_new(1,130,0,4); pack_new(1,129,0,2);
               { static const uint16_t P[3]={129,123,130}; static const uint8_t Q[3]={2,3,4};
                 for(int k=0;k<3;k++){ int r_; SE_ROW(mr,59); SE_ROW(r_,P[k]); g_inv_sel=r_; g_count=Q[k]; se_move_into(&w,mr); g_count=0; } }
               SE_ROW(mr,59); g_inv_sel=mr; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,59); SE_ROW(mr,59);
               { int gp=0, left=0; for(int k=0;k<g_ow.ninv;k++) if(mr>=0 && g_ow.inv[k].in==g_ow.inv[mr].id){ if(g_ow.inv[k].obj_n==204) gp=g_ow.inv[k].qty; else left+=g_ow.inv[k].qty; }
                 dbg_num("SE mortar gunpowder=", gp); dbg_num("SE mortar left=", left); dbg_num("SE mortar msg=", strstr(g_msg,"You mix a batch of gunpowder.")!=0); }
-              vm_new(1,97,0,1); vm_new(1,93,0,2); { int jr, r_; SE_ROW(jr,97); SE_ROW(r_,93); g_inv_sel=r_; se_move_into(&w,jr); SE_ROW(jr,97);
+              pack_new(1,97,0,1); pack_new(1,93,0,2); { int jr, r_; SE_ROW(jr,97); SE_ROW(r_,93); g_inv_sel=r_; se_move_into(&w,jr); SE_ROW(jr,97);
                 dbg_num("SE jar corn meal frame=", jr>=0 ? (int)g_ow.inv[jr].tile-basetile(97) : -1);
-                vm_new(1,123,0,1); SE_ROW(r_,123); g_inv_sel=r_; g_msg[0]=0; se_move_into(&w,jr); dbg_num("SE jar one kind=", strstr(g_msg,"You can't do that!")!=0);
+                pack_new(1,123,0,1); SE_ROW(r_,123); g_inv_sel=r_; g_msg[0]=0; se_move_into(&w,jr); dbg_num("SE jar one kind=", strstr(g_msg,"You can't do that!")!=0);
                 SE_ROW(r_,93); for(int k=0;k<g_ow.ninv;k++) if(jr>=0 && g_ow.inv[k].obj_n==93 && g_ow.inv[k].in==g_ow.inv[jr].id) r_=k;
                 g_inv_sel=r_; se_move_into(&w,jr); SE_ROW(jr,97); dbg_num("SE jar emptied frame=", jr>=0 ? (int)g_ow.inv[jr].tile-basetile(97) : -1); }
               { int a9=-1; for(int p=0;p<g_nparty;p++) if(g_party[p].actor!=1) a9=g_party[p].actor;
@@ -20722,14 +20770,14 @@ int main(int argc, char **argv)
                     SE_ROW(cr,109); g_inv_sel=cr; g_count=0; g_msg[0]=0; se_move_to(&w,1,0);
                     int got=0; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==109 && g_ow.inv[k].owner==a9) got=g_ow.inv[k].qty;
                     dbg_num("SE move given=", got);
-                    { int pr=-1; vm_new(1,12,0,2); SE_ROW(pr,12); g_inv_sel=pr; g_count=0; g_msg[0]=0; se_move_to(&w,1,0);   /* two paddles in one row: one goes */
+                    { int pr=-1; pack_new(1,12,0,2); SE_ROW(pr,12); g_inv_sel=pr; g_count=0; g_msg[0]=0; se_move_to(&w,1,0);   /* two paddles in one row: one goes */
                       int mine=0, his=0; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==12){ if(g_ow.inv[k].owner==a9) his+=g_ow.inv[k].qty; else if((g_ow.inv[k].owner?g_ow.inv[k].owner:1)==1) mine+=g_ow.inv[k].qty; }
                       dbg_num("SE move one paddle=", mine==1 && his==1); pack_take(a9,12,his); pack_take(1,12,mine); }
                     g_actx[a9]=ax; g_acty[a9]=ay; g_actz[a9]=az;
                     pack_take(a9,109,got); } }
-              { uint16_t px0=w.px, py0=w.py; w.px=171; w.py=484; vm_new(1,52,0,1); SE_ROW(kr,52); g_inv_sel=kr; g_count=0; g_msg[0]=0; se_move_to(&w,-1,-1);
+              { uint16_t px0=w.px, py0=w.py; w.px=171; w.py=484; pack_new(1,52,0,1); SE_ROW(kr,52); g_inv_sel=kr; g_count=0; g_msg[0]=0; se_move_to(&w,-1,-1);
                 dbg_num("SE move knife not on stand=", strstr(g_msg,"To nobody.")!=0 && obj_idx_at(169,482,52)<0); pack_take(1,52,1);
-                vm_new(1,6,0,1); SE_ROW(kr,6); g_inv_sel=kr; g_count=0; g_msg[0]=0; se_move_to(&w,-1,-1);
+                pack_new(1,6,0,1); SE_ROW(kr,6); g_inv_sel=kr; g_count=0; g_msg[0]=0; se_move_to(&w,-1,-1);
                 int gi=-1; for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive&&g_wobj[j].obj_n==6&&g_wobj[j].x==169&&g_wobj[j].y==482) gi=j; dbg_num("SE move onto the stand=", gi>=0 && strstr(g_msg,"You place the gem on the stand.")!=0);
                 if(gi>=0) obj_destroy(gi); build_blocked(); w.px=px0; w.py=py0; }
               { int wx=-1, wy=-1; for(int yy=-5;yy<=5&&wx<0;yy++) for(int xx=-5;xx<=5&&wx<0;xx++){ int x=(int)w.px+xx, y=(int)w.py+yy;
@@ -20747,26 +20795,26 @@ int main(int argc, char **argv)
                   if(ok && missile_reaches(&w,(int)w.px,(int)w.py,(int)w.px+2*DX[d],(int)w.py+2*DY[d])){ sx=DX[d]; sy=DY[d]; ex=(int)w.px+2*sx; ey=(int)w.py+2*sy; } }
               dbg_num("SE drop spot found=", ex>=0);
               if(ex>=0){ int r_=-1;
-                  vm_new(1,132,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==132) r_=k;
+                  pack_new(1,132,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==132) r_=k;
                   g_inv_sel=r_; g_count=0; g_msg[0]=0; do_verb(&w,'D',2*sx,2*sy);
                   int cl=obj_idx_at(ex,ey,192); dbg_num("SE drop pot squish=", strstr(g_msg,"The soft clay pot went squish.")!=0 && cl>=0 && obj_idx_at(ex,ey,132)<0);
                   if(cl>=0) obj_destroy(cl);
-                  int pu=persist_obj_new(182,0,ex-sx,ey-sy,0); build_blocked(); vm_new(1,109,0,2); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==109) r_=k;
+                  int pu=persist_obj_new(182,0,ex-sx,ey-sy,0); build_blocked(); pack_new(1,109,0,2); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==109) r_=k;
                   g_inv_sel=r_; g_count=0; g_msg[0]=0; do_verb(&w,'D',sx,sy);
                   { int in=0; for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)pu && g_wobj[j].obj_n==109) in=g_wobj[j].qty; dbg_num("SE drop into pouch=", in); }
                   if(pu>=0) se_destroy_all(pu); build_blocked();
-                  g_ahp[1]=200; vm_new(1,241,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==241) r_=k;
+                  g_ahp[1]=200; pack_new(1,241,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==241) r_=k;
                   g_inv_sel=r_; g_count=0; g_msg[0]=0; do_verb(&w,'D',2*sx,2*sy);
                   dbg_num("SE drop device blew=", obj_idx_at(ex,ey,241)<0 && objworld_count(&g_ow,241)==0);
-                  vm_new(1,138,0,1); g_se_fuse=3; g_se_fuse_idx=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==138) r_=k;
+                  pack_new(1,138,0,1); g_se_fuse=3; g_se_fuse_idx=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==138) r_=k;
                   g_inv_sel=r_; g_count=0; g_msg[0]=0; do_verb(&w,'D',sx,sy);                      /* dropped beside: it burns on */
                   int lg=obj_idx_at(ex-sx,ey-sy,138); dbg_num("SE drop lit grenade lands=", lg>=0 && g_se_fuse_idx==lg);
                   se_fuse_tick(&w); se_fuse_tick(&w); se_fuse_tick(&w);
                   dbg_num("SE drop lit grenade blew=", obj_idx_at(ex-sx,ey-sy,138)<0 && g_se_fuse==0 && g_ahp[1]<=200);
-                  g_ahp[1]=200; vm_new(1,138,0,1); g_se_fuse=3; g_se_fuse_idx=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==138) r_=k;
+                  g_ahp[1]=200; pack_new(1,138,0,1); g_se_fuse=3; g_se_fuse_idx=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==138) r_=k;
                   g_inv_sel=r_; g_count=0; g_msg[0]=0; do_verb(&w,'D',2*sx,2*sy);                  /* thrown: it bursts where it lands */
                   dbg_num("SE throw lit grenade bursts=", obj_idx_at(ex,ey,138)<0 && g_se_fuse==0 && objworld_count(&g_ow,138)==0);
-                  { int pr=-1; vm_new(1,184,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==184) pr=k;     /* a pot with two beans, thrown */
+                  { int pr=-1; pack_new(1,184,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==184) pr=k;     /* a pot with two beans, thrown */
                     if(pr>=0){ if(!g_ow.inv[pr].id) g_ow.inv[pr].id=(uint16_t)++g_inv_next; se_pack_put(g_ow.inv[pr].id,109,2,1);
                         for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==184) pr=k;
                         g_inv_sel=pr; g_count=0; g_msg[0]=0; do_verb(&w,'D',2*sx,2*sy);
@@ -20782,7 +20830,19 @@ int main(int argc, char **argv)
               obj_destroy(st); int bo=persist_obj_new(80,0,ex,ey,0); build_blocked(); int b0=objworld_count(&g_ow,211);
               g_msg[0]=0; se_use_object(bo); dbg_num("SE bones rib=", objworld_count(&g_ow,211)-b0==1 && strstr(g_msg,"You got some rib bones.")!=0);
               obj_destroy(bo); build_blocked(); pack_take(1,108,1); pack_take(1,211,1);
-              vm_new(1,63,0,1); vm_new(1,26,0,2); int jr=-1, sr=-1; for(int k=0;k<g_ow.ninv;k++){ if(g_ow.inv[k].obj_n==63) jr=k; if(g_ow.inv[k].obj_n==26) sr=k; }
+              /* NEW in talk (converse.md §6c): what the pack refuses is made at the actor's feet; variable 0x1D says given */
+              { int s0=g_astr[1], p0=pack_count(1,33), g0=0, g1=0, k, r;
+                for(k=0;k<g_ow.nobjs;k++) if(g_wobj[k].alive && g_wobj[k].obj_n==33 && g_wobj[k].x==w.px && g_wobj[k].y==w.py) g0++;
+                g_astr[1]=1; r=se_vm_new(1,33,0,2); g_astr[1]=(uint8_t)s0;
+                for(k=0;k<g_ow.nobjs;k++) if(g_wobj[k].alive && g_wobj[k].obj_n==33 && g_wobj[k].x==w.px && g_wobj[k].y==w.py){ g1++; obj_destroy(k); }
+                dbg_num("SE talk new overflow ground=", r==1 && g1-g0==2 && pack_count(1,33)==p0);
+                r=se_vm_new(1,33,0,1); dbg_num("SE talk new pack=", r==1 && pack_count(1,33)==p0+1); pack_take(1,33,1); build_blocked(); }
+              /* THE POINTING DEVICE (§5x): carried by the leader, its tile shows the arrow to the level's target */
+              { uint16_t px0=w.px, py0=w.py; int lv0=g_cur_level, ok=1; g_cur_level=0; pack_new(1,267,0,1);
+                static const int16_t P[3][3]={{368,300,4},{400,336,6},{380,320,5}};
+                for(int k=0;k<3;k++){ w.px=(uint16_t)P[k][0]; w.py=(uint16_t)P[k][1]; se_device_point(&w); ok&=g_se_dev_pic==0x158+P[k][2] && g_se_dev_t==basetile(267); }
+                dbg_num("SE device points=", ok); w.px=px0; w.py=py0; g_cur_level=lv0; pack_take(1,267,1); g_se_dev_pic=0; g_se_dev_dir=-1; }
+              pack_new(1,63,0,1); pack_new(1,26,0,2); int jr=-1, sr=-1; for(int k=0;k<g_ow.ninv;k++){ if(g_ow.inv[k].obj_n==63) jr=k; if(g_ow.inv[k].obj_n==26) sr=k; }
               g_inv_sel=jr; g_use_readied=0; g_next_verb=0; se_use_pack(&w,63); dbg_num("SE plachta asks On=", g_next_verb=='X' && g_se_on==SEON_PLACHTA); g_next_verb=0;
               for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==26) sr=k;
               g_msg[0]=0; se_on_pack(&w,sr);
@@ -20797,15 +20857,15 @@ int main(int argc, char **argv)
               dbg_num("SE skin spot found=", ex>=0);
               if(ex>=0){ int sk=persist_obj_new(92,0,ex,ey,0); build_blocked(); g_msg[0]=0; se_use_object(sk);
                   dbg_num("SE skin unfolded=", g_wobj[sk].obj_n==245 && g_wobj[sk].tile==basetile(245)+3); obj_destroy(sk); build_blocked(); }
-              vm_new(1,92,0,1); { int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==92) r_=k; g_inv_sel=r_; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,92); }
+              pack_new(1,92,0,1); { int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==92) r_=k; g_inv_sel=r_; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,92); }
               dbg_num("SE skin carried no room=", strstr(g_msg,"There is not enough room to unfold the skin.")!=0); pack_take(1,92,1);
               if(ex>=0){ int fi=persist_obj_new(242,0,ex,ey,0); build_blocked(); uint16_t px0=w.px, py0=w.py; w.px=(uint16_t)(ex+1); w.py=(uint16_t)ey;
-                  vm_new(1,94,0,1); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==94) r_=k;
+                  pack_new(1,94,0,1); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==94) r_=k;
                   g_inv_sel=r_; g_next_verb=0; se_use_pack(&w,94); dbg_num("SE exting asks On=", g_next_verb=='X' && g_se_on==SEON_EXTING); g_next_verb=0;
                   g_msg[0]=0; se_on_map(&w,-1,0); dbg_num("SE exting fire out=", !g_wobj[fi].alive && strstr(g_msg,"You put the fire out.")!=0);
                   g_se_on=SEON_EXTING; g_se_on_actor=1; g_msg[0]=0; se_on_map(&w,-1,0); dbg_num("SE exting bare nothing=", strstr(g_msg,"nothing!")!=0);
                   pack_take(1,94,1); w.px=px0; w.py=py0; build_blocked(); }
-              { int a0=g_alcohol; vm_new(1,95,0,1); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==95) r_=k;
+              { int a0=g_alcohol; pack_new(1,95,0,1); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==95) r_=k;
                 g_inv_sel=r_; g_msg[0]=0; se_use_pack(&w,95);
                 dbg_num("SE liquor drunk=", g_alcohol==a0+1 && objworld_count(&g_ow,95)==0 && strstr(g_msg,"You drink it.")!=0); g_alcohol=(uint8_t)a0; }
               g_inv_sel=-1; g_msg[0]=0; }
@@ -20815,13 +20875,13 @@ int main(int argc, char **argv)
               for(int r=1;r<30&&cx<0;r++) for(int yy=-r;yy<=r&&cx<0;yy++) for(int xx=-r;xx<=r&&cx<0;xx++){ int t=world_tile(&w,(int)w.px+xx,(int)w.py+yy)&0xff;
                   if((t>=0x20&&t<=0x2f)||t==0xbe){ cx=(int)w.px+xx; cy=(int)w.py+yy; } }
               dbg_num("SE dig clay near=", cx>=0);
-              vm_new(1,131,0,1); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==131) r_=k;
+              pack_new(1,131,0,1); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==131) r_=k;
               if(cx>=0){ int c0=objworld_count(&g_ow,192); w.px=(uint16_t)(cx+1); w.py=(uint16_t)cy; g_inv_sel=r_; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,131);
                   dbg_num("SE dig clay=", strstr(g_msg,"You get some clay.")!=0 && objworld_count(&g_ow,192)-c0==1); w.px=px0; w.py=py0; pack_take(1,192,1); }
               pack_take(1,131,1);
               int a9=-1; for(int p=0;p<g_nparty;p++) if(g_party[p].actor!=1) a9=g_party[p].actor;
               if(a9>0){ uint16_t ax=g_actx[a9], ay=g_acty[a9]; uint8_t az=g_actz[a9], h0=g_ahp[a9]; g_actx[a9]=(uint16_t)(w.px+1); g_acty[a9]=w.py; g_actz[a9]=(uint8_t)g_cur_level;
-                  g_ahp[a9]=1; vm_new(1,134,0,2); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==134) r_=k;
+                  g_ahp[a9]=1; pack_new(1,134,0,2); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==134) r_=k;
                   g_inv_sel=r_; g_next_verb=0; se_use_pack(&w,134); dbg_num("SE strips asks On=", g_next_verb=='X' && g_se_on==SEON_STRIPS); g_next_verb=0;
                   g_msg[0]=0; se_on_map(&w,1,0);
                   dbg_num("SE strips bound=", g_ahp[a9]>=2 && g_ahp[a9]<=6 && strstr(g_msg,"wounds are bound.")!=0 && objworld_count(&g_ow,134)==1);
@@ -20837,12 +20897,12 @@ int main(int argc, char **argv)
                   for(int k=1;k<=2;k++){ int x=(int)w.px+DX[d]*k, y=(int)w.py+DY[d]*k; if(objworld_at(&g_ow,x,y)>=0||(g_tflags1[world_tile(&w,x,y)&0x7ff]&1)) ok=0; }
                   if(ok){ sx=DX[d]; sy=DY[d]; ex=(int)w.px+sx; ey=(int)w.py+sy; } }
               dbg_num("SE bucket spot found=", ex>=0);
-              if(ex>=0){ int tp=persist_obj_new(229,0,ex,ey,0); build_blocked(); vm_new(1,136,0,1); int br=-1;
+              if(ex>=0){ int tp=persist_obj_new(229,0,ex,ey,0); build_blocked(); pack_new(1,136,0,1); int br=-1;
 #define SE_BR() do{ br=-1; for(int k_=0;k_<g_ow.ninv;k_++) if(g_ow.inv[k_].obj_n==136) br=k_; }while(0)
                   SE_BR(); g_inv_sel=br; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,136); SE_BR();
                   dbg_num("SE bucket tar=", br>=0 && (int)g_ow.inv[br].tile-basetile(136)==1 && se_bkt_n(-1,br,139)==10 && strstr(g_msg,"You got some tar in the bucket.")!=0);
                   obj_destroy(tp); build_blocked();
-                  vm_new(1,134,0,3); int sr=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==134) sr=k;
+                  pack_new(1,134,0,3); int sr=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==134) sr=k;
                   SE_BR(); g_inv_sel=br; g_next_verb=0; se_use_pack(&w,136); dbg_num("SE bucket tar asks On=", g_next_verb=='X' && g_se_on==SEON_TAR); g_next_verb=0;
                   int t0=objworld_count(&g_ow,191); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==134) sr=k;
                   g_msg[0]=0; se_on_pack(&w,sr); SE_BR();
@@ -20854,7 +20914,7 @@ int main(int argc, char **argv)
                     SE_BR(); dbg_num("SE bucket web tar used=", br>=0 && se_bkt_n(-1,br,139)==6);
                     if(lasting>=0) obj_destroy(lasting); }
                   pack_take(1,136,1); pack_take(1,191,3);
-                  int fo=persist_obj_new(162,0,ex,ey,0); build_blocked(); vm_new(1,136,0,1); SE_BR(); g_inv_sel=br; g_msg[0]=0; se_use_pack(&w,136); SE_BR();
+                  int fo=persist_obj_new(162,0,ex,ey,0); build_blocked(); pack_new(1,136,0,1); SE_BR(); g_inv_sel=br; g_msg[0]=0; se_use_pack(&w,136); SE_BR();
                   dbg_num("SE bucket water=", br>=0 && (int)g_ow.inv[br].tile-basetile(136)==2 && se_bkt_n(-1,br,140)==10);
                   obj_destroy(fo); int fi=persist_obj_new(242,0,ex,ey,0); build_blocked();
                   g_inv_sel=br; g_next_verb=0; se_use_pack(&w,136); g_next_verb=0; g_msg[0]=0; se_on_map(&w,sx,sy); SE_BR();
@@ -20867,13 +20927,13 @@ int main(int argc, char **argv)
                   if(objworld_at(&g_ow,(int)w.px+DX[d],(int)w.py+DY[d])<0){ ex=(int)w.px+DX[d]; ey=(int)w.py+DY[d]; break; } }
               int mc=persist_obj_new(143,0,ex,ey,0); build_blocked(); pack_take(1,72,99); pack_take(1,73,99); pack_take(1,74,99);
               g_msg[0]=0; se_use_object(mc); dbg_num("SE machine no gems=", strstr(g_msg,"You don't have any gems.")!=0);
-              vm_new(1,74,0,2); g_msg[0]=0; se_use_object(mc);
+              pack_new(1,74,0,2); g_msg[0]=0; se_use_object(mc);
               dbg_num("SE machine fruit=", strstr(g_msg,"You put a gem in the machine.")!=0 && objworld_count(&g_ow,74)==1 && obj_idx_at(ex,ey,197)>=0);
               { int f=obj_idx_at(ex,ey,197); if(f>=0) obj_destroy(f); } obj_destroy(mc); pack_take(1,74,1); build_blocked(); g_msg[0]=0; }
             /* LOOM (§5r): flax from the pack woven into cloth */
             { int ex=(int)w.px, ey=(int)w.py; for(int d=0;d<8;d++){ static const int8_t DX[8]={1,-1,0,0,1,-1,1,-1}, DY[8]={0,0,1,-1,1,1,-1,-1};
                   if(objworld_at(&g_ow,(int)w.px+DX[d],(int)w.py+DY[d])<0){ ex=(int)w.px+DX[d]; ey=(int)w.py+DY[d]; break; } }
-              int lm=persist_obj_new(165,0,ex,ey,0); build_blocked(); vm_new(1,210,0,2); int c0=objworld_count(&g_ow,180), r_=-1;
+              int lm=persist_obj_new(165,0,ex,ey,0); build_blocked(); pack_new(1,210,0,2); int c0=objworld_count(&g_ow,180), r_=-1;
               g_next_verb=0; se_use_object(lm); dbg_num("SE loom asks On=", g_next_verb=='X' && g_se_on==SEON_LOOM); g_next_verb=0;
               for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==210) r_=k;
               g_msg[0]=0; se_on_pack(&w,r_);
@@ -20882,7 +20942,7 @@ int main(int argc, char **argv)
             /* WIRE SCREEN (§5r): nothing to sift; then ten sulfur beside a deposit */
             { int ex=(int)w.px, ey=(int)w.py; for(int d=0;d<8;d++){ static const int8_t DX[8]={1,-1,0,0,1,-1,1,-1}, DY[8]={0,0,1,-1,1,1,-1,-1};
                   if(objworld_at(&g_ow,(int)w.px+DX[d],(int)w.py+DY[d])<0){ ex=(int)w.px+DX[d]; ey=(int)w.py+DY[d]; break; } }
-              vm_new(1,177,0,1); int r_=-1, s0=objworld_count(&g_ow,123); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==177) r_=k;
+              pack_new(1,177,0,1); int r_=-1, s0=objworld_count(&g_ow,123); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==177) r_=k;
               g_inv_sel=r_; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,177); dbg_num("SE sift nothing=", strstr(g_msg,"There is nothing to sift.")!=0);
               int dp=persist_obj_new(231,0,ex,ey,0); build_blocked(); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==177) r_=k;
               g_inv_sel=r_; g_msg[0]=0; se_use_pack(&w,177);
@@ -20948,14 +21008,14 @@ int main(int argc, char **argv)
                 dbg_num("SE rest wake=", !g_resting && w.clock-t0==180 && obj_idx_at((int)w.px,(int)w.py,246)<0 && g_avatar_ovr==0 && g_pts[1]==(int8_t)g_adex[1]); }
               /* until sunrise from 20:00 with one meat: the leader eats and heals 5; the counter is 12; a second rest heals no one */
               g_hour=20; w.clock=(uint32_t)(w.clock/1440*1440+20*60); g_minutes=clock_minutes(&w); g_rest_counter=0;
-              { int m0=objworld_count(&g_ow,103); vm_new(1,103,0,1); g_ahp[1]=(uint8_t)(se_max_hp(1)-10); sync_party_hp(); int hpb=g_ahp[1];
+              { int m0=objworld_count(&g_ow,103); pack_new(1,103,0,1); g_ahp[1]=(uint8_t)(se_max_hp(1)-10); sync_party_hp(); int hpb=g_ahp[1];
                 g_msg[0]=0; (void)do_rest(&w); (void)rest_key(&w,'y');
                 ok=g_rest_turns==33 && g_ahp[1]==hpb+5 && strstr(g_msg,"Y\nAvatar has food.")!=0;
                 dbg_num("SE rest meal=", ok); Cconws("SE rest meal text: "); { static char q_[600]; int z_=0; for(;g_msg[z_]&&z_<599;z_++) q_[z_]=g_msg[z_]=="\n"[0]?'|':g_msg[z_]; q_[z_]=0; Cconws(q_); } Cconws("\r\n");
                 dbg_num("SE rest sunrise hours=", g_rest_turns==33); dbg_num("SE rest counter set=", g_rest_counter==12);
                 for(k=0;k<200&&g_resting;k++) se_rest_tick(&w);
                 g_rest_counter=3; ok=1;                                                  /* (a counter still running: the test moved the clock about) */
-                vm_new(1,103,0,1); hpb=g_ahp[1]; g_msg[0]=0; g_hour=12; (void)do_rest(&w); (void)rest_key(&w,'n'); (void)rest_key(&w,'5');
+                pack_new(1,103,0,1); hpb=g_ahp[1]; g_msg[0]=0; g_hour=12; (void)do_rest(&w); (void)rest_key(&w,'n'); (void)rest_key(&w,'5');
                 dbg_num("SE rest counter=", ok && g_ahp[1]==hpb && strstr(g_msg," has food.")!=0);
                 for(k=0;k<200&&g_resting;k++) se_rest_tick(&w); pack_take(1,103,objworld_count(&g_ow,103)-m0); }
               /* the dream: the jaguar, then an empty answer for the highest; and one in the night */
@@ -20992,33 +21052,33 @@ int main(int argc, char **argv)
             /* METAL HEAD (§5s): on the headless statue beside the Avatar: the statue becomes actor 11, who joins */
             { int ex=(int)w.px, ey=(int)w.py; for(int d=0;d<8;d++){ static const int8_t DX[8]={1,-1,0,0,1,-1,1,-1}, DY[8]={0,0,1,-1,1,1,-1,-1};
                   if(objworld_at(&g_ow,(int)w.px+DX[d],(int)w.py+DY[d])<0){ ex=(int)w.px+DX[d]; ey=(int)w.py+DY[d]; break; } }
-              int st=persist_obj_new(247,0,ex,ey,0); build_blocked(); vm_new(1,190,0,1); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==190) r_=k;
+              int st=persist_obj_new(247,0,ex,ey,0); build_blocked(); pack_new(1,190,0,1); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==190) r_=k;
               uint16_t ax=g_actx[11], ay=g_acty[11]; uint8_t az=g_actz[11]; int np=g_nparty;
               g_inv_sel=r_; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,190);
               dbg_num("SE head statue joins=", is_party_member(11) && !g_wobj[st].alive && objworld_count(&g_ow,190)==0 && (g_cg.talk_flags[11]&0x40) && strstr(g_msg,"You replace the statue's missing head.")!=0);
               if(is_party_member(11)){ for(int p=0;p<g_nparty;p++) if(g_party[p].actor==11){ for(int q=p;q<g_nparty-1;q++) g_party[q]=g_party[q+1]; g_nparty--; break; } }
               g_nparty=np; g_actx[11]=ax; g_acty[11]=ay; g_actz[11]=az; g_cg.talk_flags[11]&=(uint8_t)~0x40; g_inv_sel=-1; g_msg[0]=0; }
             /* TARRED STRIPS (§5s): a torch from a branch; a fired pot without enough gunpowder refused; with five, a grenade */
-            { pack_take(1,191,99); pack_take(1,206,99); pack_take(1,133,99); pack_take(1,137,99); vm_new(1,191,0,3); vm_new(1,206,0,1); int r_=-1, t0=objworld_count(&g_ow,208);
+            { pack_take(1,191,99); pack_take(1,206,99); pack_take(1,133,99); pack_take(1,137,99); pack_new(1,191,0,3); pack_new(1,206,0,1); int r_=-1, t0=objworld_count(&g_ow,208);
 #define SE_RW(on) do{ r_=-1; for(int k_=0;k_<g_ow.ninv;k_++) if(g_ow.inv[k_].obj_n==(on)) r_=k_; }while(0)
               SE_RW(191); g_inv_sel=r_; g_use_readied=0; g_next_verb=0; se_use_pack(&w,191); dbg_num("SE tarstrip asks On=", g_next_verb=='X' && g_se_on==SEON_TARSTRIP); g_next_verb=0;
               SE_RW(206); g_msg[0]=0; se_on_pack(&w,r_);
               dbg_num("SE tarstrip torch=", objworld_count(&g_ow,208)-t0==1 && objworld_count(&g_ow,206)==0 && objworld_count(&g_ow,191)==2 && strstr(g_msg,"You make a torch")!=0);
-              pack_take(1,204,99); vm_new(1,133,0,1); vm_new(1,204,0,3); SE_RW(191); g_se_on=SEON_TARSTRIP; g_se_on_actor=1; g_se_on_idx=-1; g_se_on_row=r_;
+              pack_take(1,204,99); pack_new(1,133,0,1); pack_new(1,204,0,3); SE_RW(191); g_se_on=SEON_TARSTRIP; g_se_on_actor=1; g_se_on_idx=-1; g_se_on_row=r_;
               SE_RW(133); g_msg[0]=0; se_on_pack(&w,r_); dbg_num("SE tarstrip need powder=", strstr(g_msg,"five pinches")!=0 && objworld_count(&g_ow,133)==1);
-              vm_new(1,204,0,3); int g0=objworld_count(&g_ow,137); SE_RW(191); g_se_on=SEON_TARSTRIP; g_se_on_actor=1; g_se_on_idx=-1; g_se_on_row=r_;
+              pack_new(1,204,0,3); int g0=objworld_count(&g_ow,137); SE_RW(191); g_se_on=SEON_TARSTRIP; g_se_on_actor=1; g_se_on_idx=-1; g_se_on_row=r_;
               SE_RW(133); g_msg[0]=0; se_on_pack(&w,r_);
               dbg_num("SE tarstrip grenade=", objworld_count(&g_ow,137)-g0==1 && objworld_count(&g_ow,204)==1 && objworld_count(&g_ow,133)==0 && objworld_count(&g_ow,191)==1 && strstr(g_msg,"You made a grenade.")!=0);
               pack_take(1,191,9); pack_take(1,208,1); pack_take(1,137,1); pack_take(1,204,9); g_inv_sel=-1; g_msg[0]=0;
 #undef SE_RW
             }
             /* CLAY (§5t): a soft pot from one clay */
-            { pack_take(1,132,99); vm_new(1,192,0,2); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==192) r_=k;
+            { pack_take(1,132,99); pack_new(1,192,0,2); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==192) r_=k;
               int c0=objworld_count(&g_ow,192); g_inv_sel=r_; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,192);
               dbg_num("SE clay pot=", objworld_count(&g_ow,132)==1 && c0-objworld_count(&g_ow,192)==1 && strstr(g_msg,"You shaped a small, soft pot from the clay.")!=0);
               pack_take(1,132,1); pack_take(1,192,9); g_inv_sel=-1; g_msg[0]=0; }
             /* GUNPOWDER (§5t): on a flintlock it loads it; again, already loaded */
-            { pack_take(1,204,99); pack_take(1,50,99); vm_new(1,204,0,2); vm_new(1,50,0,1); int r_=-1, f_=-1;
+            { pack_take(1,204,99); pack_take(1,50,99); pack_new(1,204,0,2); pack_new(1,50,0,1); int r_=-1, f_=-1;
               for(int k=0;k<g_ow.ninv;k++){ if(g_ow.inv[k].obj_n==204) r_=k; if(g_ow.inv[k].obj_n==50) f_=k; }
               g_inv_sel=r_; g_use_readied=0; g_next_verb=0; se_use_pack(&w,204); dbg_num("SE powder asks On=", g_next_verb=='X' && g_se_on==SEON_POWDER); g_next_verb=0;
               g_msg[0]=0; se_on_pack(&w,f_); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==50) f_=k;
@@ -21027,19 +21087,19 @@ int main(int argc, char **argv)
             /* TORCHES (§5t): a torch lit into a free hand (fuel 100); both hands full refuses; the lit torch incinerates a basket;
              * the fuel burns down and the torch burns out */
             { uint16_t r0=g_aready[1][EQ_ARM], r1=g_aready[1][EQ_ARM2]; uint8_t f0=g_torch_fuel[1]; g_aready[1][EQ_ARM]=0; g_aready[1][EQ_ARM2]=0; equip_refold(1);
-              vm_new(1,208,0,2); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==208) r_=k;
+              pack_new(1,208,0,2); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==208) r_=k;
               g_inv_sel=r_; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,208);
               dbg_num("SE torch lit=", g_aready[1][EQ_ARM]==209 && g_torch_fuel[1]==100 && objworld_count(&g_ow,208)==1);
               g_aready[1][EQ_ARM2]=52; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==208) r_=k;
               g_inv_sel=r_; g_msg[0]=0; se_use_pack(&w,208); dbg_num("SE torch hands full=", strstr(g_msg,"Your hands are full.")!=0 && objworld_count(&g_ow,208)==1);
-              g_aready[1][EQ_ARM2]=0; vm_new(1,183,0,1); r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==183) r_=k;
+              g_aready[1][EQ_ARM2]=0; pack_new(1,183,0,1); r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==183) r_=k;
               g_se_on=SEON_LTORCH; g_se_on_actor=1; g_msg[0]=0; se_on_pack(&w,r_);
               dbg_num("SE torch incinerates=", objworld_count(&g_ow,183)==0 && strstr(g_msg,"You incinerated the")!=0);
               g_torch_fuel[1]=1; for(int t=0;t<40 && g_aready[1][EQ_ARM]==209;t++) se_fuse_tick(&w);
               dbg_num("SE torch burned out=", g_aready[1][EQ_ARM]==0 && g_torch_fuel[1]==0 && strstr(g_msg,"A torch burned out.")!=0);
               pack_take(1,208,9); g_aready[1][EQ_ARM]=r0; g_aready[1][EQ_ARM2]=r1; g_torch_fuel[1]=f0; equip_refold(1); g_inv_sel=-1; g_msg[0]=0; }
             /* FISHING POLE (§5u): no deep water here; beside it, a fish 1 time in 5 */
-            { vm_new(1,212,0,1); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==212) r_=k;
+            { pack_new(1,212,0,1); int r_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==212) r_=k;
               int wx=-1, wy=0; for(int r=1;r<40&&wx<0;r++) for(int yy=-r;yy<=r&&wx<0;yy++) for(int xx=-r;xx<=r&&wx<0;xx++) if((world_tile(&w,(int)w.px+xx,(int)w.py+yy)&0xff)==0x0c){ wx=(int)w.px+xx; wy=(int)w.py+yy; }
               g_inv_sel=r_; g_use_readied=0; g_msg[0]=0; se_use_pack(&w,212);
               { int wet=0; for(int yy=-1;yy<=1;yy++) for(int xx=-1;xx<=1;xx++) if((xx||yy)&&(world_tile(&w,(int)w.px+xx,(int)w.py+yy)&0xff)==0x0c) wet=1;
@@ -21059,14 +21119,14 @@ int main(int argc, char **argv)
               dbg_num("SE crystals rafkin=", objworld_count(&g_ow,130)-n0==10 && strstr(g_msg,"Rafkin identifies some potassium nitrate")!=0);
               g_nparty=np; g_actx[7]=ax; g_acty[7]=ay; g_actz[7]=az; g_asleep[7]=sl; g_adead[7]=dd; pack_take(1,130,10); obj_destroy(cg); build_blocked(); g_msg[0]=0; }
             /* TAR PIT (§5v): three cloth strips from the pack all tarred */
-            { pack_take(1,134,99); pack_take(1,191,99); int tp=persist_obj_new(229,0,(int)w.px+1,(int)w.py,0); build_blocked(); vm_new(1,134,0,3); int r_=-1;
+            { pack_take(1,134,99); pack_take(1,191,99); int tp=persist_obj_new(229,0,(int)w.px+1,(int)w.py,0); build_blocked(); pack_new(1,134,0,3); int r_=-1;
               g_next_verb=0; se_use_object(tp); dbg_num("SE tarpit asks On=", g_next_verb=='X' && g_se_on==SEON_TARPIT); g_next_verb=0;
               for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==134) r_=k;
               g_msg[0]=0; se_on_pack(&w,r_); dbg_num("SE tarpit strips=", objworld_count(&g_ow,191)==3 && objworld_count(&g_ow,134)==0);
               pack_take(1,191,3); obj_destroy(tp); build_blocked(); g_msg[0]=0; }
             /* HEADLESS STATUE (§5s): U)sed with the head carried, actor 11 stands where it stood and joins */
             { int st=persist_obj_new(247,0,(int)w.px+1,(int)w.py,0); build_blocked(); g_msg[0]=0; se_use_object(st); dbg_num("SE statue no head=", strstr(g_msg,"No effect.")!=0);
-              vm_new(1,190,0,1); uint16_t ax=g_actx[11], ay=g_acty[11]; uint8_t az=g_actz[11]; int np=g_nparty;
+              pack_new(1,190,0,1); uint16_t ax=g_actx[11], ay=g_acty[11]; uint8_t az=g_actz[11]; int np=g_nparty;
               g_msg[0]=0; se_use_object(st);
               dbg_num("SE statue joins=", is_party_member(11) && g_actx[11]==(uint16_t)(w.px+1) && !g_wobj[st].alive && objworld_count(&g_ow,190)==0);
               g_nparty=np; g_actx[11]=ax; g_acty[11]=ay; g_actz[11]=az; g_cg.talk_flags[11]&=(uint8_t)~0x40; build_blocked(); g_msg[0]=0; }
@@ -21074,7 +21134,7 @@ int main(int argc, char **argv)
             { int a9=-1; for(int p=0;p<g_nparty;p++) if(g_party[p].actor!=1) a9=g_party[p].actor;
               if(a9>0){ uint16_t ax=g_actx[a9], ay=g_acty[a9]; uint8_t az=g_actz[a9], h0=g_ahp[a9], p0=g_poison[a9]; int r_=-1;
                   g_actx[a9]=(uint16_t)(w.px+1); g_acty[a9]=w.py; g_actz[a9]=(uint8_t)g_cur_level; g_ahp[a9]=3; g_poison[a9]=5;
-                  vm_new(1,252,0,2); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==252) r_=k;
+                  pack_new(1,252,0,2); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==252) r_=k;
                   g_inv_sel=r_; g_use_readied=0; g_next_verb=0; se_use_pack(&w,252); g_next_verb=0; g_msg[0]=0; se_on_map(&w,1,0);
                   dbg_num("SE crystal heals=", g_ahp[a9]==se_max_hp(a9) && g_poison[a9]==0 && objworld_count(&g_ow,252)==1 && strstr(g_msg," is healed.")!=0);
                   for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==252) r_=k;
@@ -21087,7 +21147,7 @@ int main(int argc, char **argv)
               uint8_t tf=g_cg.talk_flags[1]; int td=-1; g_cg.talk_flags[1]&=(uint8_t)~2; se_gem_scene();
               dbg_num("SE fix gem on the hour=", g_hour==12 && g_minutes==12*60); for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive&&g_wobj[j].obj_n==160&&g_wobj[j].x==192&&g_wobj[j].y==460) td=j;
               (void)td; g_cg.talk_flags[1]=tf; (void)c0;
-              vm_new(1,59,0,1); vm_new(1,129,0,2); vm_new(1,123,0,3); int mr=-1, r_=-1;
+              pack_new(1,59,0,1); pack_new(1,129,0,2); pack_new(1,123,0,3); int mr=-1, r_=-1;
               for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==59) mr=k;
               for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==129 && !g_ow.inv[k].in) r_=k; g_inv_sel=r_; g_count=2; se_move_into(&w,mr); g_count=0;
               for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==59) mr=k;
@@ -21122,7 +21182,7 @@ int main(int argc, char **argv)
                   for(int k=0;k<3;k++){ g_party[g_nparty].actor=M4[k]; g_party[g_nparty].hp=30; g_nparty++; g_away[M4[k]]=0; }
                   teleport_party(&w,rx+1,ry);
                   g_msg[0]=0; se_use_at(&w,rx,ry,-1,0,ri); dbg_num("SE raft no paddles=", g_veh_kind==0 && strstr(g_msg,"four people carrying paddles")!=0);
-                  vm_new(1,12,0,1); for(int k=0;k<3;k++) vm_new(M4[k],12,0,1);
+                  pack_new(1,12,0,1); for(int k=0;k<3;k++) pack_new(M4[k],12,0,1);
                   g_msg[0]=0; se_use_at(&w,rx,ry,-1,0,ri); dbg_num("SE raft boarded=", g_veh_kind==237 && w.px==rx && w.py==ry && g_wobj[ri].obj_n==237 && g_avatar_hide && g_actz[2]==0xff);
                   g_msg[0]=0; se_use_at(&w,rx,ry,0,0,ri); dbg_num("SE raft land refused=", g_veh_kind==237 && strstr(g_msg,"Only next to land.")!=0);
                   dbg_num("SE raft no diagonal=", !player_step(&w,-1,-1) && w.px==rx);
@@ -21149,7 +21209,7 @@ int main(int argc, char **argv)
                   g_msg[0]=0; do_verb(&w,'U',0,0); { int tu=npc_at(&w,ux,uy);
                   dbg_num("SE rider landed=", !g_se_rider[1] && se_shore(world_tile(&w,w.px,w.py)) && tu>=0 && actor_objn(tu)==302 && g_wt_force[tu]==0x8f && actor_objn(1)!=307);
                   if(tu>=0){ g_atile[tu]=0xffff; g_temp[tu]=0; } }
-                  teleport_party(&w,tx,ty); vm_new(1,47,0,2); g_use_readied=0; g_inv_sel=-1; g_msg[0]=0; se_use_pack(&w,47);
+                  teleport_party(&w,tx,ty); pack_new(1,47,0,2); g_use_readied=0; g_inv_sel=-1; g_msg[0]=0; se_use_pack(&w,47);
                   { int tb=-1; for(int i=0;i<U6_MAX_ACTORS;i++) if(g_temp[i]&&g_atile[i]!=0xffff&&actor_objn(i)==302&&iabs_(g_actx[i]-tx)<=1&&iabs_(g_acty[i]-ty)<=1) tb=i;
                     dbg_num("SE bait turtle=", tb>=0 && pack_count(1,47)==1 && se_swim_ok(&w,tb>=0?g_actx[tb]:0,tb>=0?g_acty[tb]:0));
                     if(tb>=0){ g_atile[tb]=0xffff; g_temp[tb]=0; } }
@@ -21162,16 +21222,16 @@ int main(int argc, char **argv)
               g_nparty=2; g_party[0].actor=1; g_party[1].actor=2; g_away[2]=0;
               uint16_t s1[EQ_NSLOTS], s2[EQ_NSLOTS]; memcpy(s1,g_aready[1],sizeof s1); memcpy(s2,g_aready[2],sizeof s2);
               memset(g_aready[1],0,sizeof s1); memset(g_aready[2],0,sizeof s2);
-              int r_=-1; vm_new(1,40,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==40) r_=k;
+              int r_=-1; pack_new(1,40,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==40) r_=k;
               g_inv_sel=r_; g_msg[0]=0; equip_to_member(1);
               dbg_num("SE ready modern refused=", r_>=0 && g_aready[2][EQ_ARM]==0 && strstr(g_msg,"can't use modern weapons!")!=0 && pack_count(1,40)==1);
               for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==40) r_=k;
               g_inv_sel=r_; g_msg[0]=0; equip_to_member(0);
               dbg_num("SE ready modern avatar=", g_aready[1][EQ_ARM]==40 && pack_count(1,40)==0);
-              vm_new(1,14,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==14) r_=k;
+              pack_new(1,14,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==14) r_=k;
               g_inv_sel=r_; g_msg[0]=0; equip_to_member(0);
               dbg_num("SE ready shield after two-hander=", g_aready[1][EQ_ARM2]==0 && strstr(g_msg,"No place to put!")!=0);
-              vm_new(1,84,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==84) r_=k;
+              pack_new(1,84,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==84) r_=k;
               g_inv_sel=r_; g_msg[0]=0; equip_to_member(0);
               dbg_num("SE ready necklace=", g_aready[1][EQ_NECK]==84);
               pack_take(1,14,1); memcpy(g_aready[1],s1,sizeof s1); memcpy(g_aready[2],s2,sizeof s2); equip_refold(1); equip_refold(2);
@@ -21194,10 +21254,10 @@ int main(int argc, char **argv)
               if(ddx||ddy){ int x1=(sx+ddx)&M, y1=(sy+ddy)&M, x3=(sx+3*ddx)&M, y3=(sy+3*ddy)&M;
                 SE_ARM(31); r=do_attack(&w,2*ddx,2*ddy);
                 dbg_num("SE combat out of arrows=", r==0 && strstr(g_msg,"Out of arrows!")!=0);
-                vm_new(1,45,0,2); g_msg[0]=0; r=do_attack(&w,2*ddx,2*ddy);
+                pack_new(1,45,0,2); g_msg[0]=0; r=do_attack(&w,2*ddx,2*ddy);
                 dbg_num("SE combat arrow spent=", r==1 && pack_count(1,45)==1);
                 pack_take(1,45,1);
-                SE_ARM(0); vm_new(1,50,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==50) r_=k;
+                SE_ARM(0); pack_new(1,50,0,1); for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==50) r_=k;
                 if(r_>=0) g_ow.inv[r_].tile=(uint16_t)(basetile(50)+1);
                 g_inv_sel=r_; equip_to_member(0);
                 dbg_num("SE combat flintlock keeps load=", has_readied(1,50) && g_se_flint[1]==1 && pack_count(1,50)==0);
@@ -21219,7 +21279,7 @@ int main(int argc, char **argv)
                   SE_ARM(209); r=do_attack(&w,ddx,ddy);
                   { int f=obj_idx_at(x1,y1,242); dbg_num("SE combat torch fires web=", r==1 && f>=0); if(f>=0) obj_destroy(f); }
                   if(wb>=0 && g_wobj[wb].alive) obj_destroy(wb); build_blocked(); }
-                SE_ARM(137); vm_new(1,137,0,1); r=do_attack(&w,3*ddx,3*ddy);
+                SE_ARM(137); pack_new(1,137,0,1); r=do_attack(&w,3*ddx,3*ddy);
                 dbg_num("SE combat grenade spare readied=", r==1 && has_readied(1,137) && pack_count(1,137)==0);
                 { uint8_t h=g_ahp[11]; actor_wound(1,11,5,0); dbg_num("SE combat immune unharmed=", g_ahp[11]==255); g_ahp[11]=h; }
                 { int b=se_beast_new(&w,x3,y3,302,0), t=se_beast_new(&w,x1,y1,294,0), wm=10;

@@ -155,7 +155,7 @@ kind 1 = the TALK item's own [lzw.md] container (SE), kind 0 = stored bytes.
 >                  every statement and value op the scripts use. Behaviour in play: NOT YET
 >                  compared against DOS running.
 > - Confidence   : probable (read from the code; not yet watched in DOSBox)
-> - Last updated : 2026-11-10 (who answers: the status flags, read again)
+> - Last updated : 2026-12-07 (NEW: what the pack refuses goes to the ground, variable 0x1D; 2026-11-10: who answers: the status flags, read again)
 
 SE's interpreter is U6's: the same byte classes, data pushes (0xD2/D3/D4), EVAL (0xA7), frames
 (IF/ELSE/ENDIF, KEYWORDS/ANSWER), keyword loop, data block, string variables and text tokens.
@@ -173,6 +173,7 @@ What differs:
 | 0xCD WORKTYPE(npc, w) | sets the worktype | sets it; w = 0x91 also puts the actor to sleep |
 | value ops 0xBC 0xBD 0xC1 0xC2 0xC3 | — | present in SE's value switch; no SE script uses them |
 | 0x9B WEIGHT(obj, qty) | | weight × qty, × 10 more unless the object is weighed per ten (the same in U6) |
+| 0xB9 NEW(npc, obj, qual, qty) | puts the things in the pack | the give routine (0xa5d:0x21ac, statement at 0x1145e) puts them in the actor's pack: a stackable kind as one stack, any other kind one at a time. The pack refuses (0xb5fa) when the actor already holds 16 loose things (readied ones not counted; a container is always taken) or when the weight would pass strength × 20; what it refuses is made on the ground at the actor's feet, with no message. Then variable **0x1D** := 1, or 0 if the give failed (a bad actor, or nothing could be made even on the ground). Seven scripts read it after NEW (Atlipacta's trade: `IF var 0x1D` takes the emeralds, `ELSE` "You couldn't carry…"), so in DOS a load too heavy is bought and lies at the buyer's feet; U6's scripts never read it |
 
 Text: a byte 0x20–0x7F or 0x0A prints; any other byte below 0x80 in a text run is an error
 ("Try to print out a control char"). `$x` reads string variable x (0–9, then A–Z = 10–35), so `$P`,
