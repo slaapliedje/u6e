@@ -20375,9 +20375,47 @@ static void md_run_story(const uint8_t pal[768])
         mds_drop(); }
     plat_chip_reset(mk); g_sef=0; g_mds_tmp=0; g_mds_n=0;
     rdr_set_palette(pal,256); }
+/* About (0xc90b): MARS's picture (pack group 14) with SCENETXT item 4's lines (82) scrolling up over its left side
+ * (md_front_end.md §5d). The first frame (MARS 0 and 1 at (0,24) on black) fades in; then each frame: MARS 0 at (0,24)
+ * (129 rows: row 152 too), the ten lines k = d + i - 9 (i = 0-9) that exist, each at (11, 14i - a + 26) in colour 6
+ * and at (12, 14i - a + 25) in colour 14, left aligned; rows 12-23 and 152-162 of x 11-240 filled with 0 (TM entry
+ * 18, inclusive); the retrace; shown; a wait of 10 ms. a = 0-13 for each d = 0 .. count + 8. A key moves d 4 on; Esc,
+ * Ctrl-E, Ctrl-Q or Alt-X goes straight back to the menu; at the end a fade out. Its song is not built (§9). */
+static void md_run_about(const uint8_t pal[768])
+{   plat_mark mk=plat_chip_mark(); int32_t fl=0, tl=0;
+    memcpy(g_mds_pal,pal,768); g_mds_tl=ROW(0)[0]; g_mds_qn=0; g_mds_full=1; g_mds_need=0; g_mds_dn=g_mds_dpn=0; g_mds_ln=-1;
+    g_mds_tmp=(uint8_t*)plat_alloc_chip(64000); g_sef=sefe_item(4,0,&fl); g_sef_len=fl;
+    const uint8_t *txt=g_sef?sefe_item(2,4,&tl):NULL;
+    if(g_mds_tmp && g_sef && txt){ g_mds_mark=plat_chip_mark(); g_mds_n=0;
+        int n=0, wmax=0; char b[96];
+        for(int32_t p=0;p<tl;p++) if(txt[p]=='\r') n++;               /* (the loader's lines: one for each CR LF) */
+        for(int k=0;k<n;k++){ mdfe_line(txt,tl,k,b,(int)sizeof b); int w=12+sef_textw(b,(int)strlen(b)); if(w>wmax) wmax=w; }
+        int xr=(wmax+16)&~15; if(xr>LW) xr=LW;                     /* (ours: only the lines' columns are shown again) */
+        mds_pic t0,t1; const mds_pic *m0, *m1;
+        clear_bb(0);
+        if((m0=mds_pic_get(14,0,0,&t0))) blit_indexed_clip(m0->px,m0->w,m0->h,m0->x,24+m0->y,0,0,LW,LH);
+        if((m1=mds_pic_get(14,0,1,&t1))) blit_indexed_clip(m1->px,m1->w,m1->h,m1->x,24+m1->y,0,0,LW,LH);
+        mds_fade_in(); mds_poll(); g_mds_qn=0;                      /* (then the waiting keys are dropped, 0xc9ca) */
+        m0=mds_pic_get(14,0,0,&t0);
+        int end=0;
+        for(int d=0; d<n+9 && !end; d++)
+            for(int a=0;a<14 && !end;a++){
+                if(m0) blit_indexed_clip(m0->px,m0->w,m0->h,m0->x,24+m0->y,0,0,LW,LH);
+                for(int i=0;i<10;i++){ int k=d+i-9; if(k<0||k>=n) continue;
+                    mdfe_line(txt,tl,k,b,(int)sizeof b);
+                    mdfe_text(11,14*i-a+26,b,0,6); mdfe_text(12,14*i-a+25,b,0,14); }
+                for(int y=12;y<=23;y++) memset(ROW(y)+11,0,230);
+                for(int y=152;y<=162;y++) memset(ROW(y)+11,0,230);
+                vsync_pump(); rdr_present_rect_doubled(0,24,xr,129,LH);
+                int r=mds_wait(10);
+                if(r<0) end=1; else if(r>0) d+=4; }
+        if(!end) mds_fade_out();
+        mds_drop(); }
+    plat_chip_reset(mk); g_sef=0; g_mds_tmp=0; g_mds_n=0;
+    rdr_set_palette(pal,256); }
 /* the menu (0x5a0c-0x5c5a): MDMENU's picture, the lit bar (shape 2) on the chosen item at (26, 130 + 17k) (DS:0xe5);
  * up/left and down/right go round, Enter acts; Ctrl-E, Ctrl-Q or Alt-X ends the program. Returns at Continue Game.
- * Not built yet (md_front_end.md "Order of work"): About, and the opening Backspace or 120 idle seconds replays */
+ * Not built yet (md_front_end.md "Order of work"): the opening Backspace or 120 idle seconds replays */
 static void md_run_menu(void)
 {   static const int Y[4]={130,147,164,181};
     plat_mark mk=plat_chip_mark(); int32_t len=0; uint8_t pal[768];
@@ -20406,6 +20444,10 @@ static void md_run_menu(void)
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
             rdr_set_palette(pal,256); dirty=1; }
         else if(act==2){ plat_chip_reset(mk); return; }
+        else if(act==3){ plat_chip_reset(mk); md_run_about(pal);
+            mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
+            if(!lib||!tmp){ plat_chip_reset(mk); return; }
+            rdr_set_palette(pal,256); dirty=1; }
         if(!dirty) vsync_pump(); } }
 /* item `it` of MIDGAME`f` (1-5) from the pack: its kind (1 text, 2 picture), size and bytes into buf (up to cap); 0 = none */
 static int cmid_item(int f,int it,int *w,int *h,uint8_t *buf,int32_t cap)

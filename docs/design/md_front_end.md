@@ -6,7 +6,7 @@ at image 0x172a0; unpacked copy outside the repo at `~/src/u6e-re/dos/martian.bi
 and the introduction, then shows the menu: Run Introduction (the story), Create Character, Continue Game (runs
 GAME.EXE) and About. It is run again for the ending, and by GAME.EXE when no character has been made.
 Implemented by: /tools mkworld.c (`convert_mdfe`: the pack's front-end block), render/gamedemo.c (`md_run_menu`,
-`md_run_create`, `mdc_show`, `mdc_tree`, `md_cc_apply`, `md_halt_screen`; the story: `md_run_story`, `mds_scene1`-`4`
+`md_run_create`, `mdc_show`, `mdc_tree`, `md_cc_apply`, `md_halt_screen`; the story: `md_run_story`, `mds_scene1`-`4`, `md_run_about`
 and the `mds_*` helpers).
 
 > Provenance
@@ -298,6 +298,26 @@ frame says otherwise: Freud 4a.6#f (180,133) (f per frame), the coils 4b.2 (32,2
 
 ([c] is 1 when c holds, else 0.)
 
+### 5d. About (0xc90b)
+The menu's fourth item: the credits scrolling up over Mars.
+- SCENETXT item 4 read as lines (the loader, 0x51f3, ends a line at each CR, skips the LF, and stops at the item's
+  end: 82 lines); MARS.LZC item 0 (4 shapes of 320 x 129: 0 the picture, opaque; 1-3 a small piece at
+  (235,105)-(256,122)). The menu's song is stopped and About's own started (when music is on; not built in ours).
+- The first frame: the buffer cleared, MARS 0 and then MARS 1 drawn at (0,24) into the whole buffer (not the picture
+  view, so the picture's 129th row lands on row 152); faded in; waiting keys read and dropped (0xc9ca).
+- Then for d = 0, 1 ... while d < lines + 9, and for a = 0-13 within each d, a frame: MARS 0 at (0,24) (shape 1 is
+  not drawn again); for i = 0-9 the line k = d + i - 9, when 0 <= k < lines, left aligned at (11, 14i - a + 26) in
+  colour 6 and then at (12, 14i - a + 25) in colour 14; rows 12-23 and 152-162 of x 11-240 filled with colour 0 (TM
+  entry 18: a filled rectangle, both corners included, clipped to the surface); the start of the next retrace
+  (0xf2ae: port 0x3DA bit 3); shown; a wait of 10 ms (5a's wait). So the lines rise one pixel a frame, 14 frames a
+  line, inside the picture.
+- The wait's answer: -1 (Esc, Ctrl-E, Ctrl-Q, Alt-X) ends About at once, back to the menu, no fade; 1 (any other key)
+  moves d on by 4 at once, within the same run of 14.
+- After the last line has gone: About's song is faded (120) and the screen faded out (5a). The menu is then drawn
+  again at once, its bar where it was.
+- Started with the argument `!`, MARTIAN.EXE shows About and stops (0x597c), with MD_TITLE's palette: the ending's
+  credits (the ending is not built yet, §9).
+
 ## 6. Continue Game
 MARTIAN.EXE runs GAME.EXE. GAME.EXE (0x3c3e), with objlist 0x1d28 = 0, prints
 `You must first create a character. ` (a space at the end) and waits for a key with its spinning mark after it,
@@ -327,6 +347,9 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening again (ours: not
   longer than a retrace, a fade's steps that fell due meanwhile are taken together (every step is taken). On a
   stock Falcon and a 4 MB TT the whole story plays with every picture and returns to the menu.
 
+- About: MARS is group 14 of the pack. Ours copies only the lines' columns (x 0 to the widest line's end) to the
+  screen each frame, as the picture beside them does not change.
+
 ## 8. Checked against DOS (pixel by pixel, the 320x200 screens)
 - The menu with Run Introduction lit and with Create Character lit: identical.
 - Creation's first three pages (narration, narration, Freud's greeting): identical.
@@ -341,13 +364,16 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening again (ours: not
   differ are moments inside an animation (the walk, the gate, the coils) caught at different frames. Before this
   check ours showed the story at about 60% brightness: a fade's last steps were lost while the screen was being
   shown (fixed).
+- About: DOS recorded at 15 frames a second for 47 s; 14 shots of ours on a stock Falcon each matched to the nearest
+  DOS frame: the 8 within DOS's recording identical (one other caught mid-update), the scroll's pixel rows included.
 - The turned letter: DOS's frames of it (DOSBox recording at 15 frames a second) against ours computed on the
   host: the same pivot, steps and swing; a pixel or so apart at the edges.
 
 ## 9. Not built yet (order of work)
-1. About (0xc90b), the idle introduction (0x675e: after Backspace or 120 idle seconds at the menu) and the Origin
-   opening (0xd9fe); the menu's songs (MDD_MUS), the opening's (STRX_MUS) and the story's (5a), with the coils'
-   crackle; SUPERTM's exact rule for a turned shape's pixels (5a), which the opening, About and the ending also use.
+1. The introduction (0x675e: at start-up unless MARTIAN.EXE is started with `X`, and from the menu on Backspace or
+   after 120 idle seconds) and the Origin opening (0xd9fe, at every start-up); the menu's songs (MDD_MUS), the
+   opening's (STRX_MUS), the story's (5a) and About's, with the coils' crackle; SUPERTM's exact rule for a turned
+   shape's pixels (5a), which the opening and the ending also use.
 2. GAME.EXE's scenes in play (MIDGAME1-D) and the game's songs (MUSIC.LZC on MIDI out and the PSG, as SE's); the
    morning tune after a rest (md_rest.md).
 3. The ending.
@@ -355,5 +381,5 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening again (ours: not
 5. The save written at creation rather than at play start (§7).
 
 ## Status
-IN PROGRESS: the menu, Create Character, Continue Game and Run Introduction (the story, without its songs) DONE and
-checked (2026-12-09); the rest in §9.
+IN PROGRESS: the menu, Create Character, Continue Game, Run Introduction (the story) and About DONE and checked,
+without their songs (2026-12-09); the rest in §9.
