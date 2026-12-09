@@ -26,6 +26,7 @@ back at each slip's site.
 | 7 | Aligning the lenses at night waits until the coming 05:00 | md_use.md §3ak | Waits (28 - hour) x 60 + 60 - minute minutes, which from midnight to 05:00 runs to 05:00 of the next day, a day too long (the engine takes the wait modulo a day) |
 | 8 | The healing elixir aimed at the leader heals actor 1 | md_use.md §3am | Heals only on the picker's 0, the crosshair never moved off the leader; moved away and back it gives actor 1 and the elixir does nothing (L)ook takes both as `Yourself`). The engine's picker does not record whether the crosshair moved, so the DOS branch is not kept |
 | 9 | A trap (463) hurts only one with 2 hit points or more, so it never kills | md_combat.md §6 | Tests actor 0's hit points (the dream self, 200 at the start), not the one standing: at 1 hit point the roll of 1 to (hit points less 2) runs 1-65535 and kills |
+| 10 | The M60's broken crystal lands one tile beyond the wall it broke | md_combat.md §3l | Takes its y from the crosshair, not from the wall: shooting along a column at something behind a wall, the crystal lands beyond the aim |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 
@@ -33,3 +34,4 @@ back at each slip's site.
 |---|---|---|---|
 | 1 | The panel fastened into its cabinet never sets actor 116's flag 0x08 (nor 96's 0x04): the cabinet's quality is tested after it was replaced by the panel's | md_use.md §3x | Set them for the cabinet of quality 4, as two other repairs set 116's 0x04 and 0x10 (what reads them is not yet known) |
 | 2 | After the cable shocks the Avatar and actor 2 speaks, actor 2 keeps only its talk flag 0x04 (`and 4`), losing every other | md_use.md §3z | Clear 0x04 again (`and ~4`), as the member's talk two lines before puts its 0x10 back |
+| 3 | The M60 fires only when something stands between it and the aim: at an open target nothing happens (a wall at the aim still breaks) | md_combat.md §3l | Perhaps meant: the gun always fires (the test `got there` is inverted). Perhaps not: the gun swaps the dream self's picture and its one scripted target (Raxachk) is in a dream, so it may be a dream-only tool meant to shoot only through crystal walls. |

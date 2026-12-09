@@ -10715,11 +10715,14 @@ static void cast_effect(const world_t*w,int c)
     if(snd) sfx_end();
     compose_map(w); draw_border_tiles(); present_map(); }
 /* a missile-boundary tile (tileflags2 bit5) under or on (x,y) — our own vessel's parts excepted */
+static int g_fly_crystal;   /* MD's M60: the tiles 0x90-0x97 (crystal walls) lose their boundary while its bullets fly (md_combat.md §3l) */
 static int missile_boundary_at(const world_t*w,int x,int y){
-    if(g_tflags[world_tile(w,x,y)]&0x20) return 1;
+    int t=world_tile(w,x,y);
+    if((g_tflags[t]&0x20) && !(g_fly_crystal && t>=0x90 && t<=0x97)) return 1;
     int idx=objworld_at(&g_ow,x,y); if(idx<0) return 0;
     if(g_veh_kind) for(int k=0;k<3;k++) if(idx==g_veh_o[k]) return 0;
-    return (g_tflags[g_wobj[idx].tile]&0x20) ? 1 : 0;
+    t=g_wobj[idx].tile;
+    return ((g_tflags[t]&0x20) && !(g_fly_crystal && t>=0x90 && t<=0x97)) ? 1 : 0;
 }
 /* the centre part of a ship (not the one we are aboard) lying at (x,y), or -1 */
 static int other_ship_centre_at(int x,int y){
@@ -18832,9 +18835,29 @@ static void md_spread(const world_t*w,int att,int wobj,int tx,int ty)
         else md_hurt(MO[k],DM[k],-1,o,att,0); }
     if(wobj==43||wobj==45) item_spend(att,58,1); else md_wn_spend(att,wobj,4); }
 /* the blow (0xa6f2; §3c): 0 = nothing done (out of range), 1 = done */
+/* the M60 machine gun's own blow, for the player (7d1:5fef; md_combat.md §3l) */
+static int md_m60(const world_t*w,int att,int tx,int ty)
+{   int ax,ay,lx,ly,dx,dy,f=-1,reached,id, S=(w->level==0?U6_SURFACE_TILES:256), M=S-1;
+    if(!actor_where(att,&ax,&ay)) return 1;
+    dx=(tx-ax)&M; if(dx>=S/2) dx-=S; dy=(ty-ay)&M; if(dy>=S/2) dy-=S; dx=dx<0?-1:dx>0; dy=dy<0?-1:dy>0;
+    missile_fly(w,ax,ay,tx,ty,0,&lx,&ly); reached=(lx==tx&&ly==ty);
+    if(obj_idx_at(lx,ly,182)<0){ int t=world_tile(w,lx,ly); f=t==0x90?0:t==0x91?1:t==0x95?2:t==0x96?3:-1; }
+    if(f>=0){ int by=(g_dos_slips?ty:ly)+dy, wx=lx, wy=ly;                          /* slip 10: DOS takes the crosshair's y */
+        sfx_play(8,0); sfx_play(6,0); missile_fly(w,ax,ay,wx,wy,0x10b,&lx,&ly); fx_clear(w); sfx_play(11,0);
+        (void)persist_obj_new(182,f,wx,wy,0); (void)persist_obj_new(218,0,(wx+dx)&M,by&M,0); sfx_play(26,0); build_blocked(); }
+    if(reached) return 1;                                                         /* open question 3: as DOS */
+    sfx_play(8,0); sfx_play(6,0);
+    g_fly_crystal=1; missile_fly(w,ax,ay,tx,ty,0x10b,&lx,&ly); g_fly_crystal=0; fx_clear(w);
+    id=actor_on(w,lx,ly);
+    if(id<0 || id==att) return 1;
+    sfx_play(11,0);
+    if(id==102){ md_flash(id,0); g_cg.talk_flags[70]|=0x08; return 1; }          /* Raxachk: a scene and you wake (item 13j) */
+    md_hurt(0,254,id,-1,att,1);
+    return 1; }
 static int md_blow(const world_t*w,int att,int wobj,int tx,int ty,int dist,int pl)
 {   int wk=wobj?wobj:actor_objn(att), one, many, ax, ay, M=(w->level==0?U6_SURFACE_TILES:256)-1;
     if(dist>weapon_range(wk)){ if(pl){ msgcat(msg_tail(),"Out of range!"); } return 0; }
+    if(wobj==313 && pl) return md_m60(w,att,tx,ty);
     if(!md_fires(att,wobj,&one,&many)) return 1;
     if(!actor_where(att,&ax,&ay)) return 1;
     int mode=wobj==240?3:wobj==241?1:0, spray=(wobj==129||wobj==261);
@@ -23091,6 +23114,23 @@ int main(int argc, char **argv)
                       #undef MDHZ
                       #undef MDHZ_END
                       g_msg[0]=0; }
+                    if(w.level==0){ int A=-1, T=-1, sx[2],sy[2],sz[2],sh[2],st[2], ok=0, o182, o218, hst, alr, ahs;   /* the M60 (md_combat.md §3l) */
+                      for(int i=10;i<200&&T<0;i++) if(g_atile[i]!=0xffff && g_ahp[i] && !member(i) && !md_unharmed(i)){ if(A<0) A=i; else T=i; }
+                      if(T>=0){ int id2[2]={A,T}; for(int k=0;k<2;k++){ sx[k]=g_actx[id2[k]]; sy[k]=g_acty[id2[k]]; sz[k]=g_actz[id2[k]]; sh[k]=g_ahp[id2[k]]; st[k]=g_atile[id2[k]]; }
+                        hst=g_hostile[T]; alr=g_alert[T]; ahs=g_align_hostile[T];
+                        g_actx[A]=83; g_acty[A]=139; g_actz[A]=0; g_actx[T]=83; g_acty[T]=135; g_actz[T]=0; g_ahp[T]=255; g_msg[0]=0; build_blocked();
+                        (void)md_m60(&w,A,83,135);
+                        o182=obj_idx_at(83,137,182); o218=obj_idx_at(83,136,218);
+                        ok=o182>=0 && se_frame(o182)==1 && o218>=0 && (g_ahp[T]<255 || strstr(g_msg,"grazed")!=0);
+                        dbg_num("MD M60 breaks the wall and hits=", ok);
+                        if(!ok){ dbg_num("MD M60 dbg 182=", o182>=0); dbg_num("MD M60 dbg 218=", o218>=0); dbg_num("MD M60 dbg hp=", g_ahp[T]); dbg_num("MD M60 dbg tf145=", g_tflags[145]); dbg_num("MD M60 dbg tf86=", g_tflags[86]); }
+                        if(o182>=0) obj_destroy(o182); if(o218>=0) obj_destroy(o218);
+                        g_actx[T]=84; g_acty[T]=139; g_ahp[T]=255; g_msg[0]=0; build_blocked();
+                        (void)md_m60(&w,A,84,139);
+                        dbg_num("MD M60 open target as DOS=", g_ahp[T]==255 && obj_idx_at(84,139,182)<0);
+                        for(int k=0;k<2;k++){ g_actx[id2[k]]=(uint16_t)sx[k]; g_acty[id2[k]]=(uint16_t)sy[k]; g_actz[id2[k]]=(uint8_t)sz[k]; g_ahp[id2[k]]=(uint8_t)sh[k]; g_atile[id2[k]]=(uint16_t)st[k]; }
+                        g_hostile[T]=(uint8_t)hst; g_alert[T]=(uint8_t)alr; g_align_hostile[T]=(uint8_t)ahs; build_blocked(); g_msg[0]=0; }
+                      else dbg_num("MD M60 breaks the wall and hits=", 0); }
                     #undef MDCLEAN
                     #undef MDGONE
                     memcpy(g_ahp,hpk,sizeof hpk); sync_party_hp(); memcpy(g_aready[1],kr,sizeof kr); memcpy(g_md_q[1],kq,sizeof kq); memcpy(g_md_n[1],kn,sizeof kn); equip_refold(1);

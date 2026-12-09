@@ -257,22 +257,45 @@ temporary thing (status 0x20) at frame 0-2.
 
 Built (2026-12-09): 3a (without status 0x80: MD's eggs are not built), 3b, 3c, 3d (ammunition and charges;
 a ray gun's or sprayer's charges travel with it readied, in the save's readied record), 3e, 3f, 3g, 3h, 3i,
-3j (the words, the experience, the story's deaths, the remains, the blood); the wear-offs: a charm ends 1 time
+3j (the words, the experience, the story's deaths, the remains, the blood), 3l (the M60, but for actor 0's
+picture and Raxachk's scene and waking, item 13j); the wear-offs: a charm ends 1 time
 in 26 each turn, paralysis as U6's roll on the effective strength, and actor 6 shakes it off at once (0x130ff).
 The engine's remains are an object made where the actor lay, its things inside (U6's way); DOS turns the actor
 itself into them. What the player sees is the same.
 
 Waiting:
-- the M60's own blow (7d1:5fef) — it fires as a plain single shot until read;
 - a thrown weapon (none of MD's weapons reaches past one tile without being in the missile table, so it never
   happens in play);
 - the rockworms and the giant maw's tentacles (actor quality links them; the engine keeps none yet; item 13j);
-- what the wound's worktype switch (9-12) and the words' change on `critical!` do (fleeing), and worktype 0xa0
-  of §3h (built as U6's fighting back, 0x9b, until MD's worktypes are read);
-- 1534:906 (actors 103 and 109 struck), 7d1:632c (actor 64 struck), 7d1:5caf and 7d1:5db2 (calls in hurt for
-  a strength-based attacker on a 0x80 target, and for attacker kind 379), the pitcher's actor-84 check, and
+- the wound's worktype switch (read: one that lives on, working at 9 or 11, then works at 8; at 10 or 12, at
+  0x1b), the words' change on `critical!` (fleeing), and worktype 0xa0 of §3h (built as U6's fighting back,
+  0x9b): all wait until MD's worktypes are read, since the engine reads worktypes with U6's meanings;
+- 1534:906 (actors 103 and 109 struck), 7d1:632c (actor 64 struck); 7d1:5caf (read: combat mode comes on by
+  itself when a strength-based creature strikes a member while the party is not in combat mode: every member
+  back to its combat worktype, the first able member taken in hand, the panel's combat sign; it waits for
+  MD's combat-mode switch, item 13g); 7d1:5db2 (read: the canal worm 379 `Gulp!`s, sound 0x24, what lies
+  there, and its swallowing is animated; with the creatures' behaviour), the pitcher's actor-84 check, and
   what DS:0xf15 (a needed or historical figure dead) does later;
 - MD's own sounds: the numbers above play the engine's U6 set until MD's are read.
+
+### 3l. The M60 machine gun (313; 7d1:5fef, called from the player's A)ttack at 0xb06c)
+
+The player's A)ttack with the M60 does not take the blow (3c) but this, which returns as the blow does:
+1. Beyond its range (9): `Out of range!`.
+2. While it lasts, actor 0's picture (the dream self) becomes `yourself` with the gun, 396 (397 for a woman,
+   DS:0x16a8), its frame by the facing; it is put back afterwards.
+3. The aim: the actor at the crosshair (its tile), else the crosshair's tile. A flight with no tile (7d1:cfc,
+   range 9) from the attacker to the aim: where it stops, and whether it got there.
+4. Where it stopped, unless a crystal wall (182) already stands there, a ground tile 0x90, 0x91, 0x95 or 0x96
+   (crystal walls) breaks: sounds 8 and 6, the bullets (tile 0x10b) fly there, sound 11; a crystal wall 182 is
+   put there (frame 0, 1, 2, 3 by those tiles) and broken crystal (218) one tile beyond, away from the
+   attacker (slip 10); sound 26; the view is worked out again.
+5. If the flight got to the aim, that is all (open question 3). Otherwise: sounds 8 and 6; while the bullets
+   fly from the attacker to the aim the tiles 0x90-0x97 lose their missile boundary (tile flag 0x20); the
+   first actor reached, if any and not the attacker: sound 11; Raxachk (actor 102): it flashes, a pause, a
+   scene (2f75:66, not yet read), you wake (2f5f:2a; item 13j) and actor 70's talk flag 0x08; anyone else is
+   hurt (3e) by harm 0 and 254, with no roll to hit.
+Other actors' M60 takes the plain blow.
 
 ## 4. The creature table (segment 0x2de5)
 

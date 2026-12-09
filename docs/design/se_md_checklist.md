@@ -63,7 +63,7 @@ list once SE's seams exist.
       blood, experience, MD's effective strength and dexterity); waiting: §3k's list (the M60, rockworms and
       the maw's tentacles, fleeing, a few unread calls), then the berries' powers, the dream powers, the hazards.
       2026-12-09: the far-reaching power and the powers wearing off (§5a, §5d); the hazards (§6: porcupods,
-      steam leaks, power cables, dust devils, traps; slip 9). Waiting: §5b/§5c (they need the view's grids),
+      steam leaks, power cables, dust devils, traps; slip 9); the M60 (§3l; slip 10, open question 3). Waiting: §5b/§5c (they need the view's grids),
       the dream powers (13j), §3k's list.
     - 13f. **Rest and food.** MD's rest rules, food and drink.
     - 13g. **Panel and screens.** MDSCREEN, MDBACK, MDINV, MDFACES, FONTS, MDCURSOR as DOS draws them.
