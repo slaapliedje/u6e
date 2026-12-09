@@ -3,7 +3,8 @@
 Games: Martian Dreams (U6's U)se is usecode_use.md, Savage Empire's se_use.md)
 Implemented by: /render gamedemo.c — `gl_md` `.use` / `.use_pack` (`md_use_map`, `md_use_pack`, `md_use_go`,
 `md_use_target`, the picker's tile `g_md_ctx`/`g_md_cty`/`g_md_far` set by `se_on_map`), the tables `MD_USES`
-and `MD_RULES`; rule 60 `md_h_pour`; rule 2 `md_h_ready`; rules 68-69 `md_h_mirror`, the dreams' `md_dream_free`; rule 1 `md_h_read` and the reading window `md_book_view` (the texts: mkworld's
+and `MD_RULES`; rule 60 `md_h_pour`; rule 2 `md_h_ready`; rules 68-69 `md_h_mirror`, the dreams' `md_dream_free`; 66 `md_h_spit`, 67 `md_h_slippers`, 71
+  `md_h_buckets`, 74 `md_h_air` / `md_revive`, 3 and 57 `md_h_play`; rule 1 `md_h_read` and the reading window `md_book_view` (the texts: mkworld's
 `extract_books_lzc`, the pack's U6BK section); the lights `md_light_with`, `md_h_douse`, `md_h_burn`,
 `md_pyre`, `md_h_oil`, and `gl_md` `.take_off` / `.burn_tick` / `.ambient` (`md_take_off`, `md_burn_tick`,
 `md_ambient`); a readied thing's quality `g_md_q`
@@ -24,7 +25,7 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 > - Validated by : `make check-md-use` (MD use ... wants)
 > - Confidence   : probable (read, not yet watched in DOS)
 > - Last updated : 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
->                  manuscript and the mirror §3n; the spittoon, slippers, buckets, valve and air bottle read §3o-§3s)
+>                  manuscript and the mirror §3n; the spittoon, slippers, buckets, valve and air bottle §3o-§3s; the instruments §3t)
 
 ## 1. The front (0x261ac)
 
@@ -258,7 +259,8 @@ The canals' flag is actor 118's talk flags (DS:0x6f3c).
 
 ### 3s. The oxygenated air bottle (rule 74: 324 On anything; handler 0x5ef47)
 - On a body (341): the revive routine (0x50500):
-  - the body's quality (who it was) 16 or more: the body is gone and `<name> is beyond help.` (sound 5);
+  - the body's quality (who it was) 16 or more: the body is gone and `body is beyond help.` (the body's own
+    name, bare, 0x1f7e9; sound 5);
   - else the person stands up where the body lay (the body's top holder's place, 1b09:1df5), the body's
     contents back in their pack (what was readied, readied); dead and poison gone, hit points to their most
     (7d1:64e), their own tile, good again; then on the first free tile of the rings 1 to 4 around it (as
@@ -270,9 +272,65 @@ The canals' flag is actor 118's talk flags (DS:0x6f3c).
   points to their most.
 - Else: `The <name> doesn't need oxygenated air.` (sound 5); nothing used.
 - Revived or beyond help, one bottle is used (the last one gone).
+- The engine: until MD's death and bodies (item 13e) leave bodies, the revive is reached by a body put there; a
+  gasping member (§3o) waits for 13f's air check.
 - Their most hit points (7d1:64e): actor 6, 240; a party member, 2 x (DS:0x53b2) + 24 x (the byte table
   DS:0x4eb6); others, the creature table's +0x161; at least 1. MD's own numbers are item 13e's: until then
   the engine's.
+
+### 3t. The instruments and the gong (rule 57: 280-283; rule 3: the gong hammer 231 On the gong 298; handler 0x60ff6)
+With the gong hammer, the gong is what is played.
+- 280 cymbals: `Ching!` (sound 54). 281 tamborine: `Shing!` (sound 53). 283 accordion: `Wheeeeze` (sound 55).
+- 282 drum: `Thump! Thump!`, sound 52, a pause (26d3:104: 476,600 counts of the PC timer, which the game runs
+  in mode 3, counting by two: about 0.2 s), sound 52 again.
+- 298 gong: `GONG!!!!` (sound 15).
+- Anything else (no rule sends it): `You play the <name>.`
+
+### 3u. Levers and switches (rule 24: lever 196, switches 311 and 312; handler 0x54420, overlay 86)
+The lever's quality says what kind it is; its quantity is the number that ties it to what it moves. After any
+of them but the ones that refuse early, sound 17. Kinds:
+- **1 and 2, a door's lever (0x54496).** Every door 179 or 227 whose quality without bit 0x80 is the lever's
+  number (DOS keeps the last found) and up to 4 levers or switches (196, 311, 312) of quality 1 or 2 with the
+  same number. No such door: `Strangely, nothing happens.`; no such lever: `Strangely, it doesn't move.`
+  - Kind 1 locks: the door's lock bit (quality 0x80) flips; unlocked, the levers show frame 1, locked frame 0.
+  - Kind 2 opens: the door 227 needs the underground power, the door 179 the surface power (md_power.md §1),
+    else `the lever seems stuck.` (so, lower case). The door (frames 0-3 shut, 4-7 moving, 8-11 open; bit 1
+    its facing) shows frame 5 or 7, the door's sound (1fa9:afd: on a music card, an effect and its pause),
+    then frame 9 or 11 if it was shut (the levers frame 1), else 1 or 3 (the levers frame 0) and the sound
+    again. Shut, in the dream of the minotaur (DS:0x16aa bit 0x10 and the dream DS:0x16d4 = 68), with Tiffany
+    not yet freed (actor 84's flag 0x40): a minotaur 398 among actors 192-255 on the party's level at x 55
+    or more and y 55 or less is shut in: Tiffany (84) is freed (rescued 2f5f:25, her flag 0x02, her talk
+    2f83:34, the party wakes 2f5f:2a), and nothing more.
+- **10, a drawbridge (overlay 81, 0x50750).** No surface power: `There doesn't seem to be any power for the
+  machinery.` (sound 5). The bridge's levers (196 of quality 10 and the number, up to 2) and its markers
+  (195 in frame 0 with quality the number, up to 5) are gathered; either missing: `Argh--drawbridge data
+  inconsistent!` The markers' box, made longer by the first marker's quantity (bits 0-4 its length; bit 0x80:
+  north-south) on the north or west side and one shorter on the other, is the bridge. Anything in it but
+  bridge pieces (195): `The bridge doesn't move.` (sound 5). Pieces in it: the bridge is out. The levers show
+  frame 0 if it was out, else 1; sound 18. Out: it retracts, from the far end, a row or column at a time (the
+  pieces in frames 1-3 removed, the map window and a pause of 150,000 timer counts, 0.06 s, between), `The
+  drawbridge retracts into its slot.` In: it slides out from the slot, a row (north-south) or column at a
+  time with the same pause: pieces 195 with the bridge's number for quality, frame 1, the slot's last line
+  frame 3 (north-south, its east column) or 2 (its south row); `The drawbridge slides out to cross the canal.`
+- **20, the power plant's levers (0x5476b), by number** (md_power.md); the lever's frame flips, then sound 17,
+  unless said:
+  1. Underground power on: off: on (2a) and the scene 2f75:43; on the coal only: off, on for good, the scene;
+     on for good: `Sorry, boss, the power is on for good.`
+  2. Surface power: no underground power for good: `You can't turn the surface power on until the underground`
+     `power is permanently on.` (no flip, no sound); on: `Sorry, boss.  The surface power can't be turned
+     off.` (the same); else on (2c) and the scene 2f75:48.
+  3. The ruby lenses: aligned: `The ruby lenses are already aligned.`; else aligned (actor 118 bit 0x20;
+     actors 46, 57 and 48 their flag 0x80), 3ce:a42 with 1, the scene 2f75:57.
+  4. The canals: as the control valve, §3r.
+  5. The coal: power on the coal only: `Power prematurely cut off.`, off (2b); on for good: `Power is
+     already permanently on.` (no flip, no sound); off: the coal (md_power.md §2f).
+  6. Chsheket (actor 6): not in its sick shape (object 357): `Chsheket has already been treated.`; else it
+     becomes 354, its talk flag 0x02, the scene 2f75:61.
+  Else: `The lever doesn't do anything!` (no flip, no sound).
+- **21, the dream levers (0x54976), by number:** 1: the world turned (DS:0x16ae 4): `You feel a strange
+  disorientation.`, frame 1; turned back: `The world returns to normal.`, frame 0; sound 17. 2: the acting
+  member dreams (2f5f:20); 3: 2f5f:34. Else `Strangely, the lever does nothing at all!`
+- Any other kind: `What an odd lever!`
 
 ## 4. The rules
 
@@ -281,7 +339,7 @@ The canals' flag is actor 118's talk flags (DS:0x6f3c).
 | 0 | — | — | 106 | 0x5ae00 | read §3m (with R)est) |
 | 1 | — | — | 148 151 243 | 0x5afc1 | built §3k |
 | 2 | — | — | 38 136 401 | 0x5b276 | built §3l |
-| 3 | 298 gong | — | 231 | 0x60ff6 | |
+| 3 | 298 gong | — | 231 | 0x60ff6 | built §3t |
 | 4 | 411 switch bar | — | 135 | 0x5b2e4 | |
 | 5 | 440 drill | — | 135 | 0x5b3de | |
 | 6 | 458 panel | — | 135 | 0x5b4c1 | |
@@ -302,7 +360,7 @@ The canals' flag is actor 118's talk flags (DS:0x6f3c).
 | 21 | 130 oxium geode | — | 51 52 231 273 | 0x5bafc | |
 | 22 | 83 brass chest, 85 obsidian box, 87 steamer trunk, 304 open brass trunk | — | 51 52 231 273 | 0x5b7c9 | |
 | 23 | — | — | 418 | 0x5e3b4 | |
-| 24 | — | — | 196 311 312 | 0x54420 | |
+| 24 | — | — | 196 311 312 | 0x54420 | read §3u |
 | 25 | — | — | 333 | 0x5d583 | |
 | 26 | — | — | 73 74 75 76 | 0x60818 | |
 | 27 | — | — |  | 0x60b14 | |
@@ -335,7 +393,7 @@ The canals' flag is actor 118's talk flags (DS:0x6f3c).
 | 54 | — | — | 455 | 0x5eaf5 | |
 | 55 | any | — | 121 | 0x5ee88 | |
 | 56 | — | — | 179 227 | 0x60f6e |yes, §3c |
-| 57 | — | — | 280 281 282 283 | 0x60ff6 | |
+| 57 | — | — | 280 281 282 283 | 0x60ff6 | built §3t |
 | 58 | — | — | 157 | 0x5e6ea | |
 | 59 | — | — | 158 | 0x5e835 | |
 | 60 | any | — | 124 235 | 0x60520 | built §3j |
@@ -344,15 +402,15 @@ The canals' flag is actor 118's talk flags (DS:0x6f3c).
 | 63 | 118 lit lantern, 112 lit candle, 114 lit candelabra, 116 lit oil lamp, 110 lit torch | — | 110 112 114 116 118 | 0x5f340 || built §3e |
 | 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | |
 | 65 | 287 metal woman | — | 426 | 0x5b957 | |
-| 66 | — | — | 286 | 0x5ea08 | read §3o |
-| 67 | — | — | 12 | 0x5ea3d | read §3p |
+| 66 | — | — | 286 | 0x5ea08 | built §3o (the air check, 13f) |
+| 67 | — | — | 12 | 0x5ea3d | built §3p but the third click (13h) |
 | 68 | 84 mailbox | — | 88 | 0x60c06 | built §3n |
 | 69 | — | — | 147 | 0x60c33 | built §3n |
 | 70 | — | — | 181 | 0x60c93 |yes, §3d |
-| 71 | 160 empty bucket | — | 160 | 0x610ee | read §3q |
+| 71 | 160 empty bucket | — | 160 | 0x610ee | built §3q |
 | 72 | — | — | 220 | 0x5ef03 | read §3r |
 | 73 | 358 mechanical man | — | 449 | 0x5cd92 | |
-| 74 | any | — | 324 | 0x5ef47 | read §3s |
+| 74 | any | — | 324 | 0x5ef47 | built §3s |
 
 ## 5. The objects and their rules
 
@@ -512,6 +570,9 @@ The canals' flag is actor 118's talk flags (DS:0x6f3c).
 - The ready routine DOS uses to put a light into a hand (2077:172c = 0x21e9c, md_combat.md §1) is read but
   the lights' handler does not call the engine's form of it yet: the engine only finds a
   free hand (no weight check, no message).
+- Sounds: the handlers' sound numbers (DOS's 1fa9:919) go to the engine's speaker effects, which are U6's
+  (sound_effects.md); MD's own table of effects is not read yet (with the music, item 13h), so a number U6 lacks
+  (the instruments' 52-55) plays nothing and one it has may not be MD's sound.
 - The pyre's fire is shown a moment on each burning tile (the engine's one-tile overlay); DOS draws the fire
   objects it creates and waits (26d3:104).
 
@@ -522,8 +583,10 @@ The canals' flag is actor 118's talk flags (DS:0x6f3c).
 incinerated`, `flame no effect`, `rubles pyre`, `candle went out`, `lantern out of fuel`, `light level`, `readied
 lantern put out`, `lamp taken off goes out`, `lit torch taken off`, `candle into the hand`; the picker and rule 60:
 `oil unsticks the door`, `door not rusted`, `potash no effect`, `out of range`, `On the ground`; reading: `read the
-affidavit`, `read a book`, `can't read it`; `rubber gloves readied`, `tongs readied`; `mirror shows yourself`, `manuscript in the mailbox`.
+affidavit`, `read a book`, `can't read it`; `rubber gloves readied`, `tongs readied`; `mirror shows yourself`, `manuscript in the mailbox`; `spittoon`, `ruby slippers click`, `bucket pours`, `buckets both
+empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air not needed`; `instruments`.
 
 ## Status
-IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 19, 28, 29, 30, 34, 44, 56, 60, 63, 68, 69, 70 built (0 read, with R)est; 66, 67, 71, 72, 74 read) (with the
-lights' burn-down, taking off and level of light); the rest to read.
+IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 19, 28, 29, 30, 34, 44, 56, 57,
+60, 63, 66, 67 (not its third click), 68, 69, 70, 71, 74 built (with the lights' burn-down, taking off and level of light);
+0 read (with R)est), 72 read (the canals' scene); the rest to read.

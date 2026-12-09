@@ -17549,6 +17549,63 @@ static int md_h_mirror(int n){
     const world_t*w=g_wp; int x=(int)w->px, y=(int)w->py;
     if(x>=118 && x<=120 && y>=202 && y<=204 && w->level==2) return md_dream_free(80);
     msgcat(n,"You see yourself."); return 1; }
+/* rule 66 (0x5ea08): the spittoon; a member gasping for air has too dry a mouth */
+static uint8_t g_md_gasp[U6_MAX_ACTORS];   /* MD: gasping for air (status bit 0x40, set and cleared by the time routine's air check, item 13f) */
+static int md_h_spit(int n){ msgcat(n,g_md_gasp[use_actor()]?"Your mouth is too dry.":"You spit into the spittoon."); return 1; }
+/* rule 67 (0x5ea3d): the ruby slippers are readied by using them; readied, the heels click twice; the third
+ * click asks about the Grand Finale (built with the scenes, item 13h) */
+static int md_h_slippers(int n){
+    int ra=g_mdu.ra, rs=g_mdu.rs, q;
+    if(ra<0) return md_h_ready(n);
+    q=g_md_q[ra][rs];
+    if(q<2){ g_md_q[ra][rs]=(uint8_t)(q+1); msgcat(n,"Click."); return 1; }
+    msgcat(n,"Nothing happens."); return 0; }   /* stand-in until the finale (md_use.md §3p) */
+/* rule 71 (0x610ee): one bucket poured into another (the frame is what is in it, 0 empty) */
+static int mdth_fr(int idx,int row){ return idx>=0?se_frame(idx):row>=0?(int)g_ow.inv[row].tile-basetile(g_ow.inv[row].obj_n):0; }
+static void mdth_set_fr(int idx,int row,int fr){
+    if(idx>=0){ moved_register(idx); g_wobj[idx].tile=(uint16_t)(basetile(g_wobj[idx].obj_n)+fr); if(g_wobj[idx].dirty!=WOBJ_DIRTY_DROPPED) g_wobj[idx].dirty=WOBJ_DIRTY_STATE; build_blocked(); }
+    else if(row>=0) g_ow.inv[row].tile=(uint16_t)(basetile(g_ow.inv[row].obj_n)+fr); }
+static int md_h_buckets(int n){
+    int ui=g_mdu.idx, ur=g_mdu.row, ti=g_mdu.on_idx, tr=g_mdu.on_row, fu, ft, k;
+    if((ui>=0&&ui==ti)||(ur>=0&&ur==tr)){ msgcat(n,"\n\nAn item can't be placed inside itself!"); sfx_play(5,0); return 0; }
+    fu=mdth_fr(ui,ur); ft=mdth_fr(ti,tr);
+    if(fu==0 && ft>0){ k=ui; ui=ti; ti=k; k=ur; ur=tr; tr=k; k=fu; fu=ft; ft=k; }   /* the full one pours */
+    if(ft>0){ msgcat(n,"There is already something in the bucket."); sfx_play(5,0); return 0; }
+    if(fu==0){ msgcat(n,"There is nothing in the bucket."); sfx_play(5,0); return 0; }
+    mdth_set_fr(ti,tr,fu); mdth_set_fr(ui,ur,0); return 1; }
+/* rule 74 (0x5ef47): the oxygenated air bottle On a body revives who it was (the revive routine 0x50500), On a
+ * party member brings their hit points to their most; one bottle used either way */
+static int md_revive(int bi){
+    const world_t*w=g_wp; int q=g_wobj[bi].quality, x=g_wobj[bi].x, y=g_wobj[bi].y;
+    if(q>=16){ obj_destroy(bi); build_blocked(); return -1; }                      /* beyond help: the body is gone */
+    { int a0=g_ow.add_owner; g_ow.add_owner=(uint8_t)q; pack_takes_children(bi,0,0); g_ow.add_owner=(uint8_t)a0; }
+    obj_destroy(bi);
+    { uint16_t ex=g_aexp[q]; resurrect_actor(w,q,x,y); g_aexp[q]=ex; }             /* the rings around the body; no experience lost */
+    g_ahp[q]=g_amaxhp[q]; if(q==1||is_party_member(q)) sync_party_hp();
+    build_blocked(); return q; }
+static int md_h_air(int n){
+    int idx=g_mdu.idx, row=g_mdu.row, ti=g_mdu.on_idx, ta=g_mdu.on_act, a=-1; char nm[40];
+    if(g_mdu.on_n==341 && ti>=0){
+        obj_name(g_wobj[ti].tile,nm,sizeof nm); a=md_revive(ti);
+        if(a<0){ n=msgcat(n,nm); msgcat(n," is beyond help."); sfx_play(5,0); }        /* the body's own name, bare (0x1f7e9) */
+        else { actor_name(a,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," is revived!"); sfx_play(4,0); } }
+    else if(ta>=1 && ta<U6_MAX_ACTORS && (ta==1||is_party_member(ta))){       /* in the party (DS:0x6cba flag 0x80), the Avatar too */
+        actor_name(ta,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," is revived!"); sfx_play(4,0);
+        g_ahp[ta]=g_amaxhp[ta]; sync_party_hp(); }
+    else { n=msgcat(n,"The "); md_use_name(0,&n,ti,g_mdu.on_row,ta,g_mdu.on_ra,g_mdu.on_rs,-1,-1); msgcat(n," doesn't need oxygenated air."); sfx_play(5,0); return 0; }
+    mdth_take(idx,row,g_mdu.ra,g_mdu.rs,0,0); return 1; }
+/* rules 3 and 57 (0x60ff6): an instrument played; with the gong hammer the gong is what is played */
+static int md_h_play(int n){
+    int idx=g_mdu.idx, row=g_mdu.row, ra=g_mdu.ra, rs=g_mdu.rs, on=mdth_on(idx,row,ra,rs);
+    if(on==231){ on=g_mdu.on_n; idx=g_mdu.on_idx; row=g_mdu.on_row; ra=g_mdu.on_ra; rs=g_mdu.on_rs; }
+    switch(on){
+    case 280: msgcat(n,"Ching!"); sfx_play(54,0); break;
+    case 281: msgcat(n,"Shing!"); sfx_play(53,0); break;
+    case 282: msgcat(n,"Thump! Thump!"); sfx_play(52,0); if(!g_bot) for(int i=0;i<40;i++) sfx_wait(); sfx_play(52,0); break;   /* the pause: 476,600 timer counts, 0.2 s */
+    case 283: msgcat(n,"Wheeeeze"); sfx_play(55,0); break;
+    case 298: msgcat(n,"GONG!!!!"); sfx_play(15,0); break;
+    default: n=msgcat(n,"You play the "); md_use_name(0,&n,idx,row,-1,ra,rs,-1,-1); msgcat(n,"."); }
+    return 1; }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
@@ -17562,6 +17619,11 @@ static int md_use_run(int r,int n){
     case 2: return md_h_ready(n);
     case 68: return md_dream_free(87);
     case 69: return md_h_mirror(n);
+    case 66: return md_h_spit(n);
+    case 67: return md_h_slippers(n);
+    case 71: return md_h_buckets(n);
+    case 74: return md_h_air(n);
+    case 3: case 57: return md_h_play(n);
     case 34: if(idx<0&&row<0) return 0; return md_h_container(idx,row,n);
     case 44: return md_h_door(idx,n);
     case 56: return idx>=0?md_h_autodoor(idx,n):0;
@@ -21299,6 +21361,45 @@ int main(int argc, char **argv)
                   dbg_num("MD use manuscript in the mailbox=", g_talking && g_talk_actor==87);   /* (the script reads and clears its flag 0x40) */
                   if(g_talking) end_talk();
                   g_cg.talk_flags[87]&=~0x40; pack_take(a,88,999);
+                  MDU(286,0,0); MDLIVE2(); (void)md_use_map(g); { int ok=strstr(g_msg,"You spit into the spittoon.")!=0;   /* rule 66 (§3o) */
+                    g_md_gasp[a]=1; MDU(286,0,0); MDLIVE2(); (void)md_use_map(g); g_md_gasp[a]=0;
+                    dbg_num("MD use spittoon=", ok && strstr(g_msg,"Your mouth is too dry.")!=0); }
+                  { int hr=-1, c1=0, c2=0;                                    /* rule 67 (§3p) */
+                    for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[a][sl]=0; equip_refold(a); pack_take(a,12,999); pack_new(a,12,0,1);
+                    g_inv_sel=md_pack_find(a,12); g_msg[0]=0; (void)md_use_pack(&w,12);
+                    for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==12) hr=sl;
+                    if(hr>=0){ g_md_q[a][hr]=0; g_status_actor=a; g_use_readied=1; g_use_slot=hr; g_msg[0]=0; (void)md_use_pack(&w,12); c1=strstr(g_msg,"Click.")!=0 && g_md_q[a][hr]==1;
+                      g_msg[0]=0; (void)md_use_pack(&w,12); c2=g_md_q[a][hr]==2; g_use_readied=0; g_use_slot=-1; }
+                    dbg_num("MD use ruby slippers click=", hr>=0 && c1 && c2);
+                    for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[a][sl]=0; equip_refold(a); }
+                  { int br, ok1, ok2;                                         /* rule 71 (§3q) */
+                    pack_take(a,160,999); pack_new(a,160,0,1); br=md_pack_find(a,160); if(br>=0) g_ow.inv[br].tile=(uint16_t)(basetile(160)+2);   /* a full bucket */
+                    MDU(160,0,0); MDLIVE2(); g_inv_sel=br; (void)md_use_pack(&w,160); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                    br=md_pack_find(a,160); ok1=se_frame(g)==2 && br>=0 && (int)g_ow.inv[br].tile==basetile(160);
+                    g_inv_sel=br; g_msg[0]=0; MDU(160,0,0); MDLIVE2(); g_inv_sel=br; (void)md_use_pack(&w,160); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                    ok2=strstr(g_msg,"There is nothing in the bucket.")!=0;
+                    dbg_num("MD use bucket pours=", ok1); dbg_num("MD use buckets both empty=", ok2); pack_take(a,160,999); }
+                  { int q=-1, x0, y0, z0, t0, hp0, ok;                         /* rule 74 (§3s) */
+                    for(int i=2;i<16&&q<0;i++) if(!is_party_member(i) && g_atile[i]!=0xffff) q=i;
+                    pack_take(a,324,999); pack_new(a,324,0,4);
+                    if(q>=0){ x0=g_actx[q]; y0=g_acty[q]; z0=g_actz[q]; t0=g_atile[q]; hp0=g_ahp[q];
+                      g_atile[q]=0xffff; g_ahp[q]=0; g_adead[q]=1;
+                      MDU(341,0,q); MDLIVE2(); g_inv_sel=md_pack_find(a,324); (void)md_use_pack(&w,324); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                      ok=strstr(g_msg," is revived!")!=0 && !g_wobj[g].alive && g_atile[q]!=0xffff && !g_adead[q] && g_ahp[q]==g_amaxhp[q] && pack_count(a,324)==3;
+                      g_actx[q]=(uint16_t)x0; g_acty[q]=(uint16_t)y0; g_actz[q]=(uint8_t)z0; g_atile[q]=(uint16_t)t0; g_ahp[q]=(uint8_t)hp0;
+                      dbg_num("MD use air bottle revives=", ok); }
+                    MDU(341,0,40); MDLIVE2(); g_inv_sel=md_pack_find(a,324); (void)md_use_pack(&w,324); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                    dbg_num("MD use air bottle beyond help=", strstr(g_msg,"body is beyond help.")!=0 && !g_wobj[g].alive);
+                    { int h0=g_ahp[a]; g_ahp[a]=1; g_msg[0]=0; g_se_on=0; g_next_verb=0; g_inv_sel=md_pack_find(a,324); (void)md_use_pack(&w,324); if(g_se_on==SEON_MD) (void)md_use_target(-1,-1,a);
+                      dbg_num("MD use air bottle heals=", g_ahp[a]==g_amaxhp[a] && strstr(g_msg," is revived!")!=0);
+                      g_ahp[a]=(uint8_t)h0; sync_party_hp(); }
+                    MDU(86,0,0); MDLIVE2(); g_inv_sel=md_pack_find(a,324); (void)md_use_pack(&w,324); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                    dbg_num("MD use air not needed=", strstr(g_msg,"The wooden crate doesn't need oxygenated air.")!=0);
+                    pack_take(a,324,999); }
+                  MDU(281,0,0); MDLIVE2(); (void)md_use_map(g); { int ok=strstr(g_msg,"Shing!")!=0;           /* rules 57 and 3 (§3t) */
+                    MDU(282,0,0); MDLIVE2(); (void)md_use_map(g); ok=ok && strstr(g_msg,"Thump! Thump!")!=0;
+                    pack_take(a,231,999); pack_new(a,231,0,1); MDU(298,0,0); MDLIVE2(); g_inv_sel=md_pack_find(a,231); (void)md_use_pack(&w,231); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                    dbg_num("MD use instruments=", ok && strstr(g_msg,"GONG!!!!")!=0); pack_take(a,231,999); }
                   #undef MDOIL
                   #undef MDLIVE2
                 }
