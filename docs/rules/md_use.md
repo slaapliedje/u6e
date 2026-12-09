@@ -508,6 +508,101 @@ and the timed sweep runs (120e:a47).
 2-100 blobs of oxium 131 (two rolls of 1-50) appear: on its tile when it is on the map, else in the same pack or
 container. Nothing is said. In another frame: `It has no effect.`
 
+### 3ad. The sextant and the spyglass (rules 33 and 32)
+**The sextant (rule 33, sextant 96; 0x5e4c9).** Below the surface: `Not while underground.` Else from the acting
+member's place (x, y): the longitude L = (x - 512) * 360 / 1024 and the latitude B = (y - 512) * 240 / 1024, both
+divided with the remainder dropped toward zero. Its letters: B above 0 is `S`, 0 a space, else `N`; L of 0, 180 or
+-180 a space, below 0 `E`, else `W`. Shown are |B| and 180 - |L|: sound 4, then
+`You are somewhere near \nLat:<|B|> <letter>\nLong:<180-|L|> <letter>`.
+
+**The spyglass (rule 32, spyglass 94; 0x5fd5b).** Only on levels 0, 2 and 3: else `Not while underground.` On the
+surface only from hour 5 to 17: else `Not at night!` A temporary tree 408 (a moving tree) among the things from
+(x-6, y-5) to (x+7, y+5) around the party: `There are too many moving trees nearby.` Else the view goes to the
+spyglass (its tile, or its carrier's when carried) and asks `Direction-`; not a direction: `nowhere.` A direction
+prints its name and a period (`North.` ... `Northwest.`) and the view flies that way a tile at a time, drawn at each
+step, for up to 41 steps, stopping where the map tile is 255; then it comes back to the party. (U6's telescope flies
+the same way but stops at tile 252 and says `Done`.)
+
+### 3ae. The switch bar turned and the bucket (rules 31 and 42)
+**The switch bar turned (rule 31, the switch bar 411 used; 0x5f8a2).** No turntable 413 at (x-1, y-1): `It has no
+effect.` (sound 5). Else the bar's frame flips (0 to 1, else 0). A loose bar (quality 1) only says `It turns
+loosely.` A fastened one turns the turntable to the same frame, and a rail car 410 on the turntable's tile flips
+its frame's lowest bit (it turns with it).
+
+**The bucket (rule 42, the bucket 160 On anything; 0x5ff82).** By the bucket's frame (0 empty, 1 water, 2 ice):
+- Ice: `` `Dump out the ice? `` and a key; y or Y empties it (frame 0); nothing else is done.
+- Bare ground while the canals have pressure (actor 118 bit 0x20): a water tile 1-4, or a canal tile (md_power.md
+  §6's list) while the canals work (bit 0x40), fills it: `` `You fill the bucket with water.`` (frame 1). The
+  fountain 274 fills it too (DOS only when it is not empty: md_deviations.md 4).
+- Empty otherwise: `There is nothing in the bucket.` (sound 5).
+- Water, poured:
+  - on bare ground: `The <ground> is all wet.`;
+  - on a covered seed 251: its seed (on the tile, else in the hole there); none: `You pour the water onto the
+    ground.`; else the covered seed's quality gains bit 0x08, sound 4, `You pour the water onto the seed.`, and at
+    0x0f with the seed in frame 0 the seed records the date (as potash, §3ab);
+  - on wormsbane seeds 158 lying on diggable ground (§3ab's soil and ice): sound 4, they become a wormsbane plant
+    157 (frame 0) with quality 10-15; carried or elsewhere: `It has no effect.`;
+  - on a wormsbane plant 157 in frame 0: sound 4, frame 1, quality 10-15; another frame: `It has no effect.`;
+  - on a person: `<name> is all wet.`; on anything else: `The <name> is all wet.`
+  - Then, unless in a dream (DS:0x16aa bit 0x10), the bucket is empty (frame 0).
+- The wet lines play the sound 1fa9:be4 (not identified).
+
+DOS, after the bare ground's line, goes on into the things' rules with no thing (md_deviations.md 3).
+
+**The barge controller (rule 23, the barge controller 418 used; 0x5e3b4).** Unless the canals have pressure and work
+(actor 118 bits 0x20 and 0x40) or the party dreams: `the lever seems stuck.` (DOS's lower case). Else the cursor
+stands on the controller, `Push lever to ` waits for a key, and sound 17 plays. A direction prints its name and a
+period (`North.` ...) and sets the controller's frame to the direction's eighth halved (north and northeast 0, east
+and southeast 1, south and southwest 2, west and northwest 3); any other key prints `center.` and sets frame 4.
+The barge itself moves by its controller's frame in the timed sweep (120e:a47 calls 3ce:1fc for each controller):
+not read yet.
+
+### 3af. The berries (rule 26, berries 73-76 used; 0x60818) and dizziness
+The member eating is the active member (DS:0x4ea4 at the place DS:0x167a). Actor 6: `A mechanical person can't
+eat berries!` Anyone else: sound 50, then by the kind. Each of actors 0-15 has two bytes of berry counts
+(DS:0x16b0, saved at objlist 0x1d2f, formats/objlist.md §4b): A, the first byte's low nibble; B, its high nibble;
+C, the second byte's low nibble.
+
+| Berry | The words after `strange ` | Count |
+|---|---|---|
+| 73 | `relationship with things around you.` | A + 1 (the far-reaching power, md_look.md §5) |
+| 74 | `sensitivity to the feelings of objects around you.` | B + 1 |
+| 75 | `sense of your spatial location.` | C + 1 |
+| 76 | `sudden flush, dizziness, and nausea.` | none: the eater is wounded (5-20) + (5-20) (7d1:1d64, kind 2), dizziness grows by 1-2, and poison is cured (status 0x08 cleared) |
+
+The line begins `You eat a Martian berry. You feel `, then `an increase in the` when the eater already has that
+count (for 73 DOS reads the eater's level once A is set: the level is never 0 for a member, so it is A's test), else
+`a`; berry 76 always `a`. A count wraps at 16 (the nibble); every turn's sweep (0x12bed) lowers any count above 10
+to 10, for actors 0-15. The first B or C also sets DS:0x1431 (the map's redraw). One berry is used up (the last
+one gone).
+
+**Dizziness** (DS:0x1686, objlist 0x1d05): counted down each hour (0x13899). While above 0, each step of the party
+(0x181b1) has an even chance of `you are dizzy!` and a random one of the eight directions instead (the same table
+as the step's).
+
+The engine: actors past 15 have no counts (DOS would index past the array: no member is). What the counts do is
+item 13e's (the powers).
+
+### 3ag. The cannon (rules 41 and 25)
+**Loading (rule 41, steel cannonballs 138 On the cannon 333; 0x5d7f7).** A cannon whose quality is not 0: `It
+already has steel cannon balls.` Else its quality becomes 1, `The cannon will fire steel cannon balls.`, and the
+cannonballs are deleted, the whole stack.
+
+**Firing (rule 25, the cannon used; 0x5d583).** `` \nFire!`` and sound 48. The cannon points by its frame (0
+north, 1 east, 2 south, 3 west: the step table at twice the frame). The aim is the first of the six tiles in
+front that holds a live actor of this level (1b09:1081: not dead, the lowest number), else the seventh tile; the
+ball flies there from the cannon (7d1:cfc, tile 0x105, range 6, which can stop it short and moves the aim to where
+it stopped).
+- When something stopped it short (7d1:cfc returns 1 when the ball got to the aim, 0 when the flight, 0xe1a:0x2b3,
+  ended elsewhere), the objects where it stopped are searched for 173 (the door the cannon breaks) in a frame below 4: with no steel balls (quality 0) the shot is a splat; else the door's
+  frame goes up 2, and from frame 2 or 3 that blows it down. Unless it was blown down, the burst is one tile back
+  toward the cannon.
+- Sound 11 and the burst at the spot (0xe1a:0xeea, tile 0x107: SE's blast of 9 rays to the 3x3, se_use.md §5b):
+  every actor reached takes (1-15) + (1-15) (7d1:1d64, kind 0); an object reached is hurt too when its kind
+  passes 100b:38e and its count is not 0 (item 13e's, with objects that can be hurt).
+- Then `Splat! There is no effect.` (sound 5) for the splat, or `Kaboom! You blew the door down!` (sound 4) for
+  the door, which also sets actor 65's talk flag 0x04.
+
 ## 4. The rules
 
 | rule | On | To | used by | handler | built |
@@ -529,32 +624,32 @@ container. Nothing is said. In another frame: `It has no effect.`
 | 14 | 268 martian wheel barrow, 410 rail car | any | 66 267 | 0x5c783 | built §3ab |
 | 15 | 258 dirt pile | any | 66 267 | 0x5c421 | built §3ab |
 | 16 | 444 pile of coal | 233 furnace | 66 267 | 0x5c729 | built §3ab |
-| 17 | 86 wooden crate | — | 102 272 273 | 0x5b7c9 | |
-| 18 | 427 hatch | — | 102 272 | 0x5b867 | |
+| 17 | 86 wooden crate | — | 102 272 273 | 0x5b7c9 | built §3ac |
+| 18 | 427 hatch | — | 102 272 | 0x5b867 | built §3ac but its scene (13h) and the timed sweep |
 | 19 | any | — | 107 108 110 112 114 116 118 | 0x5f437 || built §3i |
 | 20 | 251 covered martain seed | — | 50 54 55 71 72 242 264 | 0x5b99d | built §3ab but in a dream (13j) |
-| 21 | 130 oxium geode | — | 51 52 231 273 | 0x5bafc | |
-| 22 | 83 brass chest, 85 obsidian box, 87 steamer trunk, 304 open brass trunk | — | 51 52 231 273 | 0x5b7c9 | |
-| 23 | — | — | 418 | 0x5e3b4 | |
+| 21 | 130 oxium geode | — | 51 52 231 273 | 0x5bafc | built §3ac |
+| 22 | 83 brass chest, 85 obsidian box, 87 steamer trunk, 304 open brass trunk | — | 51 52 231 273 | 0x5b7c9 | built §3ac |
+| 23 | — | — | 418 | 0x5e3b4 | read §3ae (the barge's moving: the timed sweep, 13j) |
 | 24 | — | — | 196 311 312 | 0x54420 | built §3u but the scenes (13h) and the dreams (13j) |
 | 25 | — | — | 333 | 0x5d583 | |
-| 26 | — | — | 73 74 75 76 | 0x60818 | |
-| 27 | — | — |  | 0x60b14 | |
+| 26 | — | — | 73 74 75 76 | 0x60818 | read §3af |
+| 27 | — | — |  | 0x60b14 | never reached: no kind uses it (a battle frenzy: out of combat `That would be a waste outside of combat.`, sound 5; in combat `<name> enters a battle frenzy!`, sound 50, the member's object flag 0x80, one used up) |
 | 28 | — | — | 109 111 113 115 117 | 0x5f75a || built §3e |
 | 29 | 111 candlestick, 113 candelabra, 117 lantern, 115 oil lamp, 109 torches | — | 107 108 110 112 114 116 118 | 0x5f4be || built §3e |
 | 30 | 117 lantern, 118 lit lantern, 115 oil lamp, 116 lit oil lamp | — | 124 | 0x5f7ce || built §3e |
-| 31 | — | — | 411 | 0x5f8a2 | |
-| 32 | — | — | 94 | 0x5fd5b | |
-| 33 | — | — | 96 | 0x5e4c9 | |
+| 31 | — | — | 411 | 0x5f8a2 | built §3ae |
+| 32 | — | — | 94 | 0x5fd5b | built §3ad |
+| 33 | — | — | 96 | 0x5e4c9 | built §3ad |
 | 34 | — | — | 83 85 86 87 104 284 304 | 0x60d9c |yes, §3a |
 | 35 | — | — | 399 | 0x5d080 | |
 | 36 | — | — | 165 409 | 0x5d2e7 | |
-| 37 | 251 covered martain seed | — | 235 | 0x602d5 | |
+| 37 | 251 covered martain seed | — | 235 | 0x602d5 | built §3ab |
 | 38 | 202 lens holder | — | 206 314 | 0x60678 | |
 | 39 | — | — | 441 | 0x5fa09 | |
 | 40 | — | — | 45 240 241 | 0x5c929 | |
 | 41 | 333 cannon | — | 138 | 0x5d7f7 | |
-| 42 | any | — | 160 | 0x5ff82 | |
+| 42 | any | — | 160 | 0x5ff82 | built §3ae |
 | 43 | — | — | 150 | 0x60e40 | |
 | 44 | — | — | 152 222 421 | 0x60e58 |yes, §3b |
 | 45 | — | — | 458 | 0x5ded3 | |
@@ -763,7 +858,7 @@ affidavit`, `read a book`, `can't read it`; `rubber gloves readied`, `tongs read
 empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air not needed`; `instruments`.
 
 ## Status
-IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 4, 5, 6, 7, 8 (not from afar or its scene), 9, 10-16 (digging and the shovel), 19, 20 (not in a
-dream), 24 (the levers, with the power plant, md_power.md; not the scenes or the dreams), 62, 64, 28, 29, 30, 34, 44, 56, 57, 60, 63, 66, 67 (not its third click),
+IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 4, 5, 6, 7, 8 (not from afar or its scene), 9, 10-16 (digging and the shovel), 17, 18 (not its scene), 19, 20 (not in a
+dream), 21, 22, 31, 32, 33, 37, 42, 24 (the levers, with the power plant, md_power.md; not the scenes or the dreams), 62, 64, 28, 29, 30, 34, 44, 56, 57, 60, 63, 66, 67 (not its third click),
 68, 69, 70, 71, 72 (not its scene), 74 built (with the lights' burn-down, taking off and level of light); 0 read (with
 R)est); the rest to read.

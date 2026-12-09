@@ -165,8 +165,30 @@ for the leader (0xf79:0xe0, as Jimmy's door opens his) before the first turn. Hi
 (a wrong answer is EVENT 10: the game quits) and sets the bit itself; so a game saved before that talk heals
 actors 1-15, resets their modes and asks again at every load (seen in u6e's bot, 2026-11-29). U6's own globals (karma, gender, portrait, wind,
 timers, the vanished object, the keg, the moonstones) are not in SE's block: u6e leaves those bytes as they are.
-MD's layout is still to be read (checklist item 13). Checked by a save/load round trip in `make check-se-use`
-(`SE save round trip`).
+Checked by a save/load round trip in `make check-se-use` (`SE save round trip`).
+
+### 4b. Martian Dreams (read from its GAME.EXE, 2026-12-09)
+> Provenance: MD's objlist reader (GAME.EXE image 0x22923-0x22beb: `savegame\objlist`, one read at offset 0, then
+> each read follows the last) and the code that uses each array (cited per row). Validated by: `make check-md-use`
+> (`MD load ...`). Confidence: confirmed for the arrays named; the unnamed ones unknown.
+
+SE's layout, array for array: the same sizes in the same order, so every offset below is SE's.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0x000 - 0xff0 | | as SE (flags, positions, appearance, status, strength, dexterity, intelligence, experience, hit points, names, the party's actors and their count) |
+| 0xff1 | 0x100 | **level** (as U6; a member's most hit points count it, md_use.md §3s) |
+| 0x10f1 | 0x100 | not yet known |
+| 0x11f1 | 0x100 | worktype (as U6; in combat each one's combat mode is copied here, 0x7e9d) |
+| 0x12f1 | 0x100 | talk flags 8-15 (as SE; MD's conversation code not yet read for it: bit 0x80 is tested with the party bit at 0x185cd and 0x1ae89) |
+| 0x13f1 | 0x100 | **combat mode** (as SE; the new game's: the Avatar 2, actors 2-3 4, the rest 8) |
+| 0x14f1, 0x15f1 | 0x100 each | read into one buffer, as SE's |
+| 0x16f1 | 0x200 | not yet known |
+| 0x18f1 | 0x100 | talk flags 0-7 (as SE; actor 118's are the power plant's, md_power.md) |
+| 0x19f1, 0x1af1, 0x1bf1 | 0x100 each | not yet known (0x1af1's bit 0x08 is cleared for every actor in the hourly sweep) |
+| 0x1cf1 | 0x64 | the globals, at SE's offset (DS:0x1672-0x16d5): 0x1cf2 counted down each hour (SE's rest counter), 0x1cf3 minute, 0x1cf4 hour, 0x1cf5 day (1-28), 0x1cf6 month (1-12), 0x1cf7 year (u16; the new game's 08:00, 6 January 1895), 0x1cf9 the active member's place in the party, 0x1d05 **dizziness** (hours; counted down each hour, md_use.md §3af), 0x1d29 the dream bits (0x10 in a dream), 0x1d2f **the berry counts**, two bytes for each of actors 0-15 (md_use.md §3af) |
+
+MD has no magic points, wind, karma or the U6 timers; u6e leaves the bytes it does not know as they are.
 
 ## 5. Validation method
 `make npcsched` decodes the table and (with SCHEDULE) places + renders NPCs.

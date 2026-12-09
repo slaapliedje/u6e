@@ -7,7 +7,7 @@ user's choices.
 > Provenance
 > - Derived from: reading MD's GAME.EXE. The rule specs named in each row cite the routines read.
 > - Validated by: `make check-md-use` checks each fix below.
-> - Last updated: 2026-12-08
+> - Last updated: 2026-12-09
 
 ## Fixed by the user's rule (dos-slips-intent, 2026-11-12): DOS's own slips we don't copy
 
@@ -19,6 +19,8 @@ back at each slip's site.
 |---|---|---|---|
 | 1 | A door's opening lever needs the power for that door (`the lever seems stuck.`) | md_use.md §3u kind 2 | Tests the kind of the last object its search looked at (the list's last), not the door's: the test almost never refuses |
 | 2 | The surface power lever's refusal has a space between `underground` and `power` | md_use.md §3u kind 20 | Prints the two parts with nothing between them |
+| 3 | Water poured on bare ground says only `The <ground> is all wet.` | md_use.md §3ae | Lacks the jump past the things' rules, so it goes on with thing -1: a second `The <name> is all wet.` naming whatever word lies before the object table (not reproducible: the engine's slip branch is this line only) |
+| 4 | An empty bucket used on the fountain 274 fills it | md_use.md §3ae | Tests for an empty bucket before the fountain, so only a bucket already holding water is "filled"; an empty one says `There is nothing in the bucket.` |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 
