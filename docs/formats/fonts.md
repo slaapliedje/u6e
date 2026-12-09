@@ -9,7 +9,7 @@ scroll, party panel, status line, books/signs, and conversations.
 > - Tools        : host glyph dumper (render each glyph as text), tools/uipreview.c (renders real strings in this font to PNG).
 > - Validated by  : rendered ASCII text ("Thou art in Britannia.", mixed case + digits) produces correct, recognisable U6 letterforms (build/uipreview.png).
 > - Confidence   : confirmed
-> - Last updated : 2026-08-15 (U6.SET front-end font section added)
+> - Last updated : 2026-12-08 (Martian Dreams takes SYSTEM.LZC item 3 too)
 
 ## Which file (IMPORTANT)
 The in-GAME font is **`U6.CH`**, NOT `U6.SET`. `U6.CH` is a raw 2048-byte file with
@@ -101,7 +101,11 @@ Confidence: **confirmed**.
   leftmost pixel, set = ink. The same layout as U6.CH with half the glyphs (characters 128-255 absent).
 - DOS draws the panels, the scroll and the conversations with it in fixed 8-px cells. (SAVAGE.FNT below is
   not the game text's font.)
-- Pack: mkworld ships it in the font block's first 1024 bytes for SE (the rest zero).
+- Pack: mkworld ships it in the font block's first 1024 bytes for SE and MD (the rest zero).
+- **Martian Dreams** has the same file and item (1024 bytes): its GAME.EXE reads SYSTEM.LZC item 3 at start-up
+  (image 0x3944-0x3976) and keeps it as the text font, as SE does (probable: read, not yet compared on screen).
+  Glyphs 1, 3, 4 are the down arrow (2 blank, so it blinks), `&` is a closing double quote (the texts close
+  quotes with it), `*` a small star (MDTEXT.LZC's books set one between the title and the text).
 
 ## Savage / Martian: the WOU proportional font (`SAVAGE.FNT` / `FONTS.LZC`)
 

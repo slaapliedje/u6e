@@ -60,6 +60,9 @@ BOOK.DAT text is COPYRIGHTED game content — like the intro narration and gypsy
 **extracted at build time by mkworld into the never-committed asset pack**, never hardcoded or
 committed. Pack section (after the existing text sections): `[u16 nbook] + nbook × [u16 len][bytes]`
 (len excludes the NUL; big-endian). The engine indexes it by `quality - 1`.
+Martian Dreams fills the same section from **MDTEXT.LZC** (31 stored LZC items, one text each, indexed by
+`quality - 1` the same way; lines end CR LF, and each item ends LF, 0xFF, NUL): mkworld keeps each up to and
+including its last LF, the CRs dropped, as DOS prints it (rules/md_use.md §3k). SE has no such section.
 
 ## Engine use
 - Ship the readable obj_n set (a small table) so the engine flags readable world objects.

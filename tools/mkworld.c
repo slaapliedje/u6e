@@ -887,6 +887,25 @@ static int extract_books(const char *dir, FILE *f)   /* writes [u16 nbook][nbook
     return cnt;
 }
 
+/* Martian Dreams' readable text (md_use.md §3k): MDTEXT.LZC, one stored item per text, read by (object
+ * quality - 1) like BOOK.DAT. Lines end CR LF; DOS prints each line that ends in LF and drops what follows
+ * the last one (a 0xFF byte in every item). Kept: up to and including the last LF, CRs out. COPYRIGHTED
+ * game text: extracted at BUILD time, NEVER committed. Same record as extract_books. */
+static int extract_books_lzc(const char *dir, const char *file, uint8_t marker, FILE *f)
+{
+    long n; uint8_t *d = slurp(dir, file, &n); u6lzc_t lc; static uint8_t item[65536], out[BOOK_LEN];
+    if(!d || !u6lzc_open(&lc, d, (int32_t)n, marker)){ free(d); be16(f,0); return 0; }
+    int cnt = u6lzc_count(&lc); if(cnt>BOOK_MAX) cnt=BOOK_MAX;
+    be16(f,(unsigned)cnt);
+    for(int i=0;i<cnt;i++){
+        int32_t sz = u6lzc_read(&lc, i, item, (int32_t)sizeof item), t=0, last=0;
+        for(int32_t k=0;k<sz && t<BOOK_LEN-1;k++){ if(item[k]==13) continue; if(!item[k]) break; out[t++]=item[k]; if(item[k]==10) last=t; }
+        be16(f,(unsigned)last); if(last) fwrite(out,1,(size_t)last,f);
+    }
+    free(d);
+    return cnt;
+}
+
 /* Build roof DRAWING data (U6WK) from Nuvie's roof_tiles.bmp + roof_map_00.dat.
  * roof_map values index roof_tiles.bmp (5 cols x N rows of 16x16; palette == U6's,
  * transparent index 255). Ship only DISTINCT used roof tiles (dense-indexed) + a sorted
@@ -2020,7 +2039,7 @@ int main(int argc, char **argv)
     if (u6) font=slurp(dir,"U6.CH",&fn);
     else { font=malloc(2048); fn=2048;
         int sysfont=0;
-        if (font && marker==U6LZC_COMP_SE){             /* SE's game text: SYSTEM.LZC item 3, 128 glyphs 8x8 as DOS draws it (rules/se_screen.md §1) */
+        if (font && (marker==U6LZC_COMP_SE || marker==U6LZC_COMP_MD)){   /* SE's and MD's game text: SYSTEM.LZC item 3, 128 glyphs 8x8 as DOS draws it (rules/se_screen.md §1; fonts.md) */
             long sn; uint8_t *sb=slurp(dir,"SYSTEM.LZC",&sn); u6lzc_t sl;
             if (sb && u6lzc_open(&sl,sb,(int32_t)sn,marker) && u6lzc_count(&sl)>3){
                 memset(font,0,2048); if (u6lzc_read(&sl,3,font,2048)==1024) sysfont=1; }
@@ -3047,8 +3066,8 @@ int main(int argc, char **argv)
      * section (moved out of the front-end block, which the ST FREES with U6FE — that nulled in-game
      * reading). COPYRIGHTED game text, extracted at build time, NEVER committed. Engine indexes by
      * (object quality - 1). [4 "U6BK"][u16 nbook][nbook x [u16 len][bytes]] (\n preserved). */
-    { fwrite("U6BK",1,4,f); int nb=0; if(u6) nb=extract_books(dir, f); else be16(f,0);
-      printf("books: %d BOOK.DAT entries (U6BK, resident core section)\n", nb); }
+    { fwrite("U6BK",1,4,f); int nb=0; if(u6) nb=extract_books(dir, f); else if(marker==U6LZC_COMP_MD) nb=extract_books_lzc(dir,"MDTEXT.LZC",marker,f); else be16(f,0);
+      printf("books: %d %s entries (U6BK, resident core section)\n", nb, marker==U6LZC_COMP_MD?"MDTEXT.LZC":"BOOK.DAT"); }
     /* the spellbook page (U6WN, background.md), resident: [4 "U6WN"][144*82 indices]; only U6 has one */
     { char np[512]; snprintf(np,sizeof np,"%s/NEWMAGIC.BMP",dir); FILE *t=fopen(np,"rb");
       if(t){ fclose(t); long nn; uint8_t *nc=slurp(dir,"NEWMAGIC.BMP",&nn);

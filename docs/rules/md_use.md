@@ -3,7 +3,8 @@
 Games: Martian Dreams (U6's U)se is usecode_use.md, Savage Empire's se_use.md)
 Implemented by: /render gamedemo.c — `gl_md` `.use` / `.use_pack` (`md_use_map`, `md_use_pack`, `md_use_go`,
 `md_use_target`, the picker's tile `g_md_ctx`/`g_md_cty`/`g_md_far` set by `se_on_map`), the tables `MD_USES`
-and `MD_RULES`; rule 60 `md_h_pour`; the lights `md_light_with`, `md_h_douse`, `md_h_burn`,
+and `MD_RULES`; rule 60 `md_h_pour`; rule 2 `md_h_ready`; rules 68-69 `md_h_mirror`, the dreams' `md_dream_free`; rule 1 `md_h_read` and the reading window `md_book_view` (the texts: mkworld's
+`extract_books_lzc`, the pack's U6BK section); the lights `md_light_with`, `md_h_douse`, `md_h_burn`,
 `md_pyre`, `md_h_oil`, and `gl_md` `.take_off` / `.burn_tick` / `.ambient` (`md_take_off`, `md_burn_tick`,
 `md_ambient`); a readied thing's quality `g_md_q`
 Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
@@ -13,7 +14,8 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 >                  0x25f0d and its helpers 0x25c31 (gather), 0x25cfe (asks?), 0x25dcd/0x25d73 (match), 0x25e6d/
 >                  0x25e47 (choose), the target picker 0x25972 (and its wrapper 0x25b9f); the tables at image 0x2e080 (objects) and 0x2e670 (rules); the handlers in
 >                  the overlays 84, 86, 93 and 95 (addresses below are the overlays' linear addresses, md_ovl.bin);
->                  for the lights also the time routine 0x12b27 (the burn-down, the level of light 0x138f8), the
+>                  for reading the handler 0x5afc1, the window set-up 0x39ef (window 0xebe2), the text routine's page count
+>                  (0x2502c) and wait (0x243e9), MDTEXT.LZC; for the lights also the time routine 0x12b27 (the burn-down, the level of light 0x138f8), the
 >                  unready routine 0x221e8 / 0x2213d, the find routine 0x1bc7e, the lists DS:0xd80 (unlit lights),
 >                  DS:0xd8a (lit lights), DS:0xd94 (what burns) and the creature table at 0x2de50 (flags at +0x1c6).
 >                  The disassembly stays outside the repo.
@@ -21,7 +23,8 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 > - Tools        : objdump -m i8086; the RE workspace's mdread.py, md_usetab.py; tools/objsurvey (names)
 > - Validated by : `make check-md-use` (MD use ... wants)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-08 (the target picker §2a; rule 60 §3j)
+> - Last updated : 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
+>                  manuscript and the mirror §3n; the spittoon, slippers, buckets, valve and air bottle read §3o-§3s)
 
 ## 1. The front (0x261ac)
 
@@ -162,7 +165,8 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
 ### 3j. Oil and potash poured (rule 60: lamp oil 124, potash 235; handler 0x60520)
 - Potash not in frame 4: `It has no effect.`
 - On bare ground (§2a): the map tile 8 (the dream's film set) frees Melies: actor 81's talk flag 0x40 is set
-  (DS:0x6f17), his conversation (script 81) is held, and then DOS rescues him from the dream and the party
+  (DS:0x6f17), his conversation (script 81) is held (the talk entry 0x576d7 with the actor: none of the
+  player's checks, `No response.` and the like, for actors 0-255), and then DOS rescues him from the dream and the party
   wakes (overlay 83 entries 1 and 2: the dream rescue and the waking, built with the dream, item 13h). Any
   other ground: `It has no effect.`
 - On a door (179, 227, 421, 152, 219, 222): rusted (quality 0xc0 and over): its quality gains 0x80, that is
@@ -170,13 +174,113 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
   and one of what was poured is used (one off a pile, else the thing). Otherwise `This door is not rusted.`
 - On anything else, actors included: `It has no effect.` No sound in any of these.
 
+### 3k. Reading (rule 1: book 148, note 151, scroll 243; handler 0x5afc1)
+The text goes into its own window, DOS's window 0xebe2: columns 2-19 and rows 3-18 of the screen (8-px cells:
+x 16-159, y 24-151, the map's place; 18 characters by 16 rows), which is cleared first and pages (window flag
+0x10, below). What is read, by the thing's quality:
+- **0: the affidavit**, built from strings in GAME.EXE: `--Affidavit--`, a blank line, `The undersigned do
+  hereby vouch for the trust-` / `worthiness of <the player's name>, who bears this chit, commending same to
+  the members of the Olympus Mons outpost.`, a blank line, `*Signed:`, then three lines: ` Richard Sherman`
+  if actor 5's talk flag 0x08 is set (DS:0x6ecb), ` Capt. Gregory Duprey` if actor 25's (0x6edf), ` Doctor
+  David Yellin` if actor 26's (0x6ee0), each an empty line otherwise; then a blank line and `*`. (DOS writes
+  `$P` for the name and sets the talk's name pointer, DS:0xec2c = 0x50ce, before printing it.)
+- **1 and over: text (quality - 1) of MDTEXT.LZC** (31 stored items: books, letters, Martian scrolls). DOS
+  prints it line by line, each line as far as its LF (a line over 79 characters goes in pieces, which run
+  on); what follows the last LF (a byte 0xFF in every item) is not printed. Lines end CR LF in the file.
+- Not there: `You can't read it.`
+Then `Press any key...` after a new line, and a key. The window goes, the map is drawn again, and a new line
+goes into the message scroll.
+
+**The page count** (the text routine 0x2502c, MD's form of U6's, converse.md §6d): a window with flag 0x10
+counts the lines it puts out (each line break or wrap takes one); when the count runs out the routine waits
+for a key with the arrow (the text font's glyph 1, blinking with 2), clears the window's bottom row, and sets
+the count to the height less one. The reader starts the count at the window's height. MD's text routine has
+no `*` wait: a `*` is a glyph like any other (a small star in MD's font, fonts.md). The engine pages as its
+message scroll does: a window less one of lines at a time, the arrow on the row the next line goes to.
+
+### 3l. Readied by using them (rule 2: rubber gloves 38, tongs 136, pool cue 401; handler 0x5b276)
+- On the map: it goes into the acting member's pack (1b09:239c); too heavy: `You are carrying too much
+  already.` (sound 5), and nothing more.
+- Not readied: the ready routine (md_combat.md §1: `Ready-` and its name, its place, the tongs' `The tongs
+  will now protect your hands.`) readies it onto whoever holds it.
+- Readied already: nothing (the inventory is drawn again).
+
+### 3m. The folded tent (rule 0: 106; handler 0x5ae00) — read; built with R)est (item 13f)
+- In solo mode (DS:0x16a5 not 0xff): `Not while in solo mode!` (sound 5).
+- In a dream (the acting member's index, DS:0x167a, equal to the party count DS:0x9cc0: the dreamer is
+  past the party's list): `You can't sleep in a dream.` (sound 5).
+- The place: the party's if the tent is carried, else the tent's own (x, y).
+- The map window is worked out again (1b09:3e18, the 11x11 view) and 120e:221 is called (not read).
+- The ground must be clear: the first thing in the box x-1..x+1, y-2..y (1b09:0xede) that is not a party
+  member, not of a kind whose tile flag (DS:0x760a) has 0x10, and not a folded tent stops it: `The <name> is
+  in the way.` (sound 5). Then the map tiles x-1..x by y-2..y: one whose tile flag (DS:-0x4b3c) has 0x02:
+  `The ground is not flat enough.` (sound 5).
+- Else the camp at (x, y): overlay 89 entry 3 (0x56a97), MD's resting, read and built with R)est.
+
+### 3n. The manuscript and the hand mirror (rules 68 and 69; handlers 0x60c06, 0x60c33)
+Two more of the dream's puzzles, solved as the film set is (§3j): the dreamer's talk flag 0x40 is set, their
+conversation is held, and then DOS rescues them and the party wakes (built with the dream, item 13h).
+- Rule 68: the manuscript (88) On the mailbox (84): Clemens, actor 87 (DS:0x6f1d).
+- Rule 69: the hand mirror (147), when the party stands at x 118-120, y 202-204 on level 2: Lowell, actor
+  80 (DS:0x6f16). Anywhere else: `You see yourself.`
+
+### 3o. The spittoon (rule 66: 286; handler 0x5ea08)
+- The acting member gasping for air (their status bit 0x40, DS:0x3266: set by the time routine's air check
+  with `<name> gasps for air!`, cleared with `<name> breathes easier!`, item 13f): `Your mouth is too dry.`
+- Else `You spit into the spittoon.`
+
+### 3p. The ruby slippers (rule 67: 12; handler 0x5ea3d)
+- Not readied: readied as rule 2 does (§3l; DOS calls that handler, 2f8d:20, with no target).
+- Readied, quality under 2: quality + 1, `Click.` (the heels clicked).
+- Readied, quality 2 (the third click): `You may use the ruby slippers to go home. If you choose to, you may now
+  view the Grand Finale.`, `Afterwards, you will exit to DOS. You will be able to resume play from your last
+  saved game.` and `Would you like to see the Grand Finale now? If so, press Y. To resume play now, hit N: (Y
+  N)`; a key until Y or N. N: the screen is set up again (0x564f7) and play goes on; Y: the Grand Finale
+  (0x56548: its music 12, then MARTIAN.EXE `!`, the ending). The third click is built with the scenes (item
+  13h).
+
+### 3q. Pouring between buckets (rule 71: 160 On 160; handler 0x610ee)
+The bucket's frame says what is in it (0 empty).
+- On itself: `An item can't be placed inside itself!` (sound 5).
+- The used bucket empty and the other full: the two swap parts, so the full one pours.
+- Both full: `There is already something in the bucket.` (sound 5); both empty: `There is nothing in the
+  bucket.` (sound 5).
+- Else the empty one takes the full one's frame and the full one is empty (frame 0); the pack is drawn again
+  if either is carried, the map window if either is on the map.
+
+### 3r. The control valve (rule 72: 220; handler 0x5ef03)
+The canals' flag is actor 118's talk flags (DS:0x6f3c).
+- Bit 0x40: `The canals are already working.`
+- Bit 0x20 (pressure): bit 0x40 is set, then 3ce:a42 with 0 and the canals' routine (2f75:5c = 0x557f1: a
+  scene, the view at (577,635) on the surface, the canal objects in sight turned to frame + 2, a new object
+  460 at (634,579)). Built with the scenes (item 13h).
+- Else `There is no water pressure in the valve system.`
+
+### 3s. The oxygenated air bottle (rule 74: 324 On anything; handler 0x5ef47)
+- On a body (341): the revive routine (0x50500):
+  - the body's quality (who it was) 16 or more: the body is gone and `<name> is beyond help.` (sound 5);
+  - else the person stands up where the body lay (the body's top holder's place, 1b09:1df5), the body's
+    contents back in their pack (what was readied, readied); dead and poison gone, hit points to their most
+    (7d1:64e), their own tile, good again; then on the first free tile of the rings 1 to 4 around it (as
+    Resurrect's, combat.md §3d), else where they stand; for a party member DOS then calls 2f83:25 and 170d:976 (not read).
+    `<name> is revived!` (sound 4).
+  - DOS tests its register DI under 16 before trying: DI is the dispatch's To target, -1 for this rule, so
+    the test always passes.
+- On a party member (an actor with flag 0x80 at DS:0x6cba): `<name> is revived!` (sound 4) and their hit
+  points to their most.
+- Else: `The <name> doesn't need oxygenated air.` (sound 5); nothing used.
+- Revived or beyond help, one bottle is used (the last one gone).
+- Their most hit points (7d1:64e): actor 6, 240; a party member, 2 x (DS:0x53b2) + 24 x (the byte table
+  DS:0x4eb6); others, the creature table's +0x161; at least 1. MD's own numbers are item 13e's: until then
+  the engine's.
+
 ## 4. The rules
 
 | rule | On | To | used by | handler | built |
 |---|---|---|---|---|---|
-| 0 | — | — | 106 | 0x5ae00 | |
-| 1 | — | — | 148 151 243 | 0x5afc1 | |
-| 2 | — | — | 38 136 401 | 0x5b276 | |
+| 0 | — | — | 106 | 0x5ae00 | read §3m (with R)est) |
+| 1 | — | — | 148 151 243 | 0x5afc1 | built §3k |
+| 2 | — | — | 38 136 401 | 0x5b276 | built §3l |
 | 3 | 298 gong | — | 231 | 0x60ff6 | |
 | 4 | 411 switch bar | — | 135 | 0x5b2e4 | |
 | 5 | 440 drill | — | 135 | 0x5b3de | |
@@ -240,15 +344,15 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
 | 63 | 118 lit lantern, 112 lit candle, 114 lit candelabra, 116 lit oil lamp, 110 lit torch | — | 110 112 114 116 118 | 0x5f340 || built §3e |
 | 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | |
 | 65 | 287 metal woman | — | 426 | 0x5b957 | |
-| 66 | — | — | 286 | 0x5ea08 | |
-| 67 | — | — | 12 | 0x5ea3d | |
-| 68 | 84 mailbox | — | 88 | 0x60c06 | |
-| 69 | — | — | 147 | 0x60c33 | |
+| 66 | — | — | 286 | 0x5ea08 | read §3o |
+| 67 | — | — | 12 | 0x5ea3d | read §3p |
+| 68 | 84 mailbox | — | 88 | 0x60c06 | built §3n |
+| 69 | — | — | 147 | 0x60c33 | built §3n |
 | 70 | — | — | 181 | 0x60c93 |yes, §3d |
-| 71 | 160 empty bucket | — | 160 | 0x610ee | |
-| 72 | — | — | 220 | 0x5ef03 | |
+| 71 | 160 empty bucket | — | 160 | 0x610ee | read §3q |
+| 72 | — | — | 220 | 0x5ef03 | read §3r |
 | 73 | 358 mechanical man | — | 449 | 0x5cd92 | |
-| 74 | any | — | 324 | 0x5ef47 | |
+| 74 | any | — | 324 | 0x5ef47 | read §3s |
 
 ## 5. The objects and their rules
 
@@ -386,6 +490,13 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
 - SLIP (intent built): with bare ground as the target, `has no effect on` names object -1 in DOS (0x25ffa
   passes the target unchecked to the name routines); the engine names the ground, as the picker just did.
   DOS branch: name nothing.
+- Reading: when the count runs out, DOS waits before the line break, with the bottom row still holding the
+  last line, then clears that row; read literally the last line of each full window would be lost. Not yet
+  watched; the engine shows every line (a window less one at a time).
+- Reading: how DOS turns `$P` into the name is not found (its print routine 0x25778 takes only `%`); the
+  name pointer it sets says what is meant, and the engine prints the name.
+- The reading window's colours are the engine's MD panel's (white on black) until MD's screen is built
+  (item 13k).
 - The far-reaching power is not built (item 13e): the reach is 1, and sound 50 from afar never plays.
 - The engine picks an actor before the things on its tile, as the front does (§1); the picker's own order
   for a tile holding both is not yet read.
@@ -398,7 +509,8 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
 - Possible slip (DOS kept): `<lit name> went out.` has no article or capital (`lit torch went out.`).
 - The pyre's fires burn in the order the engine finds them (DOS: by object slot, highest first); the number of
   times someone standing in it is hurt can differ when two piles set the same tile alight.
-- The ready routine DOS uses to put a light into a hand (2077:172c) is not yet read: the engine only finds a
+- The ready routine DOS uses to put a light into a hand (2077:172c = 0x21e9c, md_combat.md §1) is read but
+  the lights' handler does not call the engine's form of it yet: the engine only finds a
   free hand (no weight check, no message).
 - The pyre's fire is shown a moment on each burning tile (the engine's one-tile overlay); DOS draws the fire
   objects it creates and waits (26d3:104).
@@ -409,8 +521,9 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
 `lantern no fuel`, `lantern burns oil`, `oil fills the lantern`, `oil already full`, `lantern put out`, `book
 incinerated`, `flame no effect`, `rubles pyre`, `candle went out`, `lantern out of fuel`, `light level`, `readied
 lantern put out`, `lamp taken off goes out`, `lit torch taken off`, `candle into the hand`; the picker and rule 60:
-`oil unsticks the door`, `door not rusted`, `potash no effect`, `out of range`, `On the ground`.
+`oil unsticks the door`, `door not rusted`, `potash no effect`, `out of range`, `On the ground`; reading: `read the
+affidavit`, `read a book`, `can't read it`; `rubber gloves readied`, `tongs readied`; `mirror shows yourself`, `manuscript in the mailbox`.
 
 ## Status
-IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 19, 28, 29, 30, 34, 44, 56, 60, 63, 70 built (with the
+IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 19, 28, 29, 30, 34, 44, 56, 60, 63, 68, 69, 70 built (0 read, with R)est; 66, 67, 71, 72, 74 read) (with the
 lights' burn-down, taking off and level of light); the rest to read.

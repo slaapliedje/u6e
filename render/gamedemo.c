@@ -17461,10 +17461,74 @@ static int md_h_oil(int n){
     if(((on==117||on==118) && q>=126) || ((on==115||on==116) && q>=178)){ msgcat(n,"\nIt's already full."); sfx_play(5,0); return 0; }
     mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,0,&row);                 /* one can of oil is used */
     mdth_set(idx,row,ra,rs,on,(on==117||on==118)?180:255); return 1; }
+/* MD's reading window (md_use.md §3k): DOS's window 0xebe2, columns 2-19 and rows 3-18 of the screen (the map's
+ * place), cleared; the text goes in line by line, a window less one at a time with the arrow on the row the
+ * next line goes to, then "Press any key..." and a key. The colours are the engine's MD panel's until MD's
+ * screen is built (item 13k). */
+static const char*g_mdbk_t; static int g_mdbk_n;   /* the last text shown (the tests read it) */
+static void md_book_view(const char*txt,int len){
+    enum { X0=16, Y0=24, COLS=18, ROWS=16, MAXL=224 };
+    g_mdbk_t=txt; g_mdbk_n=len;
+    static char ln[MAXL][COLS+1]; static char buf[2048+24]; int nl=0, c=0, bl=0;
+    for(int i=0;i<len && bl<2048;i++) buf[bl++]=txt[i];
+    for(const char*e="\nPress any key...";*e;e++) buf[bl++]=*e;
+    ln[0][0]=0;
+    for(int i=0;i<bl && nl<MAXL;){
+        if(buf[i]=='\n'){ ln[nl][c]=0; if(++nl<MAXL) ln[nl][0]=0; c=0; i++; continue; }
+        if(buf[i]==' '){ if(c<COLS) ln[nl][c++]=' '; i++; continue; }      /* spaces kept, also leading ones (the titles' centring) */
+        int ws=i; while(i<bl && buf[i]!=' ' && buf[i]!='\n') i++;
+        int wl=i-ws;
+        if(c>0 && c+wl>COLS){ while(c>0 && ln[nl][c-1]==' ') c--; ln[nl][c]=0; if(++nl>=MAXL) break; ln[nl][0]=0; c=0; }
+        while(wl>0){ int t=COLS-c<wl?COLS-c:wl; for(int k=0;k<t;k++) ln[nl][c++]=buf[ws+k]; ws+=t; wl-=t;   /* a word past the width is cut */
+            if(wl>0){ ln[nl][c]=0; if(++nl>=MAXL) break; ln[nl][0]=0; c=0; } }
+        if(nl<MAXL) ln[nl][c]=0; }
+    if(nl<MAXL && c>0) nl++;
+    if(g_bot) return;
+    { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){(void)gk;} }    /* stale keys */
+    for(int top=0;top<nl;){
+        int more=nl-top>ROWS, show=more?ROWS-1:nl-top;
+        for(int y=Y0;y<Y0+ROWS*8;y++) memset(ROW(y)+X0,0,COLS*8);
+        for(int r=0;r<show;r++) ui_text(X0,Y0+r*8,ln[top+r],15);
+        if(more) ui_text(X0,Y0+(ROWS-1)*8,"\x01",15);                  /* the arrow (glyph 1) */
+        rdr_present_doubled(LH);
+        { int k; while(!(k=plat_input_raw())) vsync_pump(); }
+        if(!more) break;
+        top+=ROWS-1; } }
+/* rule 1 (0x5afc1): a book, note or scroll is read. Quality 0: the affidavit, its signatures those of
+ * Sherman (actor 5), Duprey (25) and Yellin (26) once their talk flag 0x08 is set; else the text quality-1
+ * of MDTEXT.LZC; none: "You can't read it." in the window */
+static int md_h_read(int n){
+    int q=mdth_q(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs);
+    if(!q){ static char a[400]; int k=0;
+        #define MDA(s_) do{ for(const char*p_=(s_);*p_ && k<(int)sizeof a-1;p_++) a[k++]=*p_; }while(0)
+        MDA("--Affidavit--\n\nThe undersigned do hereby vouch for the trust-\nworthiness of "); MDA(g_avatar_name);
+        MDA(", who bears this chit, commending same to the members of the Olympus Mons outpost.\n\n*Signed:\n");
+        MDA((g_cg.talk_flags[5]&0x08)?" Richard Sherman\n":"\n"); MDA((g_cg.talk_flags[25]&0x08)?" Capt. Gregory Duprey\n":"\n");
+        MDA((g_cg.talk_flags[26]&0x08)?" Doctor David Yellin\n":"\n"); MDA("\n*");
+        #undef MDA
+        a[k]=0; md_book_view(a,k); }
+    else if(q-1<g_nbook && g_book[q-1] && g_booklen[q-1]>0) md_book_view(g_book[q-1],g_booklen[q-1]);
+    else md_book_view("You can't read it.\n",19);
+    msgcat(n,"\n"); return 1; }
+/* rule 2 (0x5b276): rubber gloves, the tongs and the pool cue are readied by using them (the ready routine,
+ * md_combat.md §1, onto whoever holds them); on the map they go into the acting member's pack first */
+static void equip_to_member(int pi);
+static int md_h_ready(int n){
+    int idx=g_mdu.idx, row=g_mdu.row, on=mdth_on(idx,row,g_mdu.ra,g_mdu.rs), a, si=g_show_inv, pv=g_pending_verb;
+    if(g_mdu.ra>=0) return 1;                                         /* readied already */
+    if(idx>=0){ a=use_actor(); if(!se_take(idx,a)){ msgcat(n,"You are carrying too much already."); sfx_play(5,0); return 0; } row=md_pack_find(a,on); }
+    else a=g_ow.inv[row].owner?g_ow.inv[row].owner:1;
+    if(row<0) return 0;
+    { int k=msg_end(); if(k>0 && g_msg[k-1]=='\n') g_msg[k-1]=0; }     /* its "Ready-" line goes on the line after (msgcat's append) */
+    g_inv_sel=row; g_msg_append=1; equip_to_member(member_index(a)); g_msg_append=0;
+    g_show_inv=si; g_pending_verb=pv; return 1; }
 /* rule 60 (0x60520): lamp oil or potash poured On something. Potash only as frame 4. On a rusted door (quality
  * 0xc0 and over) its bit 0x80 goes and one of what was poured is used; on the ground of map tile 8 (the dream's
  * film set) Melies (actor 81) is freed: his talk flag 0x40 and his talk */
 static const uint16_t MD_RUSTDOORS[6]={179,227,421,152,219,222};
+/* a dream's puzzle solved (§3j, §3n): the dreamer's talk flag 0x40 and their talk; then DOS rescues them from the
+ * dream and the party wakes (0x2f5f:0x25, 0x2a: md_events §3, §2), built with the dream (item 13h) */
+static int md_dream_free(int a){ g_cg.talk_flags[a]|=0x40; se_talk_open(a); return 1; }   /* the talk entry (0x576d7) opens it without the player's checks */
 static int md_h_pour(int n){
     int idx=g_mdu.idx, row=g_mdu.row, ra=g_mdu.ra, rs=g_mdu.rs, on=mdth_on(idx,row,ra,rs);
     int fr=idx>=0?se_frame(idx):row>=0?(int)g_ow.inv[row].tile-basetile(on):0;
@@ -17472,14 +17536,19 @@ static int md_h_pour(int n){
     if(on==235 && fr!=4){ msgcat(n,"It has no effect."); return 0; }
     if(g_mdu.on_tx>=0){
         if(world_tile(g_wp,g_mdu.on_tx,g_mdu.on_ty)!=8){ msgcat(n,"It has no effect."); return 0; }
-        g_cg.talk_flags[81]|=0x40; md_talk(81);       /* then DOS rescues 81 and wakes the party (0x2f5f:0x25, 0x2a): the dream, item 13h */
-        return 1; }
+        return md_dream_free(81); }
     if(g_mdu.on_act<0 && on_list(MD_RUSTDOORS,6,g_mdu.on_n)){ int q=mdth_q(ti,tr,tra,trs);
         if(q<0xc0){ msgcat(n,"This door is not rusted."); return 0; }
         mdth_set(ti,tr,tra,trs,g_mdu.on_n,(q+0x80)&0xff);
         msgcat(n,"The door is unstuck."); sfx_play(4,0);
         mdth_take(idx,row,ra,rs,0,0); return 1; }
     msgcat(n,"It has no effect."); return 0; }
+/* rule 68 (0x60c06): the manuscript On the mailbox frees Clemens (actor 87); rule 69 (0x60c33): the hand mirror,
+ * used by the party at x 118-120, y 202-204 on level 2, frees Lowell (actor 80), anywhere else shows yourself */
+static int md_h_mirror(int n){
+    const world_t*w=g_wp; int x=(int)w->px, y=(int)w->py;
+    if(x>=118 && x<=120 && y>=202 && y<=204 && w->level==2) return md_dream_free(80);
+    msgcat(n,"You see yourself."); return 1; }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
@@ -17489,6 +17558,10 @@ static int md_use_run(int r,int n){
     case 30: return md_h_oil(n);
     case 63: return md_h_douse(n);
     case 60: return md_h_pour(n);
+    case 1: return md_h_read(n);
+    case 2: return md_h_ready(n);
+    case 68: return md_dream_free(87);
+    case 69: return md_h_mirror(n);
     case 34: if(idx<0&&row<0) return 0; return md_h_container(idx,row,n);
     case 44: return md_h_door(idx,n);
     case 56: return idx>=0?md_h_autodoor(idx,n):0;
@@ -21181,6 +21254,7 @@ int main(int argc, char **argv)
                   #undef MDLIVE
                   for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[a][sl]=0; equip_refold(a); }
                 { int a=use_actor(), hx, hy;                                  /* the picker and rule 60 (md_use.md §2a, §3j) */
+                  #define MDLIVE2() do{ g_wobj[g].alive=1; g_wobj[g].dirty=0; g_wobj[g].qty=1; }while(0)
                   #define MDOIL(on_) do{ g_wobj[g].alive=1; g_wobj[g].qty=1; g_inv_sel=md_pack_find(a,(on_)); (void)md_use_pack(&w,(on_)); }while(0)
                   pack_take(a,124,999); pack_take(a,235,999); pack_new(a,124,0,2);
                   MDU(152,1,0xc0); MDOIL(124); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
@@ -21198,7 +21272,35 @@ int main(int argc, char **argv)
                     g_md_ctx=g_md_cty=-1; g_se_on=0; g_next_verb=0;
                     dbg_num("MD use On the ground=", t==8 || (strstr(g_msg,"On - ")!=0 && strstr(g_msg,nm)!=0 && strstr(g_msg,"It has no effect.")!=0 && pack_count(a,124)==1)); }
                   pack_take(a,124,999); pack_take(a,235,999);
+                  { int b0=g_bot, ok; char an[40]; int k=0; for(const char*p_="worthiness of ";*p_;p_++) an[k++]=*p_; for(const char*p_=g_avatar_name;*p_&&k<38;p_++) an[k++]=*p_; an[k]=0;   /* rule 1 (§3k) */
+                    g_bot=1; g_cg.talk_flags[5]&=~0x08; g_cg.talk_flags[25]|=0x08; g_cg.talk_flags[26]&=~0x08;
+                    MDU(151,0,0); MDLIVE2(); g_mdbk_t=0; (void)md_use_map(g);
+                    ok=g_mdbk_t && strstr(g_mdbk_t,an) && strstr(g_mdbk_t,"\n Capt. Gregory Duprey\n") && !strstr(g_mdbk_t,"Sherman") && strstr(g_mdbk_t,"*Signed:");
+                    dbg_num("MD use read the affidavit=", ok);
+                    g_cg.talk_flags[25]&=~0x08;
+                    MDU(148,0,1); MDLIVE2(); g_mdbk_t=0; (void)md_use_map(g);
+                    dbg_num("MD use read a book=", g_nbook>=31 && g_mdbk_t==g_book[0] && g_mdbk_n>20 && !strncmp(g_mdbk_t,"BULLFIGHTING",12) && g_mdbk_t[g_mdbk_n-1]=='\n');
+                    MDU(243,0,200); MDLIVE2(); g_mdbk_t=0; (void)md_use_map(g);
+                    dbg_num("MD use can't read it=", g_mdbk_t && !strcmp(g_mdbk_t,"You can't read it.\n"));
+                    g_bot=b0; }
+                  { int hr=-1;                                                /* rule 2 (§3l) */
+                    for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[a][sl]=0; equip_refold(a); pack_take(a,38,999); pack_take(a,136,999);
+                    MDU(38,0,0); MDLIVE2(); (void)md_use_map(g);
+                    for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==38) hr=sl;
+                    dbg_num("MD use rubber gloves readied=", hr>=0 && strstr(g_msg,"Ready-rubber gloves")!=0 && md_pack_find(a,38)<0);
+                    pack_new(a,136,0,1); g_msg[0]=0; g_inv_sel=md_pack_find(a,136); (void)md_use_pack(&w,136); hr=-1;
+                    for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==136) hr=sl;
+                    dbg_num("MD use tongs readied=", hr>=0 && md_pack_find(a,136)<0 && strstr(g_msg,"Use-tongs\n\nReady-tongs")!=0 && strstr(g_msg,"The tongs will now protect your hands.")!=0);
+                    for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[a][sl]=0; equip_refold(a); }
+                  pack_take(a,147,999); pack_new(a,147,0,1); g_msg[0]=0; g_inv_sel=md_pack_find(a,147); (void)md_use_pack(&w,147);   /* rules 69, 68 (§3n) */
+                  dbg_num("MD use mirror shows yourself=", strstr(g_msg,"You see yourself.")!=0 && (g_cg.talk_flags[80]&0x40)==0);
+                  pack_take(a,147,999); pack_take(a,88,999); pack_new(a,88,0,1); g_cg.talk_flags[87]&=~0x40;
+                  MDU(84,0,0); MDLIVE2(); g_inv_sel=md_pack_find(a,88); (void)md_use_pack(&w,88); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                  dbg_num("MD use manuscript in the mailbox=", g_talking && g_talk_actor==87);   /* (the script reads and clears its flag 0x40) */
+                  if(g_talking) end_talk();
+                  g_cg.talk_flags[87]&=~0x40; pack_take(a,88,999);
                   #undef MDOIL
+                  #undef MDLIVE2
                 }
                 #undef MDU
               } }
