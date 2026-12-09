@@ -1,0 +1,28 @@
+# Known deviations from the reference (Martian Dreams)
+
+Games: Martian Dreams. Its rules follow its DOS GAME.EXE, read as U6's and SE's were
+(design/se_md_checklist.md). Like SE's register (se_deviations.md), it is meant to end up empty but for the
+user's choices.
+
+> Provenance
+> - Derived from: reading MD's GAME.EXE. The rule specs named in each row cite the routines read.
+> - Validated by: `make check-md-use` checks each fix below.
+> - Last updated: 2026-12-08
+
+## Fixed by the user's rule (dos-slips-intent, 2026-11-12): DOS's own slips we don't copy
+
+Where DOS's code plainly can't do what it was written to do, the engine does what it was meant to do. Each
+row says what DOS does; the engine's `g_dos_slips` setting (not yet offered to the player) puts DOS's way
+back at each slip's site.
+
+| # | Difference | Where | What DOS does |
+|---|---|---|---|
+| 1 | A door's opening lever needs the power for that door (`the lever seems stuck.`) | md_use.md §3u kind 2 | Tests the kind of the last object its search looked at (the list's last), not the door's: the test almost never refuses |
+| 2 | The surface power lever's refusal has a space between `underground` and `power` | md_use.md §3u kind 20 | Prints the two parts with nothing between them |
+
+## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
+
+| # | What DOS does | Where | The likely intent |
+|---|---|---|---|
+| 1 | The panel fastened into its cabinet never sets actor 116's flag 0x08 (nor 96's 0x04): the cabinet's quality is tested after it was replaced by the panel's | md_use.md §3x | Set them for the cabinet of quality 4, as two other repairs set 116's 0x04 and 0x10 (what reads them is not yet known) |
+| 2 | After the cable shocks the Avatar and actor 2 speaks, actor 2 keeps only its talk flag 0x04 (`and 4`), losing every other | md_use.md §3z | Clear 0x04 again (`and ~4`), as the member's talk two lines before puts its 0x10 back |

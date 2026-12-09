@@ -294,7 +294,9 @@ of them but the ones that refuse early, sound 17. Kinds:
   same number. No such door: `Strangely, nothing happens.`; no such lever: `Strangely, it doesn't move.`
   - Kind 1 locks: the door's lock bit (quality 0x80) flips; unlocked, the levers show frame 1, locked frame 0.
   - Kind 2 opens: the door 227 needs the underground power, the door 179 the surface power (md_power.md §1),
-    else `the lever seems stuck.` (so, lower case). The door (frames 0-3 shut, 4-7 moving, 8-11 open; bit 1
+    else `the lever seems stuck.` (so, lower case). (DOS tests the kind of the last object its search looked
+    at, the list's last, not the door's, so it almost never refuses: a slip, md_deviations.md 1; the engine
+    tests the door.) The door (frames 0-3 shut, 4-7 moving, 8-11 open; bit 1
     its facing) shows frame 5 or 7, the door's sound (1fa9:afd: on a music card, an effect and its pause),
     then frame 9 or 11 if it was shut (the levers frame 1), else 1 or 3 (the levers frame 0) and the sound
     again. Shut, in the dream of the minotaur (DS:0x16aa bit 0x10 and the dream DS:0x16d4 = 68), with Tiffany
@@ -317,7 +319,8 @@ of them but the ones that refuse early, sound 17. Kinds:
   1. Underground power on: off: on (2a) and the scene 2f75:43; on the coal only: off, on for good, the scene;
      on for good: `Sorry, boss, the power is on for good.`
   2. Surface power: no underground power for good: `You can't turn the surface power on until the underground`
-     `power is permanently on.` (no flip, no sound); on: `Sorry, boss.  The surface power can't be turned
+     `power is permanently on.` (no flip, no sound; DOS prints the two parts with no space between them, so
+     `undergroundpower`: a slip, md_deviations.md 2); on: `Sorry, boss.  The surface power can't be turned
      off.` (the same); else on (2c) and the scene 2f75:48.
   3. The ruby lenses: aligned: `The ruby lenses are already aligned.`; else aligned (actor 118 bit 0x20;
      actors 46, 57 and 48 their flag 0x80), 3ce:a42 with 1, the scene 2f75:57.
@@ -328,9 +331,68 @@ of them but the ones that refuse early, sound 17. Kinds:
      becomes 354, its talk flag 0x02, the scene 2f75:61.
   Else: `The lever doesn't do anything!` (no flip, no sound).
 - **21, the dream levers (0x54976), by number:** 1: the world turned (DS:0x16ae 4): `You feel a strange
-  disorientation.`, frame 1; turned back: `The world returns to normal.`, frame 0; sound 17. 2: the acting
+  disorientation.`, frame 1; turned back: `The world returns to normal.`, frame 0; sound 17. (DS:0x16ae turns
+  the walking directions by eighths, so 4 reverses them; stepping on object 465 sets it to its quality's low
+  three bits. The turning itself is built with the dream world, item 13j.) 2: the acting
   member dreams (2f5f:20); 3: 2f5f:34. Else `Strangely, the lever does nothing at all!`
 - Any other kind: `What an odd lever!`
+
+### 3v. The switch bar (rule 4: the wrench 135 On the switch bar 411; handler 0x5b2e4)
+- Loose (quality 1): a turntable (413) on the tile north-west of it (x - 1, y - 1) is needed, else `This switch
+  cannot be fixed.` (sound 5). With one: the bar takes the turntable's frame, quality 0, sound 31, `The switch is
+  fastened.`
+- Fastened (any other quality): quality 1, sound 31, `The switch is loose.`
+
+### 3w. The drill (rule 5: the wrench On the drill 440; handler 0x5b3de)
+A drill cart (439) on the drill's tile is needed, else `The drill must be installed onto a drill cart.` With
+one: a mounted drill (441, frame 1, quantity 1, kept) is made on that tile, the drill and the cart are gone,
+sound 31, `The drill's power is connected.` (`Aargh!` if no object is free.)
+
+### 3x. The panel (rule 6: the wrench On the panel 458; handler 0x5b4c1)
+- In a pack or a container (status 0x18): `It has no effect.`
+- Fastened (quality 0): quality 1, sound 31, `The panel is loose.`
+- Broken (quality bit 0x02): `It must be repaired first.` (sound 5).
+- Loose: a cabinet (457) on its tile is needed, else `Panels are only installed onto cabinets.` (sound 5). The
+  cabinet's quality says which panel fits: 0, a panel of quantity 0; 1 to 3, a panel of quantity 0 in frame
+  quality - 1; else (or a panel with a quantity) the panel whose quantity is the cabinet's quality. A wrong one:
+  `This cabinet requires a different type of panel.` (sound 5). The right one: quality 0, sound 31, `The panel
+  is fastened.`
+- DOS then tests for a cabinet of quality 4, to set actor 116's talk flag 0x08 (and, with its flag 0x01, actor
+  96's flag 0x04), as two other repairs set 116's 0x04 and 0x10; but it tests the panel's old quality (1), so
+  this never happens. An open question for the user (md_deviations.md, open 1); the engine does as DOS.
+
+### 3y. The track (rule 7: the sledge hammer 52 On the replacement track 404 To the broken track 405; handler 0x5b649)
+Sound 32, `Which section of rail needs fixing -` (so, as DOS prints it after both targets), the replacement
+track is gone and the broken track becomes a track (414) in the same frame.
+
+### 3z. The cable spool (rule 8: the pliers 53 On the cable spool 199 To the tower top 201 or a power cable 215; handler 0x5b695)
+- From afar (the power that reaches; item 13e): `The work is too precise to perform telekinetically.`
+- The underground power not on for good: `The cable does not need replacement.`
+- The acting member not the Avatar: that member's conversation is held (the talk entry 0x576d7 with 1, as
+  §3j) with actor 2's talk flag 0x10 set and DS:0x16a5 set to -1 for it, both put back after.
+- The Avatar without rubber gloves (38) readied: a flash on the Avatar (7d1:126d) and a wound of 0 to half
+  the most hit points (7d1:1d64); then, if actor 2 is within 5 tiles (2f83:2a), actor 2's flag 0x04 set and
+  actor 2's conversation held, after which DOS leaves actor 2 only flag 0x04 (`and 4`: the rest of the
+  flags are lost; an open question, md_deviations.md open 2).
+- Else: sound 31, the spool used up, the surface power on (md_power.md §2c) and its scene (2f75:48, item 13h).
+
+### 3aa. Words on what a thing is for (rules 9 and 64; handler 0x5bbfe)
+Rule 9 is a digging tool On a hole (257, 255); rule 64 is one of 77 78 131 184 199 288 293 323 427 440 442 443
+444 used alone. The handler says one line by the kind of the thing used (a table of 18 kinds at 0x5bc93):
+
+| Used | Says |
+|---|---|
+| 65, 66, 67, 263, 267, 327 (the picks, shovels and hoes) | `You can't dig any deeper.` |
+| 427 hatch | `It is stuck.` |
+| 288 dream machine | `The control panel operates the dream machine.` |
+| 199 cable spool | `You need to use pliers to attach the cable.` |
+| 131 oxium | `You will chew it instinctively.` |
+| 184 camera | `The plate in the camera has already been exposed.` |
+| 442, 443, 444 (the piles) | `You must use a shovel to move that.` |
+| 293 martian clock | `You can't determine how to read the time.` |
+| 77, 78 (the berries) | `The berries are not edible.` |
+| 323 oxygenated air machine | `You don't know how it works.` |
+| any other (the drill, 440) | `It has no effect.` |
 
 ## 4. The rules
 
@@ -340,12 +402,12 @@ of them but the ones that refuse early, sound 17. Kinds:
 | 1 | — | — | 148 151 243 | 0x5afc1 | built §3k |
 | 2 | — | — | 38 136 401 | 0x5b276 | built §3l |
 | 3 | 298 gong | — | 231 | 0x60ff6 | built §3t |
-| 4 | 411 switch bar | — | 135 | 0x5b2e4 | |
-| 5 | 440 drill | — | 135 | 0x5b3de | |
-| 6 | 458 panel | — | 135 | 0x5b4c1 | |
-| 7 | 404 replacement track | 405 broken track | 52 | 0x5b649 | |
-| 8 | 199 cable spool | 201 tower top, 215 power cable | 53 | 0x5b695 | |
-| 9 | 257 hole, 255 hole in the ice | — | 65 66 67 263 267 327 | 0x5bbfe | |
+| 4 | 411 switch bar | — | 135 | 0x5b2e4 | read §3v |
+| 5 | 440 drill | — | 135 | 0x5b3de | read §3w |
+| 6 | 458 panel | — | 135 | 0x5b4c1 | read §3x |
+| 7 | 404 replacement track | 405 broken track | 52 | 0x5b649 | read §3y |
+| 8 | 199 cable spool | 201 tower top, 215 power cable | 53 | 0x5b695 | read §3z |
+| 9 | 257 hole, 255 hole in the ice | — | 65 66 67 263 267 327 | 0x5bbfe | read §3aa |
 | 10 | 251 covered martain seed | — | 65 66 67 263 267 327 | 0x5bd1c | |
 | 11 | any | — | 65 66 67 263 267 327 | 0x5bf45 | |
 | 12 | 442 pile of rocks, 443 pile of iron ore, 444 pile of coal | any | 66 267 | 0x5c345 | |
@@ -360,7 +422,7 @@ of them but the ones that refuse early, sound 17. Kinds:
 | 21 | 130 oxium geode | — | 51 52 231 273 | 0x5bafc | |
 | 22 | 83 brass chest, 85 obsidian box, 87 steamer trunk, 304 open brass trunk | — | 51 52 231 273 | 0x5b7c9 | |
 | 23 | — | — | 418 | 0x5e3b4 | |
-| 24 | — | — | 196 311 312 | 0x54420 | read §3u |
+| 24 | — | — | 196 311 312 | 0x54420 | built §3u but the scenes (13h) and the dreams (13j) |
 | 25 | — | — | 333 | 0x5d583 | |
 | 26 | — | — | 73 74 75 76 | 0x60818 | |
 | 27 | — | — |  | 0x60b14 | |
@@ -400,7 +462,7 @@ of them but the ones that refuse early, sound 17. Kinds:
 | 61 | 290 power unit, 448 block of radium | — | 448 | 0x5ca20 | |
 | 62 | 258 dirt pile | 257 hole | 66 267 | 0x5c2bc | |
 | 63 | 118 lit lantern, 112 lit candle, 114 lit candelabra, 116 lit oil lamp, 110 lit torch | — | 110 112 114 116 118 | 0x5f340 || built §3e |
-| 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | |
+| 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | read §3aa |
 | 65 | 287 metal woman | — | 426 | 0x5b957 | |
 | 66 | — | — | 286 | 0x5ea08 | built §3o (the air check, 13f) |
 | 67 | — | — | 12 | 0x5ea3d | built §3p but the third click (13h) |
@@ -408,7 +470,7 @@ of them but the ones that refuse early, sound 17. Kinds:
 | 69 | — | — | 147 | 0x60c33 | built §3n |
 | 70 | — | — | 181 | 0x60c93 |yes, §3d |
 | 71 | 160 empty bucket | — | 160 | 0x610ee | built §3q |
-| 72 | — | — | 220 | 0x5ef03 | read §3r |
+| 72 | — | — | 220 | 0x5ef03 | built §3r but its scene (13h) |
 | 73 | 358 mechanical man | — | 449 | 0x5cd92 | |
 | 74 | any | — | 324 | 0x5ef47 | built §3s |
 
@@ -587,6 +649,7 @@ affidavit`, `read a book`, `can't read it`; `rubber gloves readied`, `tongs read
 empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air not needed`; `instruments`.
 
 ## Status
-IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 19, 28, 29, 30, 34, 44, 56, 57,
-60, 63, 66, 67 (not its third click), 68, 69, 70, 71, 74 built (with the lights' burn-down, taking off and level of light);
-0 read (with R)est), 72 read (the canals' scene); the rest to read.
+IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 19, 24 (the levers, with the
+power plant, md_power.md; not the scenes or the dreams), 28, 29, 30, 34, 44, 56, 57, 60, 63, 66, 67 (not its third click),
+68, 69, 70, 71, 72 (not its scene), 74 built (with the lights' burn-down, taking off and level of light); 0 read (with
+R)est); the rest to read.

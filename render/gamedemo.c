@@ -471,6 +471,10 @@ static uint16_t       g_anim_src[32];      /* per entry: source-frame base tile 
 static uint8_t        g_anim_n[32];        /* per entry: the AND mask on the counter (animdata.md §3) */
 static uint8_t        g_anim_sh[32];       /* per entry: the right shift after the mask             */
 #define ANIM_LAST(e) (g_anim_n[e]>>g_anim_sh[e])   /* the highest frame offset an entry shows */
+static uint16_t       g_anim_dest[32];     /* per entry: the tile it animates                       */
+static uint8_t        g_anim_run[32];      /* per entry: 1 runs, 2 runs backward, 0 stopped (md_power.md §2d) */
+static uint8_t        g_anim_m[32];        /* per entry: the mask in use (MD sets some to 0 at load, md_power.md §2e) */
+static uint8_t        g_anim_add[32];      /* per entry: added to its source frame (MD's canal water, md_power.md §2e) */
 static int            g_nanim;
 static uint32_t       g_anim_ctr;          /* current animation step                */
 static int            g_view_has_anim;     /* 1 if an ANIMDATA tile is in the map view (perf gate) */
@@ -4357,8 +4361,10 @@ static int anim_tile(int t)
     if(g_se_dev_pic && t==g_se_dev_t) return g_se_dev_pic;
     if(t>=0 && t<2048){ int e=g_anim_idx[t];
         if(g_bell_ph && e>=0 && t==basetile(236)) return (int)g_anim_src[e]+g_bell_ph-1;
-        if(e>=0 && g_anim_n[e]>0){ g_view_has_anim=1;       /* an ANIMDATA tile is in view */
-            return (int)g_anim_src[e] + (g_time_stop?0:(int)((g_anim_ctr & g_anim_n[e]) >> g_anim_sh[e])); }
+        if(e>=0 && g_anim_n[e]>0){ int r=g_anim_run[e], f=0;
+            if(r && g_anim_m[e]){ g_view_has_anim=1;          /* an ANIMDATA tile is in view (and moving) */
+                if(!g_time_stop) f=(int)(((r==2?~g_anim_ctr:g_anim_ctr) & g_anim_m[e]) >> g_anim_sh[e]); }
+            return (int)g_anim_src[e] + g_anim_add[e] + f; }
     }
     return t;
 }
@@ -8557,6 +8563,7 @@ static int ship_aboard(void){ return g_veh_kind==412; }
 static int use_transition_object(world_t *w, int idx);   /* ladders/holes (defined with the level code below) */
 static int npc_at(const world_t*w,int x,int y);           /* (defined with the NPC code below) */
 static int step_triggers(world_t *w);
+static void md_conveyor(world_t*w,int turn); static void md_power_load(void);   /* MD's power plant (md_power.md) */
 static void eggs_update(const world_t *w, int teleport); /* eggs.md §2 (defined with the egg code below) */
 static void eggs_load_level(const uint8_t *d, int32_t n, int level);
 static void temp_actors_clear(void);
@@ -9016,11 +9023,12 @@ static int player_step(world_t*w,int dx,int dy)
             hazard_check(w,1); pay(1,g_walk_cost); followers_walk(w,0); sched_run(w); } }
     if(stepped) (void)step_triggers(w);
     else if((dx||dy) && !g_veh_kind) sfx_play(1,311);   /* a bump (sound_effects.md) */
+    md_conveyor(w,1);                                   /* MD: the end of a walk runs the conveyor (md_power.md §2f) */
     return stepped; }
 /* a passed turn (wind.md §3): a raft or the balloon drifts with the wind; the world moves on */
 static int player_pass(world_t*w)
 {   if(g_veh_kind && g_veh_kind==g_on.balloon && g_wind!=WIND_CALM){ int cost=vehicle_try_move(w,0,0); if(cost>0){ vehicle_turns(w,cost); (void)step_triggers(w); return 1; } }
-    g_pts[1]=0; sched_run(w);
+    g_pts[1]=0; sched_run(w); md_conveyor(w,1);         /* MD: Pass runs the conveyor */
     return 1; }
 
 /* horses (§4): a wandering horse actor at (x,y)? (its tile sits in obj 430's frame range) */
@@ -13902,7 +13910,7 @@ static int objects_reconcile(const world_t *w)
         int ox=o->x, oy=o->y, oon=o->obj_n, mk=-1;
         for(int k=0;k<g_nmoved;k++) if(g_moved[k].idx==(uint16_t)i){ ox=g_moved[k].ox; oy=g_moved[k].oy; oon=g_moved[k].oon; mk=k; break; }
         int boat=(ON_IS(o->obj_n,g_on.ship)||ON_IS(o->obj_n,g_on.skiff)||ON_IS(o->obj_n,g_on.raft)||ON_IS(o->obj_n,g_on.balloon));
-        if(sav_patch_obj_state(d, n, surf, lv, ox, oy, oon, o->x, o->y, frame, boat?o->quality:-1, (oon!=o->obj_n)?o->obj_n:-1)){
+        if(sav_patch_obj_state(d, n, surf, lv, ox, oy, oon, o->x, o->y, frame, (boat||rules_game()==RULES_MD)?o->quality:-1, (oon!=o->obj_n)?o->obj_n:-1)){
             patched++; if(mk>=0){ g_moved[mk].ox=o->x; g_moved[mk].oy=o->y; g_moved[mk].oon=o->obj_n; }
             if(boat) (void)sav_patch_obj_qty(d, n, surf, lv, o->x, o->y, o->obj_n, (int)o->qty); } }   /* a ship centre's hull; a broken ship's raft reads 0 (cannons.md §4) */
     /* 3) readied gear (equipment.md §6): clear the party's readied bits, then mark one carried
@@ -14909,6 +14917,7 @@ static int load_game(world_t *w)
     else { int hi = horse_actor_at(w->px, w->py); if(hi >= 0) (void)horse_mount(w, hi); }
     sched_settle();
     se_remains_sync(w);                                           /* SE's dead lie as their remains again */
+    md_power_load();                                              /* MD's machines, canals and lamps as the flags say (md_power.md §2e) */
     msgcat(0, "Game restored.");
     return 1;
 }
@@ -17606,6 +17615,183 @@ static int md_h_play(int n){
     case 298: msgcat(n,"GONG!!!!"); sfx_play(15,0); break;
     default: n=msgcat(n,"You play the "); md_use_name(0,&n,idx,row,-1,ra,rs,-1,-1); msgcat(n,"."); }
     return 1; }
+/* ---- MD's power plant (md_power.md) and its levers (md_use.md §3u) ---- */
+#define MD_POWER  g_cg.talk_flags[115]   /* 0x04 the underground power, 0x10 the surface power (md_power.md §1) */
+#define MD_COAL   g_cg.talk_flags[113]   /* 0x08 the underground power runs on the coal only */
+#define MD_CANALS g_cg.talk_flags[118]   /* 0x20 water pressure, 0x40 the canals working, 0x80 their water moved on */
+static int g_md_turn;                     /* DS:0x16ae: the walking directions turned by eighths (the dream lever; its effect is 13j's) */
+static int md_machine_tile(int t){ static const int16_t B[4]={188,191,432,435}; for(int k=0;k<4;k++) if(t>=basetile(B[k])&&t<basetile(B[k]+1)) return 1; return 0; }
+static int md_canal_tile(int t){ return (t>=16&&t<=23)||(t>=192&&t<=195); }   /* 222c:8 */
+static void md_keep(int j){ if(g_wobj[j].dirty!=WOBJ_DIRTY_DROPPED && g_wobj[j].dirty!=WOBJ_DIRTY_NEW) g_wobj[j].dirty=WOBJ_DIRTY_STATE; g_view_ct++; }
+static void md_set_fr(int j,int on,int fr){   /* a map object's kind and frame, kept by the save */
+    if(g_wobj[j].dirty!=WOBJ_DIRTY_NEW) moved_register(j);
+    g_wobj[j].obj_n=(uint16_t)on; g_wobj[j].tile=(uint16_t)(basetile(on)+fr); md_keep(j); }
+static void md_obj_move(int j,int x,int y){ if(g_wobj[j].dirty!=WOBJ_DIRTY_NEW) moved_register(j); g_wobj[j].x=(uint16_t)x; g_wobj[j].y=(uint16_t)y; md_keep(j); }
+static void md_steam(int j){ int x=g_wobj[j].x, y=(g_wobj[j].y+1)&1023; if(obj_idx_at(x,y,209)<0) (void)persist_obj_new(209,1,x,y,0); }   /* a crack's steam leak */
+static void md_show_step(void){ build_blocked(); if(g_wp && !g_bot){ compose_map((world_t*)g_wp); present_map(); for(int k=0;k<13;k++) sfx_wait(); } }   /* the map drawn, then 150,000 timer counts */
+static void md_power_on(void){   /* md_power.md §2a */
+    int n=(int)g_ow.nobjs;
+    for(int e=0;e<g_nanim;e++) if(md_machine_tile(g_anim_dest[e])) g_anim_run[e]=1;
+    for(int j=0;j<n;j++){ int on, fr; if(!g_wobj[j].alive) continue; on=g_wobj[j].obj_n; fr=se_frame(j);
+        if(on==154) md_set_fr(j,154,1);
+        else if(on==201) md_set_fr(j,201,fr|4);
+        else if(on==208) md_steam(j);
+        else if(on==214) md_set_fr(j,215,fr);
+        else if(on==233 && (fr==1||fr==3)) md_set_fr(j,233,fr+4); }
+    build_blocked(); }
+static void md_power_off(void){   /* §2b */
+    for(int e=0;e<g_nanim;e++) if(md_machine_tile(g_anim_dest[e])) g_anim_run[e]=0;
+    for(int j=0;j<(int)g_ow.nobjs;j++){ int on, fr; if(!g_wobj[j].alive) continue; on=g_wobj[j].obj_n; fr=se_frame(j);
+        if(on==154) md_set_fr(j,154,0);
+        else if(on==201) md_set_fr(j,201,fr&~4);
+        else if(on==209) obj_destroy(j);
+        else if(on==215) md_set_fr(j,214,fr);
+        else if(on==233 && (fr==5||fr==7)) md_set_fr(j,233,fr-4); }
+    build_blocked(); }
+static void md_surface_power(void){   /* §2c: at night the lamp posts light */
+    if(g_hour<6||g_hour>17) for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==228) md_set_fr(j,228,7);
+    build_blocked(); }
+static void md_canal_water(int all){   /* 3ce:a42 (md_power.md §2e): the water shows its next frame */
+    if(!(MD_CANALS&0x20)) return;
+    if(MD_CANALS&0x40){ MD_CANALS|=0x80; for(int e=0;e<g_nanim;e++) if(md_canal_tile(g_anim_dest[e])) g_anim_add[e]++; }
+    if(all) for(int e=0;e<g_nanim;e++) if(g_anim_dest[e]>=1 && g_anim_dest[e]<=4) g_anim_add[e]++;
+    g_view_ct++; }
+static void md_power_load(void){   /* the power plant at load (md_power.md §2e) */
+    int on, pr, wk;
+    if(rules_game()!=RULES_MD) return;
+    on=MD_POWER&0x04; pr=MD_CANALS&0x20; wk=MD_CANALS&0x40;
+    for(int e=0;e<g_nanim;e++){ int t=g_anim_dest[e]; g_anim_m[e]=g_anim_n[e]; g_anim_add[e]=0; g_anim_run[e]=1;
+        if(md_machine_tile(t)){ if(!on) g_anim_run[e]=0; }
+        else if(md_canal_tile(t)){ g_anim_m[e]=0; g_anim_add[e]=(uint8_t)(pr&&wk); }
+        else if(t>=1&&t<=4){ g_anim_m[e]=0; g_anim_add[e]=(uint8_t)(pr!=0); }
+        else if(t==basetile(98)) g_anim_m[e]=0; }
+    for(int j=0;j<(int)g_ow.nobjs;j++){ int o, fr; if(!g_wobj[j].alive) continue; o=g_wobj[j].obj_n; fr=se_frame(j);
+        if(on){ if(o==154) md_set_fr(j,154,1); else if(o==208) md_steam(j); else if(o==233 && (fr==1||fr==3)) md_set_fr(j,233,fr+4); }
+        else { if((o==154||o==233) && (fr==5||fr==7)) md_set_fr(j,o,fr-4); else if(o==209) obj_destroy(j); } }
+    build_blocked(); }
+/* the conveyor (md_power.md §2f): Pass and every walk run it with turn 1, the coal lever with 0 */
+static int md_wrap(int d){ return d>512?d-1024:d<-512?d+1024:d; }   /* 1534:1101 */
+#define MD_BKT(x,y) (((((y)>>4)&(OBKT-1))*OBKT)+(((x)>>4)&(OBKT-1)))   /* the object bucket of a tile */
+static void md_belt_carry(world_t*w,int x,int y,int dx){   /* the coal on a belt, then all with weight and the people on it */
+    int nx=(x+dx)&1023, c=obj_idx_at(x,y,189), b=MD_BKT(x,y);
+    if(c>=0) md_obj_move(c,nx,y);
+    for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k]; const wobj_t*o=&g_wobj[j];
+        if(!o->alive||o->x!=x||o->y!=y||o->parent!=WOBJ_PARENT_NONE) continue;
+        if(o->obj_n==447 || (g_weights && o->obj_n<1024 && g_weights[o->obj_n])) md_obj_move(j,nx,y); }
+    for(int a=1;a<U6_MAX_ACTORS;a++){ int ax=0, ay=0;
+        if(a==1){ if(w->px!=x||w->py!=y) continue; } else if(!actor_pos(a,&ax,&ay)||ax!=x||ay!=y) continue;
+        se_actor_put(a,nx,y); }
+    build_blocked(); }
+static void md_belt(world_t*w,int j,int west,int wx){
+    int x=g_wobj[j].x, y=g_wobj[j].y, fr=se_frame(j);
+    if(fr==(west?2:0)){ if(!(g_wobj[j].qty&0xff)){ if(persist_obj_new(189,0,x,y,0)<0) msgcat(msg_tail(),"Aargh!\n"); g_wobj[j].qty=4; build_blocked(); }   /* the head: a coal every 4 runs */
+        g_wobj[j].qty=(uint16_t)((g_wobj[j].qty-1)&0xff); }
+    else if(fr==(west?0:2)){ int c=obj_idx_at(x,y,189); if(c>=0){ obj_destroy(c); build_blocked(); } }   /* the end: into the furnace */
+    if(!west || md_wrap(x-wx)>0) md_belt_carry(w,x,y,west?-1:1); }
+static void md_conveyor(world_t*w,int turn){
+    int wx, wy, nb=0, ne=0; static int16_t B[512], E[512];
+    if(rules_game()!=RULES_MD || !(MD_POWER&0x04)) return;
+    wx=((int)w->px-16)&0x3f8; wy=((int)w->py-16)&0x3f8;          /* the 40 x 40 area (DOS's eggs window) */
+    for(int bi=0;bi<16;bi++){ int b=(((wy>>4)+(bi>>2))&(OBKT-1))*OBKT+(((wx>>4)+(bi&3))&(OBKT-1));   /* the 4 x 4 buckets over the area */
+      for(int kk=g_obkt_start[b];kk<g_obkt_start[b+1] && nb<512;kk++){ int j=g_obkt_idx[kk]; const wobj_t*o=&g_wobj[j]; int dx, dy;
+        if(!o->alive||o->obj_n!=188||o->parent!=WOBJ_PARENT_NONE) continue;
+        dx=md_wrap(o->x-wx); dy=md_wrap(o->y-wy); if(dx<0||dx>39||dy<0||dy>39) continue;
+        { int k=nb++; while(k>0){ const wobj_t*p=&g_wobj[B[k-1]]; int px=md_wrap(p->x-wx), py=md_wrap(p->y-wy);   /* DOS's order: west to east, then north to south */
+              if(px<dx||(px==dx&&py<=dy)) break; B[k]=B[k-1]; k--; } B[k]=(int16_t)j; } } }
+    for(int k=0;k<nb;k++){ int j=B[k];
+        if(g_wobj[j].quality&1) md_belt(w,j,1,wx);                       /* westward: at once */
+        else if(md_wrap(g_wobj[j].x-wx)<39) E[ne++]=(int16_t)j; }        /* eastward: after, the last first */
+    while(ne>0) md_belt(w,E[--ne],0,wx);
+    build_blocked();
+    if(turn && (MD_COAL&0x08) && se_rand(0,6)==0){ msgcat(msg_tail(),"The conveyor belt stops.\n"); MD_POWER&=(uint8_t)~0x04; MD_COAL&=(uint8_t)~0x08; md_power_off(); } }
+static int md_valve(int n){   /* the canals (§3r): the control valve and the canal lever */
+    if(MD_CANALS&0x40){ msgcat(n,"The canals are already working."); return 0; }
+    if(MD_CANALS&0x20){ MD_CANALS|=0x40; md_canal_water(0); return 1; }   /* then the canals' scene (2f75:5c): item 13h */
+    msgcat(n,"There is no water pressure in the valve system."); return 0; }
+static int md_h_valve(int n){ return md_valve(n); }
+static int md_lever_doors(int li,int n){   /* kinds 1 and 2 (0x54496) */
+    int kind=g_wobj[li].quality, num=g_wobj[li].qty&0xff, door=-1, lv[4], nl=0, v=0;
+    for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; if(!o->alive) continue;
+        if(o->obj_n==179||o->obj_n==227){ if((o->quality&0x7f)==num) door=j; }
+        else if((o->obj_n==311||o->obj_n==312||o->obj_n==196) && o->quality<=2 && (o->qty&0xff)==num && nl<4) lv[nl++]=j; }
+    if(door<0){ msgcat(n,"Strangely, nothing happens."); return 0; }
+    if(!nl){ msgcat(n,"Strangely, it doesn't move."); return 0; }
+    if(kind==1){ int q=g_wobj[door].quality; v=(q&0x80)!=0; g_wobj[door].quality=(uint8_t)(v?q&0x7f:q|0x80); md_keep(door); }   /* the lock */
+    else { int on=g_wobj[door].obj_n, f=se_frame(door), t=on;
+        if(g_dos_slips) t=g_ow.nobjs>0?g_wobj[g_ow.nobjs-1].obj_n:0;  /* slip 1: DOS tests the last object it looked at */
+        if((t==227&&!(MD_POWER&0x04))||(t==179&&!(MD_POWER&0x10))){ msgcat(n,"the lever seems stuck."); return 0; }
+        md_set_fr(door,on,(f&2)+5); md_show_step(); sfx_play(49,0);    /* moving, the door's sound */
+        if(f<4){ md_set_fr(door,on,(f&2)+9); v=1; }
+        else { md_set_fr(door,on,(f&2)+1); v=0; }                       /* (shut on the dreamed minotaur: item 13j) */
+        sfx_play(49,0); }
+    for(int k=0;k<nl;k++) md_set_fr(lv[k],g_wobj[lv[k]].obj_n,v);
+    build_blocked(); sfx_play(17,0); return 1; }
+static void md_bridge_clear(int xa,int xb,int ya,int yb){
+    for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j];
+        if(o->alive && o->obj_n==195 && se_frame(j)!=0 && o->x>=xa && o->x<=xb && o->y>=ya && o->y<=yb) obj_destroy(j); } }
+static int md_bridge(int n){   /* kind 10, a drawbridge (overlay 81, 0x50750) */
+    const world_t*w=g_wp; int li=g_mdu.idx, num=g_wobj[li].qty&0xff, lv[2], nl=0, mk=-1, nm=0, x0=1023, y0=1023, x1=0, y1=0, len, ns, found=0;
+    if(!(MD_POWER&0x10)){ msgcat(n,"There doesn't seem to be any power for the machinery."); sfx_play(5,0); return 0; }
+    for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; if(!o->alive) continue;
+        if(o->obj_n==196 && o->quality==10 && (o->qty&0xff)==num && nl<2){ lv[nl++]=j; continue; }
+        if(o->quality==num && o->obj_n==195 && se_frame(j)==0 && nm<5){ if(mk<0) mk=j; nm++;   /* its markers */
+            if(o->x<x0) x0=o->x; if(o->x>x1) x1=o->x; if(o->y<y0) y0=o->y; if(o->y>y1) y1=o->y; } }
+    if(!nl||!nm){ msgcat(n,"Argh--drawbridge data inconsistent!"); return 0; }
+    len=g_wobj[mk].qty&0xff; ns=len&0x80; len&=0x1f;
+    if(ns){ y0-=len; y1--; } else { x0-=len; x1--; }
+    for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j];   /* what lies in the bridge's box */
+        if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x<x0||o->x>x1||o->y<y0||o->y>y1) continue;
+        if(o->obj_n==195) found=1; else { msgcat(n,"The bridge doesn't move."); sfx_play(5,0); return 0; } }
+    for(int a=1;a<U6_MAX_ACTORS;a++){ int ax=w->px, ay=w->py;          /* people too (the box holds the actors) */
+        if(a>1 && !actor_pos(a,&ax,&ay)) continue;
+        if(ax>=x0&&ax<=x1&&ay>=y0&&ay<=y1){ msgcat(n,"The bridge doesn't move."); sfx_play(5,0); return 0; } }
+    for(int k=0;k<nl;k++) md_set_fr(lv[k],196,1-found);
+    sfx_play(18,0);
+    if(found){                                                           /* out: it retracts from the far end */
+        if(ns){ md_bridge_clear(x0,x1,y0,y0); for(int y=y0+1;y<=y1;y++){ md_show_step(); md_bridge_clear(x0,x1,y,y); } }
+        else { md_bridge_clear(x0,x0,y0,y1); for(int x=x0+1;x<=x1;x++){ md_show_step(); md_bridge_clear(x,x,y0,y1); } }
+        md_show_step(); msgcat(n,"The drawbridge retracts into its slot."); }
+    else {                                                               /* in: it slides out of its slot */
+        if(ns) for(int y=y1;y>=y0;y--){ for(int x=x1;x>=x0;x--) (void)persist_obj_new(195,x==x1?3:1,x,y,num); md_show_step(); }
+        else for(int x=x1;x>=x0;x--){ for(int y=y1;y>=y0;y--) (void)persist_obj_new(195,y==y1?2:1,x,y,num); md_show_step(); }
+        msgcat(n,"The drawbridge slides out to cross the canal."); }
+    build_blocked(); return 1; }
+static int md_coal(world_t*w,int n){   /* the coal lever with the power off (0x50473) */
+    msgcat(n,"The coal begins moving down the belt."); MD_POWER|=0x04; MD_COAL|=0x08; md_power_on(); md_conveyor(w,0); return 1; }
+static int md_lever_plant(int li,int n){   /* kind 20, the power plant's levers (0x5476b) */
+    switch(g_wobj[li].qty&0xff){
+    case 1: if(MD_POWER&0x04){ if(!(MD_COAL&0x08)){ msgcat(n,"Sorry, boss, the power is on for good."); break; }
+                MD_POWER&=(uint8_t)~0x04; MD_COAL&=(uint8_t)~0x08; md_power_off(); }
+            MD_POWER|=0x04; md_power_on(); break;                              /* then the scene 2f75:43 (13h) */
+    case 2: if(!(MD_POWER&0x04)||(MD_COAL&0x08)){ msgcat(n,g_dos_slips?"You can't turn the surface power on until the undergroundpower is permanently on.":   /* slip 2 */
+                "You can't turn the surface power on until the underground power is permanently on."); return 0; }
+            if(MD_POWER&0x10){ msgcat(n,"Sorry, boss.  The surface power can't be turned off."); return 0; }
+            MD_POWER|=0x10; md_surface_power(); break;                         /* the scene 2f75:48 */
+    case 3: if(MD_CANALS&0x20){ msgcat(n,"The ruby lenses are already aligned."); break; }
+            g_cg.talk_flags[46]|=0x80; g_cg.talk_flags[57]|=0x80; g_cg.talk_flags[48]|=0x80; MD_CANALS|=0x20;
+            md_canal_water(1); break;                                          /* the scene 2f75:57 */
+    case 4: (void)md_valve(n); break;
+    case 5: if(MD_POWER&0x04){ if(!(MD_COAL&0x08)){ msgcat(n,"Power is already permanently on."); return 0; }
+                msgcat(n,"Power prematurely cut off."); MD_POWER&=(uint8_t)~0x04; MD_COAL&=(uint8_t)~0x08; md_power_off(); break; }
+            (void)md_coal((world_t*)g_wp,n); break;
+    case 6: if(actor_objn(6)!=357){ msgcat(n,"Chsheket has already been treated."); break; }
+            se_look_set(6,basetile(354)+(g_atile[6]-basetile(357))); g_cg.talk_flags[6]|=0x02; break;   /* the scene 2f75:61 */
+    default: msgcat(n,"The lever doesn't do anything!"); return 0; }
+    md_set_fr(li,g_wobj[li].obj_n,se_frame(li)^1); build_blocked(); sfx_play(17,0); return 1; }
+static int md_lever_dream(int li,int n){   /* kind 21 (0x54976) */
+    switch(g_wobj[li].qty&0xff){
+    case 1: if(g_md_turn){ msgcat(n,"The world returns to normal."); g_md_turn=0; } else { msgcat(n,"You feel a strange disorientation."); g_md_turn=4; }
+            md_set_fr(li,g_wobj[li].obj_n,g_md_turn?1:0); build_blocked(); sfx_play(17,0); return 1;
+    case 2: case 3: msgcat(n,"Nothing happens."); return 0;               /* a dream (2f5f:20, 2f5f:34): item 13j */
+    default: msgcat(n,"Strangely, the lever does nothing at all!"); return 0; } }
+static int md_h_lever(int n){   /* rule 24 (md_use.md §3u): the lever's quality is its kind, its quantity its number */
+    int li=g_mdu.idx; if(li<0){ msgcat(n,"Nothing happens."); return 0; }
+    switch(g_wobj[li].quality){
+    case 1: case 2: return md_lever_doors(li,n);
+    case 10: return md_bridge(n);
+    case 20: return md_lever_plant(li,n);
+    case 21: return md_lever_dream(li,n);
+    default: msgcat(n,"What an odd lever!"); return 0; } }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
@@ -17624,6 +17810,8 @@ static int md_use_run(int r,int n){
     case 71: return md_h_buckets(n);
     case 74: return md_h_air(n);
     case 3: case 57: return md_h_play(n);
+    case 24: return md_h_lever(n);
+    case 72: return md_h_valve(n);
     case 34: if(idx<0&&row<0) return 0; return md_h_container(idx,row,n);
     case 44: return md_h_door(idx,n);
     case 56: return idx>=0?md_h_autodoor(idx,n):0;
@@ -18690,6 +18878,7 @@ int main(int argc, char **argv)
         for(int i=0;i<g_nanim;i++){
             int dest=(ap[0]<<8)|ap[1]; int src=(ap[2]<<8)|ap[3];
             g_anim_src[i]=(uint16_t)src; g_anim_n[i]=ap[4]; g_anim_sh[i]=(uint8_t)(ap[5]&7);   /* mask, shift (animdata.md §3) */
+            g_anim_dest[i]=(uint16_t)dest; g_anim_run[i]=1; g_anim_m[i]=ap[4]; g_anim_add[i]=0;
             if(dest>=0 && dest<2048) g_anim_idx[dest]=(int16_t)i;
             ap+=6;
         }
@@ -18997,6 +19186,7 @@ int main(int argc, char **argv)
                    g_rest_counter=sav_get_rest_counter(g_savetmpl, g_objlist_off+OL_GLOB); g_alcohol=(uint8_t)sav_get_alcohol(g_savetmpl, g_objlist_off+OL_GLOB); }
                if(g_gl->load_reset) g_gl->load_reset();
                sched_settle();
+               md_power_load();
                eggs_load_level(g_savetmpl, g_savetmpl_len, 0); }                /* the surface's eggs (eggs.md) */
         /* the player's name lives in the template's objlist (0xf00) — the pack doesn't carry it;
          * a created character (g_cc_done) keeps the name it was given */
@@ -21400,6 +21590,64 @@ int main(int argc, char **argv)
                     MDU(282,0,0); MDLIVE2(); (void)md_use_map(g); ok=ok && strstr(g_msg,"Thump! Thump!")!=0;
                     pack_take(a,231,999); pack_new(a,231,0,1); MDU(298,0,0); MDLIVE2(); g_inv_sel=md_pack_find(a,231); (void)md_use_pack(&w,231); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
                     dbg_num("MD use instruments=", ok && strstr(g_msg,"GONG!!!!")!=0); pack_take(a,231,999); }
+                  { uint8_t p0=MD_POWER, c0=MD_COAL, k0=MD_CANALS; int d, lamp, pe=-1, bx=-1, by=-1, ok;   /* the levers and the power plant (md_use.md §3u, md_power.md) */
+                    #define MDLV(k_,num_) do{ MDU(196,0,(k_)); MDLIVE2(); g_wobj[g].qty=(num_); (void)md_use_map(g); }while(0)
+                    d=temp_obj_new(227,0,(ox+3)&1023,oy,0x37);
+                    MDLV(1,0x37); ok=d>=0 && (g_wobj[d].quality&0x80) && se_frame(g)==0;
+                    MDLV(1,0x37); dbg_num("MD lever locks=", ok && d>=0 && g_wobj[d].quality==0x37 && se_frame(g)==1);
+                    MD_POWER=0; MDLV(2,0x37); ok=strstr(g_msg,"the lever seems stuck.")!=0;
+                    MD_POWER=0x04; MDLV(2,0x37); dbg_num("MD lever opens a door=", ok && d>=0 && se_frame(d)==9 && se_frame(g)==1);
+                    MDLV(2,0x38); dbg_num("MD lever no door=", strstr(g_msg,"Strangely, nothing happens.")!=0);
+                    if(d>=0) obj_destroy(d);
+                    lamp=temp_obj_new(154,0,(ox+4)&1023,oy,0); for(int e=0;e<g_nanim;e++) if(md_machine_tile(g_anim_dest[e])) pe=e;
+                    MD_POWER=0; MD_COAL=0; MDLV(20,1);
+                    dbg_num("MD lever power on=", (MD_POWER&0x04) && lamp>=0 && se_frame(lamp)==1 && pe>=0 && g_anim_run[pe]==1 && se_frame(g)==1);
+                    MDLV(20,1); ok=strstr(g_msg,"Sorry, boss, the power is on for good.")!=0;
+                    MD_COAL=0x08; MDLV(20,2); ok=ok && strstr(g_msg,"underground power is permanently on.")!=0 && !(MD_POWER&0x10);
+                    MD_COAL=0; MDLV(20,2); dbg_num("MD lever surface power=", ok && (MD_POWER&0x10));
+                    MD_POWER=0; MDLV(20,5); ok=strstr(g_msg,"The coal begins moving down the belt.")!=0 && (MD_COAL&0x08) && (MD_POWER&0x04);
+                    MDLV(20,5); dbg_num("MD lever coal=", ok && strstr(g_msg,"Power prematurely cut off.")!=0 && !(MD_POWER&0x04) && lamp>=0 && se_frame(lamp)==0 && g_anim_run[pe]==0);
+                    if(lamp>=0) obj_destroy(lamp);
+                    MD_CANALS=0; MDLV(20,4); ok=strstr(g_msg,"There is no water pressure in the valve system.")!=0;
+                    MDLV(20,3); { int e1=-1; for(int e=0;e<g_nanim;e++) if(g_anim_dest[e]==1) e1=e; ok=ok && (MD_CANALS&0x20) && e1>=0 && g_anim_add[e1]==1; }
+                    MDLV(20,4); dbg_num("MD lever lenses and canals=", ok && (MD_CANALS&0x40));
+                    MDLV(5,1); ok=strstr(g_msg,"What an odd lever!")!=0;
+                    MDLV(21,1); ok=ok && strstr(g_msg,"You feel a strange disorientation.")!=0 && se_frame(g)==1;
+                    MDLV(21,1); dbg_num("MD lever odd and dream=", ok && strstr(g_msg,"The world returns to normal.")!=0 && se_frame(g)==0);
+                    for(int r=6;r<15&&bx<0;r++) for(int s=0;s<4&&bx<0;s++){ int cx=((int)w.px+(s==0?r:s==1?-r:0))&1023, cy=((int)w.py+(s==2?r:s==3?-r:0))&1023, free=1;   /* a free 5 x 2 place in the party's area */
+                        for(int j=0;j<(int)g_ow.nobjs&&free;j++){ const wobj_t*o=&g_wobj[j]; if(o->alive && o->parent==WOBJ_PARENT_NONE && md_wrap(o->x-cx)>=-4 && md_wrap(o->x-cx)<=0 && md_wrap(o->y-cy)>=0 && md_wrap(o->y-cy)<=1) free=0; }
+                        for(int a2=1;a2<U6_MAX_ACTORS&&free;a2++){ int ax=w.px, ay=w.py; if(a2>1 && !actor_pos(a2,&ax,&ay)) continue; if(md_wrap(ax-cx)>=-4 && md_wrap(ax-cx)<=0 && md_wrap(ay-cy)>=0 && md_wrap(ay-cy)<=1) free=0; }
+                        if(free){ bx=cx; by=cy; } }
+                    if(bx>=0){ int nb_=250, m1, m2, pc=0, f2=1;   /* a drawbridge three long, two wide, its number unused */
+                        for(int u=0;u<g_ow.nobjs;u++) if(g_wobj[u].alive && ((g_wobj[u].obj_n==195&&g_wobj[u].quality==nb_)||(g_wobj[u].obj_n==196&&(g_wobj[u].qty&0xff)==nb_))){ nb_--; u=-1; }
+                        m1=temp_obj_new(195,0,bx,by,nb_); m2=temp_obj_new(195,0,bx,(by+1)&1023,nb_);
+                        if(m1>=0) g_wobj[m1].qty=3;
+                        MD_POWER=0; MDLV(10,nb_); ok=strstr(g_msg,"There doesn't seem to be any power for the machinery.")!=0;
+                        MD_POWER=0x14; MDLV(10,nb_);
+                        #define MDINBOX(j_) (md_wrap(g_wobj[j_].x-bx)>=-3 && md_wrap(g_wobj[j_].x-bx)<=-1 && md_wrap(g_wobj[j_].y-by)>=0 && md_wrap(g_wobj[j_].y-by)<=1)
+                        for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==195 && se_frame(j)!=0 && MDINBOX(j)){ pc++; if(g_wobj[j].y==((by+1)&1023) && se_frame(j)!=2) f2=0; }
+                        ok=ok && strstr(g_msg,"The drawbridge slides out to cross the canal.")!=0 && pc==6 && f2 && se_frame(g)==1;
+                        MDLV(10,nb_); pc=0; for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==195 && se_frame(j)!=0 && MDINBOX(j)) pc++;
+                        #undef MDINBOX
+                        dbg_num("MD lever drawbridge=", ok && strstr(g_msg,"The drawbridge retracts into its slot.")!=0 && pc==0 && se_frame(g)==0);
+                        if(m1>=0) obj_destroy(m1); if(m2>=0) obj_destroy(m2);
+                        { int b0=temp_obj_new(188,0,(bx-2)&1023,by,1), b1=temp_obj_new(188,1,(bx-1)&1023,by,1), b2=temp_obj_new(188,2,bx,by,1), c1, c2, c3;   /* a westward belt (md_power.md §2f) */
+                          if(b2>=0) g_wobj[b2].qty=0; build_blocked();
+                          MD_POWER=0x04; MD_COAL=0; md_conveyor(&w,0); c1=obj_idx_at((bx-1)&1023,by,189);
+                          md_conveyor(&w,0); c2=obj_idx_at((bx-2)&1023,by,189);
+                          md_conveyor(&w,0); c3=obj_idx_at((bx-2)&1023,by,189);
+                          dbg_num("MD conveyor carries coal=", c1>=0 && c2>=0 && c3<0 && b2>=0 && (g_wobj[b2].qty&0xff)==1);
+                          if(b0>=0) obj_destroy(b0); if(b1>=0) obj_destroy(b1); if(b2>=0) obj_destroy(b2);
+                          for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==189 && md_wrap(g_wobj[j].x-bx)>=-3 && md_wrap(g_wobj[j].x-bx)<=0 && g_wobj[j].y==by) obj_destroy(j); } }
+                    MD_POWER=0; MD_CANALS=0x60; md_power_load();
+                    { int okl=1, n98=0; for(int e=0;e<g_nanim;e++){ int t=g_anim_dest[e];
+                          if(md_machine_tile(t) && g_anim_run[e]) okl=0;
+                          if(md_canal_tile(t) && (g_anim_m[e]||g_anim_add[e]!=1)) okl=0;
+                          if(t==basetile(98)){ n98=1; if(g_anim_m[e]) okl=0; } }
+                      dbg_num("MD power at load=", okl && n98); }
+                    MD_POWER=p0; MD_COAL=c0; MD_CANALS=k0; g_md_turn=0; md_power_load();
+                    #undef MDLV
+                  }
                   #undef MDOIL
                   #undef MDLIVE2
                 }

@@ -1,7 +1,7 @@
 # Rules: Martian Dreams' power plant (the power, the canals, the machines)
 
 Games: Martian Dreams only.
-Implemented by: render/gamedemo.c (to be built with the levers, md_use.md §3u)
+Implemented by: render/gamedemo.c (md_power_on, md_power_off, md_surface_power, md_canal_water, md_power_load, md_conveyor; anim_tile's run states)
 Tracked in: /docs/INDEX.md  ·  Milestone: MD item 13d
 
 > Provenance
@@ -11,7 +11,8 @@ Tracked in: /docs/INDEX.md  ·  Milestone: MD item 13d
 >                  the load routine 0x22831 (its power part 0x22c9e-0x22f82), the tile animation tick 0x120ed.
 > - References   : none (DOS code only).
 > - Tools        : objdump -mi8086 over md.bin / md_ovl.bin; ~/src/u6e-re/dos/md_ovl_map.txt.
-> - Validated by  : NOT YET validated (read only; nothing built).
+> - Validated by  : `make check-md-use` (the levers turning the power, the lenses and canals, the coal, the conveyor carrying coal,
+>                  the state at load); not yet compared with DOS running.
 > - Confidence   : probable (read)
 > - Last updated : 2026-12-08
 
@@ -84,7 +85,8 @@ Martian Dreams only.
 The conveyor's stop roll: 26ce:27 (0, 6), the game's random range, 1 in 7 each call with 1.
 
 ## 5. Test hooks
-None yet.
+`make check-md-use`: `lever power on`, `lever surface power`, `lever coal`, `lever lenses and canals`, `conveyor carries coal`,
+`power at load`.
 
 ## 6. Open questions
 - 222c:8 (which tiles are canal water).
@@ -92,4 +94,5 @@ None yet.
 - 1534:1101, the area's edge test, read by its use only.
 
 ## 7. Status
-IN PROGRESS: read in part; nothing built.
+IN PROGRESS: 2a-2f built. Not built: the scenes the levers start (item 13h). Where DOS acts on every object it holds,
+the engine acts on the objects of the level the party is on (DOS holds those near the party).
