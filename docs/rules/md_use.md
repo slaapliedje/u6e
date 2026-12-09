@@ -402,12 +402,12 @@ Rule 9 is a digging tool On a hole (257, 255); rule 64 is one of 77 78 131 184 1
 | 1 | — | — | 148 151 243 | 0x5afc1 | built §3k |
 | 2 | — | — | 38 136 401 | 0x5b276 | built §3l |
 | 3 | 298 gong | — | 231 | 0x60ff6 | built §3t |
-| 4 | 411 switch bar | — | 135 | 0x5b2e4 | read §3v |
-| 5 | 440 drill | — | 135 | 0x5b3de | read §3w |
-| 6 | 458 panel | — | 135 | 0x5b4c1 | read §3x |
-| 7 | 404 replacement track | 405 broken track | 52 | 0x5b649 | read §3y |
-| 8 | 199 cable spool | 201 tower top, 215 power cable | 53 | 0x5b695 | read §3z |
-| 9 | 257 hole, 255 hole in the ice | — | 65 66 67 263 267 327 | 0x5bbfe | read §3aa |
+| 4 | 411 switch bar | — | 135 | 0x5b2e4 | built §3v |
+| 5 | 440 drill | — | 135 | 0x5b3de | built §3w |
+| 6 | 458 panel | — | 135 | 0x5b4c1 | built §3x |
+| 7 | 404 replacement track | 405 broken track | 52 | 0x5b649 | built §3y |
+| 8 | 199 cable spool | 201 tower top, 215 power cable | 53 | 0x5b695 | built §3z but from afar (13e) and the scene (13h) |
+| 9 | 257 hole, 255 hole in the ice | — | 65 66 67 263 267 327 | 0x5bbfe | built §3aa |
 | 10 | 251 covered martain seed | — | 65 66 67 263 267 327 | 0x5bd1c | |
 | 11 | any | — | 65 66 67 263 267 327 | 0x5bf45 | |
 | 12 | 442 pile of rocks, 443 pile of iron ore, 444 pile of coal | any | 66 267 | 0x5c345 | |
@@ -462,7 +462,7 @@ Rule 9 is a digging tool On a hole (257, 255); rule 64 is one of 77 78 131 184 1
 | 61 | 290 power unit, 448 block of radium | — | 448 | 0x5ca20 | |
 | 62 | 258 dirt pile | 257 hole | 66 267 | 0x5c2bc | |
 | 63 | 118 lit lantern, 112 lit candle, 114 lit candelabra, 116 lit oil lamp, 110 lit torch | — | 110 112 114 116 118 | 0x5f340 || built §3e |
-| 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | read §3aa |
+| 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | built §3aa |
 | 65 | 287 metal woman | — | 426 | 0x5b957 | |
 | 66 | — | — | 286 | 0x5ea08 | built §3o (the air check, 13f) |
 | 67 | — | — | 12 | 0x5ea3d | built §3p but the third click (13h) |
@@ -649,7 +649,7 @@ affidavit`, `read a book`, `can't read it`; `rubber gloves readied`, `tongs read
 empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air not needed`; `instruments`.
 
 ## Status
-IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 19, 24 (the levers, with the
-power plant, md_power.md; not the scenes or the dreams), 28, 29, 30, 34, 44, 56, 57, 60, 63, 66, 67 (not its third click),
+IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 4, 5, 6, 7, 8 (not from afar or its scene), 9, 19, 24 (the levers,
+with the power plant, md_power.md; not the scenes or the dreams), 64, 28, 29, 30, 34, 44, 56, 57, 60, 63, 66, 67 (not its third click),
 68, 69, 70, 71, 72 (not its scene), 74 built (with the lights' burn-down, taking off and level of light); 0 read (with
 R)est); the rest to read.

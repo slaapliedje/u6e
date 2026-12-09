@@ -6805,7 +6805,7 @@ static void md_talk(int id){ se_talk(id); }
 static int npc_at(const world_t*w,int x,int y); static void se_door_vanish(int idx); static int use_actor_fwd(void);
 static cvm_status talk_vm(int id,int32_t got,int look);
 static int g_se_counter;                         /* EVENT 149 adds 1 (DOS keeps it; nothing here reads it yet) */
-static void end_talk(void);
+static void end_talk(void); static void md_talk_done(void);
 static int hatch_creature(const world_t*w,int x,int y,int obj_n,int align);
 static void hatched_worktype(int s,int wt);
 static int se_rand(int lo,int hi){ return lo+(int)rng_range(&g_crng,(uint32_t)(hi-lo+1)); }
@@ -6991,7 +6991,8 @@ static void u6_talk(int id)
 /* close the conversation panel (BYE / walk away) */
 static void end_talk(void)
 { if(g_talking && TALK_SCROLL){ talk_scroll_keep(); g_transcript[0]=0; g_tgen++; }   /* U6: the talk stays in the scroll */
-  g_talking=0; g_await_input=0; g_inlen=0; g_inbuf[0]=0; conv_palette_leave(); }   /* ST: restore game palette */
+  g_talking=0; g_await_input=0; g_inlen=0; g_inbuf[0]=0; conv_palette_leave();   /* ST: restore game palette */
+  md_talk_done(); }                                                                  /* MD: a flag set for this talk put back (md_use.md §3z) */
 
 /* feed the typed keyword/number to the paused VM and resume it. The transcript
  * shows this exchange (echoed input + the NPC's reply); we keep the box open
@@ -17792,6 +17793,65 @@ static int md_h_lever(int n){   /* rule 24 (md_use.md §3u): the lever's quality
     case 20: return md_lever_plant(li,n);
     case 21: return md_lever_dream(li,n);
     default: msgcat(n,"What an odd lever!"); return 0; } }
+/* rules 4-9 and 64 (md_use.md §3v-§3z and the hints) */
+static int g_md_tf_a=-1, g_md_tf_and=0xff;   /* a talk flag DOS sets for one conversation and puts back after (§3z) */
+static int md_talk_flagged(int who,int a,int set,int keep){ g_cg.talk_flags[a]|=(uint8_t)set; g_md_tf_a=a; g_md_tf_and=keep; se_talk_open(who); return 0; }
+static void md_talk_done(void){ if(g_md_tf_a>=0){ g_cg.talk_flags[g_md_tf_a]&=(uint8_t)g_md_tf_and; g_md_tf_a=-1; } }
+static int md_h_switchbar(int n){   /* rule 4 (§3v) */
+    int s=g_mdu.on_idx, r=g_mdu.on_row, q=s>=0?g_wobj[s].quality:r>=0?g_ow.inv[r].quality:0, t=-1;
+    if(q==1){ if(s>=0) t=obj_idx_at((g_wobj[s].x-1)&1023,(g_wobj[s].y-1)&1023,413);
+        if(t<0){ msgcat(n,"This switch cannot be fixed."); sfx_play(5,0); return 0; }
+        md_set_fr(s,411,se_frame(t)); g_wobj[s].quality=0; build_blocked(); sfx_play(31,0); msgcat(n,"The switch is fastened."); return 1; }
+    if(s>=0){ g_wobj[s].quality=1; md_keep(s); } else if(r>=0) g_ow.inv[r].quality=1;
+    sfx_play(31,0); msgcat(n,"The switch is loose."); return 1; }
+static int md_h_drill(int n){   /* rule 5 (§3w) */
+    int d=g_mdu.on_idx, c=d>=0?obj_idx_at(g_wobj[d].x,g_wobj[d].y,439):-1, m;
+    if(c<0){ msgcat(n,"The drill must be installed onto a drill cart."); return 0; }
+    m=persist_obj_new(441,1,g_wobj[d].x,g_wobj[d].y,0); if(m<0){ msgcat(n,"Aargh!"); return 0; }
+    obj_destroy(d); obj_destroy(c); build_blocked(); sfx_play(31,0); msgcat(n,"The drill's power is connected."); return 1; }
+static int md_h_panel(int n){   /* rule 6 (§3x) */
+    int p=g_mdu.on_idx, q, k, c, cq, ok;
+    if(p<0||g_wobj[p].parent!=WOBJ_PARENT_NONE){ msgcat(n,"It has no effect."); return 0; }   /* in a pack or a container */
+    q=g_wobj[p].quality; k=g_wobj[p].qty&0xff;
+    if(!q){ g_wobj[p].quality=1; md_keep(p); sfx_play(31,0); msgcat(n,"The panel is loose."); return 1; }
+    if(q&2){ msgcat(n,"It must be repaired first."); sfx_play(5,0); return 0; }
+    c=obj_idx_at(g_wobj[p].x,g_wobj[p].y,457);
+    if(c<0){ msgcat(n,"Panels are only installed onto cabinets."); sfx_play(5,0); return 0; }
+    cq=g_wobj[c].quality; ok=!cq?!k:(cq<=3&&!k)?se_frame(p)==cq-1:cq==k;
+    if(!ok){ msgcat(n,"This cabinet requires a different type of panel."); sfx_play(5,0); return 0; }
+    g_wobj[p].quality=(uint8_t)(q-1); md_keep(p); sfx_play(31,0); msgcat(n,"The panel is fastened.");
+    return 1; }   /* (DOS's flags for the cabinet of quality 4 never come: md_deviations.md open 1) */
+static int md_h_track(int n){   /* rule 7 (§3y) */
+    int b=g_mdu.to_idx, br=g_mdu.to_row;
+    sfx_play(32,0); msgcat(n,"Which section of rail needs fixing -");
+    if(b>=0) md_set_fr(b,414,se_frame(b));
+    else if(br>=0){ int f=(int)g_ow.inv[br].tile-basetile(g_ow.inv[br].obj_n); g_ow.inv[br].obj_n=414; g_ow.inv[br].tile=(uint16_t)(basetile(414)+f); }
+    mdth_take(g_mdu.on_idx,g_mdu.on_row,g_mdu.on_ra,g_mdu.on_rs,0,0); build_blocked(); return 1; }
+static int md_h_cable(int n){   /* rule 8 (§3z) */
+    int a=use_actor();
+    if(!(MD_POWER&0x04)||(MD_COAL&0x08)){ msgcat(n,"The cable does not need replacement."); return 0; }
+    if(a!=1) return md_talk_flagged(a,2,0x10,0xff&~0x10);                 /* the member says why (DS:0x16a5's -1 for it not kept) */
+    if(!has_readied(1,38)){ const world_t*w=g_wp; int ax, ay;
+        se_flash((int)w->px,(int)w->py); actor_wound(0,1,se_rand(0,g_amaxhp[1]/2),0);
+        if(actor_pos(2,&ax,&ay) && md_wrap(ax-(int)w->px)>-5 && md_wrap(ax-(int)w->px)<5 && md_wrap(ay-(int)w->py)>-5 && md_wrap(ay-(int)w->py)<5 && tile_seen(w,md_wrap(ax-(int)w->px),md_wrap(ay-(int)w->py)))
+            return md_talk_flagged(2,2,0x04,0x04);                          /* DOS keeps only 0x04 after (md_deviations.md open 2) */
+        return 0; }
+    sfx_play(31,0); mdth_take(g_mdu.on_idx,g_mdu.on_row,g_mdu.on_ra,g_mdu.on_rs,0,0);
+    MD_POWER|=0x10; md_surface_power(); return 1; }                       /* then the scene 2f75:48 (13h) */
+static int md_h_hint(int n){   /* rules 9 and 64 (0x5bbfe): a word on the thing used */
+    int on=mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs); const char*t="It has no effect.";
+    switch(on){
+    case 65: case 66: case 67: case 263: case 267: case 327: t="You can't dig any deeper."; break;
+    case 427: t="It is stuck."; break;
+    case 288: t="The control panel operates the dream machine."; break;
+    case 199: t="You need to use pliers to attach the cable."; break;
+    case 131: t="You will chew it instinctively."; break;
+    case 184: t="The plate in the camera has already been exposed."; break;
+    case 442: case 443: case 444: t="You must use a shovel to move that."; break;
+    case 293: t="You can't determine how to read the time."; break;
+    case 77: case 78: t="The berries are not edible."; break;
+    case 323: t="You don't know how it works."; break; }
+    msgcat(n,t); return 0; }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
@@ -17811,6 +17871,12 @@ static int md_use_run(int r,int n){
     case 74: return md_h_air(n);
     case 3: case 57: return md_h_play(n);
     case 24: return md_h_lever(n);
+    case 4: return md_h_switchbar(n);
+    case 5: return md_h_drill(n);
+    case 6: return md_h_panel(n);
+    case 7: return md_h_track(n);
+    case 8: return md_h_cable(n);
+    case 9: case 64: return md_h_hint(n);
     case 72: return md_h_valve(n);
     case 34: if(idx<0&&row<0) return 0; return md_h_container(idx,row,n);
     case 44: return md_h_door(idx,n);
@@ -21647,6 +21713,47 @@ int main(int argc, char **argv)
                       dbg_num("MD power at load=", okl && n98); }
                     MD_POWER=p0; MD_COAL=c0; MD_CANALS=k0; g_md_turn=0; md_power_load();
                     #undef MDLV
+                  }
+                  { uint8_t p0=MD_POWER, c0=MD_COAL; int t, c, ok;   /* rules 4-9 and 64 (md_use.md §3v-§3aa) */
+                    #define MDTOOL(tool_) do{ g_inv_sel=md_pack_find(a,(tool_)); (void)md_use_pack(&w,(tool_)); }while(0)
+                    #define MDON(i_,r_) do{ if(g_se_on==SEON_MD) (void)md_use_target((i_),(r_),-1); }while(0)
+                    pack_take(a,135,999); pack_new(a,135,0,1);
+                    t=temp_obj_new(413,2,(ox-1)&1023,(oy-1)&1023,0);
+                    MDU(411,0,1); MDLIVE2(); MDTOOL(135); MDON(g,-1);
+                    ok=strstr(g_msg,"The switch is fastened.")!=0 && se_frame(g)==2 && g_wobj[g].quality==0;
+                    MDU(411,2,0); MDLIVE2(); MDTOOL(135); MDON(g,-1); ok=ok && strstr(g_msg,"The switch is loose.")!=0 && g_wobj[g].quality==1;
+                    if(t>=0) obj_destroy(t); build_blocked();
+                    if(obj_idx_at((ox-1)&1023,(oy-1)&1023,413)<0){ MDU(411,0,1); MDLIVE2(); MDTOOL(135); MDON(g,-1); ok=ok && strstr(g_msg,"This switch cannot be fixed.")!=0; }
+                    dbg_num("MD use switch bar=", ok);
+                    c=temp_obj_new(439,0,ox,oy,0); MDU(440,0,0); MDLIVE2(); MDTOOL(135); MDON(g,-1);
+                    { int m=obj_idx_at(ox,oy,441); dbg_num("MD use drill=", strstr(g_msg,"The drill's power is connected.")!=0 && m>=0 && !g_wobj[g].alive && (c<0||!g_wobj[c].alive)); if(m>=0) obj_destroy(m); build_blocked(); }
+                    MDU(458,0,0); MDLIVE2(); g_wobj[g].qty=0; MDTOOL(135); MDON(g,-1); ok=strstr(g_msg,"The panel is loose.")!=0 && g_wobj[g].quality==1;
+                    c=temp_obj_new(457,0,ox,oy,0); MDU(458,0,1); MDLIVE2(); g_wobj[g].qty=0; MDTOOL(135); MDON(g,-1);
+                    ok=ok && strstr(g_msg,"The panel is fastened.")!=0 && g_wobj[g].quality==0;
+                    if(c>=0) g_wobj[c].quality=5;
+                    MDU(458,0,1); MDLIVE2(); g_wobj[g].qty=0; MDTOOL(135); MDON(g,-1); ok=ok && strstr(g_msg,"This cabinet requires a different type of panel.")!=0;
+                    if(c>=0) obj_destroy(c); build_blocked();
+                    dbg_num("MD use panel=", ok); pack_take(a,135,999);
+                    pack_take(a,52,999); pack_new(a,52,0,1); pack_take(a,404,999); pack_new(a,404,0,1);
+                    MDU(405,1,0); MDLIVE2(); MDTOOL(52); MDON(-1,md_pack_find(a,404)); if(g_se_on==SEON_MDTO) (void)md_use_target(g,-1,-1);
+                    dbg_num("MD use track=", strstr(g_msg,"Which section of rail needs fixing -")!=0 && g_wobj[g].obj_n==414 && se_frame(g)==1 && md_pack_find(a,404)<0);
+                    pack_take(a,52,999); pack_take(a,404,999);
+                    pack_take(a,53,999); pack_new(a,53,0,1); pack_take(a,199,999); pack_new(a,199,0,1);
+                    #define MDCABLE() do{ MDU(201,0,0); MDLIVE2(); MDTOOL(53); MDON(-1,md_pack_find(a,199)); if(g_se_on==SEON_MDTO) (void)md_use_target(g,-1,-1); }while(0)
+                    MD_POWER=0; MD_COAL=0; MDCABLE(); ok=strstr(g_msg,"The cable does not need replacement.")!=0;
+                    if(a==1){ int h=g_ahp[1];
+                        MD_POWER=0x04; while(has_readied(1,38)){ int sl; for(sl=0;sl<EQ_NSLOTS&&g_aready[1][sl]!=38;sl++){} if(sl>=EQ_NSLOTS) break; g_aready[1][sl]=0; }
+                        MDCABLE(); if(g_talking) end_talk(); ok=ok && !(MD_POWER&0x10) && md_pack_find(a,199)>=0;
+                        g_ahp[1]=(uint8_t)h; sync_party_hp();
+                        pack_new(a,38,0,1); g_inv_sel=md_pack_find(a,38); g_msg[0]=0; (void)md_use_pack(&w,38);
+                        MDCABLE(); ok=ok && (MD_POWER&0x10) && md_pack_find(a,199)<0 && has_readied(1,38); }
+                    dbg_num("MD use cable spool=", ok); pack_take(a,53,999); pack_take(a,199,999);
+                    #undef MDCABLE
+                    pack_take(a,66,999); pack_new(a,66,0,1); MDU(257,0,0); MDLIVE2(); MDTOOL(66); MDON(g,-1); ok=strstr(g_msg,"You can't dig any deeper.")!=0;
+                    MDU(293,0,0); MDLIVE2(); (void)md_use_map(g); dbg_num("MD use hints=", ok && strstr(g_msg,"You can't determine how to read the time.")!=0);
+                    pack_take(a,66,999); MD_POWER=p0; MD_COAL=c0; md_power_load();
+                    #undef MDTOOL
+                    #undef MDON
                   }
                   #undef MDOIL
                   #undef MDLIVE2
