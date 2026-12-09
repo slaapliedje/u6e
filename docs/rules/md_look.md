@@ -8,7 +8,7 @@
 > - Tools        : objdump (8086), the RE workspace's mdread.py / fndiff.py / twin.py; tools/objsurvey
 > - Validated by : `make check-md-use` (the game booted on MD.PAK on an emulated Falcon; §6)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-07 (G)et added)
+> - Last updated : 2026-12-08 (the sprayer's flag is Bernhardt's talk flag)
 
 Implemented in render/gamedemo.c (`md_look`, `md_look_pack`, `md_counted`, `md_get`), the gl_md game layer.
 
@@ -43,7 +43,7 @@ As SE (se_look.md §1): the cursor's tile; darkness says `You see darkness.`; an
   | 314 tracking motor | quality bit 0x01, not in a pack or readied: `It appears to be loose.`; bit 0x02: `It appears to be broken.` |
   | 458 panel | by its count: 0 by its frame: 0 `These appear to be mechanical controls.`, 1 `... valve controls.`, 2 `... electrical controls.`; 4 `It appears to control a dream machine.`, 5 `... a spray system.`, 6 `... the ruby lens system.`, 7 `... the cistern valves.`; 1-3 and over 7 `You cannot decipher its purpose.`. Then quality bit 0x01 (not in a pack): `The panel is loose.`; bit 0x02: `The panel is broken.` |
   | 457 cabinet | by quality: 1 `It appears to control a mechanical system.`, 2 `... a valve system.`, 3 `... an electrical system.`, 4 `... this dream machine.`, 5 `... this spray system.`, 6 `... the ruby lens system.`, 7 `... the cistern valves.`, else `You cannot decipher what it controls.` |
-  | 276 sprayer system | quality bit 0x01 clear: `There is no rubber in the sprayer system.`, and when the flag DS:0x6f04 bit 0x20 is set and quality bit 0x02 clear, `It is also not flesh-colored.`. Bit 0x01 set: with that flag set and bit 0x02 clear, `The rubber in the sprayer system is not flesh-colored.`, else `It is ready to use.` |
+  | 276 sprayer system | quality bit 0x01 clear: `There is no rubber in the sprayer system.`, and when the flag DS:0x6f04 bit 0x20 (talk flag 0x20 of actor 62, Bernhardt) is set and quality bit 0x02 clear, `It is also not flesh-colored.`. Bit 0x01 set: with that flag set and bit 0x02 clear, `The rubber in the sprayer system is not flesh-colored.`, else `It is ready to use.` |
   | 179 closed door, 227 door | quality bit 0x80 (locked): the rest (quality − 128) 64 or more `It is apparently rusted shut.`, else `It is apparently locked.` |
   | 172 marker flag, on level 0 only | quality 1-12: the place's name (Coprates Chasma, Arsia Mons, Pavonis Mons, Ascraeus Mons, Alber Tholus, Elysium Mons, Hecates Tholus, Terra Sirenum, Noctis Labyrinthus, Deuteronicus Mensae, Syrtis Major Planum, Olympus Mons); over 12 `Aargh!`. Then the leader's place as latitude and longitude: L = (y − 512) × 240 / 1024 (whole, toward 0), ` LS ` above 0, ` -LN ` below, ` 0 ` at 0; G = (x − 512) × 360 / 1024: when G is 180, −180 or 0, `G` and a new line; then G above 0: ` (180−G)W` and a new line; G below 0: ` (G+180)E` and a new line |
   | 232 brass plaque | quality 1: `Test Plaque`; over 1: `Aargh!`; 0 nothing |

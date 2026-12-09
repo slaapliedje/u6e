@@ -2,7 +2,8 @@
 
 Games: Martian Dreams (U6's U)se is usecode_use.md, Savage Empire's se_use.md)
 Implemented by: /render gamedemo.c — `gl_md` `.use` / `.use_pack` (`md_use_map`, `md_use_pack`, `md_use_go`,
-`md_use_target`), the tables `MD_USES` and `MD_RULES`; the lights `md_light_with`, `md_h_douse`, `md_h_burn`,
+`md_use_target`, the picker's tile `g_md_ctx`/`g_md_cty`/`g_md_far` set by `se_on_map`), the tables `MD_USES`
+and `MD_RULES`; rule 60 `md_h_pour`; the lights `md_light_with`, `md_h_douse`, `md_h_burn`,
 `md_pyre`, `md_h_oil`, and `gl_md` `.take_off` / `.burn_tick` / `.ambient` (`md_take_off`, `md_burn_tick`,
 `md_ambient`); a readied thing's quality `g_md_q`
 Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
@@ -10,7 +11,7 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 > Provenance
 > - Derived from : READING the user's own DOS Martian Dreams GAME.EXE (md.bin): U)se 0x261ac, the dispatch
 >                  0x25f0d and its helpers 0x25c31 (gather), 0x25cfe (asks?), 0x25dcd/0x25d73 (match), 0x25e6d/
->                  0x25e47 (choose); the tables at image 0x2e080 (objects) and 0x2e670 (rules); the handlers in
+>                  0x25e47 (choose), the target picker 0x25972 (and its wrapper 0x25b9f); the tables at image 0x2e080 (objects) and 0x2e670 (rules); the handlers in
 >                  the overlays 84, 86, 93 and 95 (addresses below are the overlays' linear addresses, md_ovl.bin);
 >                  for the lights also the time routine 0x12b27 (the burn-down, the level of light 0x138f8), the
 >                  unready routine 0x221e8 / 0x2213d, the find routine 0x1bc7e, the lists DS:0xd80 (unlit lights),
@@ -20,7 +21,7 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 > - Tools        : objdump -m i8086; the RE workspace's mdread.py, md_usetab.py; tools/objsurvey (names)
 > - Validated by : `make check-md-use` (MD use ... wants)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-08 (the lights, §3e-§3i)
+> - Last updated : 2026-12-08 (the target picker §2a; rule 60 §3j)
 
 ## 1. The front (0x261ac)
 
@@ -41,11 +42,23 @@ list, a **To** list (each up to eight object numbers; empty = none asked; -2 = a
    <article><target name>.` Thrown far (the distance over 1): sound 50.
 3. If any left has a To list: `To -`, a new line, a second target; keep those whose To list holds it. None
    left: `<article><name> on <article><target> to <article><second> has no effect.`
-4. A new line. Of what is left the rule whose lists are most particular wins (each list scores: a list of
+4. A new line (DS:0x1cba; also when nothing was asked, so a blank line follows the front's name). Of what is left the rule whose lists are most particular wins (each list scores: a list of
    kinds 2, none asked 1, anything 0; the On and To scores are added; on a tie the later rule wins). Its
    handler is called with the thing, the target (or none) and the second target (or none).
 
 An actor is a target by its own kind (actors are objects 0-255 in MD's object table).
+
+### 2a. The target picker (0x25972; the wrapper 0x25b9f passes the acting member's place)
+After the prompt (`On - `, or `To -` and a new line) a target is picked:
+- Cancelled: `nothing!`, and the U)se ends.
+- A thing (or an actor): its name, bare (no article: 0x1f7e9), and a new line. Carried (status bits 0x18)
+  it is in reach; on the map its distance from the acting member is measured (7d1:35a8).
+- Bare ground under the crosshair: the name of its map tile (1534:1072 for the tile, 0x1f774 for the name)
+  and a new line; the rules see the target as none (-1), so only rules that take anything or ask nothing are
+  left (rule 60's film set, §3j).
+- Out of reach: the reach is 1, plus the far-reaching power's level (md_look.md §5.1). Past it, and not on a
+  neighbouring tile (1534:1129): `Out of range!` (sound 5), and the U)se ends.
+- From afar (a distance over 1, only with the power) the dispatch plays sound 50 before the handler.
 
 ## 3. The handlers built
 
@@ -63,7 +76,7 @@ the open barrel 104, the open crate 284; handler 0x60d9c)
 ### 3c. Automatic doors (rule 56: door 227, closed door 179; handler 0x60f6e)
 Always `It is automatic and can't be opened by hand.` (DOS starts it with a back-quote, a mark its text
 printer reads; the engine leaves it out), then: quality bits 0xc0 both set `It is apparently rusted shut.`;
-else bit 0x80 `It is apparently locked.`; else the door 227 without game flag bit 0x04 (DS:0x6f39), or the
+else bit 0x80 `It is apparently locked.`; else the door 227 without talk flag bit 0x04 of actor 115, the Martian tower (DS:0x6f39 = 0x6ec6 + 115), or the
 closed door 179 without bit 0x10 there: `It has no power.` Nothing opens it by hand.
 
 ### 3d. The gate (rule 70: gate 181; handler 0x60c93)
@@ -146,6 +159,17 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
   1-10 (§6) and they are gone.
 - Anything else, actors included: `It has no effect.` (sound 5).
 
+### 3j. Oil and potash poured (rule 60: lamp oil 124, potash 235; handler 0x60520)
+- Potash not in frame 4: `It has no effect.`
+- On bare ground (§2a): the map tile 8 (the dream's film set) frees Melies: actor 81's talk flag 0x40 is set
+  (DS:0x6f17), his conversation (script 81) is held, and then DOS rescues him from the dream and the party
+  wakes (overlay 83 entries 1 and 2: the dream rescue and the waking, built with the dream, item 13h). Any
+  other ground: `It has no effect.`
+- On a door (179, 227, 421, 152, 219, 222): rusted (quality 0xc0 and over): its quality gains 0x80, that is
+  loses bit 0x80 and keeps 0x40 (0xc0 -> 0x40: neither locked nor rusted), `The door is unstuck.`, sound 4,
+  and one of what was poured is used (one off a pile, else the thing). Otherwise `This door is not rusted.`
+- On anything else, actors included: `It has no effect.` No sound in any of these.
+
 ## 4. The rules
 
 | rule | On | To | used by | handler | built |
@@ -210,7 +234,7 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
 | 57 | — | — | 280 281 282 283 | 0x60ff6 | |
 | 58 | — | — | 157 | 0x5e6ea | |
 | 59 | — | — | 158 | 0x5e835 | |
-| 60 | any | — | 124 235 | 0x60520 | |
+| 60 | any | — | 124 235 | 0x60520 | built §3j |
 | 61 | 290 power unit, 448 block of radium | — | 448 | 0x5ca20 | |
 | 62 | 258 dirt pile | 257 hole | 66 267 | 0x5c2bc | |
 | 63 | 118 lit lantern, 112 lit candle, 114 lit candelabra, 116 lit oil lamp, 110 lit torch | — | 110 112 114 116 118 | 0x5f340 || built §3e |
@@ -359,8 +383,12 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
 ## 6. Slips and open questions
 - The article before the names in `has no effect` (0x4bb6) is printed as the look's article; whether DOS
   capitals it at the start of a line is not yet watched.
-- What DOS's target picker (0x25972) allows (reach, actors, the pack) is not yet read; the engine takes the
-  thing under the crosshair or a pack row, an actor first.
+- SLIP (intent built): with bare ground as the target, `has no effect on` names object -1 in DOS (0x25ffa
+  passes the target unchecked to the name routines); the engine names the ground, as the picker just did.
+  DOS branch: name nothing.
+- The far-reaching power is not built (item 13e): the reach is 1, and sound 50 from afar never plays.
+- The engine picks an actor before the things on its tile, as the front does (§1); the picker's own order
+  for a tile holding both is not yet read.
 - The handlers not yet built answer `Nothing happens.` (an engine stand-in, not DOS's words).
 - SLIP (intent built): rubles burnt in the pack hurt actor 0 in DOS (0x52507 pushes 0), a slot no actor fills
   (the time routine skips it); the engine hurts their carrier, as the flaring money evidently means. DOS branch:
@@ -380,8 +408,9 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
 `MD use can't be used`; the lights: `MD use nothing to light with`, `torch lit with a match`, `torch burns out`,
 `lantern no fuel`, `lantern burns oil`, `oil fills the lantern`, `oil already full`, `lantern put out`, `book
 incinerated`, `flame no effect`, `rubles pyre`, `candle went out`, `lantern out of fuel`, `light level`, `readied
-lantern put out`, `lamp taken off goes out`, `lit torch taken off`, `candle into the hand`.
+lantern put out`, `lamp taken off goes out`, `lit torch taken off`, `candle into the hand`; the picker and rule 60:
+`oil unsticks the door`, `door not rusted`, `potash no effect`, `out of range`, `On the ground`.
 
 ## Status
-IN PROGRESS: the dispatch and the tables built; handlers 19, 28, 29, 30, 34, 44, 56, 63, 70 built (with the
+IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 19, 28, 29, 30, 34, 44, 56, 60, 63, 70 built (with the
 lights' burn-down, taking off and level of light); the rest to read.
