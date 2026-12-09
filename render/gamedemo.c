@@ -260,7 +260,7 @@ static char g_se_dream_txt[400]; static int g_se_dream_a=-1;
 static int g_md_dream_a=-1;                         /* MD: the dreamer while the obelisks ask (rules/md_rest.md §8) */
 /* SE's scenes in play (rules/se_scenes.md): the file playing (1-5, 0 none), its faces, scene and page, what follows */
 static int g_scene, g_scene_n, g_scene_i, g_scene_pg, g_scene_pw, g_scene_ph; static uint8_t g_scene_face[4];
-static void (*g_scene_done)(void); static char g_scene_txt[256]; static uint8_t *g_scene_pic; static int32_t g_cmid_off, g_sefe_off;
+static void (*g_scene_done)(void); static char g_scene_txt[256]; static uint8_t *g_scene_pic; static int32_t g_cmid_off, g_sefe_off; static int g_cmid_n;
 static void se_scene_start(int f,const uint8_t *faces,int n,void (*done)(void)); struct world; static void se_ending(struct world*w); static void se_scene_key(void); static void se_aiela_after(void);
 static void se_actor_xy(int a,int*x,int*y); static int se_actor_z(int a);
 static void se_song_now(int n); static void se_song_then(int n,int next); static void se_song_queue(int n,int back); static int se_place_song(int level,int fixed1); static int g_se_cur; static int g_music_group;
@@ -433,6 +433,7 @@ static int            g_cast_spell=-1;       /* the spell the armed C)ast verb w
 static int            g_casting=0;           /* 1 = the C)ast spell-selection menu is open      */
 static int            g_save_menu=0;         /* the slot page: 1 = S)ave, 2 = restore (save_load.md §2b) */
 static int            g_menu_ran=0;          /* the title menu ran: this is play, not a scene */
+static int            g_md_halt;             /* MD: Continue Game with no character made (objlist 0x1d28): GAME.EXE's refusal */
 static int            g_magic_demo=0;        /* the test stock (MAGIC.REQ, §4): no book or level gate */
 static int            g_cast_sel=-1;         /* the selected spell (dense index); stays between casts */
 static int            g_cast_undraw=0;       /* the page was closed: its strip over the map comes off */
@@ -3061,7 +3062,7 @@ static void chargen_capture(int which)
  * party {Avatar,Dupre,Shamino,Iolo} from the original SAVEGAME/OBJLIST), and character creation
  * OVERLAYS just six fields onto the Avatar: name, gender, portrait, Str, Dex, Int. No-op unless
  * character creation actually ran (a plain "Journey Onward" keeps the shipped default Avatar). */
-static void sync_party_hp(void); static void se_cc_apply(void);
+static void sync_party_hp(void); static void se_cc_apply(void); static void md_cc_apply(void);
 static void apply_chargen(void)
 {
     if(!g_cc_done) return;
@@ -3087,6 +3088,7 @@ static void apply_chargen(void)
      * portrait/status view + this honorific, not the map figure.) */
     g_avatar_title = g_cc_gender ? "milord" : "milady";
     if(g_gd==&gamedef_se) se_cc_apply();
+    if(g_gd==&gamedef_md) md_cc_apply();
 }
 
 /* U6 MAIN MENU (docs/formats/shapes.md front-end). Shows the "Ultima VI" title +
@@ -10172,6 +10174,16 @@ static void md_levers(void)
     for(int i=0;i<8;i++){ const uint8_t*p=g_mdlever+(i==k?0:(int32_t)g_mdlev_w*g_mdlev_h);
         for(int y=0;y<g_mdlev_h;y++) for(int x=0;x<g_mdlev_w;x++){ int sx=21+18*i+x, sy=169+y; uint8_t c=p[y*g_mdlev_w+x];
             ROW(sy)[sx]=c!=255?c:g_paper[(int32_t)sy*LW+sx]; } } }
+
+/* GAME.EXE's refusal with no character made (0x3c3e, md_front_end.md "Continue Game"): the frame over black, the
+ * levers, the scroll filled with the words (a space after them) and the wait mark after that; nothing else drawn */
+static void md_halt_screen(uint8_t col)
+{   static const char T[]="You must first create a character. ";
+    for(int y=0;y<LH;y++) memcpy(ROW(y),g_paper+(int32_t)y*LW,LW);
+    md_levers(); md_scroll_box();
+    enum { MR=8 }; const char*st[MR]; int ln[MR]; int rc=msg_rows(T,MSG_W/8,st,ln,MR);
+    for(int k=0;k<rc && k<MR;k++) ui_text_row(MSG_X,MSG_Y+k*MB_PITCH,st[k],ln[k],col);
+    tcur_set(MSG_X+(rc?ln[rc-1]:0)*8,MSG_Y+(rc?rc-1:0)*MB_PITCH,5,col); }   /* (the spinning mark, as at the prompt) */
 
 /* ---- command-icon bar + mouse cursor ------------------------------------ */
 
@@ -19316,10 +19328,14 @@ static void clib_parse(const uint8_t *ap,const uint8_t *end)
                 } else break;
             }
 }
-/* the tail's place, from the footer [u32 offset]["CLIB"] mkworld writes after it (memory_streaming.md) */
+/* the tail's place, from the footer [u32 offset]["CLIB"] mkworld writes after it (memory_streaming.md); and the pack's
+ * magic, so the boot runs the right game's front end before the pack is read */
+#define FE_ROOM 255                                              /* the front end block's list room (mkworld's FE_ROOM) */
+static char g_pack_magic[4];
 static void clib_find(int32_t sz)
 {   plat_file pf=plat_fopen(PACK_NAME,0); uint8_t ft[8]; g_clib_off=g_clib_len=0;
     if(pf<0) return;
+    if(plat_read_at(pf,0,ft,4)==4) memcpy(g_pack_magic,ft,4);
     if(sz>8 && plat_read_at(pf,sz-8,ft,8)==8 && ft[4]=='C'&&ft[5]=='L'&&ft[6]=='I'&&ft[7]=='B'){
         int32_t o=(int32_t)(((uint32_t)ft[0]<<24)|((uint32_t)ft[1]<<16)|((uint32_t)ft[2]<<8)|ft[3]);
         if(o>0 && o<sz-8){ g_clib_off=o; g_clib_len=sz-8-o;
@@ -19327,6 +19343,7 @@ static void clib_find(int32_t sz)
             if(sz>16 && plat_read_at(pf,sz-16,ct,8)==8 && ct[4]=='C'&&ct[5]=='M'&&ct[6]=='D'&&ct[7]=='E'){
                 int32_t L=(int32_t)(((uint32_t)ct[0]<<24)|((uint32_t)ct[1]<<16)|((uint32_t)ct[2]<<8)|ct[3]);
                 if(L>0 && sz-16-L>o){ g_cmid_off=sz-16-L; g_clib_len=g_cmid_off-o;
+                    { uint8_t cn=0; g_cmid_n=plat_read_at(pf,g_cmid_off+4,&cn,1)==1?cn:0; }   /* (MD's is empty for now: no picture buffer) */
                     if(plat_read_at(pf,g_cmid_off-8,ct,8)==8 && ct[4]=='C'&&ct[5]=='F'&&ct[6]=='E'&&ct[7]=='E'){   /* the front end's art before it: [u32 length]["CFEE"] */
                         int32_t L2=(int32_t)(((uint32_t)ct[0]<<24)|((uint32_t)ct[1]<<16)|((uint32_t)ct[2]<<8)|ct[3]);
                         if(L2>0 && g_cmid_off-8-L2>o){ g_sefe_off=g_cmid_off-8-L2; g_clib_len=g_sefe_off-o; } } } } } }
@@ -19341,7 +19358,7 @@ static uint8_t *sefe_item(int f,int it,int32_t *len)
 {   if(!g_sefe_off) return NULL;
     plat_file pf=plat_fopen(PACK_NAME,0); if(pf<0) return NULL;
     uint8_t n; uint8_t *b=NULL; int32_t p=g_sefe_off+4+3*768;
-    if(plat_read_at(pf,p,&n,1)==1){ int32_t data=p+1+64*6, at=0;   /* (the list has room for 64) */
+    if(plat_read_at(pf,p,&n,1)==1){ int32_t data=p+1+FE_ROOM*6, at=0;   /* (the list has room for FE_ROOM) */
         for(int k=0;k<n;k++){ uint8_t e[6]; if(plat_read_at(pf,p+1+k*6,e,6)!=6) break;
             int32_t l=(int32_t)(((uint32_t)e[2]<<24)|((uint32_t)e[3]<<16)|((uint32_t)e[4]<<8)|e[5]);
             if(e[0]==f && e[1]==it){ b=(uint8_t*)plat_alloc_chip((uint32_t)l); if(b && plat_read_at(pf,data+at,b,l)!=l) b=NULL; if(b) *len=l; break; }
@@ -19352,7 +19369,7 @@ static int sefe_read_into(int f,int it,uint8_t *buf,int32_t cap)
 {   if(!g_sefe_off) return 0;
     plat_file pf=plat_fopen(PACK_NAME,0); if(pf<0) return 0;
     uint8_t n; int32_t got=0, p=g_sefe_off+4+3*768;
-    if(plat_read_at(pf,p,&n,1)==1){ int32_t data=p+1+64*6, at=0;
+    if(plat_read_at(pf,p,&n,1)==1){ int32_t data=p+1+FE_ROOM*6, at=0;
         for(int k=0;k<n;k++){ uint8_t e[6]; if(plat_read_at(pf,p+1+k*6,e,6)!=6) break;
             int32_t l=(int32_t)(((uint32_t)e[2]<<24)|((uint32_t)e[3]<<16)|((uint32_t)e[4]<<8)|e[5]);
             if(e[0]==f && e[1]==it){ if(l<=cap && plat_read_at(pf,data+at,buf,l)==l) got=l; break; }
@@ -19859,6 +19876,226 @@ static int se_run_menu(int from_intro)
         if(!dirty) vsync_pump();
     }
 }
+/* ---- MD's front end (docs/design/md_front_end.md: MARTIAN.EXE). The pack's CSFE block in MD's numbering: palette 0
+ * MD_TITLE, groups (0,0) MDMENU, (1,0-2) CREATE, (2,0-5) SCENETXT, (4,0) the WOU font. Keyboard only, as DOS. ---- */
+static uint32_t mdfe_bt(void){ return plat_ticks_200hz()*91u/1000u; }       /* BIOS ticks, 18.2 a second (INT 1Ah's count) */
+static int mdfe_rand(int lo,int hi){ return lo+rng_range(&g_crng,hi-lo+1); }   /* inclusive, as 0xe59f */
+/* the text (0x52b5, 0xe7ea): the WOU font in colour col; a row ends at its last space before the running x reaches 319,
+ * rows 11 apart (the font's height), the next from x 0; align 2 centres a row in 320 - x; a '^' starts a piece 12 below
+ * the last piece's start, from x again */
+static void mdfe_text(int x,int y,const char *t,int align,uint8_t col)
+{   int py=y;
+    while(*t){ const char *e=t; while(*e && *e!='^') e++;
+        int cx=x, cy=py; const char *s=t;
+        while(s<e){ const char *brk=s, *q=s; int run=cx, nl=0;
+            while(brk<e && *brk!=' ' && *brk!='\n') brk++;                   /* (the first word's end, when no space comes) */
+            for(;;){ if(q>=e){ brk=e; break; } if(*q=='\n'){ brk=q; nl=1; break; }
+                if(*q==' ') brk=q; run+=sef_w((unsigned char)*q); q++; if(run>=319) break; }
+            int rw=sef_textw(s,(int)(brk-s)), avail=320-cx;
+            if(align==2 && rw<=avail) cx+=(avail-rw+1)>>1;
+            for(const char *c=s;c<brk;c++){ sef_glyph(cx,cy,(unsigned char)*c,col); cx+=sef_w((unsigned char)*c); }
+            s=brk+nl; while(s<e && *s==' ') s++;
+            cx=0; cy+=g_sef?g_sef[0]:11; }
+        py+=12; t=*e?e+1:e; } }
+/* line n of a SCENETXT item (lines end CR LF; line 0 is what comes before the first) copied into buf, "$P" the name */
+static void mdfe_line(const uint8_t *it,int32_t len,int n,char *buf,int cap)
+{   int32_t p=0; for(int k=0;k<n && p<len;k++){ while(p<len && it[p]!='\n') p++; p++; }
+    int o=0; while(p<len && it[p]!='\r' && it[p]!='\n' && o<cap-16){
+        if(it[p]=='$' && p+1<len && (it[p+1]|0x20)=='p'){ for(const char*q=g_cc_name;*q && o<cap-16;q++) buf[o++]=*q; p+=2; continue; }
+        buf[o++]=(char)it[p++]; }
+    buf[o]=0; }
+/* Freud's interview (0x7e7a), table DS:0x1e3: {text line (below 0 the narration, colour 4; above, Freud, colour 6), his
+ * face (CREATE item 0's shape), 1 = he writes, the wait (-1 a key, -2 A or B, -3 A, B or C, -4 the name)}; a run of
+ * entries ends at line 0 */
+static const int8_t MD_IV[93][4]={
+    {-1,1,0,-1},{-2,1,0,-1},{3,2,0,-1},{4,3,1,-1},{5,2,0,-4},{6,3,1,-1},{7,1,0,-2},{0,2,0,-1},{8,3,1,-1},{9,1,0,-1},
+    {0,2,0,-1},{10,3,1,-1},{11,1,0,-1},{0,2,0,-1},{12,2,0,-1},{13,1,0,-1},{14,1,0,-3},{0,2,0,-1},{15,3,1,-1},
+    {0,2,0,-1},{16,3,1,-1},{17,1,0,-2},{0,2,0,-1},{18,3,1,-1},{19,2,0,-2},{0,2,0,-1},{20,3,1,-1},{21,2,0,-2},
+    {0,2,0,-1},{22,3,1,-2},{0,1,0,-1},{23,3,1,-1},{24,2,0,-1},{0,2,0,-1},{25,3,1,-1},{26,3,1,-1},{0,2,0,-1},
+    {27,3,1,-1},{28,1,0,-2},{0,2,0,-1},{29,3,1,-1},{30,2,0,-1},{0,2,0,-1},{31,3,1,-1},{32,2,0,-1},{0,2,0,-1},
+    {33,3,1,-1},{34,1,0,-2},{0,2,0,-1},{35,3,1,-1},{36,1,0,-1},{0,2,0,-1},{37,3,1,-1},{38,2,0,-1},{0,2,0,-1},
+    {39,3,1,-1},{40,2,0,-1},{0,2,0,-1},{41,3,1,-1},{42,2,0,-1},{0,2,0,-1},{43,3,1,-1},{44,1,0,-2},{0,2,0,-1},
+    {45,3,1,-1},{0,2,0,-1},{46,3,1,-1},{47,1,0,-1},{0,2,0,-1},{48,3,1,-1},{49,1,0,-1},{0,2,0,-1},{50,3,1,-1},
+    {51,2,0,-2},{0,2,0,-1},{52,3,1,-1},{53,2,0,-1},{0,2,0,-1},{54,1,0,-1},{55,3,1,-1},{0,2,0,-1},{56,2,0,-1},
+    {57,3,1,-1},{0,2,0,-1},{58,3,1,-1},{59,2,0,-2},{0,2,0,-1},{60,3,1,-1},{61,1,0,-1},{0,2,0,-1},{62,3,1,-1},
+    {63,1,0,-1},{0,2,0,-1}};
+/* the creation screen's pieces, decoded once: CREATE item 0 shape 0 (the cabin, 320x128), its shapes 1-5 cut to their
+ * drawn part (Freud's face), item 2's seven writing hands, item 1 (72x43) */
+typedef struct { uint8_t *px; int w,h,x,y; } mdfe_pic;
+static mdfe_pic g_mdc_bg, g_mdc_face[6], g_mdc_hand[7], g_mdc_pad;
+static const uint8_t *g_mdc_txt; static int32_t g_mdc_txt_len;
+static int mdfe_cut(const uint8_t *lib,int32_t len,int idx,mdfe_pic *p,uint8_t *tmp)
+{   int w,h,hx=0,hy=0; p->px=0;
+    if(!lib||!u6shape_decode(lib,len,idx,&w,&h,tmp,64000)) return 0;
+    u6shape_hotspot(lib,len,idx,&hx,&hy);
+    int x0=w,y0=h,x1=-1,y1=-1;
+    for(int y=0;y<h;y++) for(int x=0;x<w;x++) if(tmp[y*w+x]!=FE_TRANSP){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+    if(x1<0) return 1;
+    p->w=x1-x0+1; p->h=y1-y0+1; p->x=x0-hx; p->y=y0-hy;
+    p->px=(uint8_t*)plat_alloc_chip((uint32_t)p->w*p->h); if(!p->px) return 0;
+    for(int y=0;y<p->h;y++) memcpy(p->px+(int32_t)y*p->w,tmp+(int32_t)(y0+y)*w+x0,(size_t)p->w);
+    return 1; }
+static void mdfe_put(const mdfe_pic *p,int x,int y){ if(p->px) blit_indexed(p->px,p->w,p->h,x+p->x,y+p->y); }
+/* one picture of the interview (0x8089-0x8221): the screen cleared, the cabin at (0,24), the face, the hand at
+ * (128 - a, 83 + b), item 1 at (89,109), the line centred from y 160 */
+static void mdc_draw(int face,int a,int b,int f,const char *line,uint8_t col)
+{   clear_bb(0); mdfe_put(&g_mdc_bg,0,24); if(face>=1&&face<=5) mdfe_put(&g_mdc_face[face],0,24);
+    mdfe_put(&g_mdc_hand[f%7],128-a,83+b); mdfe_put(&g_mdc_pad,89,109);
+    mdfe_text(0,160,line,2,col); }
+/* the name (0x83a2): letters only, 12 at most, Backspace, Enter once one is typed; drawn from (120,184) in colour 14
+ * with '_' after it while the BIOS count's bit 3 is set (and room is left); the old one drawn in colour 0 first */
+static void mdc_name(void)
+{   char buf[16]; int n=0, ph=-1; buf[0]='_'; buf[1]=0;
+    { int d; while((d=plat_input_raw())){ (void)d; } }
+    for(;;){ mdfe_text(120,184,buf,0,0);
+        int k=plat_input_raw();
+        if(k){ int a=k&0xFF;
+            if(a==0x0d && n>0) break;
+            if(a==8) n=n>0?n-1:0;
+            else if(a){ int lo=(a>='A'&&a<='Z')?a+32:a; if(lo>='a'&&lo<='z'&&n<12) buf[n++]=(char)a; } }
+        else { int p=(int)((mdfe_bt()%16)/8); if(p==ph){ vsync_pump(); continue; } }
+        ph=(int)((mdfe_bt()%16)/8);
+        buf[n]=(ph && n<12)?'_':' '; buf[n+1]=0;
+        mdfe_text(120,184,buf,0,14); rdr_present_doubled(LH); }
+    buf[n]=0; memcpy(g_cc_name,buf,(size_t)n+1); }
+/* entries from `step` until line 0 (0x7e7a); returns the last key read, lower case. Each entry draws, then waits; while
+ * it waits Freud blinks (face 4, or 5 over face 2) every 100-200 ticks for 2-10, and on a writing entry the hand moves
+ * every 2-20 ticks (a += 0-3, past 29 a new row: b += 2 mod 20; its frame steps -1..+1 round 7), but every 150-300
+ * ticks it stops for 20-80, his face 1 meanwhile. DOS rolls those waits again on each pass of a loop that runs many
+ * times a tick, so in effect each is its least: here that is what is used (md_front_end.md "Creation"). */
+static const char *g_mdc_script; static uint8_t g_mdc_trace[16]; static int g_mdc_tn;   /* a test's answers; the runs it showed */
+static int mdc_show(int step)
+{   if(g_mdc_script){ int key=-1; if(g_mdc_tn<16) g_mdc_trace[g_mdc_tn++]=(uint8_t)step;   /* (make check-md-use: nothing drawn or waited for) */
+        for(;step<93 && MD_IV[step][0];step++){ int wt=MD_IV[step][3];
+            if(wt==-4) memcpy(g_cc_name,"Test",5);
+            if(wt==-2||wt==-3) key=*g_mdc_script?*g_mdc_script++:'a'; }
+        return key; }
+    int blink=0, pause=0, a=0, b=0, f=0, key=-1; uint32_t now=mdfe_bt(), tb=now, tp=now, tw=now;
+    for(;step<93 && MD_IV[step][0];step++){
+        int ln=MD_IV[step][0], face=MD_IV[step][1], wr=MD_IV[step][2], wt=MD_IV[step][3];
+        char line[320]; mdfe_line(g_mdc_txt,g_mdc_txt_len,ln<0?-ln:ln,line,(int)sizeof line);
+        uint8_t col=ln<0?4:6; int draw=1;
+        { int d; while((d=plat_input_raw())){ (void)d; } }
+        for(;;){ now=mdfe_bt();
+            if(blink>0 && now>tb+(uint32_t)blink){ blink=0; draw=1; }
+            if(pause>0 && now>tp+(uint32_t)pause){ pause=0; draw=1; }
+            if(now>tb+100){ tb=now; blink=mdfe_rand(2,10); draw=1; }
+            if(wr && now>tw+2 && !blink){ tw=now;
+                if(now>tp+150){ tp=now; pause=mdfe_rand(20,80); }
+                if(!pause){ a+=mdfe_rand(0,3); if(a>29){ a%=30; b=(b+2)%20; }
+                    f=(int)((unsigned)(f+mdfe_rand(0,2)-1)&0xffffu)%7; }      /* (0 - 1 is 0xffff to DOS: 0xffff mod 7 = 1) */
+                draw=1; }
+            if(draw){ mdc_draw(blink?(face==2?5:4):pause?1:face,a,b,f,line,col); rdr_present_doubled(LH); draw=0; }
+            if(wt==-4){ mdc_name(); break; }
+            int k=plat_input_raw();
+            if(k){ int c=k&0xFF; if(c>='A'&&c<='Z') c+=32;   /* (DOS takes an extended key's scan code: 0x61/0x62, a PC's Ctrl-F4/F5, answer a/b; the Atari's are Undo/Help, so not here) */
+                if(wt==-1) break;
+                if(wt==-2 && c>='a' && c<='b'){ key=c; break; }
+                if(wt==-3 && c>='a' && c<='c'){ key=c; break; } }
+            vsync_pump(); } }
+    return key; }
+/* the answers (0x86ee-0x9188): which two of strength, dexterity and intelligence get the high and middle rolls; the
+ * third keeps the low one. q1 is the first answer (a: a man, b: a woman); comments on the tower and the doughnuts differ
+ * by it */
+static void mdc_tree(int st[3],int hi,int mid)
+{   enum { S, D, I };
+#define MDC_SET(h,m) (st[h]=hi, st[m]=mid)
+    int q1=mdc_show(0), q2, q3, q4, r;
+    if(q1=='a') mdc_show(8);
+    if(q1=='b') mdc_show(11);
+    q2=mdc_show(14);
+    if(q2=='a'){ mdc_show(18); q3=mdc_show(20);
+        if(q3=='a'){ q4=mdc_show(23);
+            if(q4=='a'){ r=mdc_show(29); if(r=='a'){ MDC_SET(S,I); mdc_show(q1=='a'?31:34); } else MDC_SET(I,S); }
+            else { r=mdc_show(37); if(r=='a'){ MDC_SET(I,D); mdc_show(40); } else { MDC_SET(D,I); mdc_show(43); } } }
+        else { q4=mdc_show(26);
+            if(q4=='a'){ r=mdc_show(46); if(r=='a'){ MDC_SET(S,D); mdc_show(q1=='a'?49:52); } else { MDC_SET(D,S); mdc_show(q1=='a'?58:55); } }
+            else { r=mdc_show(61); if(r=='a'){ MDC_SET(I,D); mdc_show(64); } else { MDC_SET(D,I); mdc_show(66); } } } }
+    else if(q2=='b'){ q3=mdc_show(26);
+        if(q3=='a'){ q4=mdc_show(23);
+            if(q4=='a'){ r=mdc_show(29); if(r=='a'){ MDC_SET(S,I); mdc_show(q1=='a'?31:34); } else MDC_SET(I,S); }
+            else { r=mdc_show(37); if(r=='a'){ MDC_SET(I,D); mdc_show(40); } else { MDC_SET(D,I); mdc_show(43); } } }
+        else { q4=mdc_show(20);
+            if(q4=='a'){ r=mdc_show(72); if(r=='a'){ MDC_SET(I,S); mdc_show(75); } else { MDC_SET(S,I); mdc_show(78); } }
+            else { r=mdc_show(46); if(r=='a'){ MDC_SET(S,D); mdc_show(q1=='a'?49:52); } else { MDC_SET(D,S); mdc_show(q1=='a'?58:55); } } } }
+    else { mdc_show(81); q3=mdc_show(23);
+        if(q3=='a'){ q4=mdc_show(26);
+            if(q4=='a'){ r=mdc_show(46); if(r=='a'){ MDC_SET(S,D); mdc_show(q1=='a'?49:52); } else { MDC_SET(D,S); mdc_show(q1=='a'?58:55); } }
+            else { r=mdc_show(37); if(r=='a'){ MDC_SET(I,D); mdc_show(40); } else { MDC_SET(D,I); mdc_show(43); } } }
+        else { q4=mdc_show(20);
+            if(q4=='a'){ r=mdc_show(29); if(r=='a'){ MDC_SET(S,I); mdc_show(q1=='a'?31:34); } else MDC_SET(I,S); }
+            else { r=mdc_show(84); if(r=='a'){ MDC_SET(D,S); mdc_show(87); } else { MDC_SET(S,D); mdc_show(90); } } } }
+    mdc_show(69);
+#undef MDC_SET
+    g_cc_gender=q1=='b'?0:1; }
+/* the save Continue Game resumes (the last slot used; none: the template) holds a made character: DOS reads its one
+ * SAVEGAME\OBJLIST's byte 0x1d28 */
+static int md_save_has_char(void)
+{   char p[12]; int r=0; plat_mark mk=plat_chip_mark(); int32_t n=0; uint8_t *d;
+    save_index_load(); save_path(p,g_save_idx[0],0);
+    if((d=(uint8_t*)plat_load_file(p,0,&n))){ int32_t ol=sav_objlist_off(d,n); r=ol>=0 && ol+0x1d28<n && d[ol+0x1d28]==1; }
+    else if(g_savetmpl && g_objlist_off>=0) r=g_savetmpl[g_objlist_off+0x1d28]==1;
+    plat_chip_reset(mk); return r; }
+/* Create Character (0x8557): refused while the save holds a character (the screen cleared, DOS's words centred at y 20
+ * in colour 15 until a key); the rolls high 24-26, middle 22-24, low 18-22; the interview; g_cc_* for md_cc_apply.
+ * 1 = made */
+static int md_run_create(void)
+{   if(md_save_has_char()){ plat_mark m0=plat_chip_mark(); g_sef=sefe_item(4,0,&g_sef_len);
+        if(g_sef){ clear_bb(0); mdfe_text(0,20,"Run INSTALL to remove your existing character before creating another.",2,15);
+            rdr_present_doubled(LH);
+            { int d; while((d=plat_input_raw())){ (void)d; } }
+            while(!plat_input_raw()) vsync_pump();
+            { int d; while((d=plat_input_raw())){ (void)d; } } }
+        plat_chip_reset(m0); g_sef=0; return 0; }
+    plat_mark mk=plat_chip_mark(); uint8_t *tmp=(uint8_t*)plat_alloc_chip(64000); int32_t l0=0,l1=0,l2=0;
+    const uint8_t *i0=sefe_item(1,0,&l0), *i1=sefe_item(1,1,&l1), *i2=sefe_item(1,2,&l2);
+    g_mdc_txt=sefe_item(2,5,&g_mdc_txt_len); g_sef=sefe_item(4,0,&g_sef_len);
+    int ok=tmp && i0 && i1 && i2 && g_mdc_txt && g_sef && mdfe_cut(i0,l0,0,&g_mdc_bg,tmp) && mdfe_cut(i1,l1,0,&g_mdc_pad,tmp);
+    for(int k=1;k<=5 && ok;k++) ok=mdfe_cut(i0,l0,k,&g_mdc_face[k],tmp);
+    for(int k=0;k<7 && ok;k++) ok=mdfe_cut(i2,l2,k,&g_mdc_hand[k],tmp);
+    if(ok){ rng_seed(&g_crng, plat_ticks_200hz());
+        int hi=mdfe_rand(24,26), mid=mdfe_rand(22,24), lo=mdfe_rand(18,22), st[3]={lo,lo,lo};
+        g_cc_name[0]=0; mdc_tree(st,hi,mid);
+        g_cc_str=st[0]; g_cc_dex=st[1]; g_cc_int=st[2]; g_cc_done=1; }
+    plat_chip_reset(mk); g_sef=0; g_mdc_txt=0; return ok; }
+/* a made character for play (0x91c0-0x9208): level 4, 600 experience, hit points 24 x level + 2 x strength; a woman's
+ * figure 0x158, a man's 0x157 (the frame kept), also into the two words at 0x16f1, 0x16f3; 0x15f2 = 20; made (0x1d28) */
+static void md_cc_apply(void)
+{   g_alevel[1]=4; g_aexp[1]=600; { int hp=(4*24+2*g_cc_str)&0xff; g_ahp[1]=g_amaxhp[1]=(uint8_t)hp; }
+    g_md_female=g_cc_gender?0:1;
+    if(g_savetmpl && g_objlist_off>=0){ uint8_t *d=g_savetmpl+g_objlist_off;
+        int wd=((d[0x402]|(d[0x403]<<8))&0xfc00)|(g_md_female?0x158:0x157);
+        d[0x402]=d[0x16f1]=d[0x16f3]=(uint8_t)wd; d[0x403]=d[0x16f2]=d[0x16f4]=(uint8_t)(wd>>8);
+        d[0x15f2]=20; d[0x1d27]=g_md_female; d[0x1d28]=1;
+        if(g_atile[1]!=0xffff) g_atile[1]=(uint16_t)(basetile(wd&0x3ff)+(wd>>10)); }
+    sync_party_hp(); }
+/* the menu (0x5a0c-0x5c5a): MDMENU's picture, the lit bar (shape 2) on the chosen item at (26, 130 + 17k) (DS:0xe5);
+ * up/left and down/right go round, Enter acts; Ctrl-E, Ctrl-Q or Alt-X ends the program. Returns at Continue Game.
+ * Not built yet (md_front_end.md "Order of work"): Run Introduction, About, and the opening Backspace or 120 idle seconds
+ * replays */
+static void md_run_menu(void)
+{   static const int Y[4]={130,147,164,181};
+    plat_mark mk=plat_chip_mark(); int32_t len=0; uint8_t pal[768];
+    uint8_t *lib=sefe_item(0,0,&len), *tmp=(uint8_t*)plat_alloc_chip(64000);
+    if(!lib||!tmp||!sefe_palette(0,pal)){ plat_chip_reset(mk); return; }
+    rdr_set_palette(pal,256);
+    int sel=0, dirty=1;
+    { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }
+    for(;;){
+        if(dirty){ clear_bb(0); sefe_draw(lib,len,0,0,0,tmp,64000); sefe_draw(lib,len,2,26,Y[sel],tmp,64000);
+            rdr_present_doubled(LH); dirty=0; }
+        int key=plat_input_raw(), act=-1;
+        if(key){ int a=key&0xFF, sc=(key>>8)&0xFF;
+            if(!a && (sc==0x48||sc==0x4b)){ sel=sel?sel-1:3; dirty=1; }
+            else if(!a && (sc==0x50||sc==0x4d)){ sel=sel==3?0:sel+1; dirty=1; }
+            else if(a==0x0d) act=sel;
+            else if(a==0x05||a==0x11||(!a && sc==0x2d)){ music_stop_all(); rdr_shutdown(); Pterm0(); } }
+        if(act==1){ plat_chip_reset(mk); md_run_create();
+            mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
+            if(!lib||!tmp){ plat_chip_reset(mk); return; }
+            rdr_set_palette(pal,256); dirty=1; }
+        else if(act==2){ plat_chip_reset(mk); return; }
+        if(!dirty) vsync_pump(); } }
 /* item `it` of MIDGAME`f` (1-5) from the pack: its kind (1 text, 2 picture), size and bytes into buf (up to cap); 0 = none */
 static int cmid_item(int f,int it,int *w,int *h,uint8_t *buf,int32_t cap)
 {   if(!g_cmid_off || f<1 || f>5) return 0;
@@ -20104,6 +20341,8 @@ int main(int argc, char **argv)
         fe_group_free(0);                               /* streamed: FREE the front-end region before the core loads */
         if(!g_fe_res){ g_font=NULL; g_fset=NULL; g_basepal=NULL; }   /* header pointers stay valid (static), but the core re-sets these */
     } else if (sz_fe>0) Cconws("  U6FE.PAK is not a v2 pack (rebuild: make world) - front-end skipped\r\n");
+    else if (g_sefe_off && !memcmp(g_pack_magic,"MDWT",4)){ int32_t ml=0; rdr_caps rc; rdr_get_caps(&rc);   /* MD: MARTIAN.EXE's (md_front_end.md); 256 colours for now */
+        if(rc.colors>=256 && plat_load_file("MENU.REQ",1,&ml)){ g_menu_ran=1; md_run_menu(); g_menu_journey=1; fe_leave_black(); } }
     else if (g_sefe_off){ int32_t ml=0; rdr_caps rc; rdr_get_caps(&rc);        /* SE: its own front end from the pack (se_front_end.md) */
         if((rc.colors>=256 || se_lc_have()) && plat_load_file("MENU.REQ",1,&ml)){ g_menu_ran=1;
             se_origin_fx();                                                    /* the intro first (0x4161): Origin FX, then the film */
@@ -20458,7 +20697,7 @@ int main(int argc, char **argv)
         g_libs_resident = g_libs_ok && g_lib[LIB_CONVA].data && g_lib[LIB_CONVB].data && g_lib[LIB_PORTA].data && g_lib[LIB_PORTB].data;
         g_countA=g_lib[LIB_CONVA].count;
         if(g_clib_off) clib_open(free_now >= (long)g_clib_len + 384L*1024L);
-        if(g_cmid_off && !g_scene_pic) g_scene_pic=(uint8_t*)plat_alloc_fast(160*144); }   /* the scenes' picture buffer, while there is room (rules/se_scenes.md §4) */
+        if(g_cmid_off && g_cmid_n && !g_scene_pic) g_scene_pic=(uint8_t*)plat_alloc_fast(160*144); }   /* the scenes' picture buffer, while there is room (rules/se_scenes.md §4) */
 
     if(_meminfo){ plat_mem_get_info(&_mi);
         dbg_num("MEM chip(ST-RAM)_used KB=", (int)(_mi.chip_used/1024));
@@ -22500,6 +22739,8 @@ int main(int argc, char **argv)
      * g_cc_done wins). Headless LOAD.REQ: save -> move away -> restore -> print the round-trip. */
     save_index_load(); g_save_slot=g_save_idx[0]; g_save_copy=0;   /* the slot last used (save_load.md §2b) */
     if(g_menu_journey && !g_cc_done && save_exists(g_save_slot,0)) (void)load_game(&w);
+    if(g_gd==&gamedef_md && g_menu_ran && g_cc_done && do_save(&w)){ g_msg[0]=0; g_msg_append=0; }   /* DOS writes the made character's save at once, silently (md_front_end.md "Creation") */
+    if(g_gd==&gamedef_md && g_menu_ran && g_savetmpl && g_objlist_off>=0 && !g_savetmpl[g_objlist_off+0x1d28]) g_md_halt=1;   /* no character made (md_front_end.md "Continue Game") */
     eggs_update(&w,2);                                             /* the eggs around the start (like the original's load; 2 = a load, SE hatches nothing) */
     if(!g_savetmpl && plat_fsize_path("SAVE.000")>0)                 /* the template did not fit: no eggs, no saving (memory_streaming.md) */
         msgcat(0,"Not enough memory to save: free some RAM (no resident programs) and restart.");
@@ -23615,6 +23856,30 @@ int main(int argc, char **argv)
               dbg_num("MD screen levers=", md_lever('A')==0 && md_lever('T')==1 && md_lever('U')==6 && md_lever('C')<0
                       && cmd_hit(16+5,170)==0 && cmd_hit(16+18+5,170)==2 && cmd_hit(16+7*18+5,190)==9 && cmd_hit(12,170)<0 && cmd_hit(30,160)<0);
               dbg_num("MD screen watch ticks=", md_ptile(616)>=416 && md_ptile(616)<=423); }
+            {   /* the front end (md_front_end.md "Creation"): every answer path's high and middle stats and the runs shown, as
+                 * MARTIAN.EXE 0x86ee-0x9188 reads (S D I per path, a-b x a-c x a-b x a-b x a-b); the made character's numbers */
+                static const char want[]="SIISIDDISDDSIDDISIISIDDIISSISDDSSDDSIDDISIISDSSDSIISIDDISDDSIDDISIISIDDIISSISDDSSDDSIDDISIISDSSD";
+                uint32_t sum=0; int ok=1, i=0, gk=g_cc_gender; char nk[16]; memcpy(nk,g_cc_name,16);
+                for(int q1=0;q1<2;q1++) for(int q2=0;q2<3;q2++) for(int q3=0;q3<2;q3++) for(int q4=0;q4<2;q4++) for(int r=0;r<2;r++,i++){
+                    char sc[6]={(char)('a'+q1),(char)('a'+q2),(char)('a'+q3),(char)('a'+q4),(char)('a'+r),0}; int st[3]={19,19,19};
+                    g_mdc_script=sc; g_mdc_tn=0; mdc_tree(st,26,23);
+                    char h=st[0]==26?'S':st[1]==26?'D':'I', m=st[0]==23?'S':st[1]==23?'D':'I';
+                    ok&=want[2*i]==h && want[2*i+1]==m && st[0]+st[1]+st[2]==26+23+19 && g_cc_gender==!q1 && !strcmp(g_cc_name,"Test");
+                    for(int k=0;k<g_mdc_tn;k++) sum=sum*31u+g_mdc_trace[k]; }
+                g_mdc_script=0; g_cc_gender=gk; memcpy(g_cc_name,nk,16);
+                dbg_num("MD fe tree=", ok && sum==0xac8134ebu);
+                if(g_savetmpl && g_objlist_off>=0){ uint8_t *d=g_savetmpl+g_objlist_off, kb[12]; int lv=g_alevel[1], ex=g_aexp[1], hp=g_ahp[1], mh=g_amaxhp[1], fe=g_md_female, cs=g_cc_str, cg=g_cc_gender; uint16_t at=g_atile[1];
+                    static const int OFF[12]={0x402,0x403,0x16f1,0x16f2,0x16f3,0x16f4,0x15f2,0x1d27,0x1d28,0,0,0};
+                    for(int k=0;k<9;k++) kb[k]=d[OFF[k]];
+                    g_cc_str=25; g_cc_gender=0; md_cc_apply();
+                    int wd=d[0x402]|d[0x403]<<8;
+                    ok=g_alevel[1]==4 && g_aexp[1]==600 && g_ahp[1]==146 && g_amaxhp[1]==146 && g_md_female==1 && (wd&0x3ff)==0x158
+                       && (d[0x16f1]|d[0x16f2]<<8)==wd && (d[0x16f3]|d[0x16f4]<<8)==wd && d[0x15f2]==20 && d[0x1d27]==1 && d[0x1d28]==1;
+                    g_cc_str=130; g_cc_gender=1; md_cc_apply(); ok&=g_ahp[1]==(uint8_t)(96+260) && (d[0x402]&0xff)==0x57 && d[0x1d27]==0;   /* (DOS keeps the low byte) */
+                    dbg_num("MD fe apply=", ok);
+                    for(int k=0;k<9;k++) d[OFF[k]]=kb[k];
+                    g_alevel[1]=(int8_t)lv; g_aexp[1]=ex; g_ahp[1]=(uint8_t)hp; g_amaxhp[1]=(uint8_t)mh; g_md_female=(uint8_t)fe; g_atile[1]=at; g_cc_str=cs; g_cc_gender=cg; sync_party_hp();
+                    dbg_num("MD fe refuses=", !md_save_has_char() && (d[0x1d28]=1, md_save_has_char()) && (d[0x1d28]=kb[8], 1)); } }
             dbg_num("MD look counted=", md_counted(24) && md_counted(324) && !md_counted(80));
             dbg_num("MD join full=", ({ int np=g_nparty, r; while(g_nparty<MAXPARTY && g_nparty<6){ g_party[g_nparty].actor=(uint8_t)(100+g_nparty); g_nparty++; } r=vm_join(50); g_nparty=np; r==2; }));
             if(g_savetmpl && g_objlist_off>=0){ static uint8_t keep[0x100]; int same=1, mod0=clock_minutes(&w), t118;   /* a round trip through MD's places (formats/objlist.md §4b) */
@@ -25850,6 +26115,14 @@ int main(int argc, char **argv)
     int prev_btn=0;
     uint32_t last_anim=plat_ticks_200hz(), last_cyc=last_anim, last_tcur=last_anim;  /* 200Hz-clock cadence (loop-rate independent) */
     g_verb_pts=0;                                    /* a test hook's leftovers */
+    while(g_md_halt){ int cw0=g_cw; g_cw=0; md_halt_screen(ink); present_frame();   /* GAME.EXE 0x3c3e: a key, then MARTIAN.EXE again (md_front_end.md); no pointer shown yet */
+        { int d; while((d=plat_input_raw())){ (void)d; } }
+        {   uint32_t t0=plat_ticks_200hz();
+            while(!plat_input_raw()){ if(plat_ticks_200hz()-t0>=33){ t0+=33; g_tcur_frame++; tcur_glyph(); present_frame(); } vsync_pump(); } }
+        g_tcur_x=-1; g_cw=cw0;
+        md_run_menu(); fe_leave_black(); rdr_set_palette(g_basepal,256); g_msg[0]=0; g_msg_append=0;   /* (its opening not built yet) */
+        if(g_cc_done){ apply_chargen(); if(do_save(&w)){ g_msg[0]=0; g_msg_append=0; } } else if(save_exists(g_save_slot,0)) (void)load_game(&w);
+        g_md_halt=g_savetmpl && !g_savetmpl[g_objlist_off+0x1d28]; }
     for (;;) {                                       /* interactive; holds frame for capture */
 #ifdef KEYPROF
         uint32_t kp_it=plat_ticks_200hz(); for(int k_=0;k_<18;k_++) g_kp[k_]=0; int kp_key=0;

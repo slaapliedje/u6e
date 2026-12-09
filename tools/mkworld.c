@@ -1796,10 +1796,11 @@ static long convert_midgame(const char *dir, uint8_t marker, FILE *out)
 
 /* SE's front end (docs/design/se_front_end.md): SAVAGE.PAL's three palettes (6-bit, 3 x 768) and the items of TITLE,
  * INTRO, CREATE and ENDGAME.LZC as stored (each a shape library, shapes.md; the engine decodes a picture when it shows it).
- * "CSFE" [3 x 768 palette][u8 ngroups][64 x (u8 file 0-4, u8 item, u32 len), the first ngroups used] then the items'
+ * "CSFE" [3 x 768 palette][u8 ngroups][FE_ROOM x (u8 file, u8 item, u32 len), the first ngroups used] then the items'
  * bytes in order. File 4 item 0 is SAVAGE.FNT unpacked (the WOU font); file 5 item 0 the words read from SAVAGE.EXE;
  * file 6 items 0-19 MUSIC.LZC's songs unpacked; file 7 the ST's 16 colours per screen; file 8 items 0 and 2 SAVAGE.TIM's.
  * Written in the library tail just before the scenes' block, with a trailer [u32 block length]["CFEE"]. */
+#define FE_ROOM 255                                                  /* the CSFE list's room (the engine's reader agrees) */
 static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
 {
     static const char *FN[4]={"TITLE.LZC","INTRO.LZC","CREATE.LZC","ENDGAME.LZC"};
@@ -1811,28 +1812,28 @@ static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
         else printf("SAVAGE.PAL: missing\n");
         free(b); }
     fwrite("CSFE",1,4,out); fwrite(pal,1,sizeof pal,out);
-    int ng=0; uint8_t gf[64], gi[64]; int32_t gl[64]; long cnt=ftell(out); fputc(0,out);
-    long hdr=ftell(out); for(int k=0;k<64*6;k++) fputc(0,out);       /* room for the list; filled in below */
+    int ng=0; uint8_t gf[FE_ROOM], gi[FE_ROOM]; int32_t gl[FE_ROOM]; long cnt=ftell(out); fputc(0,out);
+    long hdr=ftell(out); for(int k=0;k<FE_ROOM*6;k++) fputc(0,out);       /* room for the list; filled in below */
     for(int f=0;f<4;f++){ long fl; uint8_t *b=slurp(dir,FN[f],&fl); u6lzc_t lc;
         if(!b || !u6lzc_open(&lc,b,(int32_t)fl,marker)){ printf("%s: missing\n",FN[f]); free(b); continue; }
         int ni=u6lzc_count(&lc);
-        for(int it=0;it<ni && ng<64;it++){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item); if(n<=0) continue;
+        for(int it=0;it<ni && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item); if(n<=0) continue;
             fwrite(item,1,(size_t)n,out); gf[ng]=(uint8_t)f; gi[ng]=(uint8_t)it; gl[ng]=n; ng++; }
         free(b); }
     {   long fl; uint8_t *b=slurp(dir,"SAVAGE.FNT",&fl); u6lzc_t lc;   /* the cutscene font (fonts.md, WOU), unpacked: group (4, 0) */
-        if(b && u6lzc_open(&lc,b,(int32_t)fl,marker) && ng<64){ int32_t n=u6lzc_read(&lc,0,item,(int32_t)sizeof item);
+        if(b && u6lzc_open(&lc,b,(int32_t)fl,marker) && ng<FE_ROOM){ int32_t n=u6lzc_read(&lc,0,item,(int32_t)sizeof item);
             if(n>0){ fwrite(item,1,(size_t)n,out); gf[ng]=4; gi[ng]=0; gl[ng]=n; ng++; } }
         else printf("SAVAGE.FNT: missing\n");
         free(b); }
     {   long fl; uint8_t *b=slurp(dir,"MUSIC.LZC",&fl); u6lzc_t lc;          /* the songs, unpacked MIDI files: groups (6, 0-19) (formats/se_music.md) */
         if(b && u6lzc_open(&lc,b,(int32_t)fl,marker)){ int ni=u6lzc_count(&lc);
-            for(int it=0;it<ni && it<20 && ng<64;it++){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item);
+            for(int it=0;it<ni && it<20 && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item);
                 if(n>0){ fwrite(item,1,(size_t)n,out); gf[ng]=6; gi[ng]=(uint8_t)it; gl[ng]=n; ng++; } } }
         else printf("MUSIC.LZC: missing\n");
         free(b); }
     {   long fl; uint8_t *b=slurp(dir,"SAVAGE.TIM",&fl); u6lzc_t lc;       /* the sound effects' data (rules/se_sound_effects.md): groups (8, 0) the MT-32 */
         if(b && u6lzc_open(&lc,b,(int32_t)fl,marker)){                      /* timbres and patches, (8, 2) the PC speaker's records, as stored */
-            for(int it=0;it<=2 && ng<64;it+=2){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item);
+            for(int it=0;it<=2 && ng<FE_ROOM;it+=2){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item);
                 if(n>0){ fwrite(item,1,(size_t)n,out); gf[ng]=8; gi[ng]=(uint8_t)it; gl[ng]=n; ng++; } } }
         else printf("SAVAGE.TIM: missing\n");
         free(b); }
@@ -1840,7 +1841,7 @@ static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
         long img=0, dg=-1;                                                  /* (se_front_end.md "Strings"): [u8 n][n NUL-ended strings] */
         if(x && fl>0x40 && x[0]=='M' && x[1]=='Z'){ img=(long)(x[8]|(x[9]<<8))*16;
             for(long i=img;i+30<fl;i++) if(!memcmp(x+i,"Turbo C++ - Copyright 1990",26)){ dg=i-4; break; } }
-        if(dg>0 && ng<64){
+        if(dg>0 && ng<FE_ROOM){
             static const uint16_t OPEN[7]={0xd7c,0xdd3,0xe4f,0xebc,0xefe,0xf68,0xfc8};
             uint16_t at[96]; int na=0;
             for(int k=0;k<7;k++) at[na++]=OPEN[k];
@@ -1869,7 +1870,7 @@ static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
             {1,{{2,5,0,0,16,1},{2,5,1,10,16,0}},1},                                                             /* 7 the story so far */
             {1,{{3,0,0,0,16,1}},1},{1,{{3,0,1,1,16,1}},1},{1,{{3,0,2,2,16,1}},1},{1,{{3,0,3,3,16,1}},1},{1,{{3,0,4,4,16,1}},1} };  /* 8-12 the ending */
         static long fq[256]; static uint8_t px[64000];
-        for(int k=0;k<13 && ng<64;k++){ memset(fq,0,sizeof fq);
+        for(int k=0;k<13 && ng<FE_ROOM;k++){ memset(fq,0,sizeof fq);
             for(int pi=0;pi<6+8;pi++){ part_t q;
                 if(pi<6) q=SCR[k].p[pi]; else if(k==0){ q.f=0; q.it=(int8_t)(3+pi-6); q.lo=0; q.hi=20; q.w16=8; q.bg=0; } else break;   /* (TITLE 3-10) */
                 if(!q.w16) continue;
@@ -1895,6 +1896,42 @@ static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
     printf("  +CSFE: SAVAGE.PAL + TITLE/INTRO/CREATE/ENDGAME.LZC -> %d items (%ld B)\n",ng,L);
     (void)hdr; return L;
 }
+
+/* MD's front end (docs/design/md_front_end.md "The pack"): the same CSFE block as SE's, its own numbering. Palettes:
+ * 0 MD_TITLE.PAL, 1 STRAX.PAL (each the 768 bytes at file offset 0x30, the IFF CMAP's data, halved twice to 6 bits as
+ * MARTIAN.EXE does), 2 unused. Groups: (0, k) MDMENU.LZC, (1, k) CREATE.LZC, (2, k) SCENETXT.LZC, as stored; (4, 0)
+ * FONTS.LZC unpacked (the WOU font, fonts.md). Written where SE's goes, with the same trailer [u32 length]["CFEE"]. */
+static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
+{
+    static const struct { const char *fn; uint8_t f; } FL[4]={{"MDMENU.LZC",0},{"CREATE.LZC",1},{"SCENETXT.LZC",2},{"FONTS.LZC",4}};
+    static uint8_t item[300000]; uint8_t pal[3*768]; long start=ftell(out);
+    memset(pal,0,sizeof pal);
+    for(int k=0;k<2;k++){ long fl; uint8_t *b=slurp(dir,k?"STRAX.PAL":"MD_TITLE.PAL",&fl);
+        if(b && fl>=0x30+768) for(int i=0;i<768;i++) pal[k*768+i]=(uint8_t)(b[0x30+i]>>2);
+        else printf("%s: missing\n",k?"STRAX.PAL":"MD_TITLE.PAL");
+        free(b); }
+    fwrite("CSFE",1,4,out); fwrite(pal,1,sizeof pal,out);
+    int ng=0; uint8_t gf[FE_ROOM], gi[FE_ROOM]; int32_t gl[FE_ROOM]; long cnt=ftell(out); fputc(0,out);
+    for(int k=0;k<FE_ROOM*6;k++) fputc(0,out);                          /* room for the list; filled in below */
+    for(int f=0;f<4;f++){ long fl; uint8_t *b=slurp(dir,FL[f].fn,&fl); u6lzc_t lc;
+        if(!b || !u6lzc_open(&lc,b,(int32_t)fl,marker)){ printf("%s: missing\n",FL[f].fn); free(b); continue; }
+        int ni=u6lzc_count(&lc);
+        for(int it=0;it<ni && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item); if(n<=0) continue;
+            fwrite(item,1,(size_t)n,out); gf[ng]=FL[f].f; gi[ng]=(uint8_t)it; gl[ng]=n; ng++; }
+        free(b); }
+    long end=ftell(out);
+    fseek(out,cnt,SEEK_SET); fputc(ng,out);
+    for(int k=0;k<ng;k++){ fputc(gf[k],out); fputc(gi[k],out); be32(out,(unsigned long)gl[k]); }
+    fseek(out,end,SEEK_SET);
+    long L=end-start; be32(out,(unsigned long)L); fwrite("CFEE",1,4,out);
+    printf("  +CSFE: MD_TITLE/STRAX.PAL + MDMENU/CREATE/SCENETXT/FONTS.LZC -> %d items (%ld B)\n",ng,L);
+    return L;
+}
+/* MD's scenes block: none carried yet (its MIDGAME files come with the scenes, md_front_end.md "Order of work"); an
+ * empty CMID [u8 nfiles = 0] keeps the tail's layout, so the engine finds the front end's block before it */
+static long convert_mdmid(FILE *out)
+{   long start=ftell(out); fwrite("CMID",1,4,out); fputc(0,out);
+    long L=ftell(out)-start; be32(out,(unsigned long)L); fwrite("CMDE",1,4,out); return L; }
 
 /* Decode the SE/MD portrait library (`FACES.LZC` / `MDFACES.LZC`) and stream a
  * "CFAC" section to `out`: [4 "CFAC"][u16 nface][u16 w][u16 h][nface x w*h indices].
@@ -3130,6 +3167,7 @@ int main(int argc, char **argv)
              cv_step("Conversation art"); if(gp->talk){ convert_talk(dir, gp->talk, marker, f); convert_talk_scripts(dir, gp->talk, marker, f); }   /* SE and MD: their scripts run (converse.md §6e) */
              if(marker==U6LZC_COMP_SE){ convert_sefe(dir, marker, f);        /* the front end's art, then the scenes': never read with the tail */
                  convert_midgame(dir, marker, f); }   /* (rules/se_scenes.md §4) */
+             if(marker==U6LZC_COMP_MD){ convert_mdfe(dir, marker, f); convert_mdmid(f); }   /* (md_front_end.md) */
              be32(f,(unsigned long)tail); fwrite("CLIB",1,4,f); }   /* footer: [u32 tail offset]["CLIB"] */
     fclose(f);
 

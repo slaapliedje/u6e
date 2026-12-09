@@ -69,7 +69,13 @@ list once SE's seams exist.
     - 13g. **Panel and screens.** MDSCREEN, MDBACK, MDINV, MDFACES, FONTS, MDCURSOR as DOS draws them.  2026-12-09: DONE (md_screen.md): MD's frame and map window, the sky, the party list (5 rows, berries, HP colours), the status page with face and backdrop, the inventory (doll, readied places, pack, weights, combat mode box), the conversation's face, backdrop and name in the frame with the talk in the map window, the eight levers (pulled down while a command waits, clicks); pixel-compared with DOS's party list, status page, inventory, conversation and talk prompt. Open question 4 (paralysed HP colour). Not built: status-2 flags 0x01/0x80, the dream world's top box (13j). MDCURSOR: the pack ships its first shape (the arrow) as SE's does; DOS's per-command pointers (the magnifier for Look, seen in the DOS screens) are not read for either game.
     - 13h. **Front end and scenes.** TITLE, the intro, character creation with the Lowell interview
       (LOWELL.LZC), the MIDGAME1-D and SCENE scenes, FLASH, FLIGHT, FAIR, CABIN, MOONGATE, ENDGAME, CREDITS,
-      MUSIC and the music drivers' data.
+      MUSIC and the music drivers' data.  2026-12-09: IN PROGRESS (design/md_front_end.md): the menu, Create Character
+      (the interview is Freud's, CREATE.LZC; LOWELL.LZC belongs to the introduction: its pages, animation, name
+      entry, the answers' paths, the made character's numbers and save bytes, the "Run INSTALL" refusal) and Continue
+      Game (GAME.EXE's "You must first create a character." screen, then the menu) built and pixel-compared with
+      DOS. Next: Run Introduction (the story), About, the idle introduction and the Origin opening, the songs, the
+      scenes in play (MIDGAME), the ending, the front end on the ST. Found: MD on a 4 MB TT cannot hold its save
+      template (29 KB free at that point, before this work too); on a 4 MB Falcon it fits with 4 KB to spare.
     - 13i. **Saves.** MD's objlist layout and slots. 2026-12-09: the layout read (formats/objlist.md §4b: SE's, array for array); the engine now loads and saves MD's talk flags, combat modes, levels and globals (clock, date) at MD's places, not U6's (it had read the clock and talk flags from U6's offsets and written U6's fields into an MD table). The slots are still to do.
     - 13j. **Levels and travel.** The underground, caves and level changes, the dream world, and MD's
       vehicles (rail cars, barges, the airship), the eggs.
