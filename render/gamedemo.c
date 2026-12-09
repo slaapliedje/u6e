@@ -8801,11 +8801,12 @@ static void mantra_submit(world_t*w);
 static int do_verb_count(world_t*w);
 static int ask_count(int verb);
 static void se_dream_submit(world_t*w);
-static void entry_submit(world_t*w){ if(g_mantra==6){ se_dream_submit(w); return; } if(g_mantra==1){ mantra_submit(w); g_mantra=0; } else if(g_mantra==2){ wish_submit(w); g_mantra=0; }
+static void md_align_submit(world_t*w);
+static void entry_submit(world_t*w){ if(g_mantra==6){ se_dream_submit(w); return; } if(g_mantra==7){ g_mantra=0; md_align_submit(w); return; } if(g_mantra==1){ mantra_submit(w); g_mantra=0; } else if(g_mantra==2){ wish_submit(w); g_mantra=0; }
     else if(g_mantra==5){ g_mantra=0; (void)do_verb_count(w); }
     else { int st=g_mantra; g_mantra=0; ball_submit(w,st); } }
-static int entry_cap(void){ return g_mantra==6?12:g_mantra==1?CVM_INPUT-1:g_mantra==2?8:3; }
-static const char*entry_prompt(void){ return g_mantra==6?g_se_dream_txt:g_mantra==1?"Mantra: ":g_mantra==2?"Wish for: ":g_mantra==3?"At latitude=":g_mantra==5?"How many? ":"longitude="; }
+static int entry_cap(void){ return g_mantra==7?10:g_mantra==6?12:g_mantra==1?CVM_INPUT-1:g_mantra==2?8:3; }
+static const char*entry_prompt(void){ return g_mantra==7?"Alignment coordinate:\n":g_mantra==6?g_se_dream_txt:g_mantra==1?"Mantra: ":g_mantra==2?"Wish for: ":g_mantra==3?"At latitude=":g_mantra==5?"How many? ":"longitude="; }
 /* what U)se does alike on the map and in the pack (usecode_use.md); -1 = not one of these */
 static int g_tscope_x, g_tscope_y;
 static void spell_damage(int caster,int id,int dmg);
@@ -18243,6 +18244,126 @@ static int md_h_radium(int n){   /* rules 47 and 61 (0x5ca20) */
         if(k>=mdth_qty(ti,tr)) mdth_take(ti,tr,g_mdu.ra,g_mdu.rs,1,0); else for(int c=0;c<k;c++) mdth_take(ti,tr,g_mdu.ra,g_mdu.rs,0,0);
         build_blocked(); return 1; }
     msgcat(n,"It has no effect."); return 0; }
+/* ---- the panel (md_use.md §3ak) ---- */
+static int md_box_find(int cx,int cy,int on,int frame){   /* the last object of a kind in the 11x11 around a place (1b09:ede) */
+    int r=-1;
+    for(int j=0;j<g_ow.nobjs;j++){ int dx, dy; if(!g_wobj[j].alive||g_wobj[j].obj_n!=on||g_wobj[j].parent!=WOBJ_PARENT_NONE) continue;   /* (the party's level's objects) */
+        if(frame>=0 && se_frame(j)!=frame) continue;
+        dx=md_wrap(g_wobj[j].x-cx); dy=md_wrap(g_wobj[j].y-cy); if(dx>=-5&&dx<=5&&dy>=-5&&dy<=5) r=j; }
+    return r; }
+static int md_panel_dream(int cab,int n){   /* 4, the dream machines (0x5d843): the checks; what follows is the dreams' (item 13j) */
+    int cx=g_wobj[cab].x, cy=g_wobj[cab].y, pu, m, d100, d288;
+    if(g_cg.talk_flags[70]&0x08){ msgcat(n,"The dream machines seem to have ceased functioning."); return 0; }
+    pu=md_box_find(cx,cy,290,1); m=md_box_find(cx,cy,289,-1); d100=md_box_find(cx,cy,100,-1); d288=md_box_find(cx,cy,288,-1);
+    if(pu<0||d288<0||d100<0){ msgcat(n,"The machine does not work."); return 0; }
+    if(m>=0 && (obj_idx_at(g_wobj[m].x,g_wobj[m].y,291)>=0 || obj_idx_at(g_wobj[m].x,g_wobj[m].y,287)>=0)){ msgcat(n,"Nothing happens."); return 0; }   /* the Martian, the metal woman: 13j */
+    if(m<0 || md_live_at(g_wobj[m].x,g_wobj[m].y)<0){ msgcat(n,"There is nobody sitting in the machine."); return 0; }
+    msgcat(n,"Nothing happens."); return 0; }                            /* a dream: 13j */
+static int md_panel_sprayer(int cab,int n){   /* 5, the sprayer (0x5dbaf) */
+    int sp=md_box_find(g_wobj[cab].x,g_wobj[cab].y,276,-1), q, who;
+    if(sp<0){ msgcat(n,"Funny, no sprayer near sprayer controls!"); return 0; }
+    q=g_wobj[sp].quality;
+    if(!(q&1)){ msgcat(n,"There is no rubber in the sprayer system."); return 0; }
+    if(!(q&2)){ if(g_cg.talk_flags[62]&0x10){ msgcat(n,"The rubber in the sprayer system is not flesh-colored."); return 0; }
+        return md_talk_flagged(6,6,0x04,0xff); }
+    who=md_live_at(g_wobj[sp].x,g_wobj[sp].y);
+    if(who<0){ msgcat(n,"Nobody is standing under the sprayer."); return 0; }
+    if(who!=6){ msgcat(n,"You don't think it would be safe to coat an animal or plant with rubber."); return 0; }
+    if(actor_objn(6)!=357){ msgcat(n,"Chsheket has already been treated."); return 0; }
+    se_look_set(6,basetile(354)+(g_atile[6]-basetile(357)));             /* (then the scene 2f75:61: item 13h) */
+    return md_talk_flagged(6,6,0x22,0xdf); }
+static int md_lens_align(int n){   /* aligned: as the lever's (§3u, 3) */
+    g_cg.talk_flags[46]|=0x80; g_cg.talk_flags[57]|=0x80; g_cg.talk_flags[48]|=0x80; MD_CANALS|=0x20; md_canal_water(1); (void)n; return 1; }
+static int md_panel_lenses(int n){   /* 6, the ruby lenses (0x5dd73): the coordinate is asked */
+    if(MD_CANALS&0x20){ msgcat(n,"The ruby lenses are already aligned."); return 0; }
+    if(!(g_cg.talk_flags[46]&0x80)||!(g_cg.talk_flags[57]&0x80)||!(g_cg.talk_flags[48]&0x80)){ msgcat(n,"Some of the lenses are not responding."); return 0; }
+    g_mantra=7; g_inlen=0; g_inbuf[0]=0; msgcat(0,"Alignment coordinate:\n"); return 1; }
+static void md_align_submit(world_t*w){   /* the coordinate typed (47a:16f: a number) */
+    int v=0, neg=0, i=0, now=g_hour*100+g_minutes%60, n;
+    while(g_inbuf[i]==' ') i++;
+    if(g_inbuf[i]=='-'||g_inbuf[i]=='+'){ neg=g_inbuf[i]=='-'; i++; }
+    while(g_inbuf[i]>='0'&&g_inbuf[i]<='9'){ v=v*10+(g_inbuf[i]-'0'); if(v>99999) v=99999; i++; }
+    if(neg) v=-v;
+    n=msgcat(0,"Alignment coordinate:\n"); n=msgcat(n,g_inbuf); n=msgcat(n,"\n");
+    if(!(v>now-5 && v<now+5)){ msgcat(n,"It has no effect."); return; }
+    if(g_hour>=18||g_hour<=5){ int mm=(28-g_hour)*60+60-g_minutes%60;
+        if(!g_dos_slips) mm%=24*60;                                       /* DOS: md_deviations.md 7 */
+        n=msgcat(n,"You wait until dawn...\n"); se_time_pass(mm); }
+    (void)md_lens_align(n); (void)w;
+    md_talk_flagged(5,5,0x10,0xef); }
+static int md_h_panel_use(int n){   /* rule 45 (0x5ded3) */
+    int i=g_mdu.idx, r=g_mdu.row, q=mdth_q(i,r,g_mdu.ra,g_mdu.rs), cab;
+    if(q&2){ msgcat(n,"The panel is broken."); return 0; }
+    if(q&1||i<0){ msgcat(n,"The panel is not installed."); return 0; }
+    cab=obj_idx_at(g_wobj[i].x,g_wobj[i].y,457);
+    if(cab<0){ msgcat(n,"Panels are only installed onto cabinets."); return 0; }
+    switch(g_wobj[cab].quality){
+    case 0: msgcat(n,"You are completely unsure what you just did."); return 1;
+    case 1: msgcat(n,"You actuate the mechanism to no apparent effect."); return 1;
+    case 2: msgcat(n,"Status lights change but you see no other effect."); return 1;
+    case 3: msgcat(n,"Lights flash and change color but nothing else happens."); return 1;
+    case 4: return md_panel_dream(cab,n);
+    case 5: return md_panel_sprayer(cab,n);
+    case 6: return md_panel_lenses(n);
+    case 7: return md_valve(n);
+    default: msgcat(n,"It has no effect."); return 0; } }
+/* ---- the belt, the spray gun, the oxium bin, the sprayer system (md_use.md §3al) ---- */
+static int md_h_rollers(int n){   /* rule 46 (0x5d42a) */
+    int r=g_mdu.on_idx, x, y, c=4;
+    if(r<0){ msgcat(n,"Ooops. These rollers can never be fixed!"); return 0; }
+    x=g_wobj[r].x; y=g_wobj[r].y;
+    while(r>=0 && g_wobj[r].obj_n==192 && se_frame(r)!=0){ x=(x-1)&1023; r=obj_idx_at(x,y,192); }   /* west to the frame 0 one */
+    if(r<0){ msgcat(n,"Ooops. These rollers can never be fixed!"); return 0; }
+    while(r>=0){ md_set_fr(r,188,se_frame(r));
+        if(c==0){ c=4; if(persist_obj_new(189,0,x,y,0)<0) n=msgcat(n,"Aargh!\n"); }   /* a coal on every 5th */
+        c--; x=(x+1)&1023; r=obj_idx_at(x,y,192); }
+    mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); g_cg.talk_flags[114]|=0x04; build_blocked(); return 1; }
+static int md_h_gun_fill(int n){   /* rule 48 (0x5e008) */
+    int tool=mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs), gi=g_mdu.on_idx, gr=g_mdu.on_row, q, c;
+    if(gi<0&&gr<0){ msgcat(n,"Nothing happens."); return 0; }          /* a readied gun's charges: item 13e */
+    q=gi>=0?g_wobj[gi].quality:g_ow.inv[gr].quality; c=(gi>=0?g_wobj[gi].qty:g_ow.inv[gr].qty)&0xff;
+    if(tool==119&&q==0){ msgcat(n,"The spray gun now contains 20 charges of green paint."); c=20; q=1; }
+    else if(tool==128&&q!=0){ msgcat(n,"The spray gun now contains 10 charges of weed killer."); c=10; q=0; }
+    else { c+=10; if(c>30) c=30; msgcat(n,"The spray gun has 10 more charges."); }
+    if(gi>=0){ g_wobj[gi].qty=(uint16_t)c; g_wobj[gi].quality=(uint8_t)q; md_keep(gi); } else { g_ow.inv[gr].qty=(uint16_t)c; g_ow.inv[gr].quality=(uint8_t)q; }
+    mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); build_blocked(); return 1; }
+static const uint16_t MD_PLANTS[8]={205,408,168,170,171,300,307,299};   /* DS:0xe86 (100b:410) */
+static int md_h_spray(int n){   /* rule 49 (0x5e108) */
+    int gi=g_mdu.idx, gr=g_mdu.row, c, q, a=g_mdu.on_act, oi=g_mdu.on_idx, orow=g_mdu.on_row, on;
+    if(gi<0&&gr<0){ msgcat(n,"Nothing happens."); return 0; }          /* a readied gun's charges: item 13e */
+    c=(gi>=0?g_wobj[gi].qty:g_ow.inv[gr].qty)&0xff; q=gi>=0?g_wobj[gi].quality:g_ow.inv[gr].quality;
+    if(!c){ msgcat(n,"There is nothing in the gun."); return 0; }
+    #define MDGUN_SET(v_) do{ if(gi>=0){ g_wobj[gi].qty=(uint16_t)(v_); md_keep(gi); } else g_ow.inv[gr].qty=(uint16_t)(v_); }while(0)
+    if(q){ MDGUN_SET(c-1);                                               /* paint */
+        if(a>=0 && actor_objn(a)==145){ se_look_set(a,basetile(364)+(g_atile[a]-basetile(145))); n=msg_name(n,a); msgcat(n," becomes visible!"); return 1; }
+        if(a>=0 && g_ainvis[a]){ g_ainvis[a]=0; n=msg_name(n,a); msgcat(n," becomes visible!"); return 1; }   /* (a thing's invisible bit: the engine keeps none) */
+        msgcat(n,"It has no effect."); return 1; }
+    if(a>=0){ msgcat(n,"Nothing happens."); return 0; }                 /* weed killer fired at them as a weapon (7d1:29e2): item 13e */
+    on=oi>=0?g_wobj[oi].obj_n:orow>=0?g_ow.inv[orow].obj_n:-1;
+    MDGUN_SET(c-1);
+    if(on>=0 && on_list(MD_PLANTS,8,on)){ msgcat(n,"You killed the plant.");
+        if(on==408 && oi>=0) md_set_fr(oi,166,se_frame(oi));
+        else { if(on==205) g_cg.talk_flags[48]|=0x80;
+            if(oi>=0) obj_destroy(oi); else mdth_take(-1,orow,-1,-1,1,0); }
+        build_blocked(); return 1; }
+    #undef MDGUN_SET
+    msgcat(n,"It has no effect."); return 1; }
+static int md_h_oxium(int n){   /* rule 50 (0x5e5e8) */
+    int a=use_actor(), bi=g_mdu.idx, ax=g_wp->px, ay=g_wp->py, bx, by, dx, dy;
+    if(bi<0){ msgcat(n,"Nothing happens."); return 0; }
+    if(a!=1) (void)actor_pos(a,&ax,&ay);
+    bx=g_wobj[bi].x; by=g_wobj[bi].y; dx=md_wrap(bx-ax); dy=md_wrap(by-ay); if(dx<0) dx=-dx; if(dy<0) dy=-dy;
+    if((dx>1||dy>1) && !missile_reaches(g_wp,ax,ay,bx,by)){ msgcat(n,"Blocked!"); return 0; }
+    if(carry_over(a,obj_weight10(131,20))){ msgcat(n,"You are carrying too much already."); return 0; }
+    (void)pack_new(a,131,0,20);
+    if((dx>1||dy>1) && !g_look_test && !g_bot){ int lx,ly; missile_fly(g_wp,bx,by,ax,ay,basetile(131),&lx,&ly); fx_clear(g_wp); }
+    msgcat(n,"You get two handfuls of oxium from the bin."); g_cg.talk_flags[18]|=0x10; return 1; }
+static int md_h_sprayer_fill(int n){   /* rule 51 (0x60efc) */
+    int tool=mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs), s=g_mdu.on_idx;
+    if(s<0) return 0;
+    if(tool==332){ mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); g_wobj[s].quality|=1; md_keep(s); msgcat(n,"The sprayer system now has rubber."); return 1; }
+    if(tool==123){ mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); g_wobj[s].quality|=2; md_keep(s); msgcat(n,"The sprayer system now has dye."); return 1; }
+    return 0; }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
@@ -18291,6 +18412,12 @@ static int md_use_run(int r,int n){
     case 39: return md_h_drill_head(n);
     case 40: return md_h_setting(n);
     case 47: case 61: return md_h_radium(n);
+    case 45: return md_h_panel_use(n);
+    case 46: return md_h_rollers(n);
+    case 48: return md_h_gun_fill(n);
+    case 49: return md_h_spray(n);
+    case 50: return md_h_oxium(n);
+    case 51: return md_h_sprayer_fill(n);
     case 25: return md_h_cannon(n);
     case 41: return md_h_load_cannon(n);
     case 42: return md_h_bucket(n);
@@ -22401,6 +22528,70 @@ int main(int argc, char **argv)
                     g_cg.talk_flags[116]=(uint8_t)t116; g_cg.talk_flags[96]=(uint8_t)t96;
                     #undef MDTL
                     #undef MDAT
+                  }
+                  { int ok, cab, pn, sp, c46=g_cg.talk_flags[46], c57=g_cg.talk_flags[57], c48=g_cg.talk_flags[48], cn=MD_CANALS, f62=g_cg.talk_flags[62], f6=g_cg.talk_flags[6];   /* the panel (md_use.md §3ak) */
+                    MDU(458,0,0); MDLIVE2(); pn=g; cab=persist_obj_new(457,0,g_wobj[pn].x,g_wobj[pn].y,1); build_blocked();
+                    (void)md_use_map(pn); ok=strstr(g_msg,"You actuate the mechanism to no apparent effect.")!=0;
+                    g_wobj[pn].quality=1; g_msg[0]=0; g_se_on=0; (void)md_use_map(pn); ok=ok && strstr(g_msg,"The panel is not installed.")!=0; g_wobj[pn].quality=0;
+                    g_wobj[cab].quality=5; g_msg[0]=0; g_se_on=0; (void)md_use_map(pn); ok=ok && strstr(g_msg,"Funny, no sprayer near sprayer controls!")!=0;
+                    sp=persist_obj_new(276,0,(g_wobj[pn].x+2)&1023,g_wobj[pn].y,1); g_cg.talk_flags[62]=0x10; build_blocked();
+                    g_msg[0]=0; g_se_on=0; (void)md_use_map(pn); ok=ok && strstr(g_msg,"The rubber in the sprayer system is not flesh-colored.")!=0;
+                    g_wobj[sp].quality=3; g_msg[0]=0; g_se_on=0; (void)md_use_map(pn); ok=ok && strstr(g_msg,"Nobody is standing under the sprayer.")!=0;
+                    dbg_num("MD use panel sprayer=", ok);
+                    obj_destroy(sp); g_cg.talk_flags[62]=(uint8_t)f62; g_cg.talk_flags[6]=(uint8_t)f6;
+                    g_wobj[cab].quality=6; MD_CANALS=0; g_cg.talk_flags[46]=g_cg.talk_flags[57]=0x80; g_cg.talk_flags[48]=0;
+                    g_msg[0]=0; g_se_on=0; (void)md_use_map(pn); ok=strstr(g_msg,"Some of the lenses are not responding.")!=0;
+                    g_cg.talk_flags[48]=0x80; g_msg[0]=0; g_se_on=0; (void)md_use_map(pn); ok=ok && g_mantra==7 && strstr(g_msg,"Alignment coordinate:")!=0;
+                    #define MDNUM(v_) do{ int v__=(v_), k__=0; char t__[8]; do{ t__[k__++]=(char)('0'+v__%10); v__/=10; }while(v__&&k__<7); g_inlen=0; while(k__) g_inbuf[g_inlen++]=t__[--k__]; g_inbuf[g_inlen]=0; }while(0)
+                    { uint32_t c0=w.clock; int h=g_hour, mi=g_minutes%60;
+                      MDNUM(h*100+mi+6); g_mantra=0; md_align_submit(&w);
+                      ok=ok && strstr(g_msg,"It has no effect.")!=0 && !(MD_CANALS&0x20);
+                      MDNUM(h*100+mi+3); md_align_submit(&w); md_talk_done();
+                      ok=ok && (MD_CANALS&0x20) && (h>=18||h<=5 ? w.clock>c0 && g_hour==5 && g_minutes%60==0 : w.clock==c0); }
+                    dbg_num("MD use panel lenses=", ok);
+                    #undef MDNUM
+                    g_msg[0]=0; g_se_on=0; (void)md_use_map(pn); ok=strstr(g_msg,"The ruby lenses are already aligned.")!=0;
+                    g_wobj[cab].quality=7; g_msg[0]=0; g_se_on=0; (void)md_use_map(pn); ok=ok && (MD_CANALS&0x40);
+                    g_wobj[cab].quality=9; g_msg[0]=0; g_se_on=0; (void)md_use_map(pn); ok=ok && strstr(g_msg,"It has no effect.")!=0;
+                    dbg_num("MD use panel canals=", ok);
+                    obj_destroy(cab); obj_destroy(pn); build_blocked(); MD_CANALS=(uint8_t)cn; g_cg.talk_flags[46]=(uint8_t)c46; g_cg.talk_flags[57]=(uint8_t)c57; g_cg.talk_flags[48]=(uint8_t)c48;
+                  }
+                  { int ok, r0, r[6], x0=(ox-6)&1023, y0=(oy+3)&1023, gr, v, t, k, f114=g_cg.talk_flags[114], f48=g_cg.talk_flags[48], f18=g_cg.talk_flags[18];   /* md_use.md §3al */
+                    #define MDTL(tool_) do{ g_msg[0]=0; g_se_on=0; g_next_verb=0; g_md_far=0; g_inv_sel=md_pack_find(a,(tool_)); (void)md_use_pack(&w,(tool_)); }while(0)
+                    #define MDAT(i_) do{ if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) (void)md_use_target((i_),-1,-1); }while(0)
+                    #define MDAR(r_) do{ if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) (void)md_use_target(-1,(r_),-1); }while(0)
+                    for(k=0;k<6;k++) r[k]=persist_obj_new(192,k?1:0,(x0+k)&1023,y0,0);
+                    build_blocked(); pack_take(a,144,999); pack_new(a,144,0,1); MDTL(144); MDAT(r[3]);
+                    ok=md_pack_find(a,144)<0 && (g_cg.talk_flags[114]&0x04);
+                    for(k=0;k<6;k++) ok=ok && g_wobj[r[k]].obj_n==188;
+                    ok=ok && obj_idx_at((x0+4)&1023,y0,189)>=0 && obj_idx_at((x0+3)&1023,y0,189)<0;
+                    dbg_num("MD use belt on rollers=", ok);
+                    for(k=0;k<6;k++) obj_destroy(r[k]); r0=obj_idx_at((x0+4)&1023,y0,189); if(r0>=0) obj_destroy(r0); g_cg.talk_flags[114]=(uint8_t)f114;
+                    pack_take(a,261,999); pack_new(a,261,0,1); gr=md_pack_find(a,261); g_ow.inv[gr].qty=0; g_ow.inv[gr].quality=0;
+                    pack_take(a,119,999); pack_new(a,119,0,1); MDTL(119); MDAR(md_pack_find(a,261));
+                    gr=md_pack_find(a,261); ok=strstr(g_msg,"The spray gun now contains 20 charges of green paint.")!=0 && g_ow.inv[gr].qty==20 && g_ow.inv[gr].quality==1 && md_pack_find(a,119)<0;
+                    pack_take(a,128,999); pack_new(a,128,0,1); MDTL(128); MDAR(md_pack_find(a,261));
+                    gr=md_pack_find(a,261); ok=ok && strstr(g_msg,"The spray gun now contains 10 charges of weed killer.")!=0 && g_ow.inv[gr].qty==10 && g_ow.inv[gr].quality==0;
+                    ok=ok && md_pack_find(a,128)<0; pack_new(a,128,0,1); MDTL(128); MDAR(md_pack_find(a,261)); gr=md_pack_find(a,261); ok=ok && strstr(g_msg,"The spray gun has 10 more charges.")!=0 && g_ow.inv[gr].qty==20;
+                    dbg_num("MD use spray gun fills=", ok);
+                    MDU(205,0,0); MDLIVE2(); v=g; MDTL(261); MDAT(v); gr=md_pack_find(a,261);
+                    ok=strstr(g_msg,"You killed the plant.")!=0 && !g_wobj[v].alive && (g_cg.talk_flags[48]&0x80) && g_ow.inv[gr].qty==19;
+                    t=persist_obj_new(408,0,(ox+1)&1023,oy,0); build_blocked(); MDTL(261); MDAT(t); ok=ok && g_wobj[t].obj_n==166;
+                    k=persist_obj_new(279,0,(ox+1)&1023,(oy+1)&1023,0); build_blocked(); MDTL(261); MDAT(k); gr=md_pack_find(a,261);
+                    ok=ok && strstr(g_msg,"It has no effect.")!=0 && g_ow.inv[gr].qty==17;
+                    g_ow.inv[gr].qty=0; MDTL(261); MDAT(k); ok=ok && strstr(g_msg,"There is nothing in the gun.")!=0;
+                    dbg_num("MD use spray gun kills plants=", ok);
+                    obj_destroy(t); obj_destroy(k); pack_take(a,261,999); pack_take(a,128,999); g_cg.talk_flags[48]=(uint8_t)f48; build_blocked();
+                    pack_take(a,131,999); MDU(212,0,0); MDLIVE2(); (void)md_use_map(g); r0=md_pack_find(use_actor(),131);
+                    ok=strstr(g_msg,"You get two handfuls of oxium from the bin.")!=0 && r0>=0 && g_ow.inv[r0].qty==20 && (g_cg.talk_flags[18]&0x10);
+                    dbg_num("MD use oxium bin=", ok);
+                    pack_take(use_actor(),131,999); g_cg.talk_flags[18]=(uint8_t)f18;
+                    MDU(276,0,0); MDLIVE2(); pack_take(a,332,999); pack_new(a,332,0,1); MDTL(332); MDAT(g); ok=strstr(g_msg,"The sprayer system now has rubber.")!=0 && g_wobj[g].quality==1 && md_pack_find(a,332)<0;
+                    pack_take(a,123,999); pack_new(a,123,0,1); MDTL(123); MDAT(g); ok=ok && strstr(g_msg,"The sprayer system now has dye.")!=0 && g_wobj[g].quality==3;
+                    dbg_num("MD use sprayer system=", ok);
+                    #undef MDTL
+                    #undef MDAT
+                    #undef MDAR
                   }
                   #undef MDOIL
                   #undef MDLIVE2

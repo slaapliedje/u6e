@@ -662,6 +662,83 @@ of radium 449 On a ray gun).** The member is the active one.
   <n> radium blocks.` and `The <gun> is fully charged.`; the gun's count grows by 30 a chip and the chips used go
   (the stack gone when all are).
 
+### 3ak. The map and the panel (rules 43 and 45)
+**The map (rule 43, a map 150 used; 0x60e40 calls 2f75:6b = 0x551cd with its quality).** The picture `MDMAP.LZC`
+item <quality> fills the screen (the map window's place), then `Press any key...` and a key, and the screen is
+drawn again. Built with MD's pictures (items 13h and 13k).
+
+**The panel (rule 45, a panel 458 used; 0x5ded3).** Quality bit 0x02: `The panel is broken.`; bit 0x01 (loose):
+`The panel is not installed.`; no cabinet 457 on its tile (1b09:9c7): `Panels are only installed onto cabinets.`
+The cabinet's quality picks (a jump table, cs:0xf78):
+- 0 `You are completely unsure what you just did.`; 1 `You actuate the mechanism to no apparent effect.`; 2
+  `Status lights change but you see no other effect.`; 3 `Lights flash and change color but nothing else happens.`
+- 4, the dream machines (0x5d843; item 13j): actor 70's flag 0x08: `The dream machines seem to have ceased
+  functioning.` Else the 11x11 around the cabinet (1b09:ede) gives a power unit 290 in frame 1, the place of a dream
+  machine 289, a dream machine 100 and the quality of a dream machine 288 (the list's last of each). The one sitting
+  in 289 (1b09:1081 with 1) is noted. No power unit, 288 or 100: `The machine does not work.` Then:
+  - an unconscious Martian 291 on 289's tile: actor 33's flag 0x04, or actor 97's 0x10 clear: `It has no effect.`
+    Else the scene 2f75:52, actor 33's talk (2f83:34), its flag 0x04; actor 97 to (97,97) on level 6, its combat
+    mode and worktype 0, its flags 8-15 |= 0xcb; actor 33 to the tile south of 289 (7d1:15f0 then); the 291 gone.
+  - else a metal woman 287 there: quality 0: `It has no effect.` Else the scene 2f75:2a; when actor 0's kind (the
+    word before the object table) is 5: (the one in solo mode is actor 5: 120e:19da; the leader is actor 5: the
+    party mode, 2077:9d), actor 5's flag 0x04 for a talk with actor 5 and the solo actor kept; then actor 6's talk,
+    actor 6 to the tile south of 289, actor 99 to (99,99) on level 6 as above, the 287 gone.
+  - else nobody sitting: `There is nobody sitting in the machine.`; not on the surface: the party wakes (2f5f:2a);
+    288's quality below 2: actor 96's flag 0x08; quality not 3: a dream (2f5f:20 with the quality and the sitter);
+    3: with actor 70's flag 0x01 a dream (2f5f:34), else `The machine does not work.`
+- 5, the sprayer (0x5dbaf): the 11x11 around the cabinet holds a sprayer system 276 (the last found), else `Funny, no
+  sprayer near sprayer controls!` Its quality bit 0x01 clear: `There is no rubber in the sprayer system.` Bit 0x02
+  clear: actor 62's flag 0x10: `The rubber in the sprayer system is not flesh-colored.`; else actor 6's flag 0x04
+  and actor 6's talk. Bit 0x02 set: nobody living on the sprayer's tile: `Nobody is standing under the sprayer.`;
+  not actor 6: `You don't think it would be safe to coat an animal or plant with rubber.`; actor 6 not in its sick
+  shape 357: `Chsheket has already been treated.`; else actor 6 becomes 354 (its frame kept; its kept shape too,
+  the word table -0x4af8), its flags 0x22, the scene 2f75:61, actor 6's talk, then its flag 0x20 cleared.
+- 6, the ruby lenses (0x5dd73): aligned (actor 118 bit 0x20): `The ruby lenses are already aligned.`; any of
+  actors 46, 57, 48 without flag 0x80 (the lens, the motor, the third part): `Some of the lenses are not
+  responding.` Else `Alignment coordinate:` and a line of up to 10 characters read as a number (47a:16f); the
+  clock as hour x 100 + minute must be within 4 of it, else `It has no effect.` At night (hour 18 or more, or 5
+  or less): `You wait until dawn...*` and (28 - hour) x 60 + 60 - minute minutes pass (120e:a47), to 05:00 (from
+  midnight to 05:00 a day more: md_deviations.md 7). Then aligned as the lever (§3u, 3: the three flags, bit 0x20, 3ce:a42
+  with 1, the scene 2f75:57), and a talk with actor 5 with its flag 0x10 set for it.
+- 7, the canals: as the control valve (§3r).
+- any other: `It has no effect.`
+
+### 3al. The belt, the spray gun, the oxium bin and the sprayer system (rules 46, 48-51)
+**The belt (rule 46, a repaired belt 144 On bare rollers 192; 0x5d42a).** From the rollers chosen, west along the
+row while the roller's frame is not 0 (the roller 192 one tile west, 1b09:9c7); none: `Ooops. These rollers can
+never be fixed!` From that one east, each roller 192 in the row becomes a conveyor belt 188 (its frame kept), and
+the 5th, 10th, ... gets a coal 189 (frame 0, quantity 0, status 0x01; none made: `Aargh!`). The belt is used up,
+the view worked out again (1b09:3e18, 120e:221), and actor 114's flag 0x04 set.
+
+**Filling the spray gun (rule 48, green paint 119 or weed killer 128 On a weed sprayer 129 or a spray gun 261;
+0x5e008).** The gun's count is its charges, its quality what it holds (1 paint, 0 weed killer).
+- Paint into a gun holding weed killer: `The spray gun now contains 20 charges of green paint.` (20, quality 1).
+- Weed killer into a gun holding paint: `The spray gun now contains 10 charges of weed killer.` (10, quality 0).
+- Else 10 more, up to 30: `The spray gun has 10 more charges.` The paint or weed killer is used up. (The words say
+  spray gun for the weed sprayer too.)
+
+**Spraying (rule 49, a weed sprayer 129 or a spray gun 261 On anything; 0x5e108).** No charges: `There is nothing
+in the gun.`
+- Paint: a charge is used. A person whose kind is 145 (monster footprints) becomes a proto martian 364 (frame
+  kept): `<Name> becomes visible!` (the name capitalised, 1b09:4759). Else a thing or person with status bit 0x02
+  (invisible) loses it: the same words. Else `It has no effect.`
+- Weed killer: on a person, the gun is fired at them as a weapon (7d1:29e2: item 13e). On a plant (the list
+  DS:0xe86: vine 205, tree 408, Porcupod 168, flower 170, hard-shelled plant 171, devil plant 300, devil pod 307,
+  hedge 299; 100b:410): a charge is used, the hit shows (7d1:126d), `You killed the plant.`; a vine sets actor
+  48's flag 0x80 and is gone; a tree becomes a dead tree 166 (frame kept); any other plant is gone. Anything else:
+  a charge is used, `It has no effect.`
+
+**The oxium bin (rule 50, an oxium bin 212 used; 0x5e5e8).** The active member takes it. Farther than 1 tile
+(7d1:35a8): a line from the member to the bin (7d1:cfc, nothing drawn) that stops short: `Blocked!` A stack of 20
+blobs of oxium 131 goes into the member's pack (1b09:12ee; status 0x10, carried), unless the member's effective
+strength x 20 is below the load and its weight: `You are carrying too much already.` From afar the blobs fly from
+the bin to the member (7d1:cfc with their tile). `You get two handfuls of oxium from the bin.`, actor 18's flag
+0x10 set.
+
+**The sprayer system (rule 51, rubber 332 or a pigment jar 123 On a sprayer system 276; 0x60efc).** Rubber: used
+up, the sprayer's quality bit 0x01, `The sprayer system now has rubber.` Pigment: used up, bit 0x02, `The sprayer
+system now has dye.`
+
 ## 4. The rules
 
 | rule | On | To | used by | handler | built |
@@ -709,15 +786,15 @@ of radium 449 On a ray gun).** The member is the active one.
 | 40 | — | — | 45 240 241 | 0x5c929 | built (§3aj) |
 | 41 | 333 cannon | — | 138 | 0x5d7f7 | built §3ag |
 | 42 | any | — | 160 | 0x5ff82 | built §3ae |
-| 43 | — | — | 150 | 0x60e40 | |
+| 43 | — | — | 150 | 0x60e40 | read §3ak: its picture with MD's pictures (13h, 13k) |
 | 44 | — | — | 152 222 421 | 0x60e58 |yes, §3b |
-| 45 | — | — | 458 | 0x5ded3 | |
-| 46 | 192 bare rollers | — | 144 | 0x5d42a | |
+| 45 | — | — | 458 | 0x5ded3 | built §3ak but the dream machines past their checks (13j) and the scenes (13h) |
+| 46 | 192 bare rollers | — | 144 | 0x5d42a | built §3al |
 | 47 | 240 heat ray gun, 241 freeze ray gun | — | 449 | 0x5ca20 | built (§3aj) |
-| 48 | 129 weed sprayer, 261 spray gun | — | 119 128 | 0x5e008 | |
-| 49 | any | — | 129 261 | 0x5e108 | |
-| 50 | — | — | 212 | 0x5e5e8 | |
-| 51 | 276 sprayer system | — | 123 332 | 0x60efc | |
+| 48 | 129 weed sprayer, 261 spray gun | — | 119 128 | 0x5e008 | built §3al (a readied gun's charges: 13e) |
+| 49 | any | — | 129 261 | 0x5e108 | built §3al but weed killer at a person (13e) |
+| 50 | — | — | 212 | 0x5e5e8 | built §3al |
+| 51 | 276 sprayer system | — | 123 332 | 0x60efc | built §3al |
 | 52 | 288 dream machine, 289 dream machine | — | 296 | 0x5e2b7 | |
 | 53 | — | — | 331 | 0x5ec36 | |
 | 54 | — | — | 455 | 0x5eaf5 | |

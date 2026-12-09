@@ -23,6 +23,7 @@ back at each slip's site.
 | 4 | An empty bucket used on the fountain 274 fills it | md_use.md §3ae | Tests for an empty bucket before the fountain, so only a bucket already holding water is "filled"; an empty one says `There is nothing in the bucket.` |
 | 5 | A lens or motor offered to the wrong part of the lens holder finds the right part in the 3x3 around the chosen one | md_use.md §3ai | Overwrites the chosen holder with -1 before reading its place, so it searches around whatever word lies before the position table: practically always `You cannot install it there.` |
 | 6 | `Radium has already been installed.` when the power unit's frame is already past 0 | md_use.md §3aj | Tests a local word the routine never sets (-0xa): whatever the stack held, so a second block can be installed, raising the frame again |
+| 7 | Aligning the lenses at night waits until the coming 05:00 | md_use.md §3ak | Waits (28 - hour) x 60 + 60 - minute minutes, which from midnight to 05:00 runs to 05:00 of the next day, a day too long (the engine takes the wait modulo a day) |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 
