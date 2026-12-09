@@ -1014,7 +1014,7 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
   name pointer it sets says what is meant, and the engine prints the name.
 - The reading window's colours are the engine's MD panel's (white on black) until MD's screen is built
   (item 13k).
-- The far-reaching power is not built (item 13e): the reach is 1, and sound 50 from afar never plays.
+- The far-reaching power: built 2026-12-09 (md_combat.md §5a).
 - The engine picks an actor before the things on its tile, as the front does (§1); the picker's own order
   for a tile holding both is not yet read.
 - The handlers not yet built answer `Nothing happens.` (an engine stand-in, not DOS's words).

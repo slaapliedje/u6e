@@ -76,7 +76,7 @@ The leader takes. An ignored thing gives way to the thing under it, as SE. None,
 (status 0x18): `nothing!`. A counted thing with a count of 0 is made 1. Then its count or article and name, a new
 line, then:
 1. **Reach:** beside the leader; or, when the leader has the far-reaching power (the low nibble of its word at
-   DS:0x16b0 and its byte in the far table DS:0x4eb6 both set: md_powers, item 13e), within reach (0xb2b8) and in
+   DS:0x16b0 and its level, the byte table at DS:0x4eb6, both set: md_combat.md §5a), within 8 (0xb2b8) and in
    the line of sight (`Blocked!` when not). Otherwise `Out of range!`.
 2. **Weight:** a body (341) its own; anything else its own and what it holds. `That is not possible.` for weight
    255, for an actor, and for weight 0 unless the kind is one of the light things taken anyway (DS:0xdb2: 57-60

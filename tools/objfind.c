@@ -59,6 +59,8 @@ int main(int argc, char **argv)
     if (argc < 3){ fprintf(stderr, "usage: %s <u6 data dir> <obj_n | @x,y,z> ...\n", argv[0]); return 2; }
     char probe[512]; snprintf(probe, sizeof probe, "%s/SAVAGE.EXE", argv[1]);
     FILE *f = fopen(probe, "rb"); if (f){ fclose(f); g_lzc = U6LZC_COMP_SE; }
+    snprintf(probe, sizeof probe, "%s/MARTIAN.EXE", argv[1]);
+    f = fopen(probe, "rb"); if (f){ fclose(f); g_lzc = U6LZC_COMP_MD; }
     scan(argv[1], "LZOBJBLK", argc, argv);
     scan(argv[1], "LZDNGBLK", argc, argv);
     return 0;

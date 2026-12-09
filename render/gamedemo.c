@@ -714,7 +714,7 @@ static int            g_pending_verb;      /* 0/'L'/'G'/'U'/'T'/'M' awaiting a t
 #define SEON_MDTO 19                                        /* MD's "To -" */
 #define SEON_MDLOC 20                                       /* MD's "Location: " (wormsbane planted, md_use.md §3am) */
 /* MD's target picker (0x25972) on the map: the crosshair's tile (-1 = the pack or a readied thing) and whether it is out of reach */
-static int g_md_ctx=-1, g_md_cty=-1, g_md_far;
+static int g_md_ctx=-1, g_md_cty=-1, g_md_far;   /* g_md_far: the picker's distance when over 1, else 0 */
 #define SEON_OFFER 16                                       /* the totems' offering (0x12ef7, se_invoke.md) */
 static int g_se_on;                                       /* SE's "On " prompt (se_use.md §5): which handler asks */
 static int md_seed_at(int tx,int ty); static int se_on_map(world_t*w,int dx,int dy); static int se_on_pack(world_t*w,int row); static int md_use_target(int idx,int row,int act); static int md_use_target_at(int idx,int row,int act,int ra,int rs); static int se_under(int tx,int ty);
@@ -7953,7 +7953,7 @@ static int se_on_map(world_t*w,int dx,int dy)
 {   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1));
     if(g_se_on==SEON_MDLOC){ g_se_on=0; return md_seed_at(tx,ty); }   /* MD's "Location: " (md_use.md §3am) */
     if(g_se_on==SEON_MD||g_se_on==SEON_MDTO){ int id=npc_at(w,tx,ty), r;   /* MD's targets (md_use.md §2a): out of reach past one tile */
-        g_md_ctx=tx; g_md_cty=ty; g_md_far=(dx<-1||dx>1||dy<-1||dy>1);
+        g_md_ctx=tx; g_md_cty=ty; g_md_far=combat_dist(dx,dy); if(g_md_far<2) g_md_far=0;
         r=md_use_target(id<0?se_under(tx,ty):-1,-1,id); g_md_ctx=g_md_cty=-1; g_md_far=0; return r; }
     if(g_se_on==SEON_BELL){ int id=npc_at(w,tx,ty), n=msgcat(msg_end(),"\nOn "); g_se_on=0; g_verb_pts=5; return se_bell_on(id,id<0?objworld_at(&g_ow,tx,ty):-1,-1,n); }
     if(g_se_on==SEON_STRIPS||g_se_on==SEON_CRYSTAL){ int id=npc_at(w,tx,ty), n=msgcat(msg_end(),"\nOn "), k=g_se_on; g_se_on=0; g_verb_pts=5;   /* a person, or what lies there */
@@ -10334,6 +10334,14 @@ static int actor_objn(int i){
 /* the to-hit stats (combat.md §2): dexterity, 3 less when cursed, 1 asleep or in Time Stop; the attack
  * role is strength for the club, mace, spiked helm and two-handed hammer, or an unarmed blow of a
  * strength-based type (wobj 0), else dexterity; a glass sword (48) never misses (see the callers) */
+/* MD's far-reaching power (md_combat.md §5a): the level of actor a when its berry count A is set, else 0 */
+static int md_far_lv(int a){ return (a>=0 && a<16 && (g_md_berry[a][0]&0x0f) && g_alevel[a]>0) ? g_alevel[a] : 0; }
+/* radium does not burn one with the power, a mechanical person (actor 6), or one with the tongs in a hand */
+static int use_actor(void);
+/* MD: with the power, G)et, U)se and M)ove get a crosshair that reaches level + 1 (DS:0x1b87, 0x13d4e); without
+ * it a direction acts on the next tile at once, as U6's cursor range 0xFF */
+static int md_far_cross(void){ return g_gd==&gamedef_md && md_far_lv(use_actor()); }
+static int md_rad_safe(int a){ return md_far_lv(a) || a==6 || g_aready[a][EQ_ARM]==136 || g_aready[a][EQ_ARM2]==136; }
 /* MD's strength and dexterity in a fight (0x8231, 0x8286; md_combat.md §3a): less 3 gasping for air, strength less 3
  * for one of actors 0-15 with a berry A count; an egg's creature's +3 (status 0x80) waits for MD's eggs */
 static int md_str(int a){ int v=g_astr[a]?g_astr[a]:10; if(g_md_gasp[a]) v-=3; if(a<16 && (g_md_berry[a][0]&0x0f)) v-=3; return v<1?1:v>30?30:v; }
@@ -17223,19 +17231,22 @@ static void md_look_pack(const invitem_t*it)
 static const uint16_t MD_LIGHT_TAKEN[]={57,58,59,60,63,64,91,93,92,107,131,73,74,75,77,331,24,132};
 static int se_take(int idx,int a);
 static int md_get(world_t*w,int dx,int dy)
-{   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), a=use_actor(), hx, hy;
+{   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), a=use_actor(), hx, hy, far;
     int idx=se_under(tx,ty), n=msgcat(0,"Get-");
     if(idx<0){ msgcat(n,"nothing!"); g_verb_pts=0; return 0; }
     int on=g_wobj[idx].obj_n, q=g_wobj[idx].qty, qual=g_wobj[idx].quality;
     if(md_counted(on) && !q) g_wobj[idx].qty=(uint16_t)(q=1);
     n=look_thing(n,on,g_wobj[idx].tile,q,0); n=msgcat(n,"\n");
     se_leader_pos(&hx,&hy);
-    if(tx-hx<-1||tx-hx>1||ty-hy<-1||ty-hy>1){ msgcat(n,"Out of range!"); return 0; }   /* from afar: md_powers (13e) */
+    { int ddx=tx-hx, ddy=ty-hy; far=(ddx<-1||ddx>1||ddy<-1||ddy>1);   /* from afar: the far-reaching power, in sight within 8 (md_combat.md §5a) */
+      if(far && !md_far_lv(a)){ msgcat(n,"Out of range!"); sfx_play(5,0); return 0; }
+      if(far && (combat_dist(ddx,ddy)>8 || !missile_reaches(w,hx,hy,tx,ty))){ msgcat(n,"Blocked!"); sfx_play(5,0); return 0; } }
     int own=obj_weight10(on,md_counted(on)?q:1), wt=own+(on==341?0:look_held(idx,0));
     if(own>=255 || (own==0 && !on_list(MD_LIGHT_TAKEN,(int)(sizeof MD_LIGHT_TAKEN/sizeof*MD_LIGHT_TAKEN),on))){ msgcat(n,"That is not possible."); return 0; }
     if(carry_over(a,wt)){ msgcat(n,"\nThe total is too heavy."); return 0; }
     g_verb_pts=3;
-    if((on==448||on==449) && a!=6 && g_aready[a][EQ_ARM]!=136 && g_aready[a][EQ_ARM2]!=136){
+    if(far){ int lx,ly; sfx_play(50,0); missile_fly(w,tx,ty,hx,hy,g_wobj[idx].tile,&lx,&ly); fx_clear(w); }   /* it flies to the leader */
+    if((on==448||on==449) && !md_rad_safe(a)){
         g_poison[a]=1; n=msgcat(n,"OUCH. It is very hot.\n"); }
     if(on==341){ int any=0;
         for(int j=0;j<g_ow.nobjs&&!any;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)idx) any=1;
@@ -17271,7 +17282,7 @@ static int md_drop_ok(const world_t*w,int tx,int ty,int top,int row)
 static int md_dropped(world_t*w,int slot,int top,int far,int n)
 {   wobj_t*o=&g_wobj[slot]; int on=o->obj_n, x=o->x, y=o->y, a=use_actor(), lost;
     (void)far;
-    if((on==448||on==449) && a!=6 && g_aready[a][EQ_ARM]!=136 && g_aready[a][EQ_ARM2]!=136){ g_poison[a]=1; n=msgcat(n,"\nOUCH. It is very hot."); }
+    if((on==448||on==449) && !md_rad_safe(a)){ g_poison[a]=1; n=msgcat(n,"\nOUCH. It is very hot."); }
     o->alive=0; lost=md_lost(w,x,y); o->alive=1;
     if(lost){ se_destroy_all(slot); return 1; }
     if(on==256 && top>=0 && g_wobj[top].alive && g_wobj[top].obj_n==160 && se_frame(top)==0){   /* the ice melts into the bucket */
@@ -17280,7 +17291,7 @@ static int md_dropped(world_t*w,int slot,int top,int far,int n)
     return 1; }
 /* MD's M)ove (md_move.md §4-5): on the map, and from the pack */
 static int md_hot(int on){ int a=use_actor();               /* radium burns the leader unless it holds the tongs (md_look.md §5.5) */
-    if((on==448||on==449) && a!=6 && g_aready[a][EQ_ARM]!=136 && g_aready[a][EQ_ARM2]!=136){ g_poison[a]=1; return 1; } return 0; }
+    if((on==448||on==449) && !md_rad_safe(a)){ g_poison[a]=1; return 1; } return 0; }
 static int md_push_select(world_t*w,int dx,int dy)
 {   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), id, idx=-1, n, on; char nm[40];
     g_push_idx=-1; g_push_act=-1;
@@ -17289,7 +17300,7 @@ static int md_push_select(world_t*w,int dx,int dy)
     if(id<0 && idx<0){ msgcat(0,"Move-nothing!"); return 0; }
     on=id>=0?actor_objn(id):g_wobj[idx].obj_n;
     obj_name(id>=0?npc_tile(id):g_wobj[idx].tile,nm,sizeof nm); n=msgcat(0,"Move-"); n=msgcat(n,nm); n=msgcat(n,"\n");
-    if(dx<-1||dx>1||dy<-1||dy>1){ msgcat(n,"Out of range!"); return 0; }   /* from afar: md_powers (13e) */
+    if(combat_dist(dx,dy)>1+md_far_lv(use_actor())){ msgcat(n,"Out of range!"); return 0; }   /* 1, plus the level with the far-reaching power (0x6f31; md_combat.md §5a) */
     if(id<0 && md_hot(on)) n=msgcat(n,"OUCH. It is very hot.\n");
     if(id<0 && (on==411||on==458) && !(g_wobj[idx].quality&1)){ msgcat(n,"It is fastened securely."); return 0; }
     g_push_act=id; g_push_idx=idx; g_push_x=tx; g_push_y=ty;
@@ -18248,7 +18259,7 @@ static int md_h_radium(int n){   /* rules 47 and 61 (0x5ca20) */
         oi=-1; for(int j=ti+1;j<g_ow.nobjs&&oi<0;j++) if(g_wobj[j].alive && g_wobj[j].x==g_wobj[ti].x && g_wobj[j].y==g_wobj[ti].y) oi=j;   /* the thing it lies on (DS:0xc59c) */
         if(oi<0){ msgcat(n,"It has no effect."); return 0; }
         on=g_wobj[oi].obj_n; }
-    if(!((a>=0&&a<16&&(g_md_berry[a][0]&15)&&g_alevel[a])) && !has_readied(a,136) && a!=6){ g_poison[a]=1; g_cg.poisoned[a]=1; n=msgcat(n,"OUCH. It is very hot."); }
+    if(!md_far_lv(a) && !has_readied(a,136) && a!=6){ g_poison[a]=1; g_cg.poisoned[a]=1; n=msgcat(n,"OUCH. It is very hot."); }
     n=msgcat(n,"\n");
     if(tool==448){
         if(on!=290||oi<0){ msgcat(n,"It has no effect."); return 0; }
@@ -18536,7 +18547,8 @@ static int md_use_target_at(int idx,int row,int act,int ra,int rs){
     g_se_on=0;
     if(tn<0 && tx<0){ msgcat(n,"nothing!"); return 0; }
     md_use_name(0,&n,idx,row,act,ra,rs,tx,ty); n=msgcat(n,"\n");          /* the bare name, or the ground's */
-    if(g_md_far){ msgcat(n,"Out of range!"); sfx_play(5,0); g_verb_pts=5; return 0; }
+    if(g_md_far>1+md_far_lv(use_actor())){ msgcat(n,"Out of range!"); sfx_play(5,0); g_verb_pts=5; return 0; }   /* the reach: 1, plus the level with the power (md_combat.md §5a) */
+    if(g_md_far) sfx_play(50,0);                                         /* from afar */
     for(int i=0;i<g_mdu.nc;i++){ int r=g_mdu.c[i]; if(md_rule_takes(to?MD_RULES[r].to:MD_RULES[r].on,tn)) g_mdu.c[k++]=(uint8_t)r; }
     g_mdu.nc=k;
     if(!k){ n=msgcat(n,"\n"); md_use_name(1,&n,g_mdu.idx,g_mdu.row,-1,g_mdu.ra,g_mdu.rs,-1,-1);
@@ -18839,7 +18851,13 @@ static int md_atk_check(const world_t*w,int att,int*wobj,int tx,int ty,int dist,
 static void md_status_tick(void)
 {   for(int a=1;a<U6_MAX_ACTORS;a++){ if(a!=1&&g_atile[a]==0xffff) continue;
         if(g_charm[a] && !se_rand(0,25)) charm_end(a);
-        if(a==6) g_paralyze[a]=0; } }
+        if(a==6) g_paralyze[a]=0; }
+    for(int a=1;a<=7;a++){ uint8_t*b=g_md_berry[a]; int in=g_aint[a]?g_aint[a]:10;   /* the powers wear off (0x13251; md_combat.md §5d) */
+        if(g_md_gasp[a] && (in-=3)<1) in=1;
+        for(int k=0;k<3;k++){ int sh=k==1?4:0, c=(b[k==2]>>sh)&15;
+            if(!c || se_rand(1,4*in)!=1) continue;
+            c--; b[k==2]=(uint8_t)((b[k==2]&~(15<<sh))|(c<<sh));
+            if(!c && member(a)){ sfx_play(50,0); msgcat(msg_end(),g_msg[0]?"\nA psychic power fades...":"A psychic power fades..."); } } } }
 static const GameLayer gl_md = {
     .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
 };
@@ -22460,7 +22478,7 @@ int main(int argc, char **argv)
                   dbg_num("MD use door not rusted=", strstr(g_msg,"This door is not rusted.")!=0 && g_wobj[g].quality==0x80 && pack_count(a,124)==1);
                   pack_new(a,235,0,1); MDU(152,1,0xc0); MDOIL(235); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
                   dbg_num("MD use potash no effect=", strstr(g_msg,"It has no effect.")!=0 && g_wobj[g].quality==0xc0 && pack_count(a,235)==1);
-                  MDU(152,1,0xc0); MDOIL(124); g_md_far=1; if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1); g_md_far=0;
+                  MDU(152,1,0xc0); MDOIL(124); g_md_far=9; if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1); g_md_far=0;
                   dbg_num("MD use out of range=", strstr(g_msg,"On - door\nOut of range!")!=0 && g_wobj[g].quality==0xc0 && pack_count(a,124)==1);
                   se_leader_pos(&hx,&hy);
                   { int gx=(hx+1)&1023, gy=hy, t=world_tile(&w,gx,gy); char nm[40]; obj_name((uint16_t)t,nm,sizeof nm);
@@ -23006,6 +23024,30 @@ int main(int argc, char **argv)
                     if(s>=0){ g_msg[0]=0; md_hurt(2,10,s,-1,1,0); dbg_num("MD blow unharmed=", g_ahp[s]==255 && strstr(g_msg,"It has no effect.")!=0); MDGONE(s); } else dbg_num("MD blow unharmed=",0);
                     s=fx>=0?se_hatch_creature(&w,fx,fy,376):-1;
                     if(s>=0){ g_ahp[s]=100; g_amaxhp[s]=200; g_msg[0]=0; md_words(s); dbg_num("MD blow damaged=", strstr(g_msg," lightly damaged.")!=0); MDGONE(s); } else dbg_num("MD blow damaged=",0);
+                    { int a1=use_actor(), b0=g_md_berry[a1][0], lv=g_alevel[a1], in0=g_aint[a1], gx=-1, gy=-1, ddx=0, ddy=0, o, n0;   /* the far-reaching power (md_combat.md §5) */
+                      for(int dy=-1;dy<=1&&gx<0;dy++) for(int dx=-1;dx<=1&&gx<0;dx++){ int x1=((int)w.px+dx)&1023, y1=((int)w.py+dy)&1023, x2=((int)w.px+2*dx)&1023, y2=((int)w.py+2*dy)&1023;
+                          if(!dx&&!dy) continue;
+                          (void)x1; (void)y1; if(npc_at(&w,x2,y2)>=0||objworld_at(&g_ow,x2,y2)>=0) continue;
+                          if(!missile_reaches(&w,(int)w.px,(int)w.py,x2,y2)) continue;
+                          gx=x2; gy=y2; ddx=2*dx; ddy=2*dy; }
+                      o=gx>=0?persist_obj_new(57,0,gx,gy,0):-1; ok=0;
+                      if(o>=0){ g_wobj[o].qty=1; build_blocked(); g_md_berry[a1][0]&=0xf0; pack_take(a1,57,999); g_msg[0]=0; (void)md_get(&w,ddx,ddy);
+                        ok=strstr(g_msg,"Out of range!")!=0 && g_wobj[o].alive && !md_far_cross();
+                        g_md_berry[a1][0]|=1; if(g_alevel[a1]<1) g_alevel[a1]=1; g_msg[0]=0; (void)md_get(&w,ddx,ddy);
+                        ok=ok && md_far_cross() && !g_wobj[o].alive && pack_count(a1,57)==1; pack_take(a1,57,999); }
+                      dbg_num("MD power far get=", ok);
+                      if(!ok){ dbg_num("MD power dbg gx found=", gx>=0); Cconws("MD power dbg msg: "); Cconws(g_msg); Cconws("\r\n"); }
+                      o=gx>=0?persist_obj_new(217,0,gx,gy,0):-1; ok=0;
+                      if(o>=0){ g_wobj[o].qty=1; build_blocked(); g_msg[0]=0; (void)md_push_select(&w,ddx,ddy);
+                        ok=strstr(g_msg,"Out of range!")==0 && g_push_idx==o; g_push_idx=-1; g_push_act=-1;
+                        g_md_berry[a1][0]&=0xf0; g_msg[0]=0; (void)md_push_select(&w,ddx,ddy); ok=ok && strstr(g_msg,"Out of range!")!=0;
+                        g_push_idx=-1; g_push_act=-1; obj_destroy(o); build_blocked(); }
+                      dbg_num("MD power far move=", ok);
+                      g_md_berry[a1][0]=(uint8_t)((b0&0xf0)|1); { int pz=g_poison[a1]; g_poison[a1]=0; ok=!md_hot(448) && !g_poison[a1]; g_poison[a1]=(uint8_t)pz; }
+                      dbg_num("MD power radium safe=", ok);
+                      g_aint[a1]=1; n0=0; g_msg[0]=0; for(int t=0;t<400 && (g_md_berry[a1][0]&15);t++){ md_status_tick(); n0++; }
+                      dbg_num("MD power fades=", !(g_md_berry[a1][0]&15) && strstr(g_msg,"A psychic power fades...")!=0 && (g_md_berry[a1][0]&0xf0)==(b0&0xf0));
+                      g_md_berry[a1][0]=(uint8_t)b0; g_alevel[a1]=(int8_t)lv; g_aint[a1]=(uint8_t)in0; g_msg[0]=0; }
                     #undef MDCLEAN
                     #undef MDGONE
                     memcpy(g_ahp,hpk,sizeof hpk); sync_party_hp(); memcpy(g_aready[1],kr,sizeof kr); memcpy(g_md_q[1],kq,sizeof kq); memcpy(g_md_n[1],kn,sizeof kn); equip_refold(1);
@@ -25388,11 +25430,11 @@ int main(int argc, char **argv)
                     else if (g_pending_verb=='Q'){ g_pending_verb=0; g_msg[0]=0; redraw=1; if(a=='y'||a=='Y') break; }   /* Esc's question: any other key stays */
                     else if (g_pending_verb=='A' && (dx||dy)){ (void)attack_cursor_move(dx,dy);        /* the crosshair walks (combat.md §6b) */
                         compose_cursor(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
-                    else if ((g_pending_verb=='G'||g_pending_verb=='U'||g_pending_verb=='M') && (dx||dy)){ int pv=g_pending_verb;   /* Get, Use, Move: a direction acts on the next tile at once (DOS: cursor range 0xFF, usecode_use.md) */
+                    else if ((g_pending_verb=='G'||g_pending_verb=='U'||g_pending_verb=='M') && (dx||dy) && !md_far_cross()){ int pv=g_pending_verb;   /* Get, Use, Move: a direction acts on the next tile at once (DOS: cursor range 0xFF, usecode_use.md) */
                         g_pending_verb=0; (void)resolve_target(&w,pv,dx,dy); g_pending_verb=g_next_verb; g_next_verb=0; g_tcur_dx=g_tcur_dy=0; if(!g_casting) g_show_inv=0;
                         compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
                     else if ((g_pending_verb=='T'||g_pending_verb=='L'||g_pending_verb=='G'||g_pending_verb=='U'||g_pending_verb=='M'||g_pending_verb=='D'||g_pending_verb=='W'||g_pending_verb=='K'||g_pending_verb=='X'||(g_pending_verb=='C'&&!(g_cast_spell>=0&&g_cast_spell<SPELL_COUNT&&!strcmp(g_spells[g_cast_spell].name,"Wind Change")))) && (dx||dy)){ int nx=g_tcur_dx+dx, ny=g_tcur_dy+dy;   /* the verbs' crosshair walks the map window (usecode_use.md) */
-                        if(nx>=-VT/2 && nx<=VT/2 && ny>=-VT/2 && ny<=VT/2){ g_tcur_dx=nx; g_tcur_dy=ny; }
+                        if(nx>=-VT/2 && nx<=VT/2 && ny>=-VT/2 && ny<=VT/2 && (!md_far_cross() || !(g_pending_verb=='G'||g_pending_verb=='U'||g_pending_verb=='M') || combat_dist(nx,ny)<=1+md_far_lv(use_actor()))){ g_tcur_dx=nx; g_tcur_dy=ny; }
                         compose_cursor(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
                     else if (g_pending_verb=='O' && (dx||dy)){ int nx=g_tcur_dx+dx, ny=g_tcur_dy+dy;   /* the orb's Where: crosshair walks its 6x5 box (moongates.md §3) */
                         if(nx>=-3 && nx<=2 && ny>=-2 && ny<=2){ g_tcur_dx=nx; g_tcur_dy=ny; }

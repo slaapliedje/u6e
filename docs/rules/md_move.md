@@ -91,7 +91,7 @@ The words differ from SE's: the target is asked with `Where? ` (SE: `To `), and 
 - A pack container takes what §2 allows (any container on the list); the engine's holder list (backpack, large
   sack, small pouch, brass chest, obsidian box, steamer trunk, carpet bag, lead box, bag) only decides which
   rows show as bags in the pack.
-- Not built: the rail car's push along its track (13j); a lit light handed over readied; the far-reaching power.
+- Not built: the rail car's push along its track (13j); a lit light handed over readied. (The far-reaching power: built 2026-12-09, md_combat.md §5a.)
 - The strength used is plain strength until MD's effective strength (md_combat.md) is built.
 
 ## 5. Test hook

@@ -356,13 +356,17 @@ Each of actors 0-15 has three counts: A (berry 73), B (74), C (75). The powers b
 
 The power is there when the member's A is not 0 and its level (the byte table at DS:0x4eb6) is not 0; every
 member has a level, so A alone decides. With it:
-- **G)et** from more than one tile: the thing must be within 8 in the line of sight (7d1:cfc, a flight of no
-  tile and range 8), else `Blocked!` (sound 5); then sound 50, and it flies to the leader (md_look.md §5). The
-  same test stands in the drop (0x5cb9), M)ove (0x6f31, 0x6f88), U)se (0x7441, 0x75f7) and two more (0x60be,
-  0x66f9) not yet traced.
-- **The crosshair's reach** (DS:0x1b87): level + 1 for the verb at 0x13d4e (not yet matched to its key);
-  without the power that verb's reach is 0xff (not yet understood).
-- Radium does not burn (md_look.md §5.5, md_use.md §3x).
+- **The crosshair** (DS:0x1b87, 0x13d4e and the two verbs after it: G)et, U)se, M)ove): without the power the
+  range is 0xff, a direction acting at once on the next tile (as U6's, usecode_use.md); with it the crosshair
+  walks, as far as level + 1.
+- **G)et** from more than one tile (0x6517): without the power `Out of range!` (sound 5); with it the thing must
+  be within 8 in the line of sight (7d1:cfc, a flight of no tile and range 8), else `Blocked!` (sound 5); then
+  sound 50, and it flies to the leader (md_look.md §5).
+- **M)ove** (0x6f31): the thing within level + 1 (the distance table), else `Out of range!`; where it goes
+  (0x75f7): within level + 1 of the leader, or beside the thing (the engine's push goes one tile, so always).
+- **U)se** (md_use.md §2a): within level + 1; from afar, sound 50 before the handler.
+- **Radium** does not burn (the get 0x66f9, the drop 0x5cb9, M)ove 0x6f88, 0x7441 and the radium handler;
+  md_look.md §5.5, md_use.md §3x); also safe: actor 6, and tongs (136) in a hand. 0x60be not yet traced.
 - It costs 3 of the member's strength in a fight (0x8254; §3a).
 
 ### 5b. Feelings of objects (B)
@@ -378,7 +382,7 @@ seeing in the dark.
 
 ### 5d. Wearing off (the turn's sweep, 0x13251)
 
-For each of actors 0-7, each count above 0 loses 1 when a roll of 1 to 4 x its effective intelligence comes up
+Built (2026-12-09): 5a, 5d. For each of actors 0-7, each count above 0 loses 1 when a roll of 1 to 4 x its effective intelligence comes up
 1 (0x82d0: the intelligence less 3 while gasping for air, or for an egg's creature other than actor 1; at least
 1). A count that reaches 0, for a party member: sound 50 and `A psychic power fades...` (actor 0 only while
 DS:0x16aa has 0x10, the others only while it has not: the dream, item 13j), and DS:0xf12, 0xf13 set; when it
