@@ -13913,7 +13913,7 @@ static int objects_reconcile(const world_t *w)
         int boat=(ON_IS(o->obj_n,g_on.ship)||ON_IS(o->obj_n,g_on.skiff)||ON_IS(o->obj_n,g_on.raft)||ON_IS(o->obj_n,g_on.balloon));
         if(sav_patch_obj_state(d, n, surf, lv, ox, oy, oon, o->x, o->y, frame, (boat||rules_game()==RULES_MD)?o->quality:-1, (oon!=o->obj_n)?o->obj_n:-1)){
             patched++; if(mk>=0){ g_moved[mk].ox=o->x; g_moved[mk].oy=o->y; g_moved[mk].oon=o->obj_n; }
-            if(boat) (void)sav_patch_obj_qty(d, n, surf, lv, o->x, o->y, o->obj_n, (int)o->qty); } }   /* a ship centre's hull; a broken ship's raft reads 0 (cannons.md §4) */
+            if(boat||rules_game()==RULES_MD) (void)sav_patch_obj_qty(d, n, surf, lv, o->x, o->y, o->obj_n, (int)o->qty); } }   /* a ship centre's hull; a broken ship's raft reads 0 (cannons.md §4) */
     /* 3) readied gear (equipment.md §6): clear the party's readied bits, then mark one carried
      *    record per live slot item (a GET-flipped record from step 1 qualifies). Must precede the
      *    drops: an item taken off and dropped is still a readied record until this pass. */
@@ -17212,7 +17212,7 @@ static int md_get(world_t*w,int dx,int dy)
 /* MD's D)rop (md_move.md): deep water swallows, the tracking motor and the lens need a surface, the ice fills an
  * empty bucket, the radium burns, a devil pod thrown far bursts (not yet built: md_combat.md §3) */
 static int md_lost(const world_t*w,int x,int y){ int t=world_tile(w,x,y)&0x7ff; return (g_tflags1[t]&3)==3 && use_under(x,y,-1)<0; }
-static int md_holds(int ci){ int n=0; for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)ci) n++; return n; }
+static int md_holds(int ci){ int n=0; for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)ci && g_wobj[j].dirty!=WOBJ_DIRTY_DESTROYED) n++; return n; }
 static int md_takes(int ci,int on){   /* may container ci (a map object) take a thing of kind on (0x485a) */
     int cn=g_wobj[ci].obj_n, fr=se_frame(ci);
     if(md_holds(ci)>=16) return 0;
@@ -17852,6 +17852,125 @@ static int md_h_hint(int n){   /* rules 9 and 64 (0x5bbfe): a word on the thing 
     case 77: case 78: t="The berries are not edible."; break;
     case 323: t="You don't know how it works."; break; }
     msgcat(n,t); return 0; }
+/* ---- digging and the shovel (md_use.md §3ab) ---- */
+static int md_obj_any(int x,int y){ int b=((y>>4)&(OBKT-1))*OBKT+((x>>4)&(OBKT-1));   /* the first object on a map tile, -1 = none */
+    for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int i=g_obkt_idx[k]; const wobj_t*o=&g_wobj[i]; if(o->alive && o->x==x && o->y==y) return i; }
+    return -1; }
+static int md_pile_place(int a,int*px,int*py){   /* the first free tile around the digger: N, NE, E, SE, S, SW, W, NW */
+    static const int8_t DX[8]={0,1,1,1,0,-1,-1,-1}, DY[8]={-1,-1,0,1,1,1,0,-1};
+    int ax, ay, m=g_wp->level?255:1023; se_actor_xy(a,&ax,&ay);
+    for(int i=0;i<8;i++){ int x=(ax+DX[i])&m, y=(ay+DY[i])&m;
+        if(md_obj_any(x,y)<0 && !(g_tflags1[world_tile(g_wp,x,y)]&2)){ *px=x; *py=y; return 1; } }
+    return 0; }
+static int md_dig_kind(int t){ return (t==12||t==13||(t>=32&&t<=36)||(t>=40&&t<=63))?1:(t==124||t==125||t==127)?2:0; }
+static void md_search_hole(int x,int y){ int h=obj_idx_at(x,y,257); if(h>=0) (void)md_search(h,msg_end()); }
+static int md_to_xy(int*x,int*y){ if(g_mdu.to_idx>=0){ *x=g_wobj[g_mdu.to_idx].x; *y=g_wobj[g_mdu.to_idx].y; return 1; }
+    if(g_mdu.to_act>=0){ se_actor_xy(g_mdu.to_act,x,y); return 1; }
+    if(g_mdu.to_tx>=0){ *x=g_mdu.to_tx; *y=g_mdu.to_ty; return 1; } return 0; }
+static int md_to_none(void){ return g_mdu.to_idx<0 && g_mdu.to_act<0 && g_mdu.to_row<0 && g_mdu.to_ra<0; }
+static int md_h_dig(int n){   /* rule 11 (0x5bf45) */
+    int a=use_actor(), t=g_mdu.on_idx, x=g_mdu.on_tx, y=g_mdu.on_ty, k, h, p=-1, px, py;
+    if(g_mdu.on_act>=0||g_mdu.on_row>=0||g_mdu.on_ra>=0||(t>=0&&!(g_tflags3&&(g_tflags3[g_wobj[t].tile]&0x10)))){ msgcat(n,"The ground is not clear for digging."); return 0; }
+    if(t>=0){ x=g_wobj[t].x; y=g_wobj[t].y; }
+    if(x<0||!(k=md_dig_kind(world_tile(g_wp,x,y)))){ msgcat(n,"It has no effect."); return 0; }
+    h=persist_obj_new(k==1?257:255,0,x,y,0); build_blocked();
+    if(md_pile_place(a,&px,&py)) p=persist_obj_new(k==1?258:256,0,px,py,0);
+    if(p<0){ msgcat(n,"You can't dig here."); if(h>=0) obj_destroy(h); build_blocked(); return 0; }
+    build_blocked(); sfx_play(27,0); return 1; }
+static int md_h_unearth(int n){   /* rule 10 (0x5bd1c) */
+    int a=use_actor(), s=g_mdu.on_idx, px, py, h, first=1, x, y;
+    if(s<0){ msgcat(n,"It has no effect."); return 0; }
+    if(!md_pile_place(a,&px,&py) || persist_obj_new(258,0,px,py,0)<0){ msgcat(n,"You can't dig here."); return 0; }
+    build_blocked(); x=g_wobj[s].x; y=g_wobj[s].y;
+    if((h=obj_idx_at(x,y,257))<0){ msgcat(n,"It has no effect."); return 0; }
+    for(int j=0;j<g_ow.nobjs;j++){ wobj_t*o=&g_wobj[j]; int fr, q;
+        if(o->alive||o->parent!=(uint16_t)h||o->dirty==WOBJ_DIRTY_DESTROYED) continue;
+        if(first && o->obj_n==252){ fr=(int)o->tile-basetile(252); q=o->quality; obj_destroy(j); (void)persist_obj_new(252,fr?fr:1,x,y,q); }   /* the seed comes out */
+        else if(!first) obj_destroy(j);
+        first=0; }
+    if(g_wobj[s].tile!=basetile(251)) n=msgcat(n,"You uprooted the pod plant.");
+    sfx_play(27,0); obj_destroy(s); build_blocked(); return 1; }
+static int md_pile_move(int p,int n){   /* rule 12 (0x5c345); 0 = refused */
+    int x, y, ox=g_wobj[p].x, oy=g_wobj[p].y;
+    if(!md_to_xy(&x,&y) || (g_tflags1[world_tile(g_wp,x,y)]&2)){ msgcat(n,"That is not possible."); sfx_play(5,0); return 0; }
+    if(md_obj_any(x,y)>=0){ sfx_play(5,0); return 0; }                    /* (nothing said) */
+    sfx_play(27,0); md_obj_move(p,x,y); g_wobj[p].tile=(uint16_t)basetile(g_wobj[p].obj_n); build_blocked();
+    md_search_hole(ox,oy); return 1; }
+static int md_load_kind(int on){ return on==442?2:on==443?3:on==444?4:1; }
+static int md_load(int p,int c,int n){   /* rule 13 (0x5c13f): pile p into the wheelbarrow or rail car c; 0 = refused */
+    int k=md_load_kind(g_wobj[p].obj_n), on=g_wobj[c].obj_n, q=g_wobj[c].qty&0xff, fr; char nm[40];
+    obj_name(g_wobj[p].tile,nm,sizeof nm);
+    if(q==(on==268?1:7)){ msgcat(n,"There is no more room."); sfx_play(5,0); return 0; }
+    if(on==410 && q && g_wobj[c].quality!=k){ msgcat(n,"You can't mix different things in the same load!"); sfx_play(5,0); return 0; }
+    q=on==268?1:q+1; g_wobj[c].qty=(uint16_t)q; g_wobj[c].quality=(uint8_t)k;
+    if(on==410){ fr=(((int)g_wobj[c].tile-basetile(410))&1)+(q==7?4:2); g_wobj[c].tile=(uint16_t)(basetile(410)+fr); }
+    md_keep(c); sfx_play(27,0);
+    n=msgcat(n,"You put the "); n=msgcat(n,nm); msgcat(n,on==268?" into the wheelbarrow.":" into the rail car.");
+    obj_destroy(p); build_blocked(); return 1; }
+static int md_furnace(int p,int f,int n){   /* rule 16 (0x5c729) */
+    int coal=g_wobj[p].obj_n==444, fr=(int)g_wobj[f].tile-basetile(233);
+    sfx_play(27,0); obj_destroy(p); build_blocked();
+    if(!coal) msgcat(n,"It has no effect."); else if(fr<4) (void)md_coal((world_t*)g_wp,n);   /* a cold furnace starts the coal (md_power.md 2e) */
+    return 1; }
+static int md_fill(int p,int h,int n){   /* rule 62 (0x5c2bc); 0 = refused */
+    if(md_holds(h)){ (void)md_search(h,n); return 0; }
+    md_search_hole(g_wobj[p].x,g_wobj[p].y);
+    obj_destroy(p); obj_destroy(h); build_blocked(); sfx_play(27,0); sfx_play(27,0); msgcat(msg_end(),"You filled in the hole."); return 1; }
+static int md_bury(int p,int n){   /* rule 15 (0x5c421); 0 = refused */
+    int t=g_mdu.to_idx, x=0, y=0, h, cnt=0, seed=0, ox=g_wobj[p].x, oy=g_wobj[p].y; char nm[40];
+    if(md_to_none()) return md_pile_move(p,n);
+    if(g_mdu.to_act>=0){ sfx_play(5,0); msgcat(n,"`Don't bury people on Mars!"); return 0; }
+    if((t>=0&&t==g_mdu.idx)||(g_mdu.to_row>=0&&g_mdu.to_row==g_mdu.row)||(g_mdu.to_ra>=0&&g_mdu.to_ra==g_mdu.ra&&g_mdu.to_rs==g_mdu.rs)){
+        sfx_play(5,0); msgcat(n,"You can't bury something using itself!"); return 0; }
+    if(t<0) h=-1; else { x=g_wobj[t].x; y=g_wobj[t].y;
+        if(obj_idx_at(x,y,258)>=0||obj_idx_at(x,y,251)>=0){ sfx_play(5,0); msgcat(n,"You can't pile any more dirt there."); return 0; }
+        h=obj_idx_at(x,y,257); }
+    if(h<0){ obj_name(mdth_tile(t,g_mdu.to_row,g_mdu.to_ra,g_mdu.to_rs,-1),nm,sizeof nm);
+        n=msgcat(n,"You must bury the "); n=msgcat(n,nm); msgcat(n," in a hole."); return 0; }
+    sfx_play(27,0);
+    #define MD_ABOVE(j_) (g_wobj[j_].alive && (j_)!=h && (j_)!=p && g_wobj[j_].x==x && g_wobj[j_].y==y && ((j_)>h || !(g_tflags3&&(g_tflags3[g_wobj[j_].tile]&0x10))))
+    if(npc_at(g_wp,x,y)>=0 || ((int)g_wp->px==x && (int)g_wp->py==y)){ sfx_play(5,0); msgcat(n,"`Don't bury people on Mars!"); return 0; }
+    for(int j=g_ow.nobjs-1;j>=0;j--) if(MD_ABOVE(j)){ cnt++; if(g_wobj[j].obj_n==252 && seed++){ sfx_play(5,0); msgcat(n,"You can't bury anything here."); return 0; } }
+    for(int j=g_ow.nobjs-1;j>=0;j--) if(MD_ABOVE(j) && !(g_tflags3&&(g_tflags3[g_wobj[j].tile]&0x10))){
+        if(md_holds(h)>=16){ n=msgcat(n,"Aargh!"); (void)md_search(h,n); return 0; }
+        contain_obj(j,h); }
+    #undef MD_ABOVE
+    md_obj_move(p,x,y); g_wobj[p].tile=(uint16_t)basetile(258); sfx_play(27,0);
+    if(seed){ md_set_fr(p,251,0); n=msgcat(n,"You planted the Martian seed."); }
+    else n=msgcat(n,cnt==1?"It is covered with dirt.":"They have been covered with dirt.");
+    build_blocked(); md_search_hole(ox,oy); return 1; }
+static int md_shovel_to(int p,int n){   /* the pile follows the shovel's rule for the target (rule 14) */
+    int t=g_mdu.to_idx, tn=t>=0?g_wobj[t].obj_n:-1;
+    if(md_to_none()) return md_pile_move(p,n);
+    if(tn==233) return md_furnace(p,t,n);
+    if(tn==257) return md_fill(p,t,n);
+    if(tn==268||tn==410) return md_load(p,t,n);
+    return md_bury(p,n); }
+static int md_unload(int n){   /* rule 14 (0x5c783) */
+    int c=g_mdu.on_idx, k, p, q, fr;
+    if(c<0){ msgcat(n,"It has no effect."); return 0; }
+    if(!(g_wobj[c].qty&0xff)){ msgcat(n,"There is nothing to unload."); sfx_play(5,0); return 0; }
+    k=g_wobj[c].quality; p=persist_obj_new(k==2?442:k==3?443:k==4?444:258,0,g_wobj[c].x,g_wobj[c].y,0);
+    if(p<0){ msgcat(n,"Aargh!"); sfx_play(5,0); return 0; }
+    build_blocked();
+    if(!md_shovel_to(p,n)){ if(g_wobj[p].alive) obj_destroy(p); build_blocked(); return 0; }
+    q=(g_wobj[c].qty&0xff)-1; g_wobj[c].qty=(uint16_t)q;
+    if(g_wobj[c].obj_n==410){ fr=(((int)g_wobj[c].tile-basetile(410))&1)+(q?2:0); g_wobj[c].tile=(uint16_t)(basetile(410)+fr); }
+    md_keep(c); return 1; }
+static int md_h_pod(int n){   /* rule 20 (0x5b99d) */
+    int s=g_mdu.on_idx, fr, x, y, q;
+    if(s<0){ msgcat(n,"It has no effect."); return 0; }
+    fr=(int)g_wobj[s].tile-basetile(251);
+    if(fr!=3){ msgcat(n,fr<3?"It is not fully grown.":"The pod is already open."); return 0; }
+    x=g_wobj[s].x; y=g_wobj[s].y; q=g_wobj[s].quality;
+    obj_destroy(s); (void)temp_obj_new(251,4,x,y,q);                       /* opened, and temporary: not saved */
+    (void)persist_obj_new(291,0,x,y,0); msgcat(n,"An unconscious Martian falls out of the pod.");
+    g_cg.talk_flags[97]|=0x08; build_blocked(); return 1; }                /* (in a dream: actor 86 and its talk, 13j) */
+static int md_h_pile(int n){ if(g_mdu.on_idx<0){ msgcat(n,"It has no effect."); return 0; } return md_pile_move(g_mdu.on_idx,n); }
+static int md_h_load(int n){ if(g_mdu.on_idx<0||g_mdu.to_idx<0){ msgcat(n,"It has no effect."); return 0; } return md_load(g_mdu.on_idx,g_mdu.to_idx,n); }
+static int md_h_bury(int n){ if(g_mdu.on_idx<0){ msgcat(n,"It has no effect."); return 0; } return md_bury(g_mdu.on_idx,n); }
+static int md_h_furnace(int n){ if(g_mdu.on_idx<0||g_mdu.to_idx<0){ msgcat(n,"It has no effect."); return 0; } return md_furnace(g_mdu.on_idx,g_mdu.to_idx,n); }
+static int md_h_fill(int n){ if(g_mdu.on_idx<0||g_mdu.to_idx<0){ msgcat(n,"It has no effect."); return 0; } return md_fill(g_mdu.on_idx,g_mdu.to_idx,n); }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
@@ -17877,6 +17996,15 @@ static int md_use_run(int r,int n){
     case 7: return md_h_track(n);
     case 8: return md_h_cable(n);
     case 9: case 64: return md_h_hint(n);
+    case 10: return md_h_unearth(n);
+    case 11: return md_h_dig(n);
+    case 12: return md_h_pile(n);
+    case 13: return md_h_load(n);
+    case 14: return md_unload(n);
+    case 15: return md_h_bury(n);
+    case 16: return md_h_furnace(n);
+    case 20: return md_h_pod(n);
+    case 62: return md_h_fill(n);
     case 72: return md_h_valve(n);
     case 34: if(idx<0&&row<0) return 0; return md_h_container(idx,row,n);
     case 44: return md_h_door(idx,n);
@@ -21754,6 +21882,59 @@ int main(int argc, char **argv)
                     pack_take(a,66,999); MD_POWER=p0; MD_COAL=c0; md_power_load();
                     #undef MDTOOL
                     #undef MDON
+                  }
+                  { int sx=-1, sy=-1, nx=-1, ny=-1, fx[4], fy[4], nf=0, h, p=-1, s, ok;   /* digging and the shovel (md_use.md §3ab) */
+                    uint8_t p0=MD_POWER, c0=MD_COAL;
+                    #define MDTL(tool_) do{ g_msg[0]=0; g_se_on=0; g_next_verb=0; g_md_far=0; g_inv_sel=md_pack_find(a,(tool_)); (void)md_use_pack(&w,(tool_)); }while(0)
+                    #define MDAT(i_) do{ if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) (void)md_use_target((i_),-1,-1); }while(0)
+                    #define MDGR(x_,y_) do{ g_md_ctx=(x_); g_md_cty=(y_); if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) (void)md_use_target(-1,-1,-1); }while(0)
+                    #define MDNEW(on_) ({ int r_=-1; for(int j_=0;j_<g_ow.nobjs;j_++){ const wobj_t*o_=&g_wobj[j_]; int ddx=md_wrap(o_->x-(int)w.px), ddy=md_wrap(o_->y-(int)w.py); \
+                        if(o_->alive && o_->obj_n==(on_) && o_->dirty==WOBJ_DIRTY_NEW && ddx>=-1&&ddx<=1&&ddy>=-1&&ddy<=1) r_=j_; } r_; })
+                    for(int r=1;r<24;r++) for(int dy=-r;dy<=r;dy++) for(int dx=-r;dx<=r;dx++){ int x=(int)((w.px+dx)&1023), y=(int)((w.py+dy)&1023), t=world_tile(&w,x,y);
+                        if(md_obj_any(x,y)>=0 || npc_at(&w,x,y)>=0 || (dx>=-1&&dx<=1&&dy>=-1&&dy<=1)) continue;
+                        if(sx<0 && md_dig_kind(t)==1) { sx=x; sy=y; continue; }
+                        if(nx<0 && !md_dig_kind(t) && !(g_tflags1[t]&2)){ nx=x; ny=y; continue; }
+                        if(nf<4 && world_is_passable(&w,x,y)){ fx[nf]=x; fy[nf]=y; nf++; } }
+                    pack_take(a,66,999); pack_new(a,66,0,1); pack_take(a,54,999); pack_new(a,54,0,1);
+                    if(nx>=0){ MDTL(66); MDGR(nx,ny); dbg_num("MD use dig no effect=", strstr(g_msg,"It has no effect.")!=0 && obj_idx_at(nx,ny,257)<0); }
+                    ok=0;
+                    if(sx>=0){ MDTL(66); MDGR(sx,sy); h=obj_idx_at(sx,sy,257); p=MDNEW(258); ok=h>=0 && p>=0;
+                      dbg_num("MD use dig=", ok);
+                      if(ok){ s=persist_obj_new(252,0,sx,sy,0); build_blocked();
+                        MDTL(66); MDAT(p); MDAT(s);
+                        { int cs=obj_idx_at(sx,sy,251); dbg_num("MD use bury plants the seed=", cs>=0 && strstr(g_msg,"You planted the Martian seed.")!=0 && !g_wobj[s].alive && g_wobj[s].parent==(uint16_t)h);
+                          MDTL(54); if(cs>=0) MDAT(cs); ok=strstr(g_msg,"It is not fully grown.")!=0;
+                          if(cs>=0){ md_set_fr(cs,251,3); MDTL(54); MDAT(cs); }
+                          ok=ok && strstr(g_msg,"An unconscious Martian falls out of the pod.")!=0 && obj_idx_at(sx,sy,291)>=0;
+                          cs=obj_idx_at(sx,sy,251); ok=ok && cs>=0 && is_temp_obj(cs) && g_wobj[cs].tile==basetile(251)+4;
+                          if(cs>=0){ MDTL(54); MDAT(cs); ok=ok && strstr(g_msg,"The pod is already open.")!=0; }
+                          dbg_num("MD use pod opens=", ok);
+                          if(cs>=0){ int sd; MDTL(66); MDAT(cs); sd=obj_idx_at(sx,sy,252);
+                            dbg_num("MD use unearth=", strstr(g_msg,"You uprooted the pod plant.")!=0 && sd>=0 && g_wobj[sd].tile==basetile(252)+1 && obj_idx_at(sx,sy,251)<0 && md_holds(h)==0);
+                            if(sd>=0) obj_destroy(sd); { int um=obj_idx_at(sx,sy,291); if(um>=0) obj_destroy(um); } build_blocked(); }
+                          p=MDNEW(258); if(p>=0){ MDTL(66); MDAT(p); MDAT(h); }
+                          dbg_num("MD use fill=", p>=0 && strstr(g_msg,"You filled in the hole.")!=0 && !g_wobj[h].alive && !g_wobj[p].alive); } } }
+                    if(nf>=4){ int rc=persist_obj_new(410,1,fx[0],fy[0],0), cp=persist_obj_new(444,0,fx[1],fy[1],0), dp=persist_obj_new(258,0,fx[2],fy[2],0), wb=-1, fu=-1, pm; build_blocked();
+                      g_wobj[rc].qty=0; MDTL(66); MDAT(cp); MDAT(rc);
+                      ok=strstr(g_msg,"You put the pile of coal into the rail car.")!=0 && (g_wobj[rc].qty&0xff)==1 && g_wobj[rc].quality==4 && g_wobj[rc].tile==basetile(410)+3 && !g_wobj[cp].alive;
+                      MDTL(66); MDAT(dp); MDAT(rc); ok=ok && strstr(g_msg,"You can't mix different things in the same load!")!=0 && g_wobj[dp].alive;
+                      dbg_num("MD use load rail car=", ok);
+                      MDTL(66); MDAT(rc); MDGR(fx[3],fy[3]); pm=obj_idx_at(fx[3],fy[3],444);
+                      dbg_num("MD use unload rail car=", pm>=0 && (g_wobj[rc].qty&0xff)==0 && g_wobj[rc].tile==basetile(410)+1);
+                      if(pm>=0){ MDTL(66); MDAT(pm); MDGR(fx[1],fy[1]); dbg_num("MD use pile moves=", g_wobj[pm].alive && g_wobj[pm].x==(uint16_t)fx[1] && g_wobj[pm].y==(uint16_t)fy[1]); }
+                      wb=persist_obj_new(268,0,fx[0],fy[0],0); build_blocked(); g_wobj[wb].qty=0;
+                      MDTL(66); MDAT(dp); MDAT(wb); ok=strstr(g_msg,"into the wheelbarrow.")!=0 && (g_wobj[wb].qty&0xff)==1 && g_wobj[wb].quality==1;
+                      if(pm>=0){ MDTL(66); MDAT(pm); MDAT(wb); ok=ok && strstr(g_msg,"There is no more room.")!=0; }
+                      dbg_num("MD use wheelbarrow=", ok);
+                      fu=persist_obj_new(233,0,fx[3],fy[3],0); build_blocked(); MD_POWER=0; MD_COAL=0;
+                      if(pm>=0){ MDTL(66); MDAT(pm); MDAT(fu); }
+                      dbg_num("MD use coal into furnace=", pm>=0 && !g_wobj[pm].alive && strstr(g_msg,"The coal begins moving down the belt.")!=0 && (MD_COAL&0x08));
+                      obj_destroy(rc); obj_destroy(wb); obj_destroy(fu); build_blocked(); }
+                    MD_POWER=p0; MD_COAL=c0; md_power_load(); pack_take(a,66,999); pack_take(a,54,999);
+                    #undef MDTL
+                    #undef MDAT
+                    #undef MDGR
+                    #undef MDNEW
                   }
                   #undef MDOIL
                   #undef MDLIVE2

@@ -394,6 +394,120 @@ Rule 9 is a digging tool On a hole (257, 255); rule 64 is one of 77 78 131 184 1
 | 323 oxygenated air machine | `You don't know how it works.` |
 | any other (the drill, 440) | `It has no effect.` |
 
+### 3ab. Digging and the shovel (rules 10-16, 20, 62)
+The digging tools are 65 pick, 66 shovel, 67 hoe, 263 martian hoe, 267 martian shovel, 327 martian pick; the shovels
+(66, 267) also carry piles. A pile's place beside the digger is the first tile around the acting member, in the order
+N, NE, E, SE, S, SW, W, NW, with no object on it and a map tile that is not impassable (tileflags1 bit 1). Made
+objects are kept by the save. "The hole is searched" is the search of md_look.md §3 on a hole 257 at that tile.
+
+**Digging (rule 11, any target; 0x5bf45).** A target object whose tile lacks tileflags3 bit 4 (the flag that L)ook
+and G)et step past): `The ground is not clear for digging.` Else the map tile at the target decides: 12, 13, 32-36
+and 40-63 give a hole 257 and a dirt pile 258; 124, 125 and 127 (ice) give a hole in the ice 255 and a chunk of ice
+256; any other: `It has no effect.` The hole is made at the target and the pile beside the digger, with sound 27.
+No place for the pile, or no free object: `You can't dig here.` and the hole goes again. (A hole itself as the target
+is rule 9: `You can't dig any deeper.`)
+
+**Digging up a covered seed (rule 10, On 251; 0x5bd1c).** A dirt pile is made beside the digger; no place:
+`You can't dig here.` Then the hole 257 under the covered seed; none: `It has no effect.` (the pile stays). The
+hole's first content, if a live seed 252, comes out onto the tile (frame 0 becomes frame 1); every content after
+the first is destroyed. A covered seed in a frame above 0 adds `You uprooted the pod plant.` Sound 27; the covered
+seed is destroyed; the hole stays.
+
+**Moving a pile (rule 12, a pile of rocks 442, iron ore 443 or coal 444, To anything; 0x5c345).** The pile goes to
+the target tile. An impassable map tile there: `That is not possible.` (sound 5); an object there: sound 5 and
+nothing said. Else sound 27, the pile moves (frame 0), and a hole where it lay is searched.
+
+**Loading (rule 13, a dirt pile 258 or 442-444, To a martian wheel barrow 268 or rail car 410; 0x5c13f).** A load
+is a kind kept in the holder's quality (1 dirt, 2 rocks, 3 iron ore, 4 coal); the quantity counts the loads.
+- The wheelbarrow holds one: with one, `There is no more room.` (sound 5); else quantity 1, quality the kind, sound
+  27, `You put the <pile> into the wheelbarrow.`, the pile destroyed.
+- The rail car holds 7: at 7, `There is no more room.`; another kind already in it, `You can't mix different
+  things in the same load!` (both sound 5); else one load more, quality the kind, frame (frame & 1) + 2, or + 4 at
+  7 loads, sound 27, `You put the <pile> into the rail car.`, the pile destroyed.
+
+**Unloading (rule 14, a wheelbarrow or rail car, To anything; 0x5c783).** None in it: `There is nothing to
+unload.` (sound 5). A pile of the load's kind (quality 2 rocks, 3 iron ore, 4 coal, any other dirt) is made on the
+holder's tile; no free object: `Aargh!` (sound 5). The pile then follows the shovel's rule for the target: no object
+picked, rule 12's moving; a furnace 233, rule 16; a hole 257, rule 62; a wheelbarrow or rail car, rule 13; anything
+else, rule 15. If that rule refused (below), the new pile is destroyed again. Else the holder has a load less, and
+a rail car's frame is frame & 1 when empty, else (frame & 1) + 2.
+
+A refusal, here, is: rule 12's impassable tile or object; rule 13's no room or mixed load; rule 15's refusals and its
+`Aargh!`; rule 62's searched hole. Rule 16 never refuses.
+
+**Coal into the furnace (rule 16, a pile of coal 444 To a furnace 233; 0x5c729).** Sound 27, the pile is destroyed.
+A pile that is not coal (only by unloading): `It has no effect.` A furnace in a frame below 4 (cold) starts the coal
+as the coal lever does (md_power.md 2e).
+
+**Burying (rule 15, a dirt pile 258, To anything; 0x5c421).**
+- No object picked: the pile moves as in rule 12.
+- A person: `` `Don't bury people on Mars!`` (sound 5; the backquote is DOS's text).
+- The shovel itself: `You can't bury something using itself!` (sound 5).
+- A dirt pile 258 or a covered seed 251 already on the target's tile: `You can't pile any more dirt there.`
+  (sound 5).
+- No hole 257 on the target's tile: `You must bury the <target> in a hole.`
+- Else sound 27, and the things on that tile lying above the hole, from the top down: a person among them,
+  `` `Don't bury people on Mars!``; a second live seed 252, `You can't bury anything here.` (sound 5 and nothing
+  more). Each of them without tileflags3 bit 4 goes into the hole; if one will not go, `Aargh!`, the hole is
+  searched, and nothing more.
+- The pile moves onto the target's tile (frame 0), sound 27. With a live seed among the things buried, the pile
+  becomes a covered seed 251: `You planted the Martian seed.`; else one thing: `It is covered with dirt.`, more:
+  `They have been covered with dirt.` Then a hole where the pile lay is searched.
+
+**Filling a hole (rule 62, a dirt pile To a hole 257; 0x5c2bc).** Something in the hole: the hole is searched (a
+refusal). Else a hole where the pile lay is searched, the pile and the hole are destroyed, sound 27 twice, `You
+filled in the hole.`
+
+**Opening the pod (rule 20, 50 axe, 54 knife, 55 machete, 71 scythe, 72 saw, 242 martian ritual pod knife or 264
+martian scythe On a covered seed 251; 0x5b99d).**
+- In frame 3 (ripe) it opens (frame 4). In a dream (DS:0x16aa bit 0x10), actor 86 is put on the pod's tile, its
+  talk flags gain 0x88, and its conversation runs (item 13j). Else an unconscious Martian 291 is made on the pod's
+  tile, `An unconscious Martian falls out of the pod.`, the opened pod is made temporary (DOS's status bit 0x20: it
+  is not saved), and actor 97's talk flags gain 0x08.
+- Below frame 3: `It is not fully grown.`; above: `The pod is already open.`
+
+An object on a tile, for rule 12, is a thing of the window's object grid (DS:-0x224e); whether a person standing
+there counts was not read, and the engine counts only things. The loads (a wheelbarrow's or rail car's quantity)
+are kept by the save.
+
+**Feeding the mound (rule 37, potash 235 On a covered seed 251; 0x602d5).** The live seed 252 is the one on the
+covered seed's tile, else the one inside the hole 257 there. None: the potash is used up and `It has no effect.`
+Else by the potash's frame, against the covered seed's quality (the nutrients it has had, as bits):
+- frame 3: bit 0x01, `You pour the nitrogen compound onto the mound.`; frame 1: bit 0x02, `You pour the
+  phosphorous solution onto the mound.`; frame 0: bit 0x04, `You pour the potash mixture onto the mound.`; the
+  bit already set: `It has no effect.`
+- frame 2: `The seed is destroyed by acid.` (sound 5), the seed is destroyed and the covered seed becomes a dirt
+  pile 258 (same frame); frame 4: `The seed is poisoned by oil.` (sound 5), the seed goes to frame 1, quality and
+  quantity 0. Either way the bits are cleared.
+- The covered seed's quality becomes the bits; the potash is used up. At 0x0f (bit 0x08 comes from elsewhere, not
+  read) with the seed in frame 0, the seed records the date: quality the day, quantity the month (DS:0x1676,
+  0x1677; the clock's minute, hour, day 1-28, month 1-12 and year are DS:0x1674-0x1678).
+
+**The growth (0x128e0; not part of U)se).** From the timed sweep of the world's objects (120e:a47, which also
+handles 157 wormsbane plant, 418 barge controller and 464): a covered seed of quality 0x0f below frame 3, with a
+hole under it holding a live seed (else `Aargh!`), grows a frame when more than 3 days have passed since the seed's
+date (or the month count wrapped), and the seed records the date again; at frame 3 its quality is 0x10 (ripe). In
+a dream (DS:0x16aa bit 0x10) the seed's quantity counts up 1-2 per sweep instead and the plant grows past 12. The
+sweep runs after loading and after time passes (callers 0x13c1a and 0x147d5); not built yet (with the clock's
+timed updates).
+
+### 3ac. Prying, the hatch and the geode (rules 17, 18, 21, 22)
+**Prying and nailing (rule 17, 102 pry bar, 272 chisel or 273 hammer On a wooden crate 86; rule 22, 51 ball-peen
+hammer, 52 sledge hammer, 231 gong hammer or 273 hammer On 83 brass chest, 85 obsidian box, 87 steamer trunk or 304
+open brass trunk; both 0x5b7c9).** In frame 2 (nailed or locked) it goes to frame 1, sound 31, `You pried the nails
+out of the crate.` (DOS says crate for the chests too). In frame 1 with the hammer 273: frame 2, sound 32, `You
+nail the crate shut.` Else `It has no effect.`
+
+**The hatch (rule 18, a pry bar or chisel On the hatch 427; 0x5b867).** Not the Avatar acting: `<member> is not
+strong enough.` The Avatar: while actor 16's talk flag 0x10 is clear, its flag 0x04 is set and actor 16's
+conversation is held. Once set: the scene 2f75:3e (item 13h), actor 18's flags gain 0x48 and its conversation is
+held; the hatch becomes a broken hatch 428 in frame 0 one tile south-east (x+1, y+1), actor 16's flags gain 0x20,
+and the timed sweep runs (120e:a47).
+
+**The geode (rule 21, 51, 52, 231 or 273 On an oxium geode 130; 0x5bafc).** In frame 0: sound 32, frame 1, and
+2-100 blobs of oxium 131 (two rolls of 1-50) appear: on its tile when it is on the map, else in the same pack or
+container. Nothing is said. In another frame: `It has no effect.`
+
 ## 4. The rules
 
 | rule | On | To | used by | handler | built |
@@ -408,17 +522,17 @@ Rule 9 is a digging tool On a hole (257, 255); rule 64 is one of 77 78 131 184 1
 | 7 | 404 replacement track | 405 broken track | 52 | 0x5b649 | built §3y |
 | 8 | 199 cable spool | 201 tower top, 215 power cable | 53 | 0x5b695 | built §3z but from afar (13e) and the scene (13h) |
 | 9 | 257 hole, 255 hole in the ice | — | 65 66 67 263 267 327 | 0x5bbfe | built §3aa |
-| 10 | 251 covered martain seed | — | 65 66 67 263 267 327 | 0x5bd1c | |
-| 11 | any | — | 65 66 67 263 267 327 | 0x5bf45 | |
-| 12 | 442 pile of rocks, 443 pile of iron ore, 444 pile of coal | any | 66 267 | 0x5c345 | |
-| 13 | 258 dirt pile, 442 pile of rocks, 443 pile of iron ore, 444 pile of coal | 268 martian wheel barrow, 410 rail car | 66 267 | 0x5c13f | |
-| 14 | 268 martian wheel barrow, 410 rail car | any | 66 267 | 0x5c783 | |
-| 15 | 258 dirt pile | any | 66 267 | 0x5c421 | |
-| 16 | 444 pile of coal | 233 furnace | 66 267 | 0x5c729 | |
+| 10 | 251 covered martain seed | — | 65 66 67 263 267 327 | 0x5bd1c | built §3ab |
+| 11 | any | — | 65 66 67 263 267 327 | 0x5bf45 | built §3ab |
+| 12 | 442 pile of rocks, 443 pile of iron ore, 444 pile of coal | any | 66 267 | 0x5c345 | built §3ab |
+| 13 | 258 dirt pile, 442 pile of rocks, 443 pile of iron ore, 444 pile of coal | 268 martian wheel barrow, 410 rail car | 66 267 | 0x5c13f | built §3ab |
+| 14 | 268 martian wheel barrow, 410 rail car | any | 66 267 | 0x5c783 | built §3ab |
+| 15 | 258 dirt pile | any | 66 267 | 0x5c421 | built §3ab |
+| 16 | 444 pile of coal | 233 furnace | 66 267 | 0x5c729 | built §3ab |
 | 17 | 86 wooden crate | — | 102 272 273 | 0x5b7c9 | |
 | 18 | 427 hatch | — | 102 272 | 0x5b867 | |
 | 19 | any | — | 107 108 110 112 114 116 118 | 0x5f437 || built §3i |
-| 20 | 251 covered martain seed | — | 50 54 55 71 72 242 264 | 0x5b99d | |
+| 20 | 251 covered martain seed | — | 50 54 55 71 72 242 264 | 0x5b99d | built §3ab but in a dream (13j) |
 | 21 | 130 oxium geode | — | 51 52 231 273 | 0x5bafc | |
 | 22 | 83 brass chest, 85 obsidian box, 87 steamer trunk, 304 open brass trunk | — | 51 52 231 273 | 0x5b7c9 | |
 | 23 | — | — | 418 | 0x5e3b4 | |
@@ -460,7 +574,7 @@ Rule 9 is a digging tool On a hole (257, 255); rule 64 is one of 77 78 131 184 1
 | 59 | — | — | 158 | 0x5e835 | |
 | 60 | any | — | 124 235 | 0x60520 | built §3j |
 | 61 | 290 power unit, 448 block of radium | — | 448 | 0x5ca20 | |
-| 62 | 258 dirt pile | 257 hole | 66 267 | 0x5c2bc | |
+| 62 | 258 dirt pile | 257 hole | 66 267 | 0x5c2bc | built §3ab |
 | 63 | 118 lit lantern, 112 lit candle, 114 lit candelabra, 116 lit oil lamp, 110 lit torch | — | 110 112 114 116 118 | 0x5f340 || built §3e |
 | 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | built §3aa |
 | 65 | 287 metal woman | — | 426 | 0x5b957 | |
@@ -649,7 +763,7 @@ affidavit`, `read a book`, `can't read it`; `rubber gloves readied`, `tongs read
 empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air not needed`; `instruments`.
 
 ## Status
-IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 4, 5, 6, 7, 8 (not from afar or its scene), 9, 19, 24 (the levers,
-with the power plant, md_power.md; not the scenes or the dreams), 64, 28, 29, 30, 34, 44, 56, 57, 60, 63, 66, 67 (not its third click),
+IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 4, 5, 6, 7, 8 (not from afar or its scene), 9, 10-16 (digging and the shovel), 19, 20 (not in a
+dream), 24 (the levers, with the power plant, md_power.md; not the scenes or the dreams), 62, 64, 28, 29, 30, 34, 44, 56, 57, 60, 63, 66, 67 (not its third click),
 68, 69, 70, 71, 72 (not its scene), 74 built (with the lights' burn-down, taking off and level of light); 0 read (with
 R)est); the rest to read.
