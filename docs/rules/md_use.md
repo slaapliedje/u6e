@@ -739,6 +739,58 @@ the bin to the member (7d1:cfc with their tile). `You get two handfuls of oxium 
 up, the sprayer's quality bit 0x01, `The sprayer system now has rubber.` Pigment: used up, bit 0x02, `The sprayer
 system now has dye.`
 
+### 3am. The elixir and wormsbane (rules 55, 58, 59)
+**The magical healing elixir (rule 55, 121 On anything; 0x5ee88).** It reads the picker's choice (DS:0xebce, the
+thing or person the crosshair chose; the crosshair starts on the leader with 0 there).
+- Actor 104: its flag 0x40 set and its talk (2f83:34).
+- 0 (the crosshair left on the leader): actor 1 below its most hit points (7d1:64e): `\n<name> is healed.` (actor
+  1's name) and its hit points to the most. (DOS takes only 0, so aiming at the leader after moving the crosshair,
+  which gives 1, does nothing: md_deviations.md 8.)
+- Else `It has no effect.` The elixir is not used up.
+
+**Wormsbane harvested (rule 58, a wormsbane plant 157 used; 0x5e6ea).** The active member farther than 1 tile from
+it: a line to it that stops short: `Blocked!` Frame 0: `No seed to harvest yet.` A wormsbane seed 158 into the
+member's pack (1b09:12ee; status 0x10), unless too heavy: `You are carrying too much already.` From afar the seed
+flies to the member (its tile). The plant shows frame 0 and its quality is a roll of 10-15 (26ce:27; its growth,
+the timed sweep 120e:a47); the view is worked out again.
+
+**Wormsbane planted (rule 59, a wormsbane seed 158 used; 0x5e835).** `Location: ` and the crosshair (2238:28cc); no
+place chosen: `nowhere.` Else a new line, and from the active member farther than 1 tile a line to the place that
+stops short: `Blocked!` (sound 5). The place's map tile must be soil (222c:5f: 12, 13, 32-36, 40-63, 124, 125, 127),
+else `Won't grow there!` (sound 5). From afar the seed flies there. A stack gives one seed (a new 158 there,
+quantity 1; none made: `Aargh!`), a single seed is moved there. `Now it just needs watering.`
+
+### 3an. Dreamstuff (rules 53 and 54)
+**The dreamstuff hoard (rule 54, a dreamstuff hoard 455 used; 0x5eaf5).** The active member's second berry count
+(DS:0x16b0, the first byte's high nibble, §3af) 0: `You lack the mental power to affect the dreamstuff hoard.`
+Farther than 1 tile from the picker's place (DS:0xebf6/0xebf8): a line there that stops short: `Blocked!` A
+dreamstuff 331 into the member's pack (1b09:12ee, status 0x10), unless too heavy: `You are carrying too much
+already.`; from afar it flies to the member. `You pull some of the dreamstuff from the hoard.` Inside it (status
+0x08) goes an M60 machine gun 313 when the hoard's quality is not 0, else a roll of 49-56 (hatchet, axe, ball-peen
+hammer, sledge hammer, pliers, knife, machete, saber; 26ce:27); not made: `Aargh!`, else the hoard's quality 0.
+
+**Dreamstuff (rule 53, dreamstuff 331 used; 0x5ec36).** Sound 50, `You imagine `. What it holds (1b09:b1d, the
+first inside); nothing: `nothing!`
+- A thing (kind below 342): its name (47a:455 then 1b09:4759, `%s` and a new line); it takes the dreamstuff's place,
+  on the map or where it is carried (1b09:239c); the dreamstuff is gone.
+- A creature (342 and up; item 13j): one is made at the party's place (1649:9c), its frame the held one's, its
+  status 0x20 kept only if the held one has it; it moves to the first tile of the eight around the party it can
+  stand on (104e:7); none and 7d1:416 refusing: `nothing!` and it is gone. The held one's quality 1-4 gives its
+  alignment (0x00, 0x20, 0x40, 0x60 in the actor flags) and is its worktype and combat mode; status 0x80 copied.
+  Then its name (47a:416, 1b09:4759); the held one and the dreamstuff are gone.
+
+### 3ao. The headgear, the heartstone, the mechanical man (rules 52, 65, 73)
+**The headgear (rule 52, headgear 296 On a dream machine 288 or 289; 0x5e2b7).** On 289 the 288 on its tile is the
+one (none: `It has no effect.`). A dream machine 100 is made there (quantity 0, status 0x01; none: `Not now.`), the
+headgear used up, the new one in frame 1: `The headgear is installed.`; actor 116's flag 0x10 set and, when actor
+116 has flag 0x01, actor 96's flag 0x04 (as radium in the power unit, §3aj).
+
+**The heartstone (rule 65, a heart stone 426 On a metal woman 287; 0x5b957).** Its quality bit 0x01: `The robot
+already has a heartstone.` Else its quality 1, sound 31, the heartstone used up: `The heartstone is installed.`
+
+**The mechanical man (rule 73, chips of radium 449 On a mechanical man 358; 0x5cd92).** Anyone but actor 117: `This
+mechanical man already has radium.` Else one chip is used, actor 117 shows frame 9 and its flag 0x08 is set.
+
 ## 4. The rules
 
 | rule | On | To | used by | handler | built |
@@ -795,20 +847,20 @@ system now has dye.`
 | 49 | any | — | 129 261 | 0x5e108 | built §3al but weed killer at a person (13e) |
 | 50 | — | — | 212 | 0x5e5e8 | built §3al |
 | 51 | 276 sprayer system | — | 123 332 | 0x60efc | built §3al |
-| 52 | 288 dream machine, 289 dream machine | — | 296 | 0x5e2b7 | |
-| 53 | — | — | 331 | 0x5ec36 | |
-| 54 | — | — | 455 | 0x5eaf5 | |
-| 55 | any | — | 121 | 0x5ee88 | |
+| 52 | 288 dream machine, 289 dream machine | — | 296 | 0x5e2b7 | built §3ao |
+| 53 | — | — | 331 | 0x5ec36 | read §3an: with the dreams (13j; things inside carried things) |
+| 54 | — | — | 455 | 0x5eaf5 | read §3an: with the dreams (13j) |
+| 55 | any | — | 121 | 0x5ee88 | built §3am |
 | 56 | — | — | 179 227 | 0x60f6e |yes, §3c |
 | 57 | — | — | 280 281 282 283 | 0x60ff6 | built §3t |
-| 58 | — | — | 157 | 0x5e6ea | |
-| 59 | — | — | 158 | 0x5e835 | |
+| 58 | — | — | 157 | 0x5e6ea | built §3am (its regrowth: the timed sweep) |
+| 59 | — | — | 158 | 0x5e835 | built §3am |
 | 60 | any | — | 124 235 | 0x60520 | built §3j |
 | 61 | 290 power unit, 448 block of radium | — | 448 | 0x5ca20 | built (§3aj) |
 | 62 | 258 dirt pile | 257 hole | 66 267 | 0x5c2bc | built §3ab |
 | 63 | 118 lit lantern, 112 lit candle, 114 lit candelabra, 116 lit oil lamp, 110 lit torch | — | 110 112 114 116 118 | 0x5f340 || built §3e |
 | 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | built §3aa |
-| 65 | 287 metal woman | — | 426 | 0x5b957 | |
+| 65 | 287 metal woman | — | 426 | 0x5b957 | built §3ao |
 | 66 | — | — | 286 | 0x5ea08 | built §3o (the air check, 13f) |
 | 67 | — | — | 12 | 0x5ea3d | built §3p but the third click (13h) |
 | 68 | 84 mailbox | — | 88 | 0x60c06 | built §3n |
@@ -816,7 +868,7 @@ system now has dye.`
 | 70 | — | — | 181 | 0x60c93 |yes, §3d |
 | 71 | 160 empty bucket | — | 160 | 0x610ee | built §3q |
 | 72 | — | — | 220 | 0x5ef03 | built §3r but its scene (13h) |
-| 73 | 358 mechanical man | — | 449 | 0x5cd92 | |
+| 73 | 358 mechanical man | — | 449 | 0x5cd92 | built §3ao |
 | 74 | any | — | 324 | 0x5ef47 | built §3s |
 
 ## 5. The objects and their rules
@@ -991,10 +1043,12 @@ incinerated`, `flame no effect`, `rubles pyre`, `candle went out`, `lantern out 
 lantern put out`, `lamp taken off goes out`, `lit torch taken off`, `candle into the hand`; the picker and rule 60:
 `oil unsticks the door`, `door not rusted`, `potash no effect`, `out of range`, `On the ground`; reading: `read the
 affidavit`, `read a book`, `can't read it`; `rubber gloves readied`, `tongs readied`; `mirror shows yourself`, `manuscript in the mailbox`; `spittoon`, `ruby slippers click`, `bucket pours`, `buckets both
-empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air not needed`; `instruments`.
+empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air not needed`; `instruments`; and since: the sextant, spyglass, switch bar, bucket, berries, cannon, pool table, organ, lens holder, drill's head, ray gun setting, radium, the panel's machines, the belt, the spray gun, the oxium bin, the sprayer system, the elixir, wormsbane, the headgear, the heartstone and the mechanical man (the Makefile's `check-md-use` list).
 
 ## Status
-IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 4, 5, 6, 7, 8 (not from afar or its scene), 9, 10-16 (digging and the shovel), 17, 18 (not its scene), 19, 20 (not in a
-dream), 21, 22, 25 (not the objects the burst hurts), 26, 31, 32, 33, 37, 41, 42, 24 (the levers, with the power plant, md_power.md; not the scenes or the dreams), 62, 64, 28, 29, 30, 34, 44, 56, 57, 60, 63, 66, 67 (not its third click),
-68, 69, 70, 71, 72 (not its scene), 74 built (with the lights' burn-down, taking off and level of light); 0 read (with
-R)est); the rest to read.
+DONE for item 13d: the dispatch, the tables and the target picker built, and every handler built or read. Built:
+1-22, 24-26, 28-42, 44-52, 55-74. What remains belongs to other items: 0 (sleep, with R)est, 13f), 23 (the barge's
+moving, the timed sweep), 43 (the map's picture, 13h/13k), 53 and 54 (dreamstuff, 13j), and the parts named in
+the table: the scenes (13h), the dreams (13j), combat and the powers (13e: weed killer at a person, the objects a
+burst hurts, a readied gun's charges, from afar), the timed sweep (the seeds', wormsbane's and the barge's
+growth and moving). 27 is never reached.

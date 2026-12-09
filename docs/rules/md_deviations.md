@@ -24,6 +24,7 @@ back at each slip's site.
 | 5 | A lens or motor offered to the wrong part of the lens holder finds the right part in the 3x3 around the chosen one | md_use.md §3ai | Overwrites the chosen holder with -1 before reading its place, so it searches around whatever word lies before the position table: practically always `You cannot install it there.` |
 | 6 | `Radium has already been installed.` when the power unit's frame is already past 0 | md_use.md §3aj | Tests a local word the routine never sets (-0xa): whatever the stack held, so a second block can be installed, raising the frame again |
 | 7 | Aligning the lenses at night waits until the coming 05:00 | md_use.md §3ak | Waits (28 - hour) x 60 + 60 - minute minutes, which from midnight to 05:00 runs to 05:00 of the next day, a day too long (the engine takes the wait modulo a day) |
+| 8 | The healing elixir aimed at the leader heals actor 1 | md_use.md §3am | Heals only on the picker's 0, the crosshair never moved off the leader; moved away and back it gives actor 1 and the elixir does nothing (L)ook takes both as `Yourself`). The engine's picker does not record whether the crosshair moved, so the DOS branch is not kept |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 

@@ -710,11 +710,12 @@ static const char* rest_prompt_text(void);  /* fwd: the R)est prompt line (rest.
 static int            g_pending_verb;      /* 0/'L'/'G'/'U'/'T'/'M' awaiting a target */
 #define SEON_MD   18                                        /* MD's "On - " (md_use.md §2) */
 #define SEON_MDTO 19                                        /* MD's "To -" */
+#define SEON_MDLOC 20                                       /* MD's "Location: " (wormsbane planted, md_use.md §3am) */
 /* MD's target picker (0x25972) on the map: the crosshair's tile (-1 = the pack or a readied thing) and whether it is out of reach */
 static int g_md_ctx=-1, g_md_cty=-1, g_md_far;
 #define SEON_OFFER 16                                       /* the totems' offering (0x12ef7, se_invoke.md) */
 static int g_se_on;                                       /* SE's "On " prompt (se_use.md §5): which handler asks */
-static int se_on_map(world_t*w,int dx,int dy); static int se_on_pack(world_t*w,int row); static int md_use_target(int idx,int row,int act); static int md_use_target_at(int idx,int row,int act,int ra,int rs); static int se_under(int tx,int ty);
+static int md_seed_at(int tx,int ty); static int se_on_map(world_t*w,int dx,int dy); static int se_on_pack(world_t*w,int row); static int md_use_target(int idx,int row,int act); static int md_use_target_at(int idx,int row,int act,int ra,int rs); static int se_under(int tx,int ty);
 static int            g_fx_on;             /* one-tile overlay drawn over everything: a cannonball in flight / a burst (cannons.md §1) */
 #define TILE_TARGET_CURSOR 365               /* the A)ttack crosshair (combat.md §6b) */
 /* the moongate walk (moongates.md §2b): phases 0 none, 1 walking in, 2 a member dissolving on the gate,
@@ -6268,7 +6269,7 @@ static const char* pending_text(void)
 {   return g_pending_verb=='R'?rest_prompt_text():g_pending_verb=='O'?"Where:":g_pending_verb=='P'?"On whom:":g_pending_verb=='A'?g_atk_prompt:g_pending_verb=='L'?"Look-":
                            g_pending_verb=='G'?"Get-":g_pending_verb=='U'?"Use-":
                            g_pending_verb=='C'?(spell_prompt(g_cast_spell)?spell_prompt(g_cast_spell):"Cast-"):g_pending_verb=='H'?"To phase ":
-                           g_pending_verb=='T'?"Talk-":g_pending_verb=='N'||g_pending_verb=='W'?(g_tk_move?"Direction-":g_gl->to_word?g_gl->to_word:"To "):g_pending_verb=='Q'?"(y/n)":g_pending_verb=='J'?"(y/n)":g_pending_verb=='K'?"On ":g_pending_verb=='X'?(g_se_on==SEON_OFFER?"offering-- ":g_se_on==SEON_MD?"On - ":g_se_on==SEON_MDTO?"To -\n":"On "):g_pending_verb=='V'?(g_dir_verb==154||g_dir_verb==MD_SPYGLASS?"Direction-":"Direction:"):g_pending_verb=='Y'?"Make a wish?":g_pending_verb=='E'||g_pending_verb=='Z'||g_pending_verb=='B'?"":"Move-"; }
+                           g_pending_verb=='T'?"Talk-":g_pending_verb=='N'||g_pending_verb=='W'?(g_tk_move?"Direction-":g_gl->to_word?g_gl->to_word:"To "):g_pending_verb=='Q'?"(y/n)":g_pending_verb=='J'?"(y/n)":g_pending_verb=='K'?"On ":g_pending_verb=='X'?(g_se_on==SEON_OFFER?"offering-- ":g_se_on==SEON_MD?"On - ":g_se_on==SEON_MDTO?"To -\n":g_se_on==SEON_MDLOC?"Location: ":"On "):g_pending_verb=='V'?(g_dir_verb==154||g_dir_verb==MD_SPYGLASS?"Direction-":"Direction:"):g_pending_verb=='Y'?"Make a wish?":g_pending_verb=='E'||g_pending_verb=='Z'||g_pending_verb=='B'?"":"Move-"; }
 
 static char g_mcbase[512];                                /* this command's earlier words (a verb's first step) */
 static char g_mshadow[1024]; static int g_msh_len; static uint32_t g_msh_sum;   /* g_msg as last seen: its tail, length, sum */
@@ -7943,6 +7944,7 @@ static int se_on_target(int idx,int row)
 }
 static int se_on_map(world_t*w,int dx,int dy)
 {   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1));
+    if(g_se_on==SEON_MDLOC){ g_se_on=0; return md_seed_at(tx,ty); }   /* MD's "Location: " (md_use.md §3am) */
     if(g_se_on==SEON_MD||g_se_on==SEON_MDTO){ int id=npc_at(w,tx,ty), r;   /* MD's targets (md_use.md §2a): out of reach past one tile */
         g_md_ctx=tx; g_md_cty=ty; g_md_far=(dx<-1||dx>1||dy<-1||dy>1);
         r=md_use_target(id<0?se_under(tx,ty):-1,-1,id); g_md_ctx=g_md_cty=-1; g_md_far=0; return r; }
@@ -7950,7 +7952,7 @@ static int se_on_map(world_t*w,int dx,int dy)
     if(g_se_on==SEON_STRIPS||g_se_on==SEON_CRYSTAL){ int id=npc_at(w,tx,ty), n=msgcat(msg_end(),"\nOn "), k=g_se_on; g_se_on=0; g_verb_pts=5;   /* a person, or what lies there */
         return k==SEON_STRIPS?se_strips_on(id,id<0?objworld_at(&g_ow,tx,ty):-1,-1,n):se_crystal_on(id,id<0?objworld_at(&g_ow,tx,ty):-1,-1,n); }
     g_se_on_tx=tx; g_se_on_ty=ty; { int r=se_on_target(objworld_at(&g_ow,tx,ty),-1); g_se_on_tx=-1; return r; } }
-static int se_on_pack(world_t*w,int row){ (void)w; g_se_on_tx=-1; if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) return md_use_target(-1,row,-1); if(g_se_on==SEON_BELL){ int n=msgcat(msg_end(),"\nOn "); g_se_on=0; g_verb_pts=5; return se_bell_on(-1,-1,row,n); } if(g_se_on==SEON_STRIPS||g_se_on==SEON_CRYSTAL){ int n=msgcat(msg_end(),"\nOn "), k=g_se_on; g_se_on=0; return k==SEON_STRIPS?se_strips_on(-1,-1,row,n):se_crystal_on(-1,-1,row,n); } return se_on_target(-1,row); }
+static int se_on_pack(world_t*w,int row){ (void)w; g_se_on_tx=-1; if(g_se_on==SEON_MDLOC){ g_se_on=0; msgcat(msg_end(),"Location: nowhere."); return 0; } if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) return md_use_target(-1,row,-1); if(g_se_on==SEON_BELL){ int n=msgcat(msg_end(),"\nOn "); g_se_on=0; g_verb_pts=5; return se_bell_on(-1,-1,row,n); } if(g_se_on==SEON_STRIPS||g_se_on==SEON_CRYSTAL){ int n=msgcat(msg_end(),"\nOn "), k=g_se_on; g_se_on=0; return k==SEON_STRIPS?se_strips_on(-1,-1,row,n):se_crystal_on(-1,-1,row,n); } return se_on_target(-1,row); }
 /* ---- the giant gem (se_use.md §5d, 0x24302; M)ove onto the stand does the same) ---- */
 static void sched_pass(const world_t*w);
 /* time passes in one step of n minutes (0x359:0x11b6): the fuse runs down by n, the schedules catch up */
@@ -18364,6 +18366,64 @@ static int md_h_sprayer_fill(int n){   /* rule 51 (0x60efc) */
     if(tool==332){ mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); g_wobj[s].quality|=1; md_keep(s); msgcat(n,"The sprayer system now has rubber."); return 1; }
     if(tool==123){ mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); g_wobj[s].quality|=2; md_keep(s); msgcat(n,"The sprayer system now has dye."); return 1; }
     return 0; }
+/* ---- the elixir and wormsbane (md_use.md §3am) ---- */
+static int md_h_elixir(int n){   /* rule 55 (0x5ee88) */
+    int t=g_mdu.on_act, m;
+    if(t==104) return md_talk_flagged(104,104,0x40,0xff);
+    if(t==1 || t==0){ m=se_max_hp(1);                                    /* the leader chosen (DOS: the picker's 0, md_deviations.md 8) */
+        if(m>g_ahp[1]){ char nm[24]; actor_name(1,nm,sizeof nm); n=msgcat(n,"\n"); n=msgcat(n,nm); msgcat(n," is healed."); g_ahp[1]=(uint8_t)m; return 1; } }
+    msgcat(n,"It has no effect."); return 0; }
+static int md_reach(int a,int tx,int ty,int*far){   /* the active member's line to a place (7d1:35a8, 7d1:cfc): 0 = blocked */
+    int ax=g_wp->px, ay=g_wp->py, dx, dy;
+    if(a!=1) (void)actor_pos(a,&ax,&ay);
+    dx=md_wrap(tx-ax); dy=md_wrap(ty-ay); if(dx<0) dx=-dx; if(dy<0) dy=-dy;
+    *far=dx>1||dy>1;
+    return !*far || missile_reaches(g_wp,ax,ay,tx,ty); }
+static void md_fly_to(int a,int sx,int sy,int on){   /* the thing flies from a place to the member (7d1:cfc with its tile) */
+    int ax=g_wp->px, ay=g_wp->py, lx, ly;
+    if(g_look_test||g_bot) return;
+    if(a!=1) (void)actor_pos(a,&ax,&ay);
+    missile_fly(g_wp,sx,sy,ax,ay,basetile(on),&lx,&ly); fx_clear(g_wp); }
+static int md_h_harvest(int n){   /* rule 58 (0x5e6ea) */
+    int a=use_actor(), p=g_mdu.idx, far;
+    if(p<0) return 0;
+    if(!md_reach(a,g_wobj[p].x,g_wobj[p].y,&far)){ msgcat(n,"Blocked!"); return 0; }
+    if(se_frame(p)<1){ msgcat(n,"No seed to harvest yet."); return 0; }
+    if(carry_over(a,obj_weight10(158,1))){ msgcat(n,"You are carrying too much already."); return 0; }
+    (void)pack_new(a,158,0,1);
+    if(far) md_fly_to(a,g_wobj[p].x,g_wobj[p].y,158);
+    md_set_fr(p,157,0); g_wobj[p].quality=(uint8_t)se_rand(10,15); md_keep(p); build_blocked(); return 1; }
+static int md_h_plant_seed(int n){   /* rule 59 (0x5e835): the place is asked */
+    (void)n; g_se_on=SEON_MDLOC; g_next_verb='X'; return 1; }
+static int md_soil(int t){ return t==12||t==13||(t>=32&&t<=36)||(t>=40&&t<=63)||t==124||t==125||t==127; }   /* 222c:5f */
+static int md_seed_at(int tx,int ty){   /* the place chosen */
+    int a=use_actor(), far, n=msgcat(msg_end(),"Location: \n"), ax=g_wp->px, ay=g_wp->py;
+    (void)ax; (void)ay;
+    if(!md_reach(a,tx,ty,&far)){ msgcat(n,"Blocked!"); sfx_play(5,0); return 0; }
+    if(!md_soil(world_tile(g_wp,tx,ty))){ msgcat(n,"Won't grow there!"); sfx_play(5,0); return 0; }
+    if(far){ int lx, ly; if(a!=1) (void)actor_pos(a,&ax,&ay); if(!g_look_test&&!g_bot){ missile_fly(g_wp,ax,ay,tx,ty,basetile(158),&lx,&ly); fx_clear(g_wp); } }
+    if(g_mdu.idx>=0 && g_wobj[g_mdu.idx].qty<=1){ md_obj_move(g_mdu.idx,tx,ty); md_keep(g_mdu.idx); }
+    else { if(persist_obj_new(158,0,tx,ty,0)<0) n=msgcat(n,"Aargh!\n");
+        mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,0,0); }
+    build_blocked(); msgcat(n,"Now it just needs watering."); return 1; }
+/* ---- the headgear, the heartstone, the mechanical man (md_use.md §3ao) ---- */
+static int md_h_headgear(int n){   /* rule 52 (0x5e2b7) */
+    int t=g_mdu.on_idx, k;
+    if(t<0) return 0;
+    if(g_wobj[t].obj_n==289){ t=obj_idx_at(g_wobj[t].x,g_wobj[t].y,288); if(t<0){ msgcat(n,"It has no effect."); return 0; } }
+    if((k=persist_obj_new(100,1,g_wobj[t].x,g_wobj[t].y,0))<0){ msgcat(n,"Not now."); return 0; }
+    mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0);
+    msgcat(n,"The headgear is installed."); g_cg.talk_flags[116]|=0x10; if(g_cg.talk_flags[116]&0x01) g_cg.talk_flags[96]|=0x04;
+    build_blocked(); return 1; }
+static int md_h_heartstone(int n){   /* rule 65 (0x5b957) */
+    int t=g_mdu.on_idx;
+    if(t<0) return 0;
+    if(g_wobj[t].quality&1){ msgcat(n,"The robot already has a heartstone."); return 0; }
+    g_wobj[t].quality=1; md_keep(t); sfx_play(31,0); mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); msgcat(n,"The heartstone is installed."); return 1; }
+static int md_h_mechman(int n){   /* rule 73 (0x5cd92) */
+    if(g_mdu.on_act!=117){ msgcat(n,"This mechanical man already has radium."); return 0; }
+    mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,0,0);
+    se_look_set(117,basetile(actor_objn(117))+9); g_cg.talk_flags[117]|=0x08; return 1; }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
@@ -18418,6 +18478,12 @@ static int md_use_run(int r,int n){
     case 49: return md_h_spray(n);
     case 50: return md_h_oxium(n);
     case 51: return md_h_sprayer_fill(n);
+    case 55: return md_h_elixir(n);
+    case 58: return md_h_harvest(n);
+    case 59: return md_h_plant_seed(n);
+    case 52: return md_h_headgear(n);
+    case 65: return md_h_heartstone(n);
+    case 73: return md_h_mechman(n);
     case 25: return md_h_cannon(n);
     case 41: return md_h_load_cannon(n);
     case 42: return md_h_bucket(n);
@@ -22593,6 +22659,48 @@ int main(int argc, char **argv)
                     #undef MDAT
                     #undef MDAR
                   }
+                  { int ok, p, hp=g_ahp[1], s0, sx=-1, sy=-1;   /* md_use.md §3am */
+                    #define MDTL(tool_) do{ g_msg[0]=0; g_se_on=0; g_next_verb=0; g_md_far=0; g_inv_sel=md_pack_find(a,(tool_)); (void)md_use_pack(&w,(tool_)); }while(0)
+                    pack_take(a,121,999); pack_new(a,121,0,1); g_ahp[1]=1; MDTL(121);
+                    if(g_se_on==SEON_MD) (void)md_use_target(-1,-1,1);
+                    ok=strstr(g_msg,"is healed.")!=0 && g_ahp[1]==se_max_hp(1) && md_pack_find(a,121)>=0;
+                    MDTL(121); if(g_se_on==SEON_MD) (void)md_use_target(-1,-1,1); ok=ok && strstr(g_msg,"It has no effect.")!=0;
+                    dbg_num("MD use elixir heals=", ok);
+                    pack_take(a,121,999); g_ahp[1]=(uint8_t)hp;
+                    MDU(157,0,0); MDLIVE2(); p=g; pack_take(a,158,999);
+                    (void)md_use_map(p); ok=strstr(g_msg,"No seed to harvest yet.")!=0 && md_pack_find(a,158)<0;
+                    md_set_fr(p,157,2); g_msg[0]=0; g_se_on=0; (void)md_use_map(p); s0=md_pack_find(a,158);
+                    ok=ok && s0>=0 && se_frame(p)==0 && g_wobj[p].quality>=10 && g_wobj[p].quality<=15;
+                    dbg_num("MD use wormsbane harvest=", ok);
+                    for(int dy=-1;dy<=1&&sx<0;dy++) for(int dx=-1;dx<=1&&sx<0;dx++){ int tx=(w.px+dx)&1023, ty=(w.py+dy)&1023; if((dx||dy)&&md_soil(world_tile(&w,tx,ty))){ sx=tx; sy=ty; } }
+                    MDTL(158); ok=g_se_on==SEON_MDLOC && g_next_verb=='X';
+                    if(sx>=0){ g_se_on=0; (void)md_seed_at(sx,sy); ok=ok && strstr(g_msg,"Now it just needs watering.")!=0 && obj_idx_at(sx,sy,158)>=0 && md_pack_find(a,158)<0; }
+                    else { g_se_on=0; (void)md_seed_at(w.px,w.py); ok=ok && strstr(g_msg,"Won't grow there!")!=0; }
+                    dbg_num("MD use wormsbane plant=", ok);
+                    if(sx>=0){ int q=obj_idx_at(sx,sy,158); if(q>=0) obj_destroy(q); } pack_take(a,158,999); build_blocked();
+                    #undef MDTL
+                  }
+                  { int ok, t, f116=g_cg.talk_flags[116], f96=g_cg.talk_flags[96], k;   /* md_use.md §3ao */
+                    #define MDTL(tool_) do{ g_msg[0]=0; g_se_on=0; g_next_verb=0; g_md_far=0; g_inv_sel=md_pack_find(a,(tool_)); (void)md_use_pack(&w,(tool_)); }while(0)
+                    #define MDAT(i_) do{ if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) (void)md_use_target((i_),-1,-1); }while(0)
+                    MDU(289,0,0); MDLIVE2(); t=persist_obj_new(288,0,ox,oy,0); build_blocked(); g_cg.talk_flags[116]=0x01; g_cg.talk_flags[96]=0;
+                    pack_take(a,296,999); pack_new(a,296,0,1); MDTL(296); MDAT(g); k=obj_idx_at(ox,oy,100);
+                    ok=strstr(g_msg,"The headgear is installed.")!=0 && k>=0 && se_frame(k)==1 && md_pack_find(a,296)<0 && (g_cg.talk_flags[116]&0x10) && (g_cg.talk_flags[96]&0x04);
+                    dbg_num("MD use headgear=", ok);
+                    if(k>=0) obj_destroy(k); obj_destroy(t); g_cg.talk_flags[116]=(uint8_t)f116; g_cg.talk_flags[96]=(uint8_t)f96;
+                    MDU(287,0,0); MDLIVE2(); pack_take(a,426,999); pack_new(a,426,0,1); MDTL(426); MDAT(g);
+                    ok=strstr(g_msg,"The heartstone is installed.")!=0 && g_wobj[g].quality==1 && md_pack_find(a,426)<0;
+                    pack_new(a,426,0,1); MDTL(426); MDAT(g); ok=ok && strstr(g_msg,"The robot already has a heartstone.")!=0;
+                    dbg_num("MD use heartstone=", ok);
+                    pack_take(a,426,999); build_blocked();
+                    { int f117=g_cg.talk_flags[117], t0=g_atile[117];
+                      pack_take(a,449,999); pack_new(a,449,0,2); MDTL(449); if(g_se_on==SEON_MD) (void)md_use_target(-1,-1,117);
+                      ok=actor_objn(117)==358 && g_atile[117]==basetile(358)+9 && (g_cg.talk_flags[117]&0x08) && g_ow.inv[md_pack_find(a,449)].qty==1;
+                      dbg_num("MD use mechanical man=", ok);
+                      g_atile[117]=(uint16_t)t0; g_cg.talk_flags[117]=(uint8_t)f117; pack_take(a,449,999); }
+                    #undef MDTL
+                    #undef MDAT
+                  }
                   #undef MDOIL
                   #undef MDLIVE2
                 }
@@ -25011,7 +25119,7 @@ int main(int argc, char **argv)
                              ((a>='a'&&a<='z')||(a>='A'&&a<='Z')||(a>='0'&&a<='9'))) {   /* a letter or digit at the crosshair: "what?", the command dropped (DOS, observed 2026-11-18: g k l 5; Space is ignored) */
                         g_pending_verb=0; g_next_verb=0; g_tcur_dx=g_tcur_dy=0; g_show_inv=0; msgcat(0,"what?");
                         compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
-                    else if (a==0x1b) { if(g_pending_verb=='C'&&!g_free_cast){ g_msg[0]=0; msgcat(0,"nothing"); cast_finish(0); } else if(g_pending_verb=='X'){ if(g_se_on==SEON_MD||g_se_on==SEON_MDTO){ msgcat(msg_end(),g_se_on==SEON_MDTO?"To -\nnothing!":"On - nothing!"); g_se_on=0; } else msgcat(msg_end(),"\nOn nothing!"); } else g_msg[0]=0; g_tk_move=0; g_pending_verb=0; g_next_verb=0; g_free_cast=0; g_drop_pick=0; g_pan_focus=0; g_show_inv=0; compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }   /* cancel */
+                    else if (a==0x1b) { if(g_pending_verb=='C'&&!g_free_cast){ g_msg[0]=0; msgcat(0,"nothing"); cast_finish(0); } else if(g_pending_verb=='X'){ if(g_se_on==SEON_MDLOC){ msgcat(msg_end(),"Location: nowhere."); g_se_on=0; } else if(g_se_on==SEON_MD||g_se_on==SEON_MDTO){ msgcat(msg_end(),g_se_on==SEON_MDTO?"To -\nnothing!":"On - nothing!"); g_se_on=0; } else msgcat(msg_end(),"\nOn nothing!"); } else g_msg[0]=0; g_tk_move=0; g_pending_verb=0; g_next_verb=0; g_free_cast=0; g_drop_pick=0; g_pan_focus=0; g_show_inv=0; compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }   /* cancel */
                 }
                 else if (a>='1' && a<='8' && a-'1'<g_nparty){ int act=g_party[a-'1'].actor, who=actor_real(act);   /* Solo: this one alone; 0 back to the party (combat.md §8) */
                     if(g_ahp[act]==0||g_asleep[act]||g_paralyze[act]||g_charm[act]){ char nb[20]; actor_name(act,nb,sizeof nb); int n=msgcat(0,nb); msgcat(n," fails to respond."); }
