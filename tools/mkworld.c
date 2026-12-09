@@ -1734,6 +1734,35 @@ static int convert_bkgrnd(const char *dir, uint8_t marker, FILE *out)
     free(b); return ni;
 }
 
+/* shape `shape` of item `item` of an .LZC shape library, decoded into px (255 = see-through); 0 if absent */
+static int lzc_shape(const char *dir, const char *name, uint8_t marker, int item, int shape, int *w, int *h, uint8_t *px, int32_t cap)
+{
+    long fl; uint8_t *b = slurp(dir, name, &fl); u6lzc_t lc; *w = *h = 0;
+    if (!b || !u6lzc_open(&lc, b, (int32_t)fl, marker) || item >= u6lzc_count(&lc)){ free(b); return 0; }
+    static uint8_t it[65536]; int32_t sz = u6lzc_read(&lc, item, it, (int32_t)sizeof it);
+    int ok = sz > 0 && u6shape_decode(it, sz, shape, w, h, px, cap);
+    if (!ok) *w = *h = 0;
+    free(b); return ok;
+}
+
+/* MD's portrait frame, backdrops and paper dolls (rules/md_screen.md §1, §4, §5) in SE's CBKG layout: item 0 the
+ * portrait frame (MDSCREEN item 1), 1-8 MDBACK's eight backdrops, 9 on MDINV's dolls (shape 0 of each item). */
+static int convert_mdbkg(const char *dir, uint8_t marker, FILE *out)
+{
+    enum { NMAX = 32 }; static uint8_t px[NMAX][128*120]; int W[NMAX], H[NMAX], ni = 0; long tot = 0;
+    lzc_shape(dir, "MDSCREEN.LZC", marker, 1, 0, &W[ni], &H[ni], px[ni], (int32_t)sizeof px[0]); ni++;
+    for (int k = 0; k < 8; k++, ni++) lzc_shape(dir, "MDBACK.LZC", marker, k, 0, &W[ni], &H[ni], px[ni], (int32_t)sizeof px[0]);
+    { long fl; uint8_t *b = slurp(dir, "MDINV.LZC", &fl); u6lzc_t lc; int nd = 0;
+      if (b && u6lzc_open(&lc, b, (int32_t)fl, marker)) nd = u6lzc_count(&lc);
+      free(b); if (nd > NMAX - ni) nd = NMAX - ni;
+      for (int k = 0; k < nd; k++, ni++) lzc_shape(dir, "MDINV.LZC", marker, k, 0, &W[ni], &H[ni], px[ni], (int32_t)sizeof px[0]); }
+    fwrite("CBKG", 1, 4, out); be16(out, (unsigned)ni);
+    for (int it = 0; it < ni; it++){ be16(out, (unsigned)W[it]); be16(out, (unsigned)H[it]); tot += (long)W[it] * H[it]; }
+    for (int it = 0; it < ni; it++) fwrite(px[it], 1, (size_t)W[it] * H[it], out);
+    printf("  +CBKG: MDSCREEN/MDBACK/MDINV -> %d pictures (%ld B)\n", ni, tot);
+    return ni;
+}
+
 /* SE's scenes in play (rules/se_scenes.md): MIDGAME1-5.LZC, four items a scene (three text pages, then a one-shape
  * picture). "CMID" [u8 nfiles] then per file [u8 nitems][nitems x (u8 kind 0 none/1 text/2 picture, u16 w, u16 h,
  * u32 len)], then every item's bytes in order (texts as stored, NUL-ended; pictures decoded to w*h indices).
@@ -1900,7 +1929,7 @@ static int convert_faces(const char *dir, const char *name, uint8_t marker, FILE
         int32_t sz; uint8_t flg; const uint8_t *p = u6lzc_entry(&lc, it, &sz, &flg);
         int w = 0, h = 0;
         if (p && u6shape_decode(p, sz, 0, &w, &h, px, px_cap) && w <= FW && h <= FH){
-            if (marker != U6LZC_COMP_SE) for (int i = 0; i < w * h; i++) if (px[i] == U6SHAPE_TRANSPARENT) px[i] = 0;   /* opaque cell; SE keeps 255 so its backdrop shows (rules/se_screen.md §5) */
+            if (marker != U6LZC_COMP_SE && marker != U6LZC_COMP_MD) for (int i = 0; i < w * h; i++) if (px[i] == U6SHAPE_TRANSPARENT) px[i] = 0;   /* opaque cell; SE and MD keep 255 so the backdrop shows (rules/se_screen.md §5, md_screen.md §5) */
             for (int y = 0; y < h; y++) memcpy(cell + (size_t)y * FW, px + (size_t)y * w, (size_t)w); }
         fwrite(cell, 1, (size_t)FW * FH, out);
     }
@@ -2190,7 +2219,14 @@ int main(int argc, char **argv)
             if (!scd || !u6shape_decode(scd,(int32_t)scn,0,&sw,&sh,paperd+4,64000) || sw!=320 || sh!=200){
                 printf("SCREEN.LZC: not a 320x200 shape (%dx%d)\n",sw,sh); return 2; }
             free(scd);
-            for (int i=0;i<182*320;i++){ int c=paperd[4+i]; if(c!=255) g_frame_hist[c]+=4; } } }
+            for (int i=0;i<182*320;i++){ int c=paperd[4+i]; if(c!=255) g_frame_hist[c]+=4; } }
+        else if (!strcmp(gp->id,"martian")){           /* MD's game frame: MDSCREEN.LZC item 0, its 255s see-through to black (rules/md_screen.md §1) */
+            long scn; uint8_t *scd = load_core_asset(dir,"MDSCREEN.LZC",marker,&scn); int sw=0, sh=0;
+            if (!scd || !u6shape_decode(scd,(int32_t)scn,0,&sw,&sh,paperd+4,64000) || sw!=320 || sh!=200){
+                printf("MDSCREEN.LZC: not a 320x200 shape (%dx%d)\n",sw,sh); return 2; }
+            free(scd);
+            for (int i=0;i<64000;i++) if(paperd[4+i]==255) paperd[4+i]=0;
+            for (int i=0;i<182*320;i++) g_frame_hist[paperd[4+i]]+=4; } }
     uint8_t *paper = paperd+4;                      /* 64000 pixels */
 
 
@@ -3075,11 +3111,22 @@ int main(int argc, char **argv)
         u6lzw_decompress(nc,(int32_t)nn,nd,nu); free(nc);
         if((nd[0]|(nd[1]<<8))==144 && (nd[2]|(nd[3]<<8))==82){ fwrite("U6WN",1,4,f); fwrite(nd+4,1,144*82,f); }
         free(nd); } }
+    /* MD's sky strips and command levers (rules/md_screen.md §3, §6), resident: MDSCREEN item 2's shapes 2-3 and 0-1.
+     * [4 "MDSK"][u16 sw][u16 sh][strip 2][strip 3][u16 lw][u16 lh][lever down][lever up] */
+    if(marker==U6LZC_COMP_MD){ static uint8_t sk[2][302*11], lv[2][12*24]; int sw=0,sh=0,sw2=0,sh2=0,lw=0,lh=0,lw2=0,lh2=0;
+        lzc_shape(dir,"MDSCREEN.LZC",marker,2,2,&sw,&sh,sk[0],(int32_t)sizeof sk[0]); lzc_shape(dir,"MDSCREEN.LZC",marker,2,3,&sw2,&sh2,sk[1],(int32_t)sizeof sk[1]);
+        lzc_shape(dir,"MDSCREEN.LZC",marker,2,0,&lw,&lh,lv[0],(int32_t)sizeof lv[0]); lzc_shape(dir,"MDSCREEN.LZC",marker,2,1,&lw2,&lh2,lv[1],(int32_t)sizeof lv[1]);
+        if(sw==302&&sh==11&&sw2==sw&&sh2==sh&&lw==12&&lh==24&&lw2==lw&&lh2==lh){
+            fwrite("MDSK",1,4,f); be16(f,(unsigned)sw); be16(f,(unsigned)sh); fwrite(sk,1,sizeof sk,f);
+            be16(f,(unsigned)lw); be16(f,(unsigned)lh); fwrite(lv,1,sizeof lv,f);
+            printf("MDSK: the sky strips and levers (%u B)\n",(unsigned)(sizeof sk+sizeof lv)); }
+        else printf("MDSCREEN.LZC item 2: unexpected shapes (%dx%d %dx%d %dx%d)\n",sw,sh,sw2,sh2,lw,lh); }
     /* SE/MD: the portrait bank (CFAC, face(actor N) = slot N-1) and each NPC's name and look text
      * (CTLK), magic-guarded after everything else (portraits.md, converse.md §6b) */
     if(!u6){ long tail=ftell(f);                     /* the library tail: a 4 MB machine reads it on demand (memory_streaming.md) */
              cv_step("Portraits"); if(gp->faces) convert_faces(dir, gp->faces, marker, f);
              if(marker==U6LZC_COMP_SE) convert_bkgrnd(dir, marker, f);
+             if(marker==U6LZC_COMP_MD) convert_mdbkg(dir, marker, f);
              cv_step("Conversation art"); if(gp->talk){ convert_talk(dir, gp->talk, marker, f); convert_talk_scripts(dir, gp->talk, marker, f); }   /* SE and MD: their scripts run (converse.md §6e) */
              if(marker==U6LZC_COMP_SE){ convert_sefe(dir, marker, f);        /* the front end's art, then the scenes': never read with the tail */
                  convert_midgame(dir, marker, f); }   /* (rules/se_scenes.md §4) */

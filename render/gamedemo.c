@@ -419,6 +419,11 @@ static uint8_t        g_lost[U6_MAX_ACTORS];   /* a dead companion: off the rost
 static char           g_lost_name[U6_MAX_ACTORS][16];
 static uint8_t        g_adead[U6_MAX_ACTORS];  /* 1 = slain and flagged dead (objlist 0x800 bit 0x10; usecode_use.md "Created and destroyed objects persist") */
 static uint8_t        g_alcohol;               /* drinks consumed (objlist 0x1c17): >3 staggers the Avatar, -1 per hour */
+static uint8_t        g_md_female;             /* MD: the Avatar is a woman (objlist 0x1d27, DS:0x16a8; md_screen.md §5) */
+static const uint8_t *g_mdsky, *g_mdlever; static int g_mdsky_w, g_mdsky_h, g_mdlev_w, g_mdlev_h;   /* MD's sky strips and levers (MDSK, md_screen.md §3, §6) */
+static void md_sky(void); static void md_levers(void); static void md_talk_panel(int a,const char*nm); static void md_party_list(void);
+static void md_status(int a); static void md_inventory(void); static void md_top_box(void); static void md_scroll_box(void);
+static int md_in_dream(void); static int md_str(int a); static int md_dex(int a);
 static uint8_t        g_md_dizzy;              /* MD: dizziness in hours (objlist 0x1d05, DS:0x1686; md_use.md §3af) */
 static uint8_t        g_md_berry[16][2];       /* MD: the berry counts of actors 0-15 (objlist 0x1d2f, DS:0x16b0; md_use.md §3af) */
 static uint8_t        g_md_gasp[U6_MAX_ACTORS]; /* MD: gasping for air (status bit 0x40, set and cleared by the time routine's air check, item 13f) */
@@ -752,7 +757,7 @@ static int            g_book_read;                /* the spell page is open to r
 /* the verbs that arm the crosshair, as DOS: arrows walk it, Enter or a click acts (usecode_use.md) */
 #define VERB_CURSOR(v) ((v)=='A'||((v)=='R'&&g_rest_stage==2)||(v)=='T'||(v)=='O'||(v)=='L'||(v)=='G'||(v)=='U'||(v)=='M'||(v)=='D'||(v)=='W'||(v)=='K')
 enum { IVG_X=0xf8, IVG_Y=0x20, IVG_COLS=4, IVB_Y_U6=0x58 };
-#define DROP_LIST() (g_gamename && g_gd!=&gamedef_se)         /* MD: D)rop still picks in its plain list (its panel is checklist item 13) */
+#define DROP_LIST() 0                                         /* (MD's plain list went when its panel was built, md_screen.md §4) */
 #define VERB_PACK() (g_drop_pick && (g_pan_focus||DROP_LIST()))   /* D)rop choosing in the display: no map crosshair */
 static int            g_travel_tx, g_travel_ty, g_travel_level;  /* the click-to-travel destination tile (+ level: a transition ends it) */
 static int            g_show_inv;          /* 1 = inventory list shown in the panel */
@@ -779,11 +784,11 @@ static int            g_cc_xfer, g_cc_xexp, g_cc_xlevel, g_cc_xhp;   /* ...and a
 #define CMDY 182
 #define MSGY 112               /* the scroll box: 9 rows of 17 in its frame */
 /* the scroll's box per game: U6 under the panel's top part; SE in SCREEN.LZC's bottom box (rules/se_screen.md §4) */
-#define MSG_X    (g_gd==&gamedef_se?185:PANX)
-#define MSG_Y    (g_gd==&gamedef_se?128:MSGY)
-#define MSG_W    (g_gd==&gamedef_se?128:PANW)
-#define MSG_ROWS (g_gd==&gamedef_se?8:9)
-#define RST_Y    (g_gd==&gamedef_se?8:26)    /* the party list's first row */
+#define MSG_X    (g_gd==&gamedef_se?185:g_gd==&gamedef_md?184:PANX)   /* MD's scroll from (184,128) (md_screen.md §4) */
+#define MSG_Y    (g_gd!=&gamedef_u6?128:MSGY)
+#define MSG_W    (g_gd!=&gamedef_u6?128:PANW)
+#define MSG_ROWS (g_gd!=&gamedef_u6?8:9)
+#define RST_Y    (g_gd!=&gamedef_u6?8:26)    /* the party list's first row */
 #define TPITCH   8                         /* wrapped text's line pitch: DOS puts rows 8 px apart (U6 and SE) */
 #define NCMD 10
 /* mouse cursor (decoded from U6MCGA.PTR) + save-under */
@@ -4426,9 +4431,9 @@ static inline int smooth_lp(int X,int Y,const uint8_t*light){
  * composite) presented with no per-frame c2p. draw_cell/roofs blit the same dynamic cells planar; the
  * incremental static layer is c2p'd per dirty cell. g_pd_valid gates the incremental path (0 => the
  * planar static must be fully rebuilt before shifting). All under HAVE_RDR_ST (ST backend linked). */
+static int se_window_taken(void){ return g_gd!=&gamedef_u6 && (g_talking||g_se_dream_a>0||g_md_dream_a>0||g_scene); }   /* SE's or MD's talk, dream or scene holds the map window (rules/se_screen.md §5) */
 #ifdef HAVE_RDR_ST
 static int g_planar_allow = 1;          /* master enable (the bench clears it for the chunky baseline) */
-static int se_window_taken(void){ return g_gd==&gamedef_se && (g_talking||g_se_dream_a>0||g_scene); }   /* SE's talk, dream or scene holds the map window (rules/se_screen.md §5) */
 static int g_native_planar = 0;         /* planar compose active THIS frame (recomputed in compose_map) */
 static int g_planar_static = 0;         /* Phase 4c: STATIC compose targets g_pdimmed (planar-dimmed-direct) */
 static int g_pd_valid = 0;              /* g_pdimmed is built (else force a full rebuild) */
@@ -5640,7 +5645,7 @@ static void compose_map(const world_t*w)
      * 16c-8..16c+7: half of a ring tile shows, over the map's edge. The planar map covers that half each frame
      * (3207605, July), so on the ST the fray goes into it; deb0de1 put it at 16c, 8 px in, which hid the right and
      * bottom ones (px 160+) and shifted the top and left. Gated by the cells its shown part covers. */
-    if(g_native_planar && g_gd!=&gamedef_se){ rdr_pframe_end();   /* (SE: SCREEN.LZC's frame, drawn in g_back, rules/se_screen.md §2) */
+    if(g_native_planar && g_gd==&gamedef_u6){ rdr_pframe_end();   /* (SE: SCREEN.LZC's frame, drawn in g_back, rules/se_screen.md §2) */
       for(int sy=0;sy<VT;sy++) for(int sx=0;sx<VT;sx++){
         int top_=sy==0, bot=sy==VT-1, lft=sx==0, rgt=sx==VT-1, t;
         if(!(top_||bot||lft||rgt)) continue;
@@ -5672,7 +5677,7 @@ static void compose_map(const world_t*w)
     }
     PH_END(2);
     PH_BEGIN();
-    if((g_talking||g_se_dream_a>0||g_scene) && g_gd==&gamedef_se){ g_predim=0; PH_END(3); return; }   /* SE's talk text (and the dream's) holds the map window (rules/se_screen.md §5) */
+    if(se_window_taken()){ g_predim=0; PH_END(3); return; }   /* SE's talk text (and the dream's) holds the map window (rules/se_screen.md §5) */
     if(predim){                                     /* DIM-AT-DRAW: tmp is already dimmed + fully composited */
 #ifdef HAVE_RDR_ST
         if(g_native_planar) rdr_pframe_end();       /* Blitter: drain this frame's queued dynamic tile blits into g_ptmp */
@@ -5860,8 +5865,9 @@ static void border_strip(int r_,int save,int*same)
 static void draw_border_tiles(void)
 {
     KP(15);
-    if(g_gd==&gamedef_se){                          /* SE: SCREEN.LZC's frame covers the map's outer half-tiles; x 8..167, y 16..159 show (rules/se_screen.md §2) */
-        {   int t=g_minutes, i;                     /* the top strip from tiles: sky, sun or moon, border, eyes (GAME.EXE 0x28e06; §3) */
+    if(g_gd!=&gamedef_u6){                          /* SE/MD: the frame covers the map's outer half-tiles; x 8..167, y 16..159 show (rules/se_screen.md §2) */
+        if(g_gd==&gamedef_md) for(int y=MAPY;y<MAPY+16;y++) memcpy(ROW(y)+MAPX,g_paper+(int32_t)y*LW+MAPX,VT*16);   /* MD: the top border is the frame's */
+        else {   int t=g_minutes, i;                     /* the top strip from tiles: sky, sun or moon, border, eyes (GAME.EXE 0x28e06; §3) */
             for(i=0;i<VT;i++) blit_tile(MAPX+i*16,MAPY,0x189,0);
             if(g_cur_level!=0) for(i=0;i<VT;i++) blit_tile(MAPX+i*16,MAPY,0x17a,1);
             else if(t>359 && t<1081){ for(i=0;i<VT;i++) blit_tile(MAPX+i*16,MAPY,0x17b,1); blit_tile(MAPX+((1080-t)/34)*8,MAPY,0x171,1); }
@@ -5869,6 +5875,7 @@ static void draw_border_tiles(void)
             for(i=0;i<VT;i++) if(i!=4&&i!=5) blit_tile(MAPX+i*16,MAPY,(uint16_t)(0x160+i),1);
             int e=(g_talking||g_se_dream_a>0||g_scene)?0x175:g_combat_mode?0x177:actor_objn(1)==249?0x164:0x173;
             blit_tile(MAPX+64,MAPY,(uint16_t)e,1); blit_tile(MAPX+80,MAPY,(uint16_t)(e+1),1); }
+        if(g_gd==&gamedef_md) md_sky();               /* (md_screen.md §3) */
         for(int y=MAPY+16;y<MAPY+VT*16;y++){ const uint8_t*src=g_paper+(int32_t)y*LW+MAPX; uint8_t*row=ROW(y)+MAPX;
             if(y<SE_MAPY0||y>SE_MAPY1) memcpy(row,src,VT*16);
             else { memcpy(row,src,SE_MAPX0-MAPX); memcpy(row+SE_MAPX1+1-MAPX,src+SE_MAPX1+1-MAPX,(size_t)(MAPX+VT*16-1-SE_MAPX1)); } }
@@ -5888,7 +5895,7 @@ static void draw_border_tiles(void)
  * (EGA 4). Byte 2 starts SE's input line, drawn in the window's colour 1 (blue) to the row's end: `You say:` and the
  * word, the dream's `Your choice:` (GAME.EXE DS:0x24f0; rules/se_screen.md §5b). */
 static void ui_text_row(int x,int y,const char*s,int t,uint8_t col)
-{   int cx=x, red=0, blue=0, se=g_gd==&gamedef_se; char one[2]={0,0};
+{   int cx=x, red=0, blue=0, se=g_gd!=&gamedef_u6; char one[2]={0,0};
     for(int k=0;k<t;k++){ if(s[k]==1){ red=1; continue; } if(s[k]==2){ blue=1; continue; }
         if(red && !((s[k]>='a'&&s[k]<='z')||(s[k]>='A'&&s[k]<='Z'))) red=0;
         one[0]=s[k]; ui_text(cx,y,one,blue?1:red?(se?4:g_help_on?12:col):col); cx+=8; } }
@@ -5940,10 +5947,10 @@ static void ui_text_wrap(int x,int y,int w,const char*s,int lines,uint8_t col)
  * window since the last key; when the count runs out it waits (Space, Enter, Esc or a click) with the
  * arrow on the next row, then shows a window less one; a `*` in the text waits for any key where it
  * stands, and that key starts the count again. The panel shows the newest TROWS rows of what is out. */
-#define TROWS (g_gd==&gamedef_se?16:8)   /* the count's height; SE talks in the map window: 16 rows of 18 (rules/se_screen.md §5) */
+#define TROWS (g_gd!=&gamedef_u6?16:8)   /* the count's height; SE talks in the map window: 16 rows of 18 (rules/se_screen.md §5) */
 #define TALK_SCROLL (!g_gamename)        /* U6: the talk runs on in the message scroll, as DOS (message_scroll.md §2b) */
-#define TCOLS (g_gd==&gamedef_se?18:TALK_SCROLL?PANW/8:(PANW-12)/8)
-#define TVIS  (g_gd==&gamedef_se?16:TALK_SCROLL?10:8)   /* rows shown: U6 the message box's 10 */
+#define TCOLS (g_gd!=&gamedef_u6?18:TALK_SCROLL?PANW/8:(PANW-12)/8)
+#define TVIS  (g_gd!=&gamedef_u6?16:TALK_SCROLL?10:8)   /* rows shown: U6 the message box's 10 */
 static int g_thead;
 static void obj_name(int tile,char*out,int cap);
 static char g_mhist[1200]; static int g_mhist_n;          /* the message scroll's finished commands, prompts included */
@@ -6020,7 +6027,7 @@ static void talk_draw(int x,int y,uint8_t col)
     for(int r=first;r<=last;r++){
         int yy=y+(r-first)*TPITCH;
         if(r==inrow){                                              /* the input row: "you say:typed" (U6; SE "You say:typed" in blue) and the cursor */
-            char line[40]; int t=0, se=g_gd==&gamedef_se; const char*pf=g_se_dream_a>0?"Your choice:":TALK_SCROLL?"you say:":se?"You say:":"> ";   /* (SE's dream asks on its own line) */
+            char line[40]; int t=0, se=g_gd!=&gamedef_u6; const char*pf=g_se_dream_a>0?"Your choice:":TALK_SCROLL?"you say:":se?"You say:":"> ";   /* (SE's dream asks on its own line) */
             if(se) line[t++]=2;
             while(*pf) line[t++]=*pf++;
             for(int k=0;k<g_inlen && t<37;k++) line[t++]=g_inbuf[k];
@@ -6177,7 +6184,6 @@ static void draw_portrait_raw(const uint8_t*src,int lx,int ly)   /* no frame: DO
  * papyrus, and the VM-built transcript in the scroll box; otherwise an idle
  * prompt so the panel isn't blank as the avatar walks around. */
 static void draw_inventory(uint8_t col);
-static void draw_inventory_list(uint8_t col);
 static int member_index(int a);
 static void draw_party_roster(uint8_t col);
 static void draw_char_view(uint8_t col);
@@ -6282,12 +6288,12 @@ static int  g_mprev_pend; static char g_mprev_pp[48];
 static int  g_tcur_idle;                                  /* the prompt's cursor is up (it steps like a wait's) */
 static uint32_t msg_sum(const char*t,int n){ uint32_t h=2166136261u; for(int i=0;i<n;i++) h=(h^(uint8_t)t[i])*16777619u; return h; }
 static int  mput(char*o,int n,int cap,const char*t){ while(*t && n<cap-1) o[n++]=*t++; o[n]=0; return n; }
-static int  msg_use_scroll(void){ return !(g_gamename && g_gd!=&gamedef_se); }    /* MD keeps its own panel (item 13) */
-#define MB_ROWS  (g_gd==&gamedef_se?8:10)              /* DOS: U6 10 rows from y 112, SE 8 from y 128, 8 px apart */
+static int  msg_use_scroll(void){ return 1; }                  /* every game's messages are its scroll (MD's since md_screen.md) */
+#define MB_ROWS  (g_gd!=&gamedef_u6?8:10)              /* DOS: U6 10 rows from y 112, SE 8 from y 128, 8 px apart */
 #define MB_PITCH 8
 static int  msg_prompt_after(char*o,int n,int cap,int after)   /* after: text stands before it */
 {   char nm[24]; actor_name(g_nparty?g_party[0].actor:1,nm,sizeof nm);
-    if(g_gd==&gamedef_se){ n=mput(o,n,cap,nm); return mput(o,n,cap,">"); }
+    if(g_gd!=&gamedef_u6){ n=mput(o,n,cap,nm); return mput(o,n,cap,">"); }
     if(after) n=mput(o,n,cap,"\n");
     n=mput(o,n,cap,nm); return mput(o,n,cap,":\n>"); }
 static int  msg_prompt(char*o,int n,int cap){ return msg_prompt_after(o,n,cap,g_mhist_n!=0); }
@@ -6367,6 +6373,7 @@ static void draw_conversation(uint8_t col)
     KP(13);
     int pxx=PANX+(PANW-PW)/2;
     restore_panel();                               /* clean papyrus before text */
+    if(g_gd==&gamedef_md) md_scroll_box();         /* MD fills its scroll each time (md_screen.md §4) */
     g_tcur_x=-1; g_tcur_idle=0;                    /* a wait's cursor is drawn again below if one is up */
     if(g_save_menu){                               /* the slot page (save_load.md §2b) */
         draw_save_page(col);
@@ -6397,7 +6404,12 @@ static void draw_conversation(uint8_t col)
         ui_text(se_plate_x(nm), 104, nm, col);
         for(int y=SE_MAPY0;y<=SE_MAPY1;y++) memcpy(ROW(y)+SE_MAPX0, g_paper+(int32_t)y*LW+SE_MAPX0, SE_MAPX1+1-SE_MAPX0);
         talk_draw(16, 24, col);
-    } else if(g_talking||g_md_dream_a>0){          /* NPC portrait replaces the roster (and MD's dreamer: md_rest.md §8) */
+    } else if((g_talking||g_md_dream_a>0) && g_gd==&gamedef_md){   /* MD: the face in its frame, the talk in the map window (md_screen.md §5);
+                                                     * the obelisks' dream the same way, the dreamer's face (md_rest.md §8) */
+        int fa=g_md_dream_a>0?g_md_dream_a:g_talk_face;
+        md_talk_panel(fa,g_md_dream_a>0?g_party[member_index(g_md_dream_a)].name:g_talk_name);
+        talk_draw(16, 24, col);
+    } else if(g_talking||g_md_dream_a>0){          /* NPC portrait replaces the roster */
         if(g_gamename){                            /* SE/MD core: draw the actor's own CFAC portrait (slot actor-1) */
             int fi=g_talk_face-1;
             const uint8_t *fc=se_face(fi);
@@ -6420,24 +6432,12 @@ static void draw_conversation(uint8_t col)
         draw_char_view(col);                       /* a party member's portrait + gender + stats */
         if(msg_use_scroll()) msg_box(col); else if(g_msg[0]) ui_text_wrap(MSG_X, MSG_Y, MSG_W, g_msg, MSG_ROWS, col);
     } else if(g_show_inv){
-        if(g_gamename && g_gd!=&gamedef_se){ draw_sky(); draw_inventory_list(col); if(g_msg[0]) ui_text_wrap(PANX+6, 116, PANW-12, g_msg, 5, col); }
-        else if(msg_use_scroll()){ draw_inventory(col); msg_box(col); }
+        if(msg_use_scroll()){ draw_inventory(col); msg_box(col); }
         else { draw_inventory(col); if(g_msg[0]) ui_text_wrap(MSG_X, MSG_Y, MSG_W, g_msg, g_pending_verb?MSG_ROWS-2:MSG_ROWS, col);
             if(g_pending_verb=='L'||g_pending_verb=='G'||g_pending_verb=='U'||g_pending_verb=='M'){ const char*p=g_pending_verb=='L'?"Look-":g_pending_verb=='G'?"Get-":g_pending_verb=='U'?"Use-":"Move-"; if(!g_msg[0]) ui_text(MSG_X,MSG_Y,p,col); } }
     } else {
         draw_sky();                                /* day/night bar + party roster */
         draw_party_roster(col);
-        if(g_gamename && g_gd!=&gamedef_se){       /* CORE pack (MD): portrait + game name in the panel; SE has its own screen */
-            int ty=100;
-            const uint8_t *fc=se_face(0);
-            if(fc){                                /* a real portrait (79x85 U6 shape) at the panel top */
-                int fx=PANX+(PANW-g_sefw)/2, fy=MAPY+8;
-                for(int yy=0;yy<g_sefh;yy++) for(int xx=0;xx<g_sefw;xx++)
-                    ui_px(fx+xx, fy+yy, fc[yy*g_sefw+xx]);
-                ty=fy+g_sefh+4;
-            }
-            ui_text(PANX+(PANW-ui_textw(g_gamename))/2, ty, g_gamename, 15);  /* 15 = white (SEPAL/MDPAL) */
-        }
         if(msg_use_scroll()) msg_box(col);
         else { if(g_msg[0]) ui_text_wrap(MSG_X, MSG_Y, MSG_W, g_msg, g_pending_verb?MSG_ROWS-2:MSG_ROWS, col);  /* scroll box */
         if(g_pending_verb){                        /* awaiting a direction */
@@ -6483,7 +6483,7 @@ static void status_text(const world_t*w,char*s)
 static void draw_status(const world_t*w,uint8_t col)
 {
     KP(12);
-    if(g_gd==&gamedef_se) return;                   /* SE has no status line (rules/se_screen.md §2) */
+    if(g_gd!=&gamedef_u6) return;                   /* SE and MD have no status line (rules/se_screen.md §2, md_screen.md) */
     char s[40]; status_text(w,s);
     /* the bottom border row is papyrus under transparent border tiles; the clock changes without a
      * scroll (a pass, a camp), so the old text must go first: papyrus, the row's tiles, then the text */
@@ -6502,13 +6502,13 @@ static void resolve_name(int id, char *out, int cap)
 {
     out[0]=0;
     int32_t got;
-    if(g_gd==&gamedef_se) got=se_script(id);        /* SE: the pack's scripts (converse.md §6c) */
+    if(g_gd!=&gamedef_u6) got=se_script(id);        /* SE and MD: the pack's scripts (converse.md §6c) */
     else { lib_t *L=(id<g_countA)?&g_lib[LIB_CONVA]:&g_lib[LIB_CONVB]; int ci=(id<g_countA)?id:id-g_countA;
         int32_t elen; const uint8_t *e=lib_get(L,ci,&elen); if(!e) return;
         got=u6lzw_decompress(e,elen,g_script_buf,(int32_t)sizeof g_script_buf); }
     if(got<=0) return;
     cvm_game_t cg; cvm_game_init(&cg,1);
-    if(g_gd==&gamedef_se) cg.dialect=CVM_DIALECT_SE;
+    if(g_gd!=&gamedef_u6) cg.dialect=CVM_DIALECT_SE;
     cvm_init(&g_cv,g_script_buf,got,&cg,id,g_avatar_name,g_avatar_title);
     cvm_run(&g_cv);
     int o=0; while(g_cv.npcname[o]&&o<cap-1){ out[o]=g_cv.npcname[o]; o++; } out[o]=0;
@@ -7018,7 +7018,7 @@ static void submit_input(void)
     cvm_status st=cvm_run(&g_cv);
     int tl=0;
     if(TALK_SCROLL){ talk_scroll_keep(); tl=tappend(tl,"you say:"); tl=tappend(tl,g_inbuf); tl=tappend(tl,"\n\n"); }   /* U6: DOS's words, the last exchange kept above */
-    else if(g_gd==&gamedef_se){ tl=tappend(tl,"\002You say:"); tl=tappend(tl,g_inbuf); tl=tappend(tl,"\n\n"); }   /* SE as DOS: the line in blue, a blank row, the answer */
+    else if(g_gd!=&gamedef_u6){ tl=tappend(tl,"\002You say:"); tl=tappend(tl,g_inbuf); tl=tappend(tl,"\n\n"); }   /* SE as DOS: the line in blue, a blank row, the answer */
     else { tl=tappend(tl,"> "); tl=tappend(tl,g_inbuf); tl=tappend(tl,"  "); }
     tappend(tl,cvm_text(&g_cv));
     g_inlen=0; g_inbuf[0]=0;
@@ -9686,32 +9686,6 @@ static int equip_take_off(int a, int slot)
 static char *u_num(char *b, int v){ char t[8]; int n=0; if(v<0) v=0;
     do{ t[n++]=(char)('0'+v%10); v/=10; }while(v && n<7);
     int o=0; while(n) b[o++]=t[--n]; b[o]=0; return b+o; }
-static void draw_inventory_list(uint8_t col)      /* SE/MD: the plain list */
-{
-    ui_text(PANX+(PANW-ui_textw("Inventory"))/2, 16, "Inventory", col);
-    int armed=(g_pending_verb=='D');
-    int first=0;
-    if(armed && g_ow.ninv>INV_ROWS){ first=g_inv_sel-INV_ROWS/2; if(first>g_ow.ninv-INV_ROWS) first=g_ow.ninv-INV_ROWS; if(first<0) first=0; }
-    if(g_ow.ninv==0) ui_text(PANX+8, 28, "(nothing)", col);
-    else for(int i=first;i<g_ow.ninv && i<first+INV_ROWS;i++){
-        char line[24]; int t=0; char nm[20]; obj_name(g_ow.inv[i].tile,nm,sizeof nm);
-        int sel = armed && i==g_inv_sel;                    /* the armed row */
-        if(sel){ line[t++]='>'; line[t++]=' '; }            /* selection marker */
-        if(g_ow.inv[i].qty>1){ int q=g_ow.inv[i].qty; if(q>99)q=99;
-            line[t++]=(char)('0'+q/10); line[t++]=(char)('0'+q%10); line[t++]=' '; }
-        for(int k=0;nm[k]&&t<14;k++) line[t++]=nm[k];      /* 14 chars x 8 px leave room for the ^ / v column */
-        line[t]=0;
-        ui_text(PANX+6, 28+(i-first)*10, line, sel?14:col);  /* 14 = yellow highlight on the armed row */
-    }
-    if(first>0) ui_text(PANX+PANW-14, 28, "^", col);
-    if(first+INV_ROWS<g_ow.ninv) ui_text(PANX+PANW-14, 28+(INV_ROWS-1)*10, "v", col);
-    /* GOLD — the shared conversation-VM pool (merchants / trainers add + subtract it) */
-    { char g[24]; int t=0; const char*lb="Gold: "; for(;*lb;lb++) g[t++]=*lb;
-      int v=g_cg.gold; char tmp[8]; int nt=0; if(v<0)v=0;
-      do{ tmp[nt++]=(char)('0'+v%10); v/=10; }while(v&&nt<7);
-      while(nt) g[t++]=tmp[--nt]; g[t]=0;
-      ui_text(PANX+6, 182, g, 14); }
-}
 
 /* U6's sun/moon strip (the reference's SunMoonStripWidget, read to understand; lighting.md §2b):
  * 8 sky-ribbon tiles 352..359; the sun at arc slot hour-5 (361 orange at 5 and 19, 362 yellow
@@ -9729,7 +9703,7 @@ static void draw_sky(void)
 {
     static const signed char sy[15]={6,3,1,-1,-2,-3,-4,-4,-4,-3,-2,-1,1,3,6};
     int ax=PANX, ay=4, hh=g_minutes/60;
-    if(g_gd==&gamedef_se) return;                   /* SE's sky is the top border's strip: not yet built (rules/se_screen.md §3) */
+    if(g_gd!=&gamedef_u6) return;                   /* SE's and MD's skies are in the top border (rules/se_screen.md §3, md_screen.md §3) */
     if(g_cur_level!=0 && g_cur_level!=5){                          /* underground: the cave ribbon 372 / 373 x7 / 374 */
         blit_tile(ax+8, ay, 372, 1); for(int i=1;i<8;i++) blit_tile(ax+8+i*16, ay, 373, 1); blit_tile(ax+8+7*16+8, ay, 374, 1);
         return; }
@@ -9752,6 +9726,7 @@ static int se_list_frame(int on)
     return 0; }
 static void draw_party_roster(uint8_t col)
 {
+    if(g_gd==&gamedef_md){ md_party_list(); return; }    /* MD's list (md_screen.md §4) */
     if(g_gd==&gamedef_se) g_roster_first=0;              /* SE: never scrolls, the first seven */
     if(g_roster_first>g_nparty-5) g_roster_first=g_nparty>5?g_nparty-5:0;
     if(g_roster_first<0) g_roster_first=0;
@@ -9777,10 +9752,13 @@ static void draw_party_roster(uint8_t col)
 }
 /* The status display's parts as DOS lays them out (equipment.md §5), in screen pixels */
 static const uint8_t IV_SLOT[EQ_NSLOTS][2]={ /*HEAD*/{0xc8,0x10}, /*NECK*/{0xb0,0x18}, /*BODY*/{0xe0,0x28}, /*ARM*/{0xe0,0x18}, /*ARM2*/{0xb0,0x38}, /*HAND*/{0xb0,0x28}, /*HAND2*/{0xe0,0x38}, /*FOOT*/{0xc8,0x40} };
-#define IVG_ROWS (g_gd==&gamedef_se?4:3)                 /* SE's pack grid has four rows (rules/se_screen.md §4) */
-#define IVB_Y    (g_gd==&gamedef_se?0x66:IVB_Y_U6)
+#define IVG_ROWS (g_gd!=&gamedef_u6?4:3)                 /* SE's pack grid has four rows (rules/se_screen.md §4) */
+#define IVB_Y    (g_gd!=&gamedef_u6?0x66:IVB_Y_U6)
 #define IV_RING  (g_gd==&gamedef_se?0x188:0x19a)        /* an empty place */
 #define IV_DOLLX (g_gd==&gamedef_se?0xc8:0xc0)          /* SE's figure and places sit 8 px right of U6's */
+/* MD's readied places (GAME.EXE 0x21137; md_screen.md §4), by the engine's slot (equip.h): head, neck, body, main hand,
+ * off hand, gloves, legs, feet */
+static const uint8_t MD_IV_SLOT[EQ_NSLOTS][2]={ {208,16},{184,24},{232,24},{184,40},{232,40},{184,56},{232,56},{208,64} };
 #define PTXT_X(c) (PANX+(c)*8)
 #define PTXT_Y(r) (8+(r)*8)
 /* a small count over a stack's tile */
@@ -9828,11 +9806,11 @@ static int32_t row_weight(int r)
 static int32_t se_ready_weight(int on){ return (g_weights&&on>0&&on<1024)?g_weights[on]:0; }
 static int32_t actor_carried(int a)
 {   int32_t w=0;
-    if(g_gd==&gamedef_se){
+    if(g_gd!=&gamedef_u6){                                            /* MD's the same (GAME.EXE 0x20f99; md_screen.md §4) */
         for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]) w+=se_ready_weight(g_aready[a][sl]);
         for(int i=0;i<g_ow.ninv;i++){ const invitem_t*it=&g_ow.inv[i]; if((it->owner?it->owner:1)!=a) continue;
             int top=!it->in, kid=0;
-            if(!top) for(int j=0;j<g_ow.ninv;j++) if(g_ow.inv[j].id==it->in){ kid=!g_ow.inv[j].in; break; }
+            if(!top) for(int j=0;j<g_ow.ninv;j++) if(g_ow.inv[j].id==it->in){ kid=!g_ow.inv[j].in && !(g_gd==&gamedef_md && g_ow.inv[j].obj_n==331); break; }   /* MD: dreamstuff's contents weigh nothing (0x20f49) */
             if(top||kid) w+=obj_weight10(it->obj_n,look_counted(it->obj_n)?it->qty:1); }
         if(actor_real(a)==1&&g_gl->gold_pool&&g_wko.gold) w+=obj_weight10(g_wko.gold,g_cg.gold>0?(int)(g_cg.gold>30000?30000:g_cg.gold):0);
         return w; }
@@ -9864,7 +9842,7 @@ static void draw_panel_buttons(int inv)
         blit_tile(0xf0,IVB_Y,0x187,1);
         ui_text(0x100+(56-ui_textw(cm[m-2]))/2,PTXT_Y(11),cm[m-2],C_BLACK); } }
 static void iv_weight(int x,int y,int w10,int cap)
-{   char b[16]; int st=(w10+5)/10; if(g_gd==&gamedef_se && w10>0 && w10<10) st=1;   /* SE: anything under a stone shows 1 (GAME.EXE 0xec93) */
+{   char b[16]; int st=(w10+5)/10; if(g_gd!=&gamedef_u6 && w10>0 && w10<10) st=1;   /* SE: anything under a stone shows 1 (GAME.EXE 0xec93) */
     char*e=u_num(b,st); *e++='/'; e=u_num(e,cap); *e++='s'; *e=0; ui_text(x,y,b,C_BLACK); }
 /* the figure and what is readied on it; the things keep their places relative to the figure */
 static void draw_doll(int a,int fx,int fy)
@@ -9876,6 +9854,7 @@ static void draw_doll(int a,int fx,int fy)
 static void draw_inventory(uint8_t col)
 {
     (void)col;
+    if(g_gd==&gamedef_md){ md_inventory(); return; }     /* MD's (md_screen.md §4) */
     int a=g_status_actor; if(a<1||a>=U6_MAX_ACTORS) a=g_nparty?g_party[0].actor:1;
     char nmb[24]; const char*nm; if(is_party_member(a)||a==1) nm=g_party[member_index(a)].name; else { actor_name(a,nmb,sizeof nmb); nm=nmb; } if(!nm[0]) nm="?";
     { int cr=iv_cont_row(); char cn[40];
@@ -9956,6 +9935,7 @@ static void draw_char_view(uint8_t col)
 {
     int a=g_status_actor; if(a<1||a>=U6_MAX_ACTORS) a=1;
     if(g_gd==&gamedef_se){ se_char_view(a); return; }
+    if(g_gd==&gamedef_md){ md_status(a); return; }
     const uint8_t *face=0;                             /* Avatar: the created montage face; else PORTRAIT.A/.B */
     if(actor_real(a)==1 && g_cc_face_ok) face=g_cc_face;             /* the created face (copied at chargen; FE art may be freed) */
     else if(portrait_for_actor(actor_real(a),g_statface)) face=g_statface;
@@ -10018,7 +9998,7 @@ static int panel_select_slot(world_t*w,int sl);
 static int pack_move_into(world_t*w,int t);
 static int panel_action(world_t*w,int x,int y)
 {
-    int i=member_index(g_status_actor), inv=g_show_inv&&!g_show_status, se=g_gd==&gamedef_se, bx=se?0xb8:0xb0, sx=se?8:0;   /* SE: 8 px right (rules/se_screen.md §4) */
+    int i=member_index(g_status_actor), inv=g_show_inv&&!g_show_status, se=g_gd!=&gamedef_u6, bx=se?0xb8:0xb0, sx=se?8:0;   /* SE and MD: 8 px right (rules/se_screen.md §4, md_screen.md §4) */
     if(y>=IVB_Y && y<IVB_Y+16 && x>=bx && x<bx+0x40){ int b=(x-bx)/16;
         if(b==0 && i>0) g_status_actor=g_party[i-1].actor;
         else if(b==1){ g_inv_open=0; g_show_inv=0; g_show_status=0; g_pan_focus=0; }
@@ -10032,10 +10012,166 @@ static int panel_action(world_t*w,int x,int y)
         if(!g_pending_verb){ g_iv_cont=cr>=0?g_ow.inv[cr].in:0; g_inv_first=0; return 1; } }
     if(x>=IVG_X && x<IVG_X+IVG_COLS*16 && y>=IVG_Y && y<IVG_Y+IVG_ROWS*16){ int k=g_inv_first+(y-IVG_Y)/16*IVG_COLS+(x-IVG_X)/16, nr=iv_rows(g_status_actor); if(k<nr) return panel_select_pack(w,g_iv_row[k]);
         if(g_pending_verb=='A'){ attack_panel(w,0); return 1; } return 0; }
-    for(int sl=0;sl<EQ_NSLOTS;sl++) if(x>=IV_SLOT[sl][0]+sx&&x<IV_SLOT[sl][0]+sx+16&&y>=IV_SLOT[sl][1]&&y<IV_SLOT[sl][1]+16) return panel_select_slot(w,sl);
+    for(int sl=0;sl<EQ_NSLOTS;sl++){ int px_=g_gd==&gamedef_md?MD_IV_SLOT[sl][0]:IV_SLOT[sl][0]+sx, py_=g_gd==&gamedef_md?MD_IV_SLOT[sl][1]:IV_SLOT[sl][1];
+        if(x>=px_&&x<px_+16&&y>=py_&&y<py_+16) return panel_select_slot(w,sl); }
     if(x>=PTXT_X(8)-8 && x<PTXT_X(8)){ if(y>=PTXT_Y(3)&&y<PTXT_Y(3)+8) g_inv_first-=IVG_COLS; else if(y>=PTXT_Y(8)&&y<PTXT_Y(8)+8) g_inv_first+=IVG_COLS; }
     return 0;
 }
+
+/* ---- Martian Dreams' screen (rules/md_screen.md) ------------------------------------------------- */
+#define MD_PAN 220                                        /* the panels' colour (DS:0x81c) */
+static void md_rect(int x0,int y0,int x1,int y1,uint8_t c){ for(int y=y0;y<=y1;y++) memset(ROW(y)+x0,c,(size_t)(x1-x0+1)); }
+/* §4: the top box filled and its two corner tiles, as each view draws them; the scroll */
+static void md_top_box(void){ md_rect(184,2,311,119,MD_PAN); blit_tile(184,0,0x124,1); blit_tile(296,0,0x125,1); }
+static void md_scroll_box(void){ md_rect(184,128,311,195,MD_PAN); }
+/* §3: the sky window, x 32-143, y 2-12 */
+static void md_sky(void)
+{   if(g_cur_level==2||g_cur_level==3){ md_rect(32,2,143,12,7); return; }
+    if(g_cur_level>0){ md_rect(32,2,143,12,0); return; }
+    if(!g_mdsky) return;
+    int h=(g_minutes/60)%24, off=16*(h%12)+4*((g_minutes%60)/15);
+    const uint8_t *s=g_mdsky+(h>=12?(int32_t)g_mdsky_w*g_mdsky_h:0);
+    for(int y=0;y<11&&y<g_mdsky_h;y++) for(int x=0;x<112&&off+x<g_mdsky_w;x++){ uint8_t c=s[y*g_mdsky_w+off+x]; if(c!=255) ui_px(32+x,2+y,c); } }
+/* §5: the face number for actor a (-1 none) before the picture's remap: it chooses the backdrop */
+static int md_face_no(int a)
+{   if(a<0||a>=0xbf) return -1;                          /* a temporary actor has none */
+    if(a>=10&&a<=15) return 0x51;
+    if(a<=1) return g_md_female?0:1;
+    if(a==6 && (g_cg.talk_flags[6]&0x02)) return 0x16;
+    if(a==0x21 && !(g_cg.talk_flags[0x21]&0x04)) return 0x61;
+    return a; }
+static int md_face_pic(int f)
+{   if(f==0x15||(f>=0x47&&f<=0x4a)||f==0x4e) return 0x14;
+    if(f>=0x4b&&f<=0x4d) return 0x16;
+    if(f==0x1e) return 0x18;
+    if(f==0x46) return 0x40;
+    if(f>=0x50&&f<=0x57) return 0x2a+(f-0x50);
+    if(f==0x5e) return 6;
+    if(f==0x68||f==0x77||f==0x78) return 0x67;
+    if(f==0x69) return 0x19;
+    if(f==0x6d) return 2;
+    return f; }
+static const uint8_t MD_BKTAB[61]={0x22,0x17,0x50,0,0,0,0,0,0x56,0x27,0,0,0x55,0x45,0x70,0,0x53,0x25,0x45,0x15,0x17,0x37,0x45,0x32,
+    0x24,0x53,0x21,0x42,0x13,0x66,0x61,0x20,0x67,0x23,0x15,0x60,0,0,0,0,0x37,0x45,0x32,0x24,0x75,0x73,0x50,0x12,0x51,0x02,0x65,0x61,
+    0x45,0x46,0x31,0,0x24,0x77,0x06,0x50,0};
+static int g_md_bkf=-1, g_md_bkv;                      /* a face past 0x79 keeps the backdrop it drew with (DOS draws once) */
+static int md_backdrop(int f)
+{   if(md_in_dream()) return 0;
+    if(f>0x79){ if(f!=g_md_bkf){ g_md_bkf=f; g_md_bkv=se_rand(0,6); } return g_md_bkv; }
+    int b=MD_BKTAB[f>>1]; return (f&1)?(b&15):(b>>4); }
+/* the face routine (GAME.EXE 0xf548) with x, y: the backdrop at (x+1, y+2), the face at (x, y+2); f the face number */
+static void md_face_f(int f,int x,int y)
+{   if(f<0) return;
+    se_bkg_draw(1+md_backdrop(f),x+1,y+2);
+    const uint8_t *fc=se_face(md_face_pic(f));
+    if(fc) for(int yy=0;yy<g_sefh;yy++) for(int xx=0;xx<g_sefw;xx++){ uint8_t c=fc[yy*g_sefw+xx]; if(c!=255) ui_px(x+xx,y+2+yy,c); } }
+static void md_face(int a,int x,int y){ md_face_f(md_face_no(a),x,y); }
+static int md_talk_face(int a)                                  /* in a conversation actor 0x67 without talk flag 0x04 shows face 0x6d */
+{   if(g_talking && g_md_dream_a<=0 && a==0x67 && !(g_cg.talk_flags[0x67]&0x04)) return 0x6d;
+    return md_face_no(a); }
+/* the conversation's top box (§5): the portrait frame, the face, the name on the plate */
+static void md_talk_panel(int a,const char*nm)
+{   md_rect(SE_MAPX0,SE_MAPY0,SE_MAPX1,SE_MAPY1,MD_PAN);    /* the talk is written in the map window, filled first */
+    if(md_in_dream()) md_rect(184,2,311,119,MD_PAN); else se_bkg_draw(0,184,2);
+    md_face_f(md_talk_face(a),209,8);
+    if(nm) ui_text(se_plate_x(nm),104,nm,C_BLACK); }
+/* the member's kind facing south (GAME.EXE 0x1b153 with direction 4) */
+static int md_fig(int on){ return basetile(on)+((on>=0x157&&on<=0x166)?8:0); }
+/* the HP's colour (GAME.EXE 0x20773): the paralysis test's 13 never shows (every later branch overwrites it) */
+static uint8_t md_hp_col(int a)
+{   if(a<0||a>=U6_MAX_ACTORS) return C_BLACK;
+    if(g_poison[a]) return 4;
+    if(g_md_freeze[a]) return 15;
+    if(g_ahp[a]<10) return 12;
+    if(g_md_gasp[a]) return 9;
+    return C_BLACK; }
+/* a tile on the panel as DOS shows it: an animated slot (ANIMDATA) is rewritten in the tile set each step, so
+ * the panel shows its frame of the moment (MD's pocket watch, tile 616); the map's animation flag is left alone */
+static int md_ptile(int t){ int h=g_view_has_anim, r=anim_tile(t); g_view_has_anim=h; return r; }
+static void md_num(char*b,const char*pre,int v,int w)
+{   char t[8]; char*e=u_num(t,v<0?0:v); int l=(int)(e-t); while(*pre) *b++=*pre++; for(int k=l;k<w;k++) *b++=' '; for(int k=0;k<l;k++) *b++=t[k]; *b=0; }
+#define MDCELL(c,r) (184+8*(c)),(8+8*(r))
+/* the party list (GAME.EXE 0x2080d): at most 5, rows 24 px apart */
+static void md_party_list(void)
+{   md_top_box();
+    for(int k=0;k<g_nparty&&k<5;k++){ int a=g_party[k].actor, y=8+24*k; if(a<0||a>=U6_MAX_ACTORS) continue;
+        int on=actor_objn(a); blit_tile(192,y,0x110,1); if(on>0) blit_tile(192,y,md_fig(on),1);
+        if(a<16){ const uint8_t*b=g_md_berry[a];
+            if(b[0]&0x0f){ blit_tile(208,y,0x110,1); blit_tile(208,y,0x120,1); }
+            if(b[0]>>4){ blit_tile(224,y,0x110,1); blit_tile(224,y,0x121,1); if(b[1]&0x0f) blit_tile(224,y,0x122,1); }
+            else if(b[1]&0x0f){ blit_tile(224,y,0x110,1); blit_tile(224,y,0x122,1); } }
+        char hb[8]; md_num(hb,"",g_ahp[a],3); ui_text(MDCELL(12,3*k+1),hb,md_hp_col(a));
+        const char*nm=g_party[k].name[0]?g_party[k].name:"?"; int n=0; while(nm[n]) n++;
+        ui_text(MDCELL(9-n/2,3*k),nm,C_BLACK); } }
+/* the buttons at y 102 (GAME.EXE 0x20b61, 0x2195d): previous, the party, inventory or portrait, next; on the
+ * inventory the combat mode box */
+static void md_buttons(int inv)
+{   int i=member_index(g_status_actor), a=g_status_actor;
+    if(i>0) blit_tile(184,102,0x11a,1);
+    blit_tile(200,102,0x117,1); blit_tile(216,102,inv?0x118:0x119,1);
+    if(i<g_nparty-1) blit_tile(232,102,0x11b,1);
+    if(!inv) return;
+    blit_tile(248,102,a==1?0x11c:0x11d,1); blit_tile(264,102,0x11e,1); blit_tile(280,102,0x11e,1); blit_tile(296,102,0x11f,1);
+    /* the member's combat mode by its worktype (DS:0x1a88 + 2 x mode), at text column 10, row 12, not centred; a
+     * member with status 0x80 (an egg's creature, a battle frenzy: neither built yet) would show WILD */
+    static const char*const MD_CMODE[7]={"CMND","","RANGE","","WILD","FLEE","ATTK"};
+    int m=g_cmode[a];
+    md_rect(264,104,303,111,MD_PAN);                   /* DOS's text paints its row's cells to the window's edge (seen with CMND) */
+    ui_text(264,104,(m>=2&&m<=8)?MD_CMODE[m-2]:"",C_BLACK); }
+static int md_int(int a){ int v=g_aint[a]?g_aint[a]:10; if(g_md_gasp[a] && (v-=3)<1) v=1; return v; }   /* 0x82d0 */
+/* the status page (GAME.EXE 0x20b61) */
+static void md_status(int a)
+{   char b[24]; md_top_box();
+    const char*nm=g_party[member_index(a)].name; if(!nm[0]) nm="?"; int n=0; while(nm[n]) n++;
+    ui_text(MDCELL((17-n)/2,0),nm,C_BLACK);
+    md_face(a,185,16);
+    uint8_t sc=g_md_gasp[a]?9:(a<16&&(g_md_berry[a][0]&0x0f))?13:C_BLACK, dc=g_md_gasp[a]?9:C_BLACK;
+    ui_text(MDCELL(10,1),"STR:",sc); md_num(b,"",md_str(a),0); ui_text(MDCELL(14,1),b,sc);
+    ui_text(MDCELL(10,2),"DEX:",dc); md_num(b,"",md_dex(a),0); ui_text(MDCELL(14,2),b,dc);
+    ui_text(MDCELL(10,3),"INT:",dc); md_num(b,"",md_int(a),0); ui_text(MDCELL(14,3),b,dc);
+    ui_text(MDCELL(10,4),"HP:",C_BLACK); md_num(b,"",g_ahp[a],3); ui_text(MDCELL(13,4),b,md_hp_col(a));
+    md_num(b,"HM:",g_amaxhp[a],3); ui_text(MDCELL(10,5),b,C_BLACK);
+    md_num(b,"Lev:",g_alevel[a],2); ui_text(MDCELL(10,6),b,C_BLACK);
+    ui_text(MDCELL(10,7),"Exper:",C_BLACK);
+    md_num(b,"  ",g_aexp[a],4); ui_text(MDCELL(10,8),b,C_BLACK);
+    md_buttons(0);
+    if(g_pan_focus) blit_tile(g_pan_x,g_pan_y,TILE_TARGET_CURSOR,1); }
+static int md_doll_item(int on){ return on==0x126?1:on==0x127?2:(on>=0x156&&on<=0x166)?on-0x156:17; }
+static void md_inventory(void)
+{   int a=g_status_actor; if(a<1||a>=U6_MAX_ACTORS) a=g_nparty?g_party[0].actor:1;
+    md_top_box();
+    const char*nm=g_party[member_index(a)].name; if(!is_party_member(a)&&a!=1) nm="?"; if(!nm[0]) nm="?";
+    int cr=iv_cont_row(); if(cr<0||(g_ow.inv[cr].owner?g_ow.inv[cr].owner:1)!=a) g_iv_cont=0;
+    { int n=0; while(nm[n]) n++; ui_text(MDCELL((17-n)/2,0),nm,C_BLACK); }
+    blit_tile(200,32,0x113,1); blit_tile(216,32,0x114,1); blit_tile(200,48,0x115,1); blit_tile(216,48,0x116,1);
+    { int on=actor_objn(a); if(on>0) se_bkg_draw(9+md_doll_item(on),213-9,34); }   /* DOS: at (213,34) by the picture's hot spot, (9,0) in every MDINV doll */
+    for(int sl=0;sl<EQ_NSLOTS;sl++){ int x=MD_IV_SLOT[sl][0], y=MD_IV_SLOT[sl][1], on=g_aready[a][sl];
+        if(on){ blit_tile(x,y,0x110,1); blit_tile(x,y,md_ptile(basetile(on)+(g_gl->ready_fr?g_gl->ready_fr(a,on):0)),1); }
+        else if(sl==EQ_ARM2 && g_aready[a][EQ_ARM] && equip_class(g_aready[a][EQ_ARM])==EQ_ARM2) blit_tile(x,y,0x112,1);
+        else blit_tile(x,y,0x111,1); }
+    { int on=actor_objn(a); blit_tile(272,16,0x110,1);
+      if(g_iv_cont&&cr>=0) blit_tile(272,16,md_ptile(g_ow.inv[cr].tile),1); else if(on>0) blit_tile(272,16,md_fig(on),1); }
+    { int per=16, nr=iv_rows(a);
+      if(g_inv_first>nr-per) g_inv_first=((nr-per+3)/4)*4;
+      if(g_inv_first<0) g_inv_first=0;
+      for(int k=0;k<per;k++){ int x=IVG_X+(k%4)*16, y=IVG_Y+(k/4)*16, idx=g_inv_first+k;
+          if(idx<nr){ const invitem_t*it=&g_ow.inv[g_iv_row[idx]]; blit_tile(x,y,0x110,1); blit_tile(x,y,md_ptile(it->tile),1);
+              if(look_counted(it->obj_n) && it->qty>0) iv_count(x,y,it->qty); }
+          else blit_tile(x,y,0x111,1); } }
+    { int32_t eq=0; for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]) eq+=se_ready_weight(g_aready[a][sl]);
+      ui_text(MDCELL(0,9),"E:",C_BLACK); iv_weight(184+16,80,(int)eq,md_str(a));
+      ui_text(MDCELL(0,10),"I:",C_BLACK); iv_weight(184+16,88,(int)actor_carried(a),md_str(a)*2); }
+    md_buttons(1);
+    if(g_pan_focus) blit_tile(g_pan_x,g_pan_y,TILE_TARGET_CURSOR,1); }
+#undef MDCELL
+/* §6: the levers: the one whose command waits for its target pulled down (talk while the conversation lasts) */
+static int md_lever(int v){ switch(v){ case 'A': return 0; case 'T': return 1; case 'L': return 2; case 'G': return 3; case 'D': return 4; case 'M': return 5; case 'U': return 6; } return -1; }
+static void md_levers(void)
+{   if(!g_mdlever) return;
+    int k=md_lever(g_talking?'T':g_pending_verb);
+    for(int i=0;i<8;i++){ const uint8_t*p=g_mdlever+(i==k?0:(int32_t)g_mdlev_w*g_mdlev_h);
+        for(int y=0;y<g_mdlev_h;y++) for(int x=0;x<g_mdlev_w;x++){ int sx=21+18*i+x, sy=169+y; uint8_t c=p[y*g_mdlev_w+x];
+            ROW(sy)[sx]=c!=255?c:g_paper[(int32_t)sy*LW+sx]; } } }
 
 /* ---- command-icon bar + mouse cursor ------------------------------------ */
 
@@ -10050,6 +10186,9 @@ static int cmd_hit(int x,int y)
 {   if(g_gd==&gamedef_se){ static const int8_t SE_ICON[9]={6,4,5,7,2,3,0,8,9};
         if(y<178||y>=196||x<8||x>=8+9*18||(x-8)%18==17) return -1;
         return SE_ICON[(x-8)/18]; }
+    if(g_gd==&gamedef_md){ static const int8_t MD_ICON[8]={0,2,3,4,5,6,7,9};   /* attack talk look get drop move use combat (md_screen.md §6) */
+        if(y<164||y>=196||x<16||x>=16+8*18) return -1;
+        return MD_ICON[(x-16)/18]; }
     if(y>=CMDY && y<CMDY+16 && x>=CMDX && x<CMDX+NCMD*16) return (x-CMDX)/16;
     return -1; }
 static void restore_cmdbar(void)
@@ -10061,6 +10200,7 @@ static void draw_command_bar(uint8_t hi)
 {
     KP(14);
     if(g_gd==&gamedef_se) return;                   /* SE's icons are in SCREEN.LZC; DOS marks none (rules/se_screen.md §6) */
+    if(g_gd==&gamedef_md){ (void)hi; md_levers(); return; }   /* MD's levers (md_screen.md §6) */
     restore_cmdbar();
     for(int i=0;i<NCMD;i++) blit_tile(CMDX+i*16,CMDY,400+i,0);
     if(g_default_verb){ int c=verb_cmd(g_default_verb); if(c>=0) for(int k=0;k<16;k++) ui_px(CMDX+c*16+k,CMDY+16,9); }   /* the default's blue line */
@@ -14167,7 +14307,7 @@ static int do_save(const world_t *w)
         for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && !g_adead[i] && !g_temp[i] && g_actz[i]!=0xff && !is_party_member(i))
             sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], g_actz[i]);
     sav_set_alcohol(d, off+OL_GLOB, g_alcohol);
-    if(g_gd==&gamedef_md){ d[off+0x1d05]=g_md_dizzy; memcpy(d+off+0x1d2f, g_md_berry, sizeof g_md_berry); }   /* formats/objlist.md §4b */
+    if(g_gd==&gamedef_md){ d[off+0x1d05]=g_md_dizzy; d[off+0x1d27]=g_md_female; memcpy(d+off+0x1d2f, g_md_berry, sizeof g_md_berry); }   /* formats/objlist.md §4b */
     sav_set_avatar_name(d, off, g_avatar_name[0] ? g_avatar_name : "Avatar");
     if(g_gl->ol_talk){ for(int i=0;i<256;i++){ d[off+g_gl->ol_talk+i]=g_cg.talk_flags[i]; d[off+g_gl->ol_talk_hi+i]=g_cg.talk_flags_hi[i]; } }   /* SE: its own places (converse.md §6c) */
     else sav_set_talk_state(d, off, g_cg.talk_flags, g_cg.on_quest, g_cg.knows_gargish);   /* conversation state */
@@ -14906,7 +15046,7 @@ static int load_game(world_t *w)
     { int v = sav_get_vanish(d, ol); g_vanish_obj = (uint16_t)(v & 1023); g_vanish_frame = (uint8_t)(v >> 10); } }   /* obj_n | frame<<10 (objlist.md) */
     g_rest_counter = (uint8_t)sav_get_rest_counter(d, ol + OL_GLOB); g_rest_hr = -1;   /* the rest counter (rest.md §4; SE's 0x1cf2, hourly at 0x4c51) */
     g_alcohol = (uint8_t)sav_get_alcohol(d, ol + OL_GLOB);                         /* drinks (usecode_use.md Food; SE's 0x1d17, hourly at 0x4c5c) */
-    if(g_gd==&gamedef_md){ g_md_dizzy = d[ol + 0x1d05]; memcpy(g_md_berry, d + ol + 0x1d2f, sizeof g_md_berry); }   /* formats/objlist.md §4b */
+    if(g_gd==&gamedef_md){ g_md_dizzy = d[ol + 0x1d05]; g_md_female = d[ol + 0x1d27]; memcpy(g_md_berry, d + ol + 0x1d2f, sizeof g_md_berry); }   /* formats/objlist.md §4b */
     g_armageddon = 0;
     for(int i = 0; i < U6_MAX_ACTORS; i++) g_torch_fuel[i] = 0;                 /* relit below from the readied records */
     if(!OL_GLOB){ g_cg.avatar_sex = d[ol + 0x1c71]; g_cg.karma = d[ol + 0x1bf9]; }
@@ -20017,7 +20157,7 @@ int main(int argc, char **argv)
     g_gd = gd ? gd : &gamedef_u6;                        /* authoritative loaded-game identity */
     g_wko = g_gd->wko;                                   /* per-game well-known obj_n (avatar/key/...) */
     g_gl = g_gd==&gamedef_se ? &gl_se : g_gd==&gamedef_md ? &gl_md : &gl_u6;   /* the game layer (game_layer.md) */
-    if(g_gd==&gamedef_se){ g_mo=0; g_mx0=SE_MAPX0; g_mx1=SE_MAPX1+1; g_my0=SE_MAPY0; g_my1=SE_MAPY1+1; }   /* SE's map window (rules/se_screen.md §2) */
+    if(g_gd!=&gamedef_u6){ g_mo=0; g_mx0=SE_MAPX0; g_mx1=SE_MAPX1+1; g_my0=SE_MAPY0; g_my1=SE_MAPY1+1; }   /* SE's and MD's map window (rules/se_screen.md §2, md_screen.md §2) */
 #ifdef HAVE_RDR_ST
     rdr_planar_geom(g_mo,g_mx0,g_mx1,g_my0,g_my1);       /* the ST's planar map shows there too (native-planar-st.md §9) */
 #endif
@@ -20268,6 +20408,11 @@ int main(int argc, char **argv)
             /* the spellbook page (U6WN): [4 "U6WN"][144*82 indices], pointer into the pak */
             if(ap+4+SPELL_W*SPELL_H<=pak+n && ap[0]=='U'&&ap[1]=='6'&&ap[2]=='W'&&ap[3]=='N'){
                 g_spell_page=ap+4; ap+=4+SPELL_W*SPELL_H; }
+            /* MD's sky strips and levers (MDSK, md_screen.md §3, §6): [u16 sw][u16 sh][2 strips][u16 lw][u16 lh][2 levers] */
+            if(ap+8<=pak+n && ap[0]=='M'&&ap[1]=='D'&&ap[2]=='S'&&ap[3]=='K'){
+                int sw=(ap[4]<<8)|ap[5], sh=(ap[6]<<8)|ap[7]; const uint8_t *q=ap+8+(int32_t)2*sw*sh;
+                if(q+4<=pak+n){ int lw=(q[0]<<8)|q[1], lh=(q[2]<<8)|q[3];
+                    if(q+4+(int32_t)2*lw*lh<=pak+n){ g_mdsky=ap+8; g_mdsky_w=sw; g_mdsky_h=sh; g_mdlever=q+4; g_mdlev_w=lw; g_mdlev_h=lh; ap=q+4+(int32_t)2*lw*lh; } } }
             clib_parse(ap,pak+n);                     /* an old pack with the tail inline */
         }
     }
@@ -20420,7 +20565,7 @@ int main(int argc, char **argv)
                else { const uint8_t*ol_=g_savetmpl+g_objlist_off;                 /* SE: levels, rest counter and drinks from the starting objlist (the pack has none) */
                    for(int i=1;i<U6_MAX_ACTORS;i++) g_alevel[i]=(int8_t)(g_gd==&gamedef_se&&ol_[0xff1+i]>8?8:ol_[0xff1+i]);
                    g_rest_counter=sav_get_rest_counter(g_savetmpl, g_objlist_off+OL_GLOB); g_alcohol=(uint8_t)sav_get_alcohol(g_savetmpl, g_objlist_off+OL_GLOB);
-                   if(g_gd==&gamedef_md){ g_md_dizzy=ol_[0x1d05]; memcpy(g_md_berry, ol_+0x1d2f, sizeof g_md_berry); } }
+                   if(g_gd==&gamedef_md){ g_md_dizzy=ol_[0x1d05]; g_md_female=ol_[0x1d27]; memcpy(g_md_berry, ol_+0x1d2f, sizeof g_md_berry); } }
                if(g_gl->load_reset) g_gl->load_reset();
                sched_settle();
                md_power_load();
@@ -23453,6 +23598,23 @@ int main(int argc, char **argv)
                 #undef MDU
               } }
             dbg_num("MD move prompt=", g_gl->to_word && !strcmp(g_gl->to_word,"Where? "));
+            { int fk=g_md_female, ok;                                                  /* the screen (md_screen.md) */
+              g_md_female=0; ok=md_face_no(1)==1; g_md_female=1; ok&=md_face_no(1)==0 && md_face_no(0)==0; g_md_female=(uint8_t)fk;
+              ok&=md_face_no(12)==0x51 && md_face_no(0xbf)<0 && md_face_no(2)==2;
+              { int tk=g_talking, da=g_md_dream_a; uint8_t fl=g_cg.talk_flags[0x67]; g_talking=1; g_md_dream_a=0; g_cg.talk_flags[0x67]=0;
+                ok&=md_talk_face(0x67)==0x6d && md_face_no(0x67)==0x67; g_cg.talk_flags[0x67]=0x04; ok&=md_talk_face(0x67)==0x67;
+                g_talking=tk; g_md_dream_a=da; g_cg.talk_flags[0x67]=fl; }
+              dbg_num("MD screen face numbers=", ok);
+              dbg_num("MD screen face pictures=", md_face_pic(0x50)==0x2a && md_face_pic(0x57)==0x31 && md_face_pic(0x6d)==2 && md_face_pic(0x47)==0x14 && md_face_pic(0x46)==0x40 && md_face_pic(5)==5);
+              dbg_num("MD screen backdrops=", md_backdrop(2)==1 && md_backdrop(3)==7 && md_backdrop(0)==2);
+              { int p1=g_poison[1], h1=g_ahp[1], gz=g_md_gasp[1], fz=g_md_freeze[1]; g_poison[1]=0; g_md_gasp[1]=0; g_md_freeze[1]=0; g_ahp[1]=30;
+                ok=md_hp_col(1)==C_BLACK; g_md_gasp[1]=1; ok&=md_hp_col(1)==9; g_ahp[1]=5; ok&=md_hp_col(1)==12; g_md_freeze[1]=1; ok&=md_hp_col(1)==15; g_poison[1]=1; ok&=md_hp_col(1)==4;
+                g_poison[1]=(uint8_t)p1; g_ahp[1]=(uint8_t)h1; g_md_gasp[1]=(uint8_t)gz; g_md_freeze[1]=(uint8_t)fz; sync_party_hp();
+                dbg_num("MD screen hp colour=", ok); }
+              dbg_num("MD screen dolls=", md_doll_item(0x126)==1 && md_doll_item(0x127)==2 && md_doll_item(0x157)==1 && md_doll_item(0x100)==17);
+              dbg_num("MD screen levers=", md_lever('A')==0 && md_lever('T')==1 && md_lever('U')==6 && md_lever('C')<0
+                      && cmd_hit(16+5,170)==0 && cmd_hit(16+18+5,170)==2 && cmd_hit(16+7*18+5,190)==9 && cmd_hit(12,170)<0 && cmd_hit(30,160)<0);
+              dbg_num("MD screen watch ticks=", md_ptile(616)>=416 && md_ptile(616)<=423); }
             dbg_num("MD look counted=", md_counted(24) && md_counted(324) && !md_counted(80));
             dbg_num("MD join full=", ({ int np=g_nparty, r; while(g_nparty<MAXPARTY && g_nparty<6){ g_party[g_nparty].actor=(uint8_t)(100+g_nparty); g_nparty++; } r=vm_join(50); g_nparty=np; r==2; }));
             if(g_savetmpl && g_objlist_off>=0){ static uint8_t keep[0x100]; int same=1, mod0=clock_minutes(&w), t118;   /* a round trip through MD's places (formats/objlist.md §4b) */
@@ -25351,6 +25513,13 @@ int main(int argc, char **argv)
               if(id<=0) id=find_adjacent_npc(&w);
               if(id>0){ g_talking=0; talk(id); } }
           tt_done=1; } }
+    /* SHOTVIEW.REQ (test only): 's' opens the leader's status page, 'i' the inventory, 'v' + a letter arms that verb, so the first-frame
+     * pixel dump can be compared with the original's screens (md_screen.md §4) */
+    { static int sv_done=0;
+      if(!sv_done){ int32_t rl=0; char *rq=(char*)TEST_REQ("SHOTVIEW.REQ",&rl);
+          if(rq && rl>0 && g_nparty>0){ g_status_actor=g_party[0].actor;
+              if(rq[0]=='s') g_show_status=1; else if(rq[0]=='i'){ g_show_inv=1; g_inv_open=1; } else if(rq[0]=='v' && rl>1) g_pending_verb=rq[1]; }
+          sv_done=1; } }
     draw_conversation(ink);
     draw_status(&w,ink);
     draw_command_bar(15);
@@ -25956,15 +26125,15 @@ int main(int argc, char **argv)
                 else if (v){ g_pending_verb=v; g_tcur_dx=g_tcur_dy=0; g_msg[0]=0; g_show_inv=0; if(VERB_CURSOR(v)){ compose_map(&w); draw_border_tiles(); } }
                 else  { msgcat(0,"Not yet implemented."); g_pending_verb=0; g_show_inv=0; }
                 redraw=1;
-            } else if ((g_show_status||(g_show_inv&&(!g_gamename||g_gd==&gamedef_se))) && !g_talking && !g_casting && !g_save_menu && g_mx>=0xa8 && g_my<(g_gd==&gamedef_se?0x76:MSGY)) {   /* in the status display */
+            } else if ((g_show_status||g_show_inv) && !g_talking && !g_casting && !g_save_menu && g_mx>=0xa8 && g_my<(g_gd!=&gamedef_u6?0x76:MSGY)) {   /* in the status display */
                 if(panel_action(&w,g_mx,g_my)){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); }
                 redraw=1;
-            } else if (g_gd!=&gamedef_se && !g_talking && !g_casting && !g_save_menu && !g_show_inv && g_mx>=168 && g_mx<PANX && g_my<112) { g_roster_first+=g_my<60?-1:1; redraw=1;   /* the roster's arrows */
+            } else if (g_gd==&gamedef_u6 && !g_talking && !g_casting && !g_save_menu && !g_show_inv && g_mx>=168 && g_mx<PANX && g_my<112) { g_roster_first+=g_my<60?-1:1; redraw=1;   /* the roster's arrows */
             } else if (!g_talking && !g_casting && !g_save_menu && !g_show_inv &&
-                       g_mx>=(g_gd==&gamedef_se?183:PANX) && g_my>=RST_Y && g_my<RST_Y+(g_gd==&gamedef_se?7:5)*16) {   /* a roster member: the figure opens the inventory, the name the portrait and stats */
-                int row=g_roster_first+(g_my-RST_Y)/16;
+                       g_mx>=(g_gd==&gamedef_se?183:g_gd==&gamedef_md?184:PANX) && g_my>=RST_Y && g_my<RST_Y+(g_gd==&gamedef_se?7*16:g_gd==&gamedef_md?5*24:5*16)) {   /* a roster member: the figure opens the inventory, the name the portrait and stats (MD: rows 24 apart, md_screen.md §4) */
+                int row=g_roster_first+(g_my-RST_Y)/(g_gd==&gamedef_md?24:16);
                 if (row>=0 && row<g_nparty){ g_status_actor=g_party[row].actor;
-                    if(g_mx<(g_gd==&gamedef_se?203:PANX+18)){ g_inv_open=1; g_show_inv=1; } else g_show_status=1;
+                    if(g_mx<(g_gd==&gamedef_se?203:g_gd==&gamedef_md?208:PANX+18)){ g_inv_open=1; g_show_inv=1; } else g_show_status=1;
                     g_pending_verb=0; g_msg[0]=0; redraw=1; }
             } else {
                 int dx,dy;
