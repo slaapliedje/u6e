@@ -20069,28 +20069,339 @@ static void md_cc_apply(void)
         d[0x15f2]=20; d[0x1d27]=g_md_female; d[0x1d28]=1;
         if(g_atile[1]!=0xffff) g_atile[1]=(uint16_t)(basetile(wd&0x3ff)+(wd>>10)); }
     sync_party_hp(); }
+/* ---- MD's story, Run Introduction (MARTIAN.EXE 0x9266-0xc90a; md_front_end.md §5) ---- */
+enum { MDS_1=8, MDS_2, MDS_3, MDS_4A, MDS_4B, MDS_G };        /* the pack's groups: SCENE1, 2, 3, 4A, 4B and MOONGATE */
+typedef struct { uint8_t f,it; const uint8_t *b; int32_t len; } mds_item;
+static mds_item g_mds_it[28]; static int g_mds_n;             /* the libraries read since the last mds_drop */
+static uint8_t *g_mds_tmp; static uint8_t g_mds_pal[768]; static int g_mds_txt;
+static plat_mark g_mds_mark;
+static uint16_t g_mds_q[32]; static int g_mds_qn;            /* the keys a wait has gathered */
+static uint8_t g_mds_tl;                                      /* the screen's top-left pixel, as last shown */
+static int g_mds_ln=-1, g_mds_lc, g_mds_shown_ln=-2, g_mds_shown_lc, g_mds_full=1;   /* the line drawn / last shown; 1 = show it all */
+static const uint8_t *mds_lib(int f,int it,int32_t *len)
+{   for(int k=0;k<g_mds_n;k++) if(g_mds_it[k].f==f && g_mds_it[k].it==it){ *len=g_mds_it[k].len; return g_mds_it[k].b; }
+    if(g_mds_n>=28) return NULL;
+    int32_t l=0; uint8_t *b=sefe_item(f,it,&l); if(!b) return NULL;
+    g_mds_it[g_mds_n].f=(uint8_t)f; g_mds_it[g_mds_n].it=(uint8_t)it; g_mds_it[g_mds_n].b=b; g_mds_it[g_mds_n].len=l; g_mds_n++;
+    *len=l; return b; }
+/* decoded shapes kept for the scene (ours: decoding a 320x128 picture costs a stock Falcon about 0.3 s, and DOS's loops
+ * draw the same ones every frame): each cut to its drawn box; a see-through one also keeps its rows' runs of solid
+ * pixels, drawn as copies; kept only while 160 KB of the pool stays free */
+typedef struct { uint8_t f,it,opaque; uint16_t sh; uint8_t *px; uint16_t *run; int16_t w,h,x,y; } mds_pic;
+static mds_pic g_mds_pc[96]; static int g_mds_pn;
+static void mds_drop(void){ plat_chip_reset(g_mds_mark); g_mds_n=0; g_mds_pn=0; }  /* (where DOS frees its pictures and reads them again) */
+static const mds_pic *mds_pic_get(int f,int it,int sh,mds_pic *tmp)
+{   for(int k=0;k<g_mds_pn;k++){ const mds_pic *p=&g_mds_pc[k]; if(p->f==f && p->it==it && p->sh==sh) return p; }
+    int32_t len; const uint8_t *lib=mds_lib(f,it,&len); int w,h,hx=0,hy=0;
+    if(!lib||!u6shape_decode(lib,len,sh,&w,&h,g_mds_tmp,64000)) return NULL;
+    u6shape_hotspot(lib,len,sh,&hx,&hy);
+    int x0=w,y0=h,x1=-1,y1=-1; int32_t nrun=0;
+    for(int y=0;y<h;y++){ const uint8_t *r=g_mds_tmp+(int32_t)y*w; int in=0;
+        for(int x=0;x<w;x++){ int s=r[x]!=FE_TRANSP; if(s){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; if(!in) nrun++; } in=s; } }
+    if(x1<0) return NULL;
+    int bw=x1-x0+1, bh=y1-y0+1, opaque=nrun==bh;
+    for(int y=y0;y<=y1 && opaque;y++){ const uint8_t *r=g_mds_tmp+(int32_t)y*w+x0; for(int x=0;x<bw;x++) if(r[x]==FE_TRANSP){ opaque=0; break; } }
+    tmp->f=(uint8_t)f; tmp->it=(uint8_t)it; tmp->sh=(uint16_t)sh; tmp->opaque=(uint8_t)opaque; tmp->run=NULL;
+    tmp->w=(int16_t)bw; tmp->h=(int16_t)bh; tmp->x=(int16_t)(x0-hx); tmp->y=(int16_t)(y0-hy); tmp->px=NULL;
+    uint32_t pxn=((uint32_t)bw*bh+1)&~1u, rn=opaque?0:(uint32_t)(bh+1+2*nrun)*2, need=pxn+rn;
+    plat_mem_info_t mi; plat_mem_get_info(&mi);
+    if(g_mds_pn<96 && mi.chip_size-mi.chip_used>need+160u*1024u && (tmp->px=(uint8_t*)plat_alloc_chip(need))){
+        for(int y=0;y<bh;y++) memcpy(tmp->px+(int32_t)y*bw,g_mds_tmp+(int32_t)(y0+y)*w+x0,(size_t)bw);
+        if(!opaque){ uint16_t *ru=(uint16_t*)(tmp->px+pxn), *q=ru+bh+1; tmp->run=ru;   /* [row starts][per row: x, length ... 0xFFFF] */
+            for(int y=0;y<bh;y++){ const uint8_t *r=tmp->px+(int32_t)y*bw; ru[y]=(uint16_t)(q-ru);
+                for(int x=0;x<bw;){ if(r[x]==FE_TRANSP){ x++; continue; } int s=x; while(x<bw && r[x]!=FE_TRANSP) x++; *q++=(uint16_t)s; *q++=(uint16_t)(x-s); } }
+            ru[bh]=(uint16_t)(q-ru); }
+        g_mds_pc[g_mds_pn]=*tmp; return &g_mds_pc[g_mds_pn++]; }
+    /* not kept: the box moved to the start of the decode buffer, used as it is */
+    for(int y=0;y<bh;y++) memmove(g_mds_tmp+(int32_t)y*bw,g_mds_tmp+(int32_t)(y0+y)*w+x0,(size_t)bw);
+    tmp->px=g_mds_tmp; return tmp; }
+/* What a frame drew, to show only what changed (ours: a stock Falcon takes about 75 ms to show the whole picture). Each
+ * draw is listed with what it drew and its box; a frame shows the boxes of the draws that differ from the last frame's
+ * at the same place in the list. The picture view is cleared only when its first draw does not cover it. */
+typedef struct { uint32_t key; int16_t x,y,a,b; int16_t x0,y0,x1,y1; } mds_draw;
+static mds_draw g_mds_dl[64], g_mds_dp[64]; static int g_mds_dn, g_mds_dpn, g_mds_need;   /* this frame's list, the last shown */
+static void mds_clear(void){ for(int y=152;y<LH;y++) memset(ROW(y),0,LW); g_mds_ln=-1; g_mds_need=1; g_mds_dn=0; }
+static void mds_cover(int x0,int y0,int x1,int y1,int opaque)
+{   if(!g_mds_need) return; g_mds_need=0;
+    if(!(opaque && x0<=0 && y0<=24 && x1>=LW && y1>=152)) for(int y=24;y<152;y++) memset(ROW(y),0,LW); }
+static void mds_note(uint32_t key,int x,int y,int a,int b,int x0,int y0,int x1,int y1)
+{   if(x0<0)x0=0; if(y0<24)y0=24; if(x1>LW)x1=LW; if(y1>152)y1=152;
+    if(g_mds_dn>=64){ g_mds_full=1; return; }
+    mds_draw *d=&g_mds_dl[g_mds_dn++]; d->key=key; d->x=(int16_t)x; d->y=(int16_t)y; d->a=(int16_t)a; d->b=(int16_t)b;
+    d->x0=(int16_t)x0; d->y0=(int16_t)y0; d->x1=(int16_t)x1; d->y1=(int16_t)y1; }
+#define MDS_KEY(t,f,it,sh) (((uint32_t)(t)<<28)|((uint32_t)(f)<<20)|((uint32_t)(it)<<12)|(uint32_t)(sh))
+/* shape sh of library (f,it) at (x,y) less its hot spot, into the picture view (rows 24-151) */
+static void mds_put(int f,int it,int sh,int x,int y)
+{   mds_pic t; const mds_pic *p=mds_pic_get(f,it,sh,&t); if(!p) return;
+    int dx=x+p->x, dy=y+p->y, y0=dy<24?24:dy, y1=dy+p->h>152?152:dy+p->h, x0=dx<0?0:dx, x1=dx+p->w>LW?LW:dx+p->w;
+    mds_note(MDS_KEY(1,f,it,sh),x,y,0,0,dx,dy,dx+p->w,dy+p->h);
+    mds_cover(dx,dy,dx+p->w,dy+p->h,p->opaque);
+    if(x0>=x1||y0>=y1) return;
+    if(p->opaque){ for(int r=y0;r<y1;r++) memcpy(ROW(r)+x0,p->px+(int32_t)(r-dy)*p->w+(x0-dx),(size_t)(x1-x0)); return; }
+    if(!p->run){ blit_indexed_clip(p->px,p->w,p->h,dx,dy,0,24,LW,152); return; }
+    for(int r=y0;r<y1;r++){ int sy=r-dy; const uint16_t *q=p->run+p->run[sy], *e=p->run+p->run[sy+1];
+        const uint8_t *s=p->px+(int32_t)sy*p->w; uint8_t *o=ROW(r)+dx;
+        for(;q<e;q+=2){ int a=q[0], b=a+q[1]; if(dx+a<x0) a=x0-dx; if(dx+b>x1) b=x1-dx; if(a<b) memcpy(o+a,s+a,(size_t)(b-a)); } } }
+/* SUPERTM's turned shape (item 0 entry 1), not yet read pixel for pixel (md_front_end.md §9): ours turns the shape about
+ * its hot spot by deg degrees, scaled by scale/256, each covered pixel walked back into the shape (the nearest pixel),
+ * with DOS's own cosines (SUPERTM's byte table: 256 cos, at most 255). (Matched against DOS's frames of the letter in
+ * scene 1: the same pivot, steps and swing, within a pixel.) */
+static void mds_turn(int f,int it,int sh,int x,int y,int deg,int scale)
+{   static const uint8_t COS[91]={255,255,255,255,255,255,255,254,254,253,252,251,250,250,248,247,246,245,243,242,241,239,
+        237,236,234,232,230,228,226,224,221,219,217,215,212,210,207,204,202,198,196,193,190,187,184,181,178,175,171,168,165,
+        161,158,154,150,147,143,139,136,131,128,124,120,116,112,108,104,100,96,92,88,83,79,74,71,66,62,58,53,49,45,40,36,31,
+        27,22,18,13,9,4,0};
+    while(deg<0) deg+=360; while(deg>=360) deg-=360;
+    if(!deg && scale==256){ mds_put(f,it,sh,x,y); return; }                     /* (DOS: the plain draw) */
+    mds_pic t; const mds_pic *p=mds_pic_get(f,it,sh,&t); if(!p||scale<=0) return;
+    int k=deg%90, cv=COS[k], sv=COS[90-k], cs, sn;
+    switch(deg/90){ case 0: cs=cv; sn=sv; break; case 1: cs=-sv; sn=cv; break; case 2: cs=-cv; sn=-sv; break; default: cs=sv; sn=-cv; }
+    int xs[4]={p->x,p->x+p->w,p->x,p->x+p->w}, ys[4]={p->y,p->y,p->y+p->h,p->y+p->h}, bx0=32767,by0=32767,bx1=-32767,by1=-32767;
+    for(int i=0;i<4;i++){ int X=(int)(((int32_t)xs[i]*cs-(int32_t)ys[i]*sn)*scale/65536), Y=(int)(((int32_t)xs[i]*sn+(int32_t)ys[i]*cs)*scale/65536);
+        if(X<bx0)bx0=X; if(X>bx1)bx1=X; if(Y<by0)by0=Y; if(Y>by1)by1=Y; }
+    mds_note(MDS_KEY(2,f,it,sh),x,y,deg,scale,x+bx0-1,y+by0-1,x+bx1+2,y+by1+2);
+    mds_cover(x+bx0-1,y+by0-1,x+bx1+2,y+by1+2,0);
+    int32_t det=((int32_t)cs*cs+(int32_t)sn*sn)/256, den=(int32_t)scale*det/256;   /* (256 for a true turn; DOS's 255s a little less) */
+    if(den<=0) return;
+    int32_t ux=(int32_t)cs*65536/den, vx=-(int32_t)sn*65536/den, uy=(int32_t)sn*65536/den, vy=(int32_t)cs*65536/den;   /* 16.16 steps */
+    int ax=bx0-1<-x?-x:bx0-1, bx=bx1+1>LW-1-x?LW-1-x:bx1+1;
+    for(int dy=by0-1;dy<=by1+1;dy++){ int py=y+dy; if(py<24||py>=152) continue; uint8_t *row=ROW(py)+x;
+        int32_t u=(int32_t)ax*ux+(int32_t)dy*uy+0x8000, v=(int32_t)ax*vx+(int32_t)dy*vy+0x8000;   /* (rounded: the closer fit) */
+        for(int dx=ax;dx<=bx;dx++,u+=ux,v+=vx){ int sx=(int)(u>>16)-p->x, sy=(int)(v>>16)-p->y;   /* (the box's pixel) */
+            if((unsigned)sx<(unsigned)p->w && (unsigned)sy<(unsigned)p->h){ uint8_t c=p->px[(int32_t)sy*p->w+sx]; if(c!=FE_TRANSP) row[dx]=c; } } } }
+/* a filled ellipse of radius 1 x 1 (TM entry 21): the centre and its four neighbours, into the picture view */
+static void mds_dot(int x,int y,uint8_t col)
+{   static const int8_t D[5][2]={{0,0},{-1,0},{1,0},{0,-1},{0,1}};
+    mds_note(MDS_KEY(3,0,0,col),x,y,0,0,x-1,y-1,x+2,y+2); mds_cover(x-1,y-1,x+2,y+2,0);
+    for(int k=0;k<5;k++){ int px=x+D[k][0], py=y+D[k][1]; if(px>=0&&px<LW&&py>=24&&py<152) ROW(py)[px]=col; } }
+/* line n of SCENETXT item g_mds_txt centred from (0,160) in colour col (the text view: not clipped to the picture) */
+static void mds_line(int n,int col)
+{   int32_t len; const uint8_t *t=mds_lib(2,g_mds_txt,&len); char b[256]; if(!t) return;
+    mdfe_line(t,len,n,b,(int)sizeof b); mdfe_text(0,160,b,2,(uint8_t)col); g_mds_ln=g_mds_txt*64+n; g_mds_lc=col; }
+static void mds_poll(void){ int k; while(g_mds_qn<32 && (k=plat_input_raw())) g_mds_q[g_mds_qn++]=(uint16_t)k; }
+/* the frame to the screen: all of it after a fade, else the boxes of the draws that changed, and the line's rows when
+ * the line changed (rows 0-23 stay 0) */
+static void mds_show(void)
+{   if(g_mds_need){ g_mds_need=0; for(int y=24;y<152;y++) memset(ROW(y),0,LW); }   /* (nothing drew into the picture) */
+    if(g_mds_full){ rdr_present_doubled(LH); g_mds_full=0; }
+    else { int x0=LW,y0=152,x1=0,y1=24, n=g_mds_dn>g_mds_dpn?g_mds_dn:g_mds_dpn;
+        for(int i=0;i<n;i++){ const mds_draw *c=i<g_mds_dn?&g_mds_dl[i]:NULL, *p=i<g_mds_dpn?&g_mds_dp[i]:NULL;
+            if(c&&p&&c->key==p->key&&c->x==p->x&&c->y==p->y&&c->a==p->a&&c->b==p->b) continue;
+            for(int j=0;j<2;j++){ const mds_draw *d=j?p:c; if(!d||d->x0>=d->x1||d->y0>=d->y1) continue;
+                if(d->x0<x0)x0=d->x0; if(d->y0<y0)y0=d->y0; if(d->x1>x1)x1=d->x1; if(d->y1>y1)y1=d->y1; } }
+        x0&=~15; x1=(x1+15)&~15; if(x1>LW) x1=LW;
+        if(x0<x1 && y0<y1) rdr_present_rect_doubled(x0,y0,x1-x0,y1-y0,LH);
+        if(g_mds_ln!=g_mds_shown_ln||g_mds_lc!=g_mds_shown_lc) rdr_present_rect_doubled(0,152,LW,LH-152,LH); }
+    memcpy(g_mds_dp,g_mds_dl,sizeof(mds_draw)*(size_t)g_mds_dn); g_mds_dpn=g_mds_dn;
+    g_mds_shown_ln=g_mds_ln; g_mds_shown_lc=g_mds_lc; g_mds_tl=ROW(0)[0]; }
+/* the palette from `a` (its colours `use`) to `b`, one step a retrace (70 Hz), each colour's components moving together
+ * as a line drawn in steps (0xff0b): as many steps as the largest difference, then one retrace more. (Ours: steps that
+ * fall due while the screen is being shown are taken together, and every step is taken.) */
+static void mds_walk(uint8_t a[768],const uint8_t b[768],const uint8_t use[256])
+{   static int acc[768], st[768]; int D=0;
+    for(int i=0;i<768;i++){ int d=b[i]-a[i]; st[i]=d<0?-1:1; if(d<0)d=-d; if(use[i/3] && d>D) D=d; }
+    for(int i=0;i<768;i++) acc[i]=D/2;
+    uint32_t t0=plat_ticks_200hz(); int done=0;
+    for(;;){ int k=(int)((plat_ticks_200hz()-t0)*70/200); if(k>D) k=D;
+        int changed=0;
+        for(;done<k;done++) for(int i=0;i<768;i++){ if(!use[i/3]) continue; int d=b[i]-a[i]; if(d<0)d=-d;
+            acc[i]+=d; if(acc[i]>D){ acc[i]-=D; a[i]=(uint8_t)(a[i]+st[i]); changed=1; } }
+        if(changed){ rdr_set_palette(a,256); if(rdr_palette_deferred()) rdr_present_rect_doubled(0,24,LW,LH-24,LH); }
+        if(done>=D && (int32_t)(plat_ticks_200hz()-t0)*70>=(int32_t)(D+1)*200) break;
+        vsync_pump(); }
+    rdr_set_palette(b,256); if(rdr_palette_deferred()) rdr_present_rect_doubled(0,24,LW,LH-24,LH); }
+static void mds_used(uint8_t use[256]){ memset(use,0,256); for(int y=0;y<LH;y++){ const uint8_t *r=ROW(y); for(int x=0;x<LW;x++) use[r[x]]=1; } }
+/* fade in (0x55db): the frame's colours set to the colour of the screen's top-left pixel, the frame shown, then each
+ * stepped to its own value */
+static void mds_fade_in(void)
+{   uint8_t use[256], p[768];
+    if(g_mds_need){ g_mds_need=0; for(int y=24;y<152;y++) memset(ROW(y),0,LW); }
+    mds_used(use); memcpy(p,g_mds_pal,768);
+    uint8_t s0=g_mds_pal[3*g_mds_tl], s1=g_mds_pal[3*g_mds_tl+1], s2=g_mds_pal[3*g_mds_tl+2];
+    for(int c=0;c<256;c++) if(use[c]){ p[3*c]=s0; p[3*c+1]=s1; p[3*c+2]=s2; }
+    rdr_set_palette(p,256); g_mds_full=1; mds_show();
+    mds_walk(p,g_mds_pal,use); }
+/* fade out (0x55a5): the screen's colours stepped to colour 0's value, the screen cleared, the palette put back */
+static void mds_fade_out(void)
+{   uint8_t use[256], p[768], t[768]; mds_used(use); memcpy(p,g_mds_pal,768); memcpy(t,g_mds_pal,768);
+    for(int c=0;c<256;c++) if(use[c]){ t[3*c]=g_mds_pal[0]; t[3*c+1]=g_mds_pal[1]; t[3*c+2]=g_mds_pal[2]; }
+    mds_walk(p,t,use);
+    mds_clear(); g_mds_dn=0; g_mds_full=1; mds_show(); rdr_set_palette(g_mds_pal,256);
+    if(rdr_palette_deferred()) rdr_present_doubled(LH); }
+/* the wait (0x5610 with a time): pieces of min(left, 240) ms, 250 taken off each time, the keys looked at between pieces;
+ * then -1 for Esc, Ctrl-E, Ctrl-Q or Alt-X, 1 for any other key, 0 for none. (Ours: the last 25 ms of a piece are
+ * timed without waiting for the screen's retrace, which would overshoot short waits.) */
+static int mds_wait(int ms)
+{   mds_poll();
+    for(int d=ms;d>0;d-=250){ int piece=d<240?d:240; uint32_t t0=plat_ticks_200hz();
+        for(;;){ int el=(int)(plat_ticks_200hz()-t0)*5; if(el>=piece) break;
+            mds_poll(); if(piece-el>25) vsync_pump(); }
+        mds_poll(); if(g_mds_qn) break; }
+    int r=0;
+    for(int i=0;i<g_mds_qn;i++){ int k=g_mds_q[i], a=k&0xFF, sc=(k>>8)&0xFF; r=1;
+        if(a==0x1b||a==0x05||a==0x11||(!a && sc==0x2d)){ g_mds_qn=0; return -1; } }
+    g_mds_qn=0; return r; }
+/* scene 1, Spector's office (SCENETXT 0; md_front_end.md §5c): 0 = played to its end, -1 = the story is over */
+#define MDS_W(ms) do{ int r_=mds_wait(ms); if(r_<0) return -1; }while(0)
+static int mds_scene1(void)
+{   static const uint8_t COL[15]={0,14,14,2,14,2,9,9,2,9,2,14,2,2,14};
+    g_mds_txt=0;
+    mds_clear(); mds_put(MDS_1,0,0,0,24); mds_put(MDS_1,0,1,0,24); mds_put(MDS_1,1,0,240,151); mds_line(1,COL[1]);
+    mds_fade_in(); mds_poll(); g_mds_qn=0;                     /* (the keys that came meanwhile are dropped, 0x9361) */
+    MDS_W(3000);
+    static const struct { uint8_t a,b8,b2; int16_t x2; int16_t w; } S[4]={{1,0,0,60,4000},{3,0,1,80,4000},{3,1,1,80,4000},{3,2,2,100,3000}};
+    for(int k=0;k<4;k++){ mds_clear(); mds_put(MDS_1,0,0,0,24); mds_put(MDS_1,1,S[k].a,240,151); mds_put(MDS_1,8,S[k].b8,0,151);
+        mds_put(MDS_1,2,S[k].b2,S[k].x2,151); mds_line(2+k,COL[2+k]); mds_show(); MDS_W(S[k].w); }
+    mds_clear(); mds_put(MDS_1,0,0,0,24); mds_put(MDS_1,1,3,240,151); mds_put(MDS_1,3,0,-10,155); mds_put(MDS_1,2,3,145,151);
+    mds_line(6,COL[6]); mds_show(); MDS_W(3000);
+    { int r=0; for(int i=0;i<11 && !r;i++){ mds_clear(); mds_put(MDS_1,0,0,0,24); mds_put(MDS_1,1,3,240,151);
+            mds_put(MDS_1,3,i<9?i:9,-10,155); mds_put(MDS_1,2,i+5,145,151); mds_line(7,COL[7]); mds_show();
+            r=mds_wait(100); if(r<0) return -1; }
+      if(!r) MDS_W(2000); }
+    mds_clear(); mds_put(MDS_1,0,0,0,24); mds_put(MDS_1,1,3,240,151); mds_put(MDS_1,3,9,-10,155); mds_put(MDS_1,2,15,145,151);
+    mds_line(8,COL[8]); mds_show(); MDS_W(4000);
+    mds_clear(); mds_put(MDS_1,7,0,0,24); mds_line(9,COL[9]); mds_show(); MDS_W(4000);
+    mds_clear(); mds_put(MDS_1,0,0,0,24); mds_put(MDS_1,0,1,0,24); mds_put(MDS_1,1,1,270,151); mds_put(MDS_1,2,16,193,161);
+    mds_line(10,COL[10]); mds_show(); MDS_W(3000);
+    mds_clear(); mds_put(MDS_1,5,0,0,24); mds_put(MDS_1,5,1,50,24); mds_put(MDS_1,4,0,235,78); mds_line(11,COL[11]); mds_show(); MDS_W(4000);
+    mds_clear(); mds_put(MDS_1,5,0,0,24); mds_put(MDS_1,5,1,50,24); mds_line(12,COL[12]); mds_show(); MDS_W(4000);
+    { int r=0; for(int i=0;i<20 && !r;i++){ mds_clear(); mds_put(MDS_1,5,0,0,24); mds_turn(MDS_1,6,0,0,-20-i,-2*i,256);
+            mds_line(13,COL[13]); mds_show(); r=mds_wait(25); if(r<0) return -1; }
+      if(!r) MDS_W(2000); }
+    mds_clear(); mds_put(MDS_1,5,0,0,24); mds_line(14,COL[14]); mds_show(); MDS_W(3000);
+    mds_fade_out(); return 0; }
+/* scene 2, the map and the walk to Tesla's lab (no lines) */
+static int mds_scene2(void)
+{   static const uint8_t P[13][2]={{190,80},{180,82},{170,84},{162,81},{154,75},{145,73},{135,73},{125,74},{115,76},{105,78},{95,81},{86,86},{0,0}};
+    mds_clear(); mds_put(MDS_2,0,0,0,24); mds_fade_in();
+    int r=mds_wait(1000); if(r<0) return -1;
+    for(int i=0;i<13 && !r;i++){ mds_dot(P[i][0],P[i][1]-5,9); mds_show(); r=mds_wait(400); if(r<0) return -1; }
+    if(!r) MDS_W(2000);
+    mds_fade_out();
+    r=0; for(int i=0;i<95 && !r;i++){ mds_clear(); mds_put(MDS_2,1,0,0,24); mds_put(MDS_2,3,i%12,4*i-15,148);
+        mds_put(MDS_2,4,(i+4)%12,4*i-45,149); mds_put(MDS_2,2,0,0,24);
+        if(i) mds_show(); else mds_fade_in();
+        r=mds_wait(50); if(r<0) return -1; }
+    mds_fade_out(); return 0; }
+/* scene 3, Tesla's lab today (SCENETXT 1): the steps' table DS:0x149 {line, colour, a, b, wait} */
+static void mds_room3(int a,int b,int gi,int gs,int k)
+{   mds_put(MDS_3,0,0,0,24); if(gi>=0) mds_put(MDS_G,gi,gs,125,130);
+    mds_put(MDS_3,3,b,165,137); mds_put(MDS_3,2,a<7?a:7,65,150); mds_put(MDS_3,1,k,151,82); }
+static int mds_scene3(void)
+{   static const int16_t T[10][5]={{1,2,0,0,1000},{1,2,0,1,4000},{2,14,0,1,4000},{3,2,0,2,4000},{4,2,-1,0,4000},{5,14,-2,0,4000},
+        {6,2,-1,0,4000},{7,14,1,3,4000},{8,2,1,2,4000},{9,14,0,2,4000}};
+    g_mds_txt=1;
+    for(int s=0;s<7;s++){ mds_clear();
+        if(T[s][2]<0) mds_put(MDS_3,4,-T[s][2]-1,0,24); else mds_room3(T[s][2],T[s][3],-1,0,0);
+        mds_line(T[s][0],T[s][1]);
+        if(s) mds_show(); else mds_fade_in();
+        MDS_W(T[s][4]); }
+    int r=0;
+    for(int i=0;i<9 && !r;i++){ mds_clear(); mds_room3(1,3,0,i,1); mds_show(); r=mds_wait(50); if(r<0) return -1; }
+    for(int s=7;s<10;s++){ r=0;
+        for(int i=0;i<40 && !r;i++){ mds_clear(); mds_room3(T[s][2],T[s][3],1,i%8,1); mds_line(T[s][0],T[s][1]); mds_show();
+            r=mds_wait(50); if(r<0) return -1; } }
+    r=0; for(int i=0;i<65 && !r;i++){ mds_clear(); mds_put(MDS_3,0,0,0,24); mds_put(MDS_G,1,i%8,125,130); mds_put(MDS_G,4,0,165,137);
+        mds_put(MDS_G,2,i/2,65,150); mds_put(MDS_3,1,1,151,82); mds_show(); r=mds_wait(50); if(r<0) return -1; }
+    r=0; for(int i=0;i<40 && !r;i++){ mds_clear(); mds_put(MDS_3,0,0,0,24); mds_put(MDS_G,1,i%8,125,130);
+        if(i<39) mds_put(MDS_G,4,i/2,165,137); mds_put(MDS_3,1,1,151,82); mds_show(); r=mds_wait(50); if(r<0) return -1; }
+    mds_fade_out(); return 0; }
+/* scene 4, Tesla's lab in 1895 (SCENETXT 2); line n's colour DS:0x1ad + 2n */
+static const uint8_t MDS_C4[27]={4,6,7,7,14,2,2,7,4,4,7,9,7,4,7,4,7,2,7,7,7,7,7,11,2,7,7};
+static int mds_scene4(void)
+{   g_mds_txt=2;
+    for(int L=1;L<=2;L++){ int r=0;
+        for(int i=0;i<21 && !r;i++){ int f=10-(i>10?i-10:10-i); mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,f>5?5:f,187,125);
+            if(i>4 && i<16) mds_put(MDS_4B,2,i%10,32,24);      /* (DOS crackles here, 0x10951: MD's sounds are not built) */
+            mds_put(MDS_4A,5,0,240,40); mds_put(MDS_4A,4,0,0,74); mds_put(MDS_4A,4,2,23,100); mds_line(L,MDS_C4[L]);
+            if(L>1||i) mds_show(); else mds_fade_in();
+            r=mds_wait(100); if(r<0) return -1; }
+        if(!r) MDS_W(2000); }
+    int r=0;
+    for(int i=0;i<9 && !r;i++){ mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,6+(i>4),188,128); mds_put(MDS_G,0,i,140,125);
+        mds_put(MDS_4A,5,i>1,240,40); mds_put(MDS_4A,4,0,0,74); mds_put(MDS_4A,4,2,23,100); mds_show(); r=mds_wait(100); if(r<0) return -1; }
+    r=0; for(int i=0;i<69 && !r;i++){ mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,8,180,133); mds_put(MDS_G,1,i%8,140,125);
+        mds_put(MDS_4A,5,1+(i>2),240,40); mds_put(MDS_G,3,i/2,80,150); mds_put(MDS_4A,4,0,0,74); mds_put(MDS_4A,4,2+(i>3),23,100);
+        if(i>10) mds_line(3,MDS_C4[3]); mds_show(); r=mds_wait(50); if(r<0) return -1; }
+    r=0; for(int i=0;i<25 && !r;i++){ mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,8,180,133); mds_put(MDS_G,1,i%8,140,125);
+        mds_put(MDS_4A,5,2,240,40); mds_put(MDS_G,5,i/2,140,130); mds_put(MDS_G,3,34,80,150); mds_put(MDS_4A,4,0,0,74);
+        mds_put(MDS_4A,4,3,23,100); mds_line(4,MDS_C4[4]); mds_show(); r=mds_wait(50); if(r<0) return -1; }
+    mds_drop();
+    mds_clear(); mds_put(MDS_4A,9,0,0,24); mds_put(MDS_4A,9,1,0,24); mds_line(5,MDS_C4[5]); mds_show(); MDS_W(4000);
+    mds_drop();
+    mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,9,180,133); mds_put(MDS_4A,5,2,240,40); mds_put(MDS_4A,3,1,145,140);
+    mds_put(MDS_4A,2,1,80,150); mds_put(MDS_4A,4,0,0,74); mds_put(MDS_4A,4,2,23,100); mds_line(6,MDS_C4[6]); mds_show(); MDS_W(4000);
+    mds_drop();
+    mds_clear(); mds_put(MDS_4A,7,0,0,24); mds_put(MDS_4A,7,3,0,24); mds_line(7,MDS_C4[7]); mds_show(); MDS_W(4000);
+    mds_drop();
+    for(int n=8;n<=9;n++){ mds_clear(); mds_put(MDS_4A,8,0,0,24); mds_put(MDS_4A,8,n-7,0,24); mds_line(n,MDS_C4[n]); mds_show(); MDS_W(4000); }
+    mds_drop();
+    mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,10,180,133); mds_put(MDS_4A,5,2,240,40); mds_put(MDS_4A,3,0,145,140);
+    mds_put(MDS_4A,2,0,80,150); mds_put(MDS_4A,4,0,0,74); mds_put(MDS_4A,4,2,23,100); mds_line(10,MDS_C4[10]); mds_show(); MDS_W(4000);
+    r=0; for(int i=0;i<32 && !r;i++){ mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,10,180,133); mds_put(MDS_4A,5,2,240,40);
+        mds_put(MDS_4A,3,2*(i>4),150,140); mds_put(MDS_4A,2,i<10?i:10,80,150); mds_put(MDS_4B,0,i,270,45); mds_put(MDS_4A,4,0,0,74);
+        mds_put(MDS_4A,4,2,23,100); mds_line(11,MDS_C4[11]); mds_show(); r=mds_wait(50); if(r<0) return -1; }
+    if(!r) MDS_W(1000);
+    for(int n=12;n<=20;n++){ mds_clear();
+        if(n==13||n==16||n==20){ mds_drop(); int it=n==13?8:7; mds_put(MDS_4A,it,0,0,24); mds_put(MDS_4A,it,n==16?2:1,0,24); }
+        else { mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,11-2*(n==12||n==17)-(n==14||n==15),180,133); mds_put(MDS_4A,5,2,240,40);
+            mds_put(MDS_4A,3,2*(n<14),155,140); mds_put(MDS_4A,2,10,80,150); mds_put(MDS_4B,0,31,270,45); mds_put(MDS_4A,4,0,0,74);
+            mds_put(MDS_4A,4,1,23,100); }
+        mds_line(n,MDS_C4[n]); mds_show(); MDS_W(4000);
+        if(n==13||n==16||n==20) mds_drop(); }
+    r=0; for(int i=0;i<32 && !r;i++){ int p=20-i, q=45-i; p=p>10?10:p<4?4:p; q=q>31?31:q<18?18:q;
+        mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,10,180,133);
+        mds_put(MDS_4B,1,i%4,320-3*i,125+2*(i>26?i-26:0)); mds_put(MDS_4A,1,0,242,24); mds_put(MDS_4A,5,2,240,40); mds_put(MDS_4A,3,0,160,140);
+        mds_put(MDS_4A,2,p,80,150); mds_put(MDS_4B,0,q,270,45); mds_put(MDS_4A,4,0,0,74); mds_put(MDS_4A,4,1+(i>6),23,100);
+        mds_line(21,MDS_C4[21]); mds_show(); r=mds_wait(100); if(r<0) return -1; }
+    for(int n=22;n<=26;n++){ mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,12-3*(n==25)-(n==26),180,133);
+        mds_put(MDS_4B,1,5+2*(n==24)+(n==23),227,135); mds_put(MDS_4A,1,0,242,24); mds_put(MDS_4A,5,2,240,40);
+        mds_put(MDS_4A,3,3*(n==24),165,140); mds_put(MDS_4A,2,4,80,150); mds_put(MDS_4B,0,18,270,45); mds_put(MDS_4A,4,0,0,74);
+        mds_put(MDS_4A,4,2,23,100); mds_line(n,MDS_C4[n]); mds_show(); MDS_W(4000); }
+    mds_fade_out(); return 0; }
+#undef MDS_W
+/* Run Introduction: the four scenes, each from fresh pictures; Esc, Ctrl-E, Ctrl-Q or Alt-X ends it at once (no fade).
+ * The palette is the menu's (DS has not changed it). DOS's songs and the coils' crackle are not built (§9). */
+static void md_run_story(const uint8_t pal[768])
+{   plat_mark mk=plat_chip_mark(); int32_t fl=0;
+    memcpy(g_mds_pal,pal,768); g_mds_tl=ROW(0)[0]; g_mds_qn=0; g_mds_full=1; g_mds_need=0; g_mds_dn=g_mds_dpn=0; g_mds_ln=-1;
+    for(int y=0;y<24;y++) memset(ROW(y),0,LW);                 /* (rows 0-23 stay black; the rest each frame clears) */
+    g_mds_tmp=(uint8_t*)plat_alloc_chip(64000); g_sef=sefe_item(4,0,&fl); g_sef_len=fl;
+    if(g_mds_tmp && g_sef){ g_mds_mark=plat_chip_mark(); g_mds_n=0;
+        int r=mds_scene1();
+        if(r>=0){ mds_drop(); r=mds_scene2(); }
+        if(r>=0){ mds_drop(); r=mds_scene3(); }
+        if(r>=0){ mds_drop(); r=mds_scene4(); }
+        mds_drop(); }
+    plat_chip_reset(mk); g_sef=0; g_mds_tmp=0; g_mds_n=0;
+    rdr_set_palette(pal,256); }
 /* the menu (0x5a0c-0x5c5a): MDMENU's picture, the lit bar (shape 2) on the chosen item at (26, 130 + 17k) (DS:0xe5);
  * up/left and down/right go round, Enter acts; Ctrl-E, Ctrl-Q or Alt-X ends the program. Returns at Continue Game.
- * Not built yet (md_front_end.md "Order of work"): Run Introduction, About, and the opening Backspace or 120 idle seconds
- * replays */
+ * Not built yet (md_front_end.md "Order of work"): About, and the opening Backspace or 120 idle seconds replays */
 static void md_run_menu(void)
 {   static const int Y[4]={130,147,164,181};
     plat_mark mk=plat_chip_mark(); int32_t len=0; uint8_t pal[768];
     uint8_t *lib=sefe_item(0,0,&len), *tmp=(uint8_t*)plat_alloc_chip(64000);
     if(!lib||!tmp||!sefe_palette(0,pal)){ plat_chip_reset(mk); return; }
     rdr_set_palette(pal,256);
-    int sel=0, dirty=1;
+    int sel=0, dirty=1, first=1;
     { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }
     for(;;){
         if(dirty){ clear_bb(0); sefe_draw(lib,len,0,0,0,tmp,64000); sefe_draw(lib,len,2,26,Y[sel],tmp,64000);
-            rdr_present_doubled(LH); dirty=0; }
+            if(first){ memcpy(g_mds_pal,pal,768); g_mds_tl=0; g_mds_full=1; g_mds_need=0; mds_fade_in(); first=0; }   /* (the first time, faded in from black: 0x5a4f) */
+            else rdr_present_doubled(LH);
+            dirty=0; }
         int key=plat_input_raw(), act=-1;
         if(key){ int a=key&0xFF, sc=(key>>8)&0xFF;
             if(!a && (sc==0x48||sc==0x4b)){ sel=sel?sel-1:3; dirty=1; }
             else if(!a && (sc==0x50||sc==0x4d)){ sel=sel==3?0:sel+1; dirty=1; }
             else if(a==0x0d) act=sel;
             else if(a==0x05||a==0x11||(!a && sc==0x2d)){ music_stop_all(); rdr_shutdown(); Pterm0(); } }
-        if(act==1){ plat_chip_reset(mk); md_run_create();
+        if(act==0){ plat_chip_reset(mk); md_run_story(pal);
+            mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
+            if(!lib||!tmp){ plat_chip_reset(mk); return; }
+            rdr_set_palette(pal,256); dirty=1; }
+        else if(act==1){ plat_chip_reset(mk); md_run_create();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
             rdr_set_palette(pal,256); dirty=1; }

@@ -73,8 +73,10 @@ list once SE's seams exist.
       (the interview is Freud's, CREATE.LZC; LOWELL.LZC belongs to the introduction: its pages, animation, name
       entry, the answers' paths, the made character's numbers and save bytes, the "Run INSTALL" refusal) and Continue
       Game (GAME.EXE's "You must first create a character." screen, then the menu) built and pixel-compared with
-      DOS. Next: Run Introduction (the story), About, the idle introduction and the Origin opening, the songs, the
-      scenes in play (MIDGAME), the ending, the front end on the ST. Found: MD on a 4 MB TT cannot hold its save
+      DOS. Run Introduction (the story's four scenes: pictures, lines, waits, fades, the route's dots, the turned
+      letter) built and every still frame pixel-identical to DOS's; it plays whole on a stock Falcon and a 4 MB TT.
+      Next: About, the idle introduction and the Origin opening, the songs (the menu's and the story's), SUPERTM's
+      exact turn rule, the scenes in play (MIDGAME), the ending, the front end on the ST. Found: MD on a 4 MB TT cannot hold its save
       template (29 KB free at that point, before this work too); on a 4 MB Falcon it fits with 4 KB to spare.
     - 13i. **Saves.** MD's objlist layout and slots. 2026-12-09: the layout read (formats/objlist.md §4b: SE's, array for array); the engine now loads and saves MD's talk flags, combat modes, levels and globals (clock, date) at MD's places, not U6's (it had read the clock and talk flags from U6's offsets and written U6's fields into an MD table). The slots are still to do.
     - 13j. **Levels and travel.** The underground, caves and level changes, the dream world, and MD's

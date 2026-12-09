@@ -6,7 +6,8 @@ at image 0x172a0; unpacked copy outside the repo at `~/src/u6e-re/dos/martian.bi
 and the introduction, then shows the menu: Run Introduction (the story), Create Character, Continue Game (runs
 GAME.EXE) and About. It is run again for the ending, and by GAME.EXE when no character has been made.
 Implemented by: /tools mkworld.c (`convert_mdfe`: the pack's front-end block), render/gamedemo.c (`md_run_menu`,
-`md_run_create`, `mdc_show`, `mdc_tree`, `md_cc_apply`, `md_halt_screen`).
+`md_run_create`, `mdc_show`, `mdc_tree`, `md_cc_apply`, `md_halt_screen`; the story: `md_run_story`, `mds_scene1`-`4`
+and the `mds_*` helpers).
 
 > Provenance
 > - Derived from : the user's own DOS Martian Dreams: MARTIAN.EXE and GAME.EXE read (objdump -m i8086); every
@@ -16,11 +17,13 @@ Implemented by: /tools mkworld.c (`convert_mdfe`: the pack's front-end block), r
 > - Tools        : objdump; our u6lzc/u6shape decoders; DOSBox-X + Xvfb + ffmpeg; Hatari (Falcon) for ours
 > - Validated by  : the menu (both bars), creation's first three screens and its name entry, the "Run INSTALL"
 >   refusal and GAME.EXE's "You must first create a character." screen compared pixel by pixel with DOSBox
->   captures (§7); the answers' paths, the made character's numbers and the refusal's test by `make check-md-use`
+>   captures (§8); the answers' paths, the made character's numbers and the refusal's test by `make check-md-use`
 >   (`fe tree`, `fe apply`, `fe refuses`); a character made in ours played: STR/DEX/INT/HP/level/experience as
->   the rules give
-> - Confidence   : confirmed for the menu, creation and Continue Game; probable for the files table entries not
->   yet used; the opening, the introduction, About and the ending are not yet read in detail
+>   the rules give; the story: the whole of it captured every 3 s in both, every still frame identical (§8), the
+>   turned letter fitted against DOS's frames of it
+> - Confidence   : confirmed for the menu, creation, Continue Game and the story's frames; probable for the turned
+>   shape's exact pixels and the files table entries not yet used; the opening, About and the ending are not yet
+>   read in detail
 > - Last updated : 2026-12-09
 
 ## Files it reads
@@ -172,14 +175,137 @@ R37: r = show(37): a I/D, show(40); b D/I, show(43)
 R46: r = show(46): a S/D, then show(49) if q1 a else show(52); b D/S, then show(58) if q1 a else show(55)
 ```
 
-## 5. Continue Game
+## 5. Run Introduction, the story (0x9266-0xc90a)
+The menu's first item. Four scenes told with pictures, lines of SCENETXT and waits, then back to the menu.
+
+### 5a. The pieces
+- **Pictures.** Six libraries of shapes, read whole as each scene needs them: `1` SCENE1, `2` SCENE2, `3` SCENE3,
+  `4a` SCENE4A, `4b` SCENE4B, `G` MOONGATE. Written here `1.5#1` = SCENE1 item 5, shape 1. A shape is drawn at
+  (x,y) less its hot spot, 255 see-through (the same draw as creation's, TM.DRV item 0 entry 7), into the picture
+  view (DS:0x2384: the back buffer clipped to rows 24-151, 0x58e2-0x5906); the lines go through the text view
+  (0x2394), not clipped so.
+- **A frame**: the back buffer cleared to 0; the pieces drawn in the order listed; then, when a line is given,
+  line n of a SCENETXT item centred from (0,160) (§3), in the colour the line's table gives (5b); then the frame is
+  either **shown** (copied to the screen, TM entry 11) or **faded in** (below).
+- **Lines.** SCENETXT items 0, 1 and 2 (the story's three parts) as creation's: lines end CR LF, line 0 is what
+  comes before the first (empty here).
+- **Waits** (0x5610 with a time): the time is spent in pieces of the least of what is left and 240 ms, 250 being
+  taken off what is left after each piece (so 4000 lasts 16 x 240 = 3840 ms, 100 lasts 100, 400 lasts 390); keys
+  are looked at after each piece, and a key ends the wait. Then every waiting key is read (an extended key as
+  256 + its scan code): Esc, Ctrl-E, Ctrl-Q or Alt-X answers -1 (the story ends, back to the menu, no fade); any
+  other key answers 1, none 0. A 1 ends the frame early: in a run of frames (a loop below) it ends the run, and the
+  pause that would follow the run (marked "then, unless a key ended it") is skipped too.
+- **Fade in** (0x55db -> 0xcb71; VGA only): the colours the new frame uses (each different value in the back
+  buffer) are all set to the colour of the screen's top-left pixel; the frame is shown; then once a retrace (70 Hz)
+  each of those colours steps toward its own value, all components arriving together (a line drawn in steps), in
+  as many retraces as the largest 6-bit difference. Waiting keys are then read and dropped (at the story's start
+  only, 0x9361).
+- **Fade out** (0x55a5 -> 0xcc95 with speed 1, towards colour 0): the colours the screen uses step the same way,
+  one step a retrace, to colour 0's value (black); the screen is cleared; the palette is put back.
+- **The route's dots** (TM entry 21, a filled ellipse of radius 1 x 1): five pixels in a plus, the centre and its
+  four neighbours, colour 9 (seen in DOS's frames).
+- **The turned letter** (SUPERTM.DRV item 0 entry 1): a shape turned and scaled: arguments x, y, the shape, the
+  angle in degrees (below 0: + 360), the scale (256 = as stored), flags. At angle 0 and scale 256 it is the plain
+  draw. Otherwise the shape turns about its hot spot, placed at (x,y), by the angle (a negative angle turns it
+  anticlockwise on the screen), SUPERTM taking its cosines from its own table of 91 bytes (256 cos k, at most 255:
+  255 for 0-6 degrees, 254 for 7-8 ... 4 for 89, 0 for 90; sin k = cos (90 - k)). Fitted against DOS's frames of
+  scene 1's letter (SCENE1 6#0, 176 x 158, hot spot 0,0): each frame matches that turn and rise (y = -20 - i,
+  angle -2i) to within a pixel at the edges; how SUPERTM picks each pixel exactly is not yet read (open, §9).
+- **Songs and sounds** (not built in ours, §9): the story's song starts after the first fade (when music is on),
+  another with scene 3, another with scene 4; each scene that ends with a fade first fades its song (0x11eb8 with
+  120). In scene 4 the coils crackle (0x10951 with the sound at DS:0x4d3) in frames 5-15 of its opening and stop at
+  frame 16.
+
+### 5b. The lines' colours
+- Item 0 (scene 1), lines 1-14: 14, 14, 2, 14, 2, 9, 9, 2, 9, 2, 14, 2, 2, 14.
+- Item 1 (scene 3): each step's own (table below).
+- Item 2 (scene 4), line n's colour (DS:0x1ad + 2n), n = 0-26: 4, 6, 7, 7, 14, 2, 2, 7, 4, 4, 7, 9, 7, 4, 7, 4, 7,
+  2, 7, 7, 7, 7, 7, 11, 2, 7, 7.
+
+### 5c. The frames
+"F(...)" is a frame: its pieces, `L n` its line; `show`/`fade` how it comes; then its wait in ms. `i` counts a run.
+
+**Scene 1, Spector's office** (SCENETXT 0):
+1. F(1.0#0 (0,24), 1.0#1 (0,24), 1.1#0 (240,151), L1) fade; keys dropped; the song; 3000.
+2. F(1.0#0, 1.1#1 (240,151), 1.8#0 (0,151), 1.2#0 (60,151), L2) show; 4000.
+3. F(1.0#0, 1.1#3 (240,151), 1.8#0 (0,151), 1.2#1 (80,151), L3) show; 4000.
+4. F(1.0#0, 1.1#3, 1.8#1 (0,151), 1.2#1 (80,151), L4) show; 4000.
+5. F(1.0#0, 1.1#3, 1.8#2 (0,151), 1.2#2 (100,151), L5) show; 3000.
+6. F(1.0#0, 1.1#3, 1.3#0 (-10,155), 1.2#3 (145,151), L6) show; 3000.
+7. i = 0-10: F(1.0#0, 1.1#3, 1.3#min(i,9) (-10,155), 1.2#(i+5) (145,151), L7) show; 100. Then, unless a key ended
+   it, 2000.
+8. F(1.0#0, 1.1#3, 1.3#9 (-10,155), 1.2#15 (145,151), L8) show; 4000.
+9. F(1.7#0 (0,24), L9) show; 4000.
+10. F(1.0#0 (0,24), 1.0#1 (0,24), 1.1#1 (270,151), 1.2#16 (193,161), L10) show; 3000.
+11. F(1.5#0 (0,24), 1.5#1 (50,24), 1.4#0 (235,78), L11) show; 4000.
+12. F(1.5#0, 1.5#1 (50,24), L12) show; 4000.
+13. i = 0-19: F(1.5#0 (0,24), the photograph 1.6#0 at (0, -20 - i) turned -2i degrees, scale 256, L13) show; 25.
+    Then, unless a key ended it, 2000.
+14. F(1.5#0, L14) show; 3000. Fade out.
+
+**Scene 2, the map and the walk** (no lines):
+1. F(2.0#0 (0,24)) fade; 1000.
+2. i = 0-12: a dot at (x_i, y_i - 5) drawn over the screen as it is, shown; 400. (x,y) = (190,80), (180,82),
+   (170,84), (162,81), (154,75), (145,73), (135,73), (125,74), (115,76), (105,78), (95,81), (86,86), (0,0) (the
+   last falls off the screen). Then, unless a key ended it, 2000. Fade out.
+3. i = 0-94: F(2.1#0 (0,24), 2.3#(i mod 12) (4i - 15, 148), 2.4#((i + 4) mod 12) (4i - 45, 149), 2.2#0 (0,24)),
+   faded in at i = 0, else shown; 50. The song fades; fade out.
+
+**Scene 3, Tesla's lab today** (SCENETXT 1). The steps' table (DS:0x149, 10 bytes a row): line, colour, a, b,
+wait: 0 (1,2,0,0,1000), 1 (1,2,0,1,4000), 2 (2,14,0,1,4000), 3 (3,2,0,2,4000), 4 (4,2,-1,0,4000), 5 (5,14,-2,0,4000),
+6 (6,2,-1,0,4000), 7 (7,14,1,3,4000), 8 (8,2,1,2,4000), 9 (9,14,0,2,4000).
+- The room for row r and gate g (an extra piece, or none): 3.0#0 (0,24), [g], 3.3#b (165,137), 3.2#min(a,7)
+  (65,150), then 3.1#k (151,82) with k = 0 before the gate and 1 from it.
+1. Rows 0-6: a below 0: F(3.4#(-a - 1) (0,24), L line); else F(the room without a gate, k 0, L line). Row 0 faded
+   in (then its song), the others shown; the row's wait.
+2. i = 0-8: F(the room for row 7's b = 3 and a = 1, gate G.0#i (125,130), k 1) show; 50. (No line.)
+3. Rows 7-9, each i = 0-39: F(the room for the row, gate G.1#(i mod 8) (125,130), k 1, L line) show; 50. A key
+   ends only that row's run.
+4. i = 0-64: F(3.0#0, G.1#(i mod 8) (125,130), G.4#0 (165,137), G.2#(i div 2) (65,150), 3.1#1 (151,82)) show; 50.
+5. i = 0-39: F(3.0#0, G.1#(i mod 8) (125,130), G.4#(i div 2) (165,137) while i < 39, 3.1#1 (151,82)) show; 50.
+   The song fades; fade out.
+
+**Scene 4, Tesla's lab in 1895** (SCENETXT 2). The lab's people, drawn after 4a.0#0 (0,24) in this order unless a
+frame says otherwise: Freud 4a.6#f (180,133) (f per frame), the coils 4b.2 (32,24) when crackling, Tesla 4a.5#t
+(240,40), the newcomers, 4a.4#0 (0,74) and 4a.4#h (23,100). Pieces are listed in drawing order.
+1. Lines 1 and 2, each i = 0-20: F(4a.0#0, 4a.6#min(10 - |i - 10|, 5) (187,125), while 4 < i < 16 the coils
+   4b.2#(i mod 10) (32,24), 4a.5#0 (240,40), 4a.4#0 (0,74), 4a.4#2 (23,100), L line) faded in for line 1's i = 0
+   (then the song), else shown; 100. A key ends that line's run; then, unless a key ended it, 2000.
+2. i = 0-8: F(4a.0#0, 4a.6#(6 + (i > 4)) (188,128), G.0#i (140,125), 4a.5#(i > 1) (240,40), 4a.4#0, 4a.4#2)
+   show; 100.
+3. i = 0-68: F(4a.0#0, 4a.6#8 (180,133), G.1#(i mod 8) (140,125), 4a.5#(1 + (i > 2)) (240,40), G.3#(i div 2)
+   (80,150), 4a.4#0 (0,74), 4a.4#(2 + (i > 3)) (23,100), L3 while i > 10) show; 50.
+4. i = 0-24: F(4a.0#0, 4a.6#8 (180,133), G.1#(i mod 8) (140,125), 4a.5#2 (240,40), G.5#(i div 2) (140,130),
+   G.3#34 (80,150), 4a.4#0, 4a.4#3 (23,100), L4) show; 50.
+5. F(4a.9#0 (0,24), 4a.9#1 (0,24), L5) show; 4000.
+6. F(4a.0#0, 4a.6#9 (180,133), 4a.5#2, 4a.3#1 (145,140), 4a.2#1 (80,150), 4a.4#0, 4a.4#2, L6) show; 4000.
+7. F(4a.7#0 (0,24), 4a.7#3 (0,24), L7) show; 4000.
+8. Lines 8 and 9: F(4a.8#0 (0,24), 4a.8#(line - 7) (0,24), L line) show; 4000.
+9. F(4a.0#0, 4a.6#10 (180,133), 4a.5#2, 4a.3#0 (145,140), 4a.2#0 (80,150), 4a.4#0, 4a.4#2, L10) show; 4000.
+10. i = 0-31: F(4a.0#0, 4a.6#10, 4a.5#2, 4a.3#(2(i > 4)) (150,140), 4a.2#min(i,10) (80,150), 4b.0#i (270,45),
+    4a.4#0, 4a.4#2, L11) show; 50. Then, unless a key ended it, 1000.
+11. Lines 12-20, one frame each, show; 4000:
+    - lines 13, 16, 20, the close-ups: F(4a.8#0, 4a.8#1) for 13; F(4a.7#0, 4a.7#2) for 16; F(4a.7#0, 4a.7#1) for 20;
+      all at (0,24);
+    - the others: F(4a.0#0, 4a.6#(11 - 2[n = 12 or 17] - [n = 14 or 15]) (180,133), 4a.5#2, 4a.3#(2[n < 14])
+      (155,140), 4a.2#10 (80,150), 4b.0#31 (270,45), 4a.4#0, 4a.4#1 (23,100), L n).
+12. i = 0-31: F(4a.0#0, 4a.6#10 (180,133), 4b.1#(i mod 4) (320 - 3i, 125 + 2 max(i - 26, 0)), 4a.1#0 (242,24),
+    4a.5#2, 4a.3#0 (160,140), 4a.2#clamp(20 - i, 4, 10) (80,150), 4b.0#clamp(45 - i, 18, 31) (270,45), 4a.4#0,
+    4a.4#(1 + (i > 6)) (23,100), L21) show; 100. (No pause after.)
+13. Lines 22-26: F(4a.0#0, 4a.6#(12 - 3[n = 25] - [n = 26]) (180,133), 4b.1#(5 + 2[n = 24] + [n = 23]) (227,135),
+    4a.1#0 (242,24), 4a.5#2, 4a.3#(3[n = 24]) (165,140), 4a.2#4 (80,150), 4b.0#18 (270,45), 4a.4#0, 4a.4#2, L n)
+    show; 4000. The song fades; fade out; back to the menu.
+
+([c] is 1 when c holds, else 0.)
+
+## 6. Continue Game
 MARTIAN.EXE runs GAME.EXE. GAME.EXE (0x3c3e), with objlist 0x1d28 = 0, prints
 `You must first create a character. ` (a space at the end) and waits for a key with its spinning mark after it,
 then runs MARTIAN.EXE again. On screen meanwhile (DOSBox capture): only the frame (MDSCREEN item 0 over black),
 the levers (all up) and the scroll filled with its colour, holding the words and the mark; no map, no party, no
 prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening again (ours: not built yet, so straight to the menu).
 
-## 6. Ours
+## 7. Ours
 - The pack: the front-end block (`CSFE`, as SE's, up to 255 items) in MD's numbering: palette 0 MD_TITLE, 1 STRAX;
   groups (0,0) MDMENU, (1,0-2) CREATE, (2,0-5) SCENETXT, (4,0) FONTS item 0. A `CMID` block (empty for now, the
   scenes in play to come) follows it; an empty one costs no memory (the 23 KB picture buffer is taken only for a
@@ -189,11 +315,19 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening again (ours: not
 - DOS writes the new character into the save at once. Ours writes a save (the last slot used) when play starts with
   a made character, silently; so after quitting, Continue Game resumes it, as in DOS. Not the same: a character
   made and then left at the menu (Ctrl-Q) is lost.
-- Continue Game with no character made: §5's screen, then the menu again.
+- Continue Game with no character made: §6's screen, then the menu again.
 - Not as DOS, on purpose: DOS lets an extended key answer when its scan code is 0x61 or 0x62 (a PC's Ctrl-F4 and
   Ctrl-F5 answer A and B); on the Atari those codes are Undo and Help, so ours takes letters only.
 
-## 7. Checked against DOS (pixel by pixel, the 320x200 screens)
+- The story: the pack holds SCENE1, SCENE2, SCENE3, SCENE4A, SCENE4B and MOONGATE as groups 8-13 (about 950 KB
+  more in MD's pack; with too little memory to hold the front end it is read from the pack as needed, as SE's).
+  Played as §5; the menu fades in from black the first time it is shown (0x5a4f), and after the story it is shown
+  again at once. Not the same as DOS, for speed only: a scene's decoded pictures are kept while 160 KB of memory
+  stays free; only the parts of a frame that changed are copied to the screen; when showing the screen takes
+  longer than a retrace, a fade's steps that fell due meanwhile are taken together (every step is taken). On a
+  stock Falcon and a 4 MB TT the whole story plays with every picture and returns to the menu.
+
+## 8. Checked against DOS (pixel by pixel, the 320x200 screens)
 - The menu with Run Introduction lit and with Create Character lit: identical.
 - Creation's first three pages (narration, narration, Freud's greeting): identical.
 - The name's page with "Test" typed, the mark both on and off: identical but for Freud's eyes: ours caught a blink
@@ -202,15 +336,24 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening again (ours: not
 - The "Run INSTALL" screen: as §4 (the words' layout as the rule gives).
 - GAME.EXE's refusal: identical to the DOS capture, the mark aside (the DOS captures caught it half redrawn; its
   frames are glyphs 5-8 of the game font, as ours).
+- The story: both played through with a screenshot every 3 s (ours on a stock Falcon); each DOS shot matched to the
+  nearest of ours: every still frame (the four scenes' lines, close-ups and rooms, 50 shots) identical; those that
+  differ are moments inside an animation (the walk, the gate, the coils) caught at different frames. Before this
+  check ours showed the story at about 60% brightness: a fade's last steps were lost while the screen was being
+  shown (fixed).
+- The turned letter: DOS's frames of it (DOSBox recording at 15 frames a second) against ours computed on the
+  host: the same pivot, steps and swing; a pixel or so apart at the edges.
 
-## 8. Not built yet (order of work)
-1. Run Introduction (the story, 0x9266), About (0xc90b), the idle introduction (0x675e) and the Origin opening
-   (0xd9fe); the menu's songs (MDD_MUS) and the opening's (STRX_MUS).
+## 9. Not built yet (order of work)
+1. About (0xc90b), the idle introduction (0x675e: after Backspace or 120 idle seconds at the menu) and the Origin
+   opening (0xd9fe); the menu's songs (MDD_MUS), the opening's (STRX_MUS) and the story's (5a), with the coils'
+   crackle; SUPERTM's exact rule for a turned shape's pixels (5a), which the opening, About and the ending also use.
 2. GAME.EXE's scenes in play (MIDGAME1-D) and the game's songs (MUSIC.LZC on MIDI out and the PSG, as SE's); the
    morning tune after a rest (md_rest.md).
 3. The ending.
 4. The front end on the ST (16 colours): today it runs only with 256 colours.
-5. The save written at creation rather than at play start (§6).
+5. The save written at creation rather than at play start (§7).
 
 ## Status
-IN PROGRESS: the menu, Create Character and Continue Game DONE and checked (2026-12-09); the rest in §8.
+IN PROGRESS: the menu, Create Character, Continue Game and Run Introduction (the story, without its songs) DONE and
+checked (2026-12-09); the rest in §9.

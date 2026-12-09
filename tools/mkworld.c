@@ -1900,10 +1900,12 @@ static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
 /* MD's front end (docs/design/md_front_end.md "The pack"): the same CSFE block as SE's, its own numbering. Palettes:
  * 0 MD_TITLE.PAL, 1 STRAX.PAL (each the 768 bytes at file offset 0x30, the IFF CMAP's data, halved twice to 6 bits as
  * MARTIAN.EXE does), 2 unused. Groups: (0, k) MDMENU.LZC, (1, k) CREATE.LZC, (2, k) SCENETXT.LZC, as stored; (4, 0)
- * FONTS.LZC unpacked (the WOU font, fonts.md). Written where SE's goes, with the same trailer [u32 length]["CFEE"]. */
+ * FONTS.LZC unpacked (the WOU font, fonts.md); the story's (8-13, k) SCENE1, SCENE2, SCENE3, SCENE4A, SCENE4B, MOONGATE.
+ * Written where SE's goes, with the same trailer [u32 length]["CFEE"]. */
 static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
 {
-    static const struct { const char *fn; uint8_t f; } FL[4]={{"MDMENU.LZC",0},{"CREATE.LZC",1},{"SCENETXT.LZC",2},{"FONTS.LZC",4}};
+    static const struct { const char *fn; uint8_t f; } FL[10]={{"MDMENU.LZC",0},{"CREATE.LZC",1},{"SCENETXT.LZC",2},{"FONTS.LZC",4},
+        {"SCENE1.LZC",8},{"SCENE2.LZC",9},{"SCENE3.LZC",10},{"SCENE4A.LZC",11},{"SCENE4B.LZC",12},{"MOONGATE.LZC",13}};
     static uint8_t item[300000]; uint8_t pal[3*768]; long start=ftell(out);
     memset(pal,0,sizeof pal);
     for(int k=0;k<2;k++){ long fl; uint8_t *b=slurp(dir,k?"STRAX.PAL":"MD_TITLE.PAL",&fl);
@@ -1913,7 +1915,7 @@ static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
     fwrite("CSFE",1,4,out); fwrite(pal,1,sizeof pal,out);
     int ng=0; uint8_t gf[FE_ROOM], gi[FE_ROOM]; int32_t gl[FE_ROOM]; long cnt=ftell(out); fputc(0,out);
     for(int k=0;k<FE_ROOM*6;k++) fputc(0,out);                          /* room for the list; filled in below */
-    for(int f=0;f<4;f++){ long fl; uint8_t *b=slurp(dir,FL[f].fn,&fl); u6lzc_t lc;
+    for(int f=0;f<10;f++){ long fl; uint8_t *b=slurp(dir,FL[f].fn,&fl); u6lzc_t lc;
         if(!b || !u6lzc_open(&lc,b,(int32_t)fl,marker)){ printf("%s: missing\n",FL[f].fn); free(b); continue; }
         int ni=u6lzc_count(&lc);
         for(int it=0;it<ni && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item); if(n<=0) continue;
@@ -1924,7 +1926,7 @@ static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
     for(int k=0;k<ng;k++){ fputc(gf[k],out); fputc(gi[k],out); be32(out,(unsigned long)gl[k]); }
     fseek(out,end,SEEK_SET);
     long L=end-start; be32(out,(unsigned long)L); fwrite("CFEE",1,4,out);
-    printf("  +CSFE: MD_TITLE/STRAX.PAL + MDMENU/CREATE/SCENETXT/FONTS.LZC -> %d items (%ld B)\n",ng,L);
+    printf("  +CSFE: MD_TITLE/STRAX.PAL + MDMENU/CREATE/SCENETXT/FONTS/SCENE1-4B/MOONGATE.LZC -> %d items (%ld B)\n",ng,L);
     return L;
 }
 /* MD's scenes block: none carried yet (its MIDGAME files come with the scenes, md_front_end.md "Order of work"); an
