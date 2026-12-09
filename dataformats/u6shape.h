@@ -31,4 +31,9 @@ int u6shape_size(const uint8_t *d, int32_t len, int idx, int *w, int *h);
  * Returns 1 on success. */
 int u6shape_hotspot(const uint8_t *d, int32_t len, int idx, int *hx, int *hy);
 
+/* Draw shape idx straight into a picture (pitch bytes a row), its hotspot at (x,y), clipped to [cx0,cx1) x [cy0,cy1):
+ * block pixels written literally, uncovered pixels left alone (the same pixels as decoding and then drawing with
+ * 255 as the see-through key). Returns 1 on success. */
+int u6shape_draw(const uint8_t *d, int32_t len, int idx, uint8_t *dst, int32_t pitch,
+                 int x, int y, int cx0, int cy0, int cx1, int cy1);
 #endif

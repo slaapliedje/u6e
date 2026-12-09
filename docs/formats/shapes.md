@@ -18,7 +18,7 @@ engine's DOS/VGA asset path — REFDATA = refdata/dos/u6.)
 >   / Journey Onward") and TITLES.SHP shape 0 renders the blue "Ultima VI" logo,
 >   both correct in the U6PAL palette (build/menu_00.png, build/titles_00.png).
 > - Confidence   : confirmed (container + shape header + RLE pixel blocks).
-> - Last updated : 2026-08-15
+> - Last updated : 2026-12-09 (MD's index 255 inside a block); 2026-08-15
 
 ## Container (whole-file LZW; then an offset table)
 
@@ -83,6 +83,14 @@ and coverage as low as 33% (Avatar) — keying on 0 (our first pass) punched hol
 through all of those on real hardware. Full-screen backgrounds composed at build
 time (mkworld `compose_shapes`) prefill 0 = black for the uncovered remainder;
 overlay layers prefill 255.
+
+Martian Dreams breaks the "255 never inside a block" rule once: CREDITS.LZC
+item 2 (the introduction's card "But disaster struck!") has 12 pixels of index
+255 inside a block, at card coordinates x 85-87, y 81-84. DOS MARTIAN.EXE draws
+them as a colour (MD_TITLE's 255, a pale yellow; seen in a DOSBox capture), as
+"block pixels are literal" says. A decoder that keys on 255 loses them, so
+`u6shape_draw` draws a shape's blocks straight onto a surface (hot spot at x,y,
+clipped to a rectangle) and keeps every block pixel, 255 included (2026-12-09).
 
 ## Validation method
 tools/shapedump decompresses, walks the offset table, decodes each shape into a

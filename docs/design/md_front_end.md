@@ -7,7 +7,8 @@ and the introduction, then shows the menu: Run Introduction (the story), Create 
 GAME.EXE) and About. It is run again for the ending, and by GAME.EXE when no character has been made.
 Implemented by: /tools mkworld.c (`convert_mdfe`: the pack's front-end block), render/gamedemo.c (`md_run_menu`,
 `md_run_create`, `mdc_show`, `mdc_tree`, `md_cc_apply`, `md_halt_screen`; the story: `md_run_story`, `mds_scene1`-`4`, `md_run_about`
-and the `mds_*` helpers).
+and the `mds_*` helpers; the introduction: `md_run_intro`, `mdi_parts`, `mdi_card`), dataformats/u6shape.c
+(`u6shape_draw`, a shape's blocks drawn straight onto a surface).
 
 > Provenance
 > - Derived from : the user's own DOS Martian Dreams: MARTIAN.EXE and GAME.EXE read (objdump -m i8086); every
@@ -20,10 +21,11 @@ and the `mds_*` helpers).
 >   captures (§8); the answers' paths, the made character's numbers and the refusal's test by `make check-md-use`
 >   (`fe tree`, `fe apply`, `fe refuses`); a character made in ours played: STR/DEX/INT/HP/level/experience as
 >   the rules give; the story: the whole of it captured every 3 s in both, every still frame identical (§8), the
->   turned letter fitted against DOS's frames of it
-> - Confidence   : confirmed for the menu, creation, Continue Game and the story's frames; probable for the turned
->   shape's exact pixels and the files table entries not yet used; the opening, About and the ending are not yet
->   read in detail
+>   turned letter fitted against DOS's frames of it; About and the introduction: ours shot every 1-1.5 s, each shot
+>   matched to the nearest frame of a DOS recording at 15 frames a second (§8)
+> - Confidence   : confirmed for the menu, creation, Continue Game, the story's, About's and the introduction's
+>   frames; probable for the turned shape's exact pixels and the files table entries not yet used; the Origin
+>   opening and the ending are not yet read in detail
 > - Last updated : 2026-12-09
 
 ## Files it reads
@@ -318,6 +320,80 @@ The menu's fourth item: the credits scrolling up over Mars.
 - Started with the argument `!`, MARTIAN.EXE shows About and stops (0x597c), with MD_TITLE's palette: the ending's
   credits (the ending is not built yet, §9).
 
+### 5e. The introduction (0x675e-0x7e79)
+The cannon's story, played at start-up (after the Origin opening, unless MARTIAN.EXE is started with `X`) and from
+the menu (below). Pictures (MD_TITLE's palette throughout; L = LOGOS, F = FAIR, C = CREDITS, W = LOWELL, U = FUSE,
+H = FLASH, T = FLIGHT, B = CABIN, M = MARS; `item#shape`; every hot spot 0,0 but T1's (114,60), B3's (33,56) and
+B6's (14,10)):
+- L0 "Origin and Lord British present" 320 x 185, L1 "An Ultima Worlds of Adventure game" 320 x 200, L2 the
+  Martian Dreams plate 294 x 200.
+- C0-C5, the six cards, 320 x 200 each, a small picture and a caption: C0 "At the Columbian Exposition of 1893,
+  Astronomer Percival Lowell unveiled his Space Cannon", C1 "Before the greatest minds of his day, he proposed a
+  Mission to Mars", C2 "But disaster struck!", C3 "The Cannon discharged a day early!", C4 "With the leaders of the
+  Victorian Era on board", C5 "Now YOU must rescue them from the Red Planet!".
+- F0 the sky (320 x 116), F1 the halls (2 shapes, 320 x 128), F2 the wheel (5), F3 (30 x 128), F4 (239 x 128),
+  F5 the crowd (2); W0 Lowell (21 shapes, 0 the room); U0 the fuse (29, 0 the room); H0 (10) and H1 (9) the
+  blast (239 x 128); T0 the Earth, T1 the shell (226 x 127); B0 the cabin, B1 (15 small shapes), B2 a passenger
+  (215 x 118), B3 a figure (109 x 125), B4-B6 small things; M0 Mars (§5d).
+
+How a frame goes:
+- **Draw** = DOS's shape draw at (x,y) less the hot spot, into the whole buffer unless "in the view" is said (the
+  view clips to rows 24-151, §5a). Every frame starts with the whole buffer cleared to 0.
+- **Turned** = the turned and scaled draw of §5a (SUPERTM item 0 entry 1): the shape's hot spot placed at (x,y),
+  turned by the angle, scaled by scale/256.
+- A run's first frame is **faded in** (5a's fade: from the colour of the screen's top-left pixel); the others are
+  **shown** at the start of the next retrace (0xf2ae). Waits are 5a's.
+- **Skipped frames.** At start-up MARTIAN.EXE times how often it can read the clock in one second (0x4ffd); from
+  it a step k (DS:0x23c2) that is 1 on any machine reading it at least 2400 times a second (k = 1 when
+  25 - count/100 is below 1). A run draws (and waits on) only the frames whose number is a multiple of k, and
+  always its last. With k = 1 every frame is drawn. Ours keeps the pace by the clock instead (§7).
+- **Keys.** A wait's -1 (Esc, Ctrl-E, Ctrl-Q, Alt-X) ends the introduction at once, no fade. A 1 (any other key)
+  ends the frame's wait; inside a run it ends the whole run, the runs that share its count (the fair's two runs,
+  Mars's three loops) and the pause marked "unless a key"; the next part then starts. A key also lets the next song
+  start without fading the last.
+- **A card** C n: the retrace; the screen filled with colour 15 (white); the buffer cleared, C n#0 drawn at (0,0);
+  faded in (so from white); 3000.
+- **Songs** (when music is on; DS:0x23c4 + 4n, seven of them; not built in ours, §9): before the next song starts,
+  0x11f74 waits (with music on, and unless a key came since the last song began) until the player marks the last
+  song's end (a bit in DS:0x1c1d), then clears the mark. So with music on, DOS holds whatever is on screen until the
+  song before has ended: in our DOSBox recording with music on, card C1 stayed 24 s, where the waits give 3. With
+  music off (MARTIAN.EXE started with `N`) there is no such wait; ours, without songs yet, plays as DOS with music
+  off.
+
+The parts, in order:
+1. L0#0 at (0,0); song 1; faded in; the waiting keys read and dropped; 4000.
+2. L1#0 at (0,0); faded in; 4000.
+3. L2#0 at (15,0); song 2; faded in; 3000.
+4. The fair. 10 frames i = 0-9: F0#0 (0,24), F1#0 (0,24), F2#(i mod 5) (0,24), F3#0 (190,24), F4#0 (240,24),
+   F5#0 (0,24); 50 each. Then 80 frames i = 0-79: F0#0 (0,24), F1#0 (-i,24), F1#1 (320-i,24), F2#(i mod 5)
+   (-2i,24), F3#0 (190-2i,24), F4#0 (240-2i,24), F5#0 (-3i,24), F5#1 (320-3i,24); each shown; 50 each (the
+   frame-skip test counts these as i + 10). Then, unless a key, 1000.
+5. Card C0.
+6. Lowell, 20 frames i = 1-20: W0#0 (0,24), W0#i (0,24); 50 each.
+7. Card C1.
+8. The fuse, 28 frames i = 1-28: U0#0 (0,24), U0#i (0,24); song 3 before the first; 50 each.
+9. Card C2.
+10. The blast, 20 frames i = 0-19: F0#0 (0,24), F1#0 (-80,24), F1#1 (240,24), F3#0 (30,24), F4#0 (80,24); then
+    H0#(i-1) (80,24) for i = 1-10, H1#(i-11) (80,24) for i = 11-19; a sound at i = 1 (0x10951 with DS:0x4cb;
+    MD's sounds not built); song 4 before the first; 75 each.
+11. Card C3.
+12. The flight, 12 frames i = 0-11, in the view: T0#0 (0,24); T1#0 turned 0 degrees at scale 4i² with its hot
+    spot at (270 - 4i², 140 - 2i²) (scale 0 draws nothing); song 5 before the first; 5 each.
+13. The cabin, 30 frames i = 0-29, in the view: B0#0 (0,24); B1#((i+2) mod 15) (116,28); B1#(i mod 15) (222,53);
+    turned at scale 256: B3#0 by 32i mod 360 at (64i - 900, 16i - 150), B4#0 by 16i mod 360 at (32i + 62, 8i + 15
+    for i up to 6, 4i + 15 after), B5#0 by 32i mod 360 at (32i - 150, 8i), B6#0 by 16i mod 360 at (32i - 500, 4i);
+    then B2#0 turned 0 degrees at scale 256 + 64i at (-4i, 2i² + 50); song 6 before the first; 5 each.
+14. Card C4.
+15. Mars: M0#0 and M0#1 at (0,24) (the whole buffer: row 152 too); song 7; faded in; 80. Then for a = -1, 0, 1,
+    for b = 0-2, for s = -1, 0, 1, 2: M0#0 (0,24), M0#(3 - |s|) (0,24) (the glint: shapes 2, 3, 2, 1); shown;
+    80 when a = 0, else 20 (the skip test counts (a+1)12 + 4b + s + 1); after each b, unless a key, 420 when a = 0,
+    else 60; after each a, unless a key, 1000.
+16. Card C5. The song faded and stopped; fade out (5a); back.
+
+From the menu (0x5b11-0x5bb1): Backspace, or 120 seconds with no key (DOS's clock in whole seconds: from 120 to 121
+s after the menu was last drawn; any key draws it again), plays the introduction; then the menu is drawn again at
+once, its bar where it was.
+
 ## 6. Continue Game
 MARTIAN.EXE runs GAME.EXE. GAME.EXE (0x3c3e), with objlist 0x1d28 = 0, prints
 `You must first create a character. ` (a space at the end) and waits for a key with its spinning mark after it,
@@ -342,13 +418,31 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening again (ours: not
 - The story: the pack holds SCENE1, SCENE2, SCENE3, SCENE4A, SCENE4B and MOONGATE as groups 8-13 (about 950 KB
   more in MD's pack; with too little memory to hold the front end it is read from the pack as needed, as SE's).
   Played as §5; the menu fades in from black the first time it is shown (0x5a4f), and after the story it is shown
-  again at once. Not the same as DOS, for speed only: a scene's decoded pictures are kept while 160 KB of memory
-  stays free; only the parts of a frame that changed are copied to the screen; when showing the screen takes
+  again at once. Not the same as DOS, for speed only: a scene's pictures are kept (Drawing, below); only the parts of a frame that changed are copied to the screen; when showing the screen takes
   longer than a retrace, a fade's steps that fell due meanwhile are taken together (every step is taken). On a
   stock Falcon and a 4 MB TT the whole story plays with every picture and returns to the menu.
 
 - About: MARS is group 14 of the pack. Ours copies only the lines' columns (x 0 to the widest line's end) to the
   screen each frame, as the picture beside them does not change.
+
+- The introduction: LOGOS, FAIR, CREDITS, LOWELL, FUSE, FLASH, FLIGHT and CABIN are groups 15-22 of the pack (about
+  650 KB more in MD's pack; read from the pack as needed where memory is short, as the story). Played as §5e at
+  start-up, before the menu (the Origin opening that comes first in DOS is not built yet), and from the menu on
+  Backspace or after 120 seconds with no key. Esc (or Ctrl-E, Ctrl-Q, Alt-X) ends it.
+- Drawing (the story, About and the introduction): a picture is drawn straight from its blocks the first time it is
+  used (so a block's pixel of index 255 is drawn, as DOS draws it: CREDITS item 2 has 12; formats/shapes.md); used
+  again, it is kept decoded, as rows of pixel runs, while 160 KB of memory stays free. A frame that covers the
+  view with an opaque picture clears only the rows outside it.
+- Not the same as DOS, for speed only: a run's frame j falls due (j + 1) x (its wait + 14 ms) after the run began;
+  a frame that is not yet drawn when a later one falls due is left out (the first and the last never are), as
+  DOS's own step k leaves frames out on a slow PC (§5e). Mars's glint leaves none out: its waits are shortened
+  instead. On a stock Falcon the introduction takes about 68 s from the first logo to the menu; DOS on the slow 386
+  we recorded (DOSBox-X, 6000 cycles, music off) about 71 s.
+- On the Falcon's true colour (where a palette shows only when the screen is copied again) a fade copies the
+  whole screen each step: the logos and cards fill rows 0-23, above the view.
+- Memory: it plays whole on a 4 MB Falcon and a 4 MB TT. In the player's build (make release) both then keep room
+  for the save template (405 KB and 322 KB free at it); the dev build, with its test hooks, does not (73 KB on the
+  4 MB Falcon, under the template's 94 KB).
 
 ## 8. Checked against DOS (pixel by pixel, the 320x200 screens)
 - The menu with Run Introduction lit and with Create Character lit: identical.
@@ -368,12 +462,21 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening again (ours: not
   DOS frame: the 8 within DOS's recording identical (one other caught mid-update), the scroll's pixel rows included.
 - The turned letter: DOS's frames of it (DOSBox recording at 15 frames a second) against ours computed on the
   host: the same pivot, steps and swing; a pixel or so apart at the edges.
+- The introduction: DOS (MARTIAN.EXE `N`, music off, so no song holds a card) recorded at 15 frames a second from
+  start-up to the menu; ours shot every 1.55 s on a stock Falcon, 60 shots, each matched to the nearest DOS frame:
+  55 identical (every logo and card, card C2 with its 12 pixels of index 255; frames of the fair, Lowell, the fuse,
+  the blast, the flight, the cabin and Mars; the menu after), the other 5 caught mid-fade or mid-animation (the
+  plate fading in, the fair between two of DOS's steps, Lowell's lamp, card C1 and the cabin fading in). The pieces
+  were also drawn on the host both ways (straight from the blocks, and from the kept rows of runs), 422 shapes of
+  the front end's files: identical.
+- The story again after the drawing changed (shots every 3 s, as before): every still frame identical; the few
+  that differ are moments inside an animation (the route's dots, two more of them in ours at that instant).
 
 ## 9. Not built yet (order of work)
-1. The introduction (0x675e: at start-up unless MARTIAN.EXE is started with `X`, and from the menu on Backspace or
-   after 120 idle seconds) and the Origin opening (0xd9fe, at every start-up); the menu's songs (MDD_MUS), the
-   opening's (STRX_MUS), the story's (5a) and About's, with the coils' crackle; SUPERTM's exact rule for a turned
-   shape's pixels (5a), which the opening and the ending also use.
+1. The Origin opening (0xd9fe, at every start-up); the songs: the menu's (MDD_MUS), the opening's (STRX_MUS), the
+   story's (5a), About's and the introduction's (with 0x11f74's wait for a song's end, §5e), the coils' crackle and
+   the blast's sound; SUPERTM's exact rule for a turned shape's pixels (5a), which the introduction, the opening and
+   the ending also use.
 2. GAME.EXE's scenes in play (MIDGAME1-D) and the game's songs (MUSIC.LZC on MIDI out and the PSG, as SE's); the
    morning tune after a rest (md_rest.md).
 3. The ending.
@@ -381,5 +484,5 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening again (ours: not
 5. The save written at creation rather than at play start (§7).
 
 ## Status
-IN PROGRESS: the menu, Create Character, Continue Game, Run Introduction (the story) and About DONE and checked,
-without their songs (2026-12-09); the rest in §9.
+IN PROGRESS: the menu, Create Character, Continue Game, Run Introduction (the story), About and the introduction
+DONE and checked, without their songs (2026-12-09); the rest in §9.

@@ -75,9 +75,13 @@ list once SE's seams exist.
       Game (GAME.EXE's "You must first create a character." screen, then the menu) built and pixel-compared with
       DOS. Run Introduction (the story's four scenes: pictures, lines, waits, fades, the route's dots, the turned
       letter) built and every still frame pixel-identical to DOS's; it plays whole on a stock Falcon and a 4 MB TT.
-      About (the credits over Mars) built and pixel-identical to DOS. Next: the introduction and the Origin opening,
-      the songs, SUPERTM's exact turn rule, the scenes in play (MIDGAME), the ending, the front end on the ST. Found: MD on a 4 MB TT cannot hold its save
-      template (29 KB free at that point, before this work too); on a 4 MB Falcon it fits with 4 KB to spare.
+      About (the credits over Mars) built and pixel-identical to DOS. The introduction (the cannon's story: logos,
+      the fair, six cards, Lowell, the fuse, the blast, the flight, the cabin, Mars) built: at start-up and from the
+      menu (Backspace, 120 idle seconds); every still frame identical to DOS's (music off), and it plays whole on a
+      4 MB Falcon and a 4 MB TT. Next: the Origin opening, the songs, SUPERTM's exact turn rule, the scenes in play
+      (MIDGAME), the ending, the front end on the ST. Corrected: the 4 MB figures first written here (a 4 MB TT 29 KB
+      short of the save template, a 4 MB Falcon 4 KB to spare) were the dev build's, with its test hooks; the
+      player's build (make release) keeps 405 KB free at the template on a 4 MB Falcon and 322 KB on a 4 MB TT.
     - 13i. **Saves.** MD's objlist layout and slots. 2026-12-09: the layout read (formats/objlist.md §4b: SE's, array for array); the engine now loads and saves MD's talk flags, combat modes, levels and globals (clock, date) at MD's places, not U6's (it had read the clock and talk flags from U6's offsets and written U6's fields into an MD table). The slots are still to do.
     - 13j. **Levels and travel.** The underground, caves and level changes, the dream world, and MD's
       vehicles (rail cars, barges, the airship), the eggs.
