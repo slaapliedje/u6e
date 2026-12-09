@@ -206,7 +206,7 @@ message scroll does: a window less one of lines at a time, the arrow on the row 
   will now protect your hands.`) readies it onto whoever holds it.
 - Readied already: nothing (the inventory is drawn again).
 
-### 3m. The folded tent (rule 0: 106; handler 0x5ae00) — read; built with R)est (item 13f)
+### 3m. The folded tent (rule 0: 106; handler 0x5ae00) — built (md_rest.md)
 - In solo mode (DS:0x16a5 not 0xff): `Not while in solo mode!` (sound 5).
 - In a dream (the acting member's index, DS:0x167a, equal to the party count DS:0x9cc0: the dreamer is
   past the party's list): `You can't sleep in a dream.` (sound 5).
@@ -216,7 +216,7 @@ message scroll does: a window less one of lines at a time, the arrow on the row 
   member, not of a kind whose tile flag (DS:0x760a) has 0x10, and not a folded tent stops it: `The <name> is
   in the way.` (sound 5). Then the map tiles x-1..x by y-2..y: one whose tile flag (DS:-0x4b3c) has 0x02:
   `The ground is not flat enough.` (sound 5).
-- Else the camp at (x, y): overlay 89 entry 3 (0x56a97), MD's resting, read and built with R)est.
+- Else the camp at (x, y): overlay 89 entry 3 (0x56a97), MD's resting (md_rest.md).
 
 ### 3n. The manuscript and the hand mirror (rules 68 and 69; handlers 0x60c06, 0x60c33)
 Two more of the dream's puzzles, solved as the film set is (§3j): the dreamer's talk flag 0x40 is set, their

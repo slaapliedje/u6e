@@ -65,7 +65,7 @@ list once SE's seams exist.
       2026-12-09: the far-reaching power and the powers wearing off (§5a, §5d); the hazards (§6: porcupods,
       steam leaks, power cables, dust devils, traps; slip 9); the M60 (§3l; slip 10, open question 3). Waiting: §5b/§5c (they need the view's grids),
       the dream powers (13j), §3k's list.
-    - 13f. **Rest and food.** MD's rest rules, food and drink.
+    - 13f. **Rest and food.** MD's rest rules, food and drink.  2026-12-09: DONE (md_rest.md): the folded tent and the rest (refusals, the poison question, the berries, the camp and its gather, sunrise/sunset or 1-9 hours, healing with the rest counter, the night in 20-minute steps, the obelisks' dream raising a level and one of three attributes, poison after the night, waking); the time routine's member checks (air and oxium hourly, warmth and cold, carried ice melting, radium poisoning outside a lead box, MD's poison). Food and drink are U)se rules (md_use.md, 13d). Open: the morning tune (13h); the per-minute block during a long wait.
     - 13g. **Panel and screens.** MDSCREEN, MDBACK, MDINV, MDFACES, FONTS, MDCURSOR as DOS draws them.
     - 13h. **Front end and scenes.** TITLE, the intro, character creation with the Lowell interview
       (LOWELL.LZC), the MIDGAME1-D and SCENE scenes, FLASH, FLIGHT, FAIR, CABIN, MOONGATE, ENDGAME, CREDITS,

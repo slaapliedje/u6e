@@ -27,6 +27,8 @@ back at each slip's site.
 | 8 | The healing elixir aimed at the leader heals actor 1 | md_use.md §3am | Heals only on the picker's 0, the crosshair never moved off the leader; moved away and back it gives actor 1 and the elixir does nothing (L)ook takes both as `Yourself`). The engine's picker does not record whether the crosshair moved, so the DOS branch is not kept |
 | 9 | A trap (463) hurts only one with 2 hit points or more, so it never kills | md_combat.md §6 | Tests actor 0's hit points (the dream self, 200 at the start), not the one standing: at 1 hit point the roll of 1 to (hit points less 2) runs 1-65535 and kills |
 | 10 | The M60's broken crystal lands one tile beyond the wall it broke | md_combat.md §3l | Takes its y from the crosshair, not from the wall: shooting along a column at something behind a wall, the crystal lands beyond the aim |
+| 11 | `<name> feels better.` after the rest names the member who was cured | md_rest.md §9 | Indexes the party's name table by the member's actor number, not its place in the party: another member's name, or a blank, or whatever lies past the table |
+| 12 | A member at level 8 dreams no more | md_rest.md §8 | With 32 767 experience or more it levels again, comparing with the word past its table (whatever the stack holds), up to level 9 and beyond |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 
