@@ -6268,7 +6268,7 @@ static const char* pending_text(void)
 {   return g_pending_verb=='R'?rest_prompt_text():g_pending_verb=='O'?"Where:":g_pending_verb=='P'?"On whom:":g_pending_verb=='A'?g_atk_prompt:g_pending_verb=='L'?"Look-":
                            g_pending_verb=='G'?"Get-":g_pending_verb=='U'?"Use-":
                            g_pending_verb=='C'?(spell_prompt(g_cast_spell)?spell_prompt(g_cast_spell):"Cast-"):g_pending_verb=='H'?"To phase ":
-                           g_pending_verb=='T'?"Talk-":g_pending_verb=='N'||g_pending_verb=='W'?(g_tk_move?"Direction-":g_gl->to_word?g_gl->to_word:"To "):g_pending_verb=='Q'?"(y/n)":g_pending_verb=='J'?"(y/n)":g_pending_verb=='K'?"On ":g_pending_verb=='X'?(g_se_on==SEON_OFFER?"offering-- ":g_se_on==SEON_MD?"On - ":g_se_on==SEON_MDTO?"To -\n":"On "):g_pending_verb=='V'?(g_dir_verb==154||g_dir_verb==MD_SPYGLASS?"Direction-":"Direction:"):g_pending_verb=='Y'?"Make a wish?":g_pending_verb=='E'?"":"Move-"; }
+                           g_pending_verb=='T'?"Talk-":g_pending_verb=='N'||g_pending_verb=='W'?(g_tk_move?"Direction-":g_gl->to_word?g_gl->to_word:"To "):g_pending_verb=='Q'?"(y/n)":g_pending_verb=='J'?"(y/n)":g_pending_verb=='K'?"On ":g_pending_verb=='X'?(g_se_on==SEON_OFFER?"offering-- ":g_se_on==SEON_MD?"On - ":g_se_on==SEON_MDTO?"To -\n":"On "):g_pending_verb=='V'?(g_dir_verb==154||g_dir_verb==MD_SPYGLASS?"Direction-":"Direction:"):g_pending_verb=='Y'?"Make a wish?":g_pending_verb=='E'||g_pending_verb=='Z'||g_pending_verb=='B'?"":"Move-"; }
 
 static char g_mcbase[512];                                /* this command's earlier words (a verb's first step) */
 static char g_mshadow[1024]; static int g_msh_len; static uint32_t g_msh_sum;   /* g_msg as last seen: its tail, length, sum */
@@ -18137,6 +18137,112 @@ static int md_h_cannon(int n){   /* rule 25 (0x5d583) */
     if(r>0){ n=msgcat(n,"Splat! There is no effect."); sfx_play(5,0); }
     else if(r<0){ n=msgcat(n,"Kaboom! You blew the door down!"); sfx_play(4,0); g_cg.talk_flags[65]|=0x04; }
     build_blocked(); return 1; }
+/* ---- the pool table and the organ (md_use.md §3ah) ---- */
+static int md_eff_dex(int a){ int d=g_adex[a], f=(g_savetmpl&&g_objlist_off>=0&&a>=0&&a<256)?g_savetmpl[g_objlist_off+a]:0;   /* 7d1:576 */
+    if(f&0x40){ d-=3; if(d<1) d=1; } if(f&0x80){ d+=3; if(d>30) d=30; } if(g_asleep[a]||g_paralyze[a]) d=1; return d; }
+static void md_pause(int ms){ if(!g_bot) for(int i=0;i<ms/5;i++) sfx_wait(); }   /* 26d3:104 x 0x94f: about a millisecond a count */
+static int md_h_pool(int n){   /* rule 35 (0x5d080) */
+    int a=use_actor(), t=g_mdu.idx, m=g_wp->level?255:1023, nf=basetile(401)-basetile(400)-1, x, y, b1, b2=-1, shots=0;
+    if(!has_readied(a,401)){ msgcat(n,"You need a cue stick in your hands."); return 0; }
+    if(t<0) return 0;
+    x=g_wobj[t].x; y=g_wobj[t].y;
+    if((b1=obj_idx_at((x-1)&m,y,400))<0) b1=persist_obj_new(400,se_rand(0,nf),(x-1)&m,y,0);
+    if(b1>=0 && (b2=obj_idx_at(x,y,400))<0) b2=persist_obj_new(400,se_rand(0,nf),x,y,0);
+    if(b1<0||b2<0){ msgcat(n,"Aargh!"); return 0; }
+    do { if(shots) md_pause(se_rand(200,500));
+         sfx_play(28+se_rand(0,2),0); md_pause(se_rand(10,200)); sfx_play(28+se_rand(0,2),0);
+         md_set_fr(b1,400,se_rand(0,nf)); md_set_fr(b2,400,se_rand(0,nf)); build_blocked();
+         if(!g_look_test && !g_bot && g_wp){ g_tmpdm_invalidate(); compose_map((world_t*)g_wp); present_map(); }
+         shots++; } while(se_rand(0,40)<md_eff_dex(a));
+    if(se_rand(0,40)<md_eff_dex(a)) msgcat(n,"Good shot, old bean!");
+    return 1; }
+static int md_h_organ(int n){   /* rule 36 (0x5d2e7) */
+    int t=g_mdu.idx, m=g_wp->level?255:1023, mu=-1;
+    if(mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs)==409){
+        if(t<0 || (mu=t, t=obj_idx_at((g_wobj[mu].x+1)&m,g_wobj[mu].y,165))<0){ msgcat(n,"Organ music must be played on a pipe organ."); return 0; } }
+    if(mu<0) mu=obj_idx_at((g_wobj[t].x-1)&m,g_wobj[t].y,409);
+    if(mu>=0){ msgcat(n,"Tocatta and Fugue in D minor (J.S. Bach)."); return 1; }   /* the tune (1fa9:c15): MD's sounds not yet read */
+    msgcat(n,"Press keys 1-0 to play -"); g_next_verb='Z'; return 1; }
+/* ---- the lens holder and the drill (md_use.md §3ai) ---- */
+static int md_h_lens(int n){   /* rule 38 (0x60678) */
+    int ti=g_mdu.idx, tr=g_mdu.row, on=mdth_on(ti,tr,g_mdu.ra,g_mdu.rs), h=g_mdu.on_idx, want, fa, m=g_wp->level?255:1023;
+    if(mdth_q(ti,tr,g_mdu.ra,g_mdu.rs)&0x02){ n=msgcat(n,"The "); md_use_name(0,&n,ti,tr,-1,g_mdu.ra,g_mdu.rs,-1,-1); msgcat(n," is broken."); return 0; }
+    if(on==206){ want=0; fa=46; } else { want=1; fa=57; }
+    if(g_cg.talk_flags[fa]&0x80){ msgcat(n,"It has no effect."); return 0; }
+    if(h<0){ msgcat(n,"You cannot install it there."); return 0; }
+    if(se_frame(h)!=want){ int f=-1;
+        if(!g_dos_slips) for(int j=0;j<g_ow.nobjs&&f<0;j++){ int dx, dy; if(!g_wobj[j].alive||g_wobj[j].obj_n!=202||se_frame(j)!=want) continue;
+            dx=md_wrap(g_wobj[j].x-g_wobj[h].x); dy=md_wrap(g_wobj[j].y-g_wobj[h].y); if(dx>=-1&&dx<=1&&dy>=-1&&dy<=1) f=j; }   /* DOS: md_deviations.md 5 */
+        if(f<0){ msgcat(n,"You cannot install it there."); return 0; }
+        h=f; }
+    { int x=g_wobj[h].x, y=g_wobj[h].y, j;
+      if(ti>=0) j=ti; else { j=persist_obj_new(on,mdth_frame(ti,tr),x,y,0); mdth_take(ti,tr,g_mdu.ra,g_mdu.rs,1,0); }
+      if(j>=0){ md_obj_move(j,x,y); g_wobj[j].quality=0; md_keep(j); } }
+    g_cg.talk_flags[fa]|=0x80; build_blocked(); (void)m; return 1; }
+static int md_h_drill_head(int n){   /* rule 39 (0x5fa09) */
+    static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1};
+    int d=g_mdu.idx, m=g_wp->level?255:1023, fr, fx, fy, s=-1, ore=-1, base, k, px=0, py=0;
+    if(d<0) return 0;
+    sfx_play(16,0); fr=se_frame(d);
+    fx=g_wobj[d].x; fy=g_wobj[d].y;
+    if(fr==1) fx--; else if(fr==3) fy--; else if(fr==4) fx++; else fy++;
+    fx&=m; fy&=m;
+    for(int j=0;j<g_ow.nobjs&&s<0;j++) if(g_wobj[j].alive && g_wobj[j].x==fx && g_wobj[j].y==fy && (g_wobj[j].obj_n==445||g_wobj[j].obj_n==446||g_wobj[j].obj_n==213)) s=j;
+    if(s<0){ int t=world_tile(g_wp,fx,fy);
+        if(t>=240&&t<=251) ore=442;
+        else { msgcat(n,"There is nothing to drill into."); sfx_play(5,0); return 0; } }   /* what stands there is struck: item 13e */
+    else ore=g_wobj[s].obj_n==445?443:g_wobj[s].obj_n==446?444:-1;
+    if(ore>=0){ int j;
+        base=fr==1?0:fr==3?2:fr==4?4:6;
+        for(k=0;k<8;k++){ int dd=(k+base)&7, top; px=(g_wobj[d].x+SX[dd])&m; py=(g_wobj[d].y+SY[dd])&m;
+            top=objworld_at(&g_ow,px,py); if(top>=0 && g_wobj[top].obj_n>=334 && g_wobj[top].obj_n<=336) top=-1;
+            if(g_tflags1[world_tile(g_wp,px,py)]&0x02) continue;
+            if(top<0) break; }
+        if(k==8){ msgcat(n,"There is no room left for the ore."); return 0; }
+        if((j=persist_obj_new(ore,0,px,py,0))<0){ msgcat(n,"Not now."); return 0; } }
+    if(s>=0){ if(g_wobj[s].quality==1 || ore<0) obj_destroy(s); else { g_wobj[s].quality--; md_keep(s); } }   /* (0 wraps to 255, as DOS) */
+    build_blocked(); return 1; }
+/* ---- the ray guns' setting and radium (md_use.md §3aj) ---- */
+static int g_md_set_idx=-1, g_md_set_row=-1, g_md_set_ra=-1, g_md_set_rs=-1;   /* the gun asking `New setting` */
+static void md_set_q(int idx,int row,int ra,int rs,int q){ if(idx>=0){ g_wobj[idx].quality=(uint8_t)q; md_keep(idx); } else if(row>=0) g_ow.inv[row].quality=(uint8_t)q; else if(ra>=0&&rs>=0) g_md_q[ra][rs]=(uint8_t)q; }
+static int mdth_qty(int idx,int row){ return idx>=0?g_wobj[idx].qty:row>=0?g_ow.inv[row].qty:1; }   /* a readied thing counts 1 (its charges: item 13e) */
+static int md_h_setting(int n){   /* rule 40 (0x5c929) */
+    int i=g_mdu.idx, r=g_mdu.row, ra=g_mdu.ra, rs=g_mdu.rs, on=mdth_on(i,r,ra,rs), q=mdth_q(i,r,ra,rs);
+    n=msgcat(n,"It is set to \""); n=msgcat(n,q==0?"Combination":q==1?"Rifle":"Shotgun"); n=msgcat(n,"\".");
+    if(on!=45){ n=msgcat(n,"  It has "); n=msgcat_int(n,mdth_qty(i,r)); n=msgcat(n," charges left."); }
+    msgcat(n,"  New setting (R/S/C)?\n");
+    g_md_set_idx=i; g_md_set_row=r; g_md_set_ra=ra; g_md_set_rs=rs; g_next_verb='B'; return 1; }
+static int md_setting_key(int k){   /* 1 = the prompt is done */
+    if(k>='a'&&k<='z') k-=32;
+    if(k=='\r'||k=='\n'){ g_md_set_idx=g_md_set_row=g_md_set_ra=-1; return 1; }
+    if(k!='S'&&k!='R'&&k!='C') return 0;
+    md_set_q(g_md_set_idx,g_md_set_row,g_md_set_ra,g_md_set_rs,k=='S'?2:k=='R'?1:0);
+    msgcat(msg_end(),k=='S'?"Shotgun":k=='R'?"Rifle":"Combination"); g_md_set_idx=g_md_set_row=g_md_set_ra=-1; return 1; }
+static int md_h_radium(int n){   /* rules 47 and 61 (0x5ca20) */
+    int ti=g_mdu.idx, tr=g_mdu.row, tool=mdth_on(ti,tr,g_mdu.ra,g_mdu.rs), oi=g_mdu.on_idx, orow=g_mdu.on_row, on=oi>=0?g_wobj[oi].obj_n:orow>=0?g_ow.inv[orow].obj_n:-1, a=use_actor();
+    if(tool==448 && (oi<0&&orow<0)){                                         /* a block used on itself */
+        if(ti<0){ msgcat(n,"It has no effect."); return 0; }
+        oi=-1; for(int j=ti+1;j<g_ow.nobjs&&oi<0;j++) if(g_wobj[j].alive && g_wobj[j].x==g_wobj[ti].x && g_wobj[j].y==g_wobj[ti].y) oi=j;   /* the thing it lies on (DS:0xc59c) */
+        if(oi<0){ msgcat(n,"It has no effect."); return 0; }
+        on=g_wobj[oi].obj_n; }
+    if(!((a>=0&&a<16&&(g_md_berry[a][0]&15)&&g_alevel[a])) && !has_readied(a,136) && a!=6){ g_poison[a]=1; g_cg.poisoned[a]=1; n=msgcat(n,"OUCH. It is very hot."); }
+    n=msgcat(n,"\n");
+    if(tool==448){
+        if(on!=290||oi<0){ msgcat(n,"It has no effect."); return 0; }
+        if(!g_dos_slips && se_frame(oi)>0){ msgcat(n,"Radium has already been installed."); return 0; }   /* DOS: md_deviations.md 6 */
+        mdth_take(ti,tr,g_mdu.ra,g_mdu.rs,1,0); sfx_play(4,0); msgcat(n,"The radium has been installed.");
+        md_set_fr(oi,290,se_frame(oi)+1); g_cg.talk_flags[116]|=0x04; if(g_cg.talk_flags[116]&0x01) g_cg.talk_flags[96]|=0x04;
+        build_blocked(); return 1; }
+    if(tool==449 && (on==240||on==241)){ int ch=oi>=0?g_wobj[oi].qty:g_ow.inv[orow].qty, k=mdth_qty(ti,tr);
+        if(ch>210){ n=msgcat(n,"The "); md_use_name(0,&n,oi,orow,-1,-1,-1,-1,-1); msgcat(n," is fully charged."); return 0; }
+        if(!k) return 0;
+        if(ch+k*30>240){ k=(240-ch)/30;
+            n=msgcat(n,"The "); md_use_name(0,&n,oi,orow,-1,-1,-1,-1,-1); n=msgcat(n," only needed "); n=msgcat_int(n,k); n=msgcat(n," radium blocks.\n");
+            n=msgcat(n,"The "); md_use_name(0,&n,oi,orow,-1,-1,-1,-1,-1); n=msgcat(n," is fully charged."); }
+        ch+=k*30; if(oi>=0){ g_wobj[oi].qty=(uint16_t)ch; md_keep(oi); } else g_ow.inv[orow].qty=(uint16_t)ch;
+        if(k>=mdth_qty(ti,tr)) mdth_take(ti,tr,g_mdu.ra,g_mdu.rs,1,0); else for(int c=0;c<k;c++) mdth_take(ti,tr,g_mdu.ra,g_mdu.rs,0,0);
+        build_blocked(); return 1; }
+    msgcat(n,"It has no effect."); return 0; }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
@@ -18179,6 +18285,12 @@ static int md_use_run(int r,int n){
     case 33: return md_h_sextant(n);
     case 31: return md_h_turn(n);
     case 26: return md_h_berry(n);
+    case 35: return md_h_pool(n);
+    case 36: return md_h_organ(n);
+    case 38: return md_h_lens(n);
+    case 39: return md_h_drill_head(n);
+    case 40: return md_h_setting(n);
+    case 47: case 61: return md_h_radium(n);
     case 25: return md_h_cannon(n);
     case 41: return md_h_load_cannon(n);
     case 42: return md_h_bucket(n);
@@ -22227,6 +22339,69 @@ int main(int argc, char **argv)
                     #undef MDTL
                     #undef MDAT
                   }
+                  { int a1=use_actor(), r0=g_aready[a1][0], ok, b1, b2, mu;   /* the pool table and the organ (md_use.md §3ah) */
+                    #define MDTL(tool_) do{ g_msg[0]=0; g_se_on=0; g_next_verb=0; g_md_far=0; g_inv_sel=md_pack_find(a,(tool_)); (void)md_use_pack(&w,(tool_)); }while(0)
+                    MDU(399,0,0); MDLIVE2(); if(has_readied(a1,401)) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a1][sl]==401) g_aready[a1][sl]=0;
+                    (void)md_use_map(g); ok=strstr(g_msg,"You need a cue stick in your hands.")!=0;
+                    g_aready[a1][0]=401; g_msg[0]=0; g_se_on=0; (void)md_use_map(g);
+                    b1=obj_idx_at((ox-1)&1023,oy,400); b2=obj_idx_at(ox,oy,400);
+                    ok=ok && b1>=0 && b2>=0 && se_frame(b1)<=6 && se_frame(b2)<=6 && !strstr(g_msg,"Aargh");
+                    dbg_num("MD use pool table=", ok);
+                    if(b1>=0) obj_destroy(b1); if(b2>=0) obj_destroy(b2); g_aready[a1][0]=(uint16_t)r0; build_blocked();
+                    MDU(165,0,0); MDLIVE2(); (void)md_use_map(g); ok=strstr(g_msg,"Press keys 1-0 to play -")!=0 && g_next_verb=='Z'; g_next_verb=0;
+                    mu=persist_obj_new(409,0,(ox-1)&1023,oy,0); build_blocked();
+                    g_msg[0]=0; g_se_on=0; (void)md_use_map(g); ok=ok && strstr(g_msg,"Tocatta and Fugue in D minor (J.S. Bach).")!=0;
+                    g_msg[0]=0; g_se_on=0; (void)md_use_map(mu); ok=ok && strstr(g_msg,"Tocatta and Fugue")!=0;   /* the music with the organ east of it */
+                    pack_take(a,409,999); pack_new(a,409,0,1); MDTL(409); ok=ok && strstr(g_msg,"Organ music must be played on a pipe organ.")!=0; pack_take(a,409,999);
+                    dbg_num("MD use organ=", ok); obj_destroy(mu); build_blocked();
+                    #undef MDTL
+                  }
+                  { int ok, h2, l, t46=g_cg.talk_flags[46], oi, p1, p2;   /* the lens holder and the drill (md_use.md §3ai) */
+                    #define MDTL(tool_) do{ g_msg[0]=0; g_se_on=0; g_next_verb=0; g_md_far=0; g_inv_sel=md_pack_find(a,(tool_)); (void)md_use_pack(&w,(tool_)); }while(0)
+                    #define MDAT(i_) do{ if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) (void)md_use_target((i_),-1,-1); }while(0)
+                    g_cg.talk_flags[46]&=(uint8_t)~0x80; MDU(202,1,0); MDLIVE2(); h2=persist_obj_new(202,0,(ox+1)&1023,oy,0); build_blocked();
+                    pack_take(a,206,999); pack_new(a,206,0,1); { int r=md_pack_find(a,206); g_ow.inv[r].quality=2; }
+                    MDTL(206); MDAT(g); ok=strstr(g_msg,"The tiffany lens is broken.")!=0;
+                    { int r=md_pack_find(a,206); g_ow.inv[r].quality=0; } MDTL(206); MDAT(g);
+                    l=obj_idx_at((ox+1)&1023,oy,206); ok=ok && l>=0 && md_pack_find(a,206)<0 && (g_cg.talk_flags[46]&0x80);
+                    pack_new(a,206,0,1); MDTL(206); MDAT(h2); ok=ok && strstr(g_msg,"It has no effect.")!=0; pack_take(a,206,999);
+                    dbg_num("MD use lens holder=", ok);
+                    if(l>=0) obj_destroy(l); obj_destroy(h2); g_cg.talk_flags[46]=(uint8_t)t46; build_blocked();
+                    #define MDNEAR(on_) ({ int c_=0; for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive&&g_wobj[j].obj_n==(on_)&&md_wrap(g_wobj[j].x-ox)>=-1&&md_wrap(g_wobj[j].x-ox)<=1&&md_wrap(g_wobj[j].y-oy)>=-1&&md_wrap(g_wobj[j].y-oy)<=1) c_++; c_; })
+                    MDU(441,4,0); MDLIVE2(); oi=persist_obj_new(445,0,(ox+1)&1023,oy,2); build_blocked(); p1=MDNEAR(443);
+                    (void)md_use_map(g); ok=MDNEAR(443)==p1+1 && g_wobj[oi].alive && g_wobj[oi].quality==1;
+                    g_msg[0]=0; g_se_on=0; (void)md_use_map(g); ok=ok && MDNEAR(443)==p1+2 && !g_wobj[oi].alive;
+                    g_msg[0]=0; g_se_on=0; p2=MDNEAR(442); (void)md_use_map(g);
+                    { int t=world_tile(&w,(ox+1)&1023,oy); ok=ok && ((t>=240&&t<=251) ? MDNEAR(442)==p2+1 : strstr(g_msg,"There is nothing to drill into.")!=0); }
+                    dbg_num("MD use drill ore=", ok);
+                    for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive&&(g_wobj[j].obj_n==443||g_wobj[j].obj_n==442)&&md_wrap(g_wobj[j].x-ox)>=-1&&md_wrap(g_wobj[j].x-ox)<=1&&md_wrap(g_wobj[j].y-oy)>=-1&&md_wrap(g_wobj[j].y-oy)<=1) obj_destroy(j);
+                    build_blocked();
+                    #undef MDNEAR
+                    #undef MDTL
+                    #undef MDAT
+                  }
+                  { int a1=use_actor(), ok, pu, r, t116=g_cg.talk_flags[116], t96=g_cg.talk_flags[96], sv0=g_aready[a1][0], p0=g_poison[a1];   /* the setting and radium (md_use.md §3aj) */
+                    #define MDTL(tool_) do{ g_msg[0]=0; g_se_on=0; g_next_verb=0; g_md_far=0; g_inv_sel=md_pack_find(a,(tool_)); (void)md_use_pack(&w,(tool_)); }while(0)
+                    #define MDAT(i_) do{ if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) (void)md_use_target((i_),-1,-1); }while(0)
+                    pack_take(a,240,999); pack_new(a,240,0,200); r=md_pack_find(a,240); g_ow.inv[r].quality=1;
+                    MDTL(240); ok=strstr(g_msg,"It is set to \"Rifle\".  It has 200 charges left.  New setting (R/S/C)?")!=0 && g_next_verb=='B';
+                    g_next_verb=0; ok=ok && !md_setting_key('x') && md_setting_key('s') && g_ow.inv[md_pack_find(a,240)].quality==2 && strstr(g_msg,"Shotgun")!=0;
+                    dbg_num("MD use ray gun setting=", ok);
+                    for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a1][sl]==136) g_aready[a1][sl]=0;
+                    g_aready[a1][0]=136; memset(g_md_berry,0,sizeof g_md_berry);
+                    pack_take(a,449,999); pack_new(a,449,0,3); MDTL(449); r=md_pack_find(a,240);
+                    if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) (void)md_use_target(-1,r,-1);
+                    r=md_pack_find(a,240); ok=strstr(g_msg,"The heat ray gun only needed 1 radium blocks.\nThe heat ray gun is fully charged.")!=0 && g_ow.inv[r].qty==230 && g_ow.inv[md_pack_find(a,449)].qty==2;
+                    dbg_num("MD use radium chips charge=", ok);
+                    MDU(290,0,0); MDLIVE2(); pu=g; pack_take(a,448,999); pack_new(a,448,0,1); g_cg.talk_flags[116]=0x01; g_cg.talk_flags[96]=0;
+                    MDTL(448); MDAT(pu); ok=strstr(g_msg,"The radium has been installed.")!=0 && !strstr(g_msg,"OUCH") && se_frame(pu)==1 && (g_cg.talk_flags[116]&0x04) && (g_cg.talk_flags[96]&0x04) && md_pack_find(a,448)<0;
+                    g_aready[a1][0]=0; g_poison[a1]=0; pack_new(a,448,0,1); MDTL(448); MDAT(pu); ok=ok && strstr(g_msg,"OUCH. It is very hot.\nRadium has already been installed.")!=0 && g_poison[a1];
+                    dbg_num("MD use radium installed=", ok);
+                    pack_take(a,448,999); pack_take(a,449,999); pack_take(a,240,999); g_aready[a1][0]=(uint16_t)sv0; g_poison[a1]=(uint8_t)p0; g_cg.poisoned[a1]=0;
+                    g_cg.talk_flags[116]=(uint8_t)t116; g_cg.talk_flags[96]=(uint8_t)t96;
+                    #undef MDTL
+                    #undef MDAT
+                  }
                   #undef MDOIL
                   #undef MDLIVE2
                 }
@@ -24599,6 +24774,8 @@ int main(int argc, char **argv)
                     else if (g_pending_verb=='J'){ if(a=='y'||a=='Y'||a=='n'||a=='N'){ g_pending_verb=0;   /* "Wilt thou come quietly?" */
                             if(a=='y'||a=='Y') arrest_yes(&w); else arrest_no(&w);
                             g_arrest_guard=-1; compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } redraw=1; }
+                    else if (g_pending_verb=='Z'){ if(a>='0'&&a<='9') sfx_play(38+(a-'0'),0); else { g_pending_verb=0; redraw=1; } }   /* MD's organ (md_use.md §3ah) */
+                    else if (g_pending_verb=='B'){ if(md_setting_key(a)){ g_pending_verb=0; redraw=1; } }   /* a ray gun's `New setting` (§3aj) */
                     else if (g_pending_verb=='E'){ g_pending_verb=0; if(a=='y'||a=='Y') md_bucket_dump(); else g_md_bk_idx=g_md_bk_row=-1; redraw=1; }   /* `Dump out the ice?` (md_use.md §3ae) */
                     else if (g_pending_verb=='Q'){ g_pending_verb=0; g_msg[0]=0; redraw=1; if(a=='y'||a=='Y') break; }   /* Esc's question: any other key stays */
                     else if (g_pending_verb=='A' && (dx||dy)){ (void)attack_cursor_move(dx,dy);        /* the crosshair walks (combat.md §6b) */

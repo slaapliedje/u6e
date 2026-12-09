@@ -701,19 +701,19 @@ of radium 449 On a ray gun).** The member is the active one.
 | 32 | — | — | 94 | 0x5fd5b | built §3ad |
 | 33 | — | — | 96 | 0x5e4c9 | built §3ad |
 | 34 | — | — | 83 85 86 87 104 284 304 | 0x60d9c |yes, §3a |
-| 35 | — | — | 399 | 0x5d080 | |
-| 36 | — | — | 165 409 | 0x5d2e7 | |
+| 35 | — | — | 399 | 0x5d080 | built (§3ah) |
+| 36 | — | — | 165 409 | 0x5d2e7 | built (§3ah) |
 | 37 | 251 covered martain seed | — | 235 | 0x602d5 | built §3ab |
-| 38 | 202 lens holder | — | 206 314 | 0x60678 | |
-| 39 | — | — | 441 | 0x5fa09 | |
-| 40 | — | — | 45 240 241 | 0x5c929 | |
+| 38 | 202 lens holder | — | 206 314 | 0x60678 | built (§3ai) |
+| 39 | — | — | 441 | 0x5fa09 | built (§3ai); what stands in front is struck: 13e |
+| 40 | — | — | 45 240 241 | 0x5c929 | built (§3aj) |
 | 41 | 333 cannon | — | 138 | 0x5d7f7 | built §3ag |
 | 42 | any | — | 160 | 0x5ff82 | built §3ae |
 | 43 | — | — | 150 | 0x60e40 | |
 | 44 | — | — | 152 222 421 | 0x60e58 |yes, §3b |
 | 45 | — | — | 458 | 0x5ded3 | |
 | 46 | 192 bare rollers | — | 144 | 0x5d42a | |
-| 47 | 240 heat ray gun, 241 freeze ray gun | — | 449 | 0x5ca20 | |
+| 47 | 240 heat ray gun, 241 freeze ray gun | — | 449 | 0x5ca20 | built (§3aj) |
 | 48 | 129 weed sprayer, 261 spray gun | — | 119 128 | 0x5e008 | |
 | 49 | any | — | 129 261 | 0x5e108 | |
 | 50 | — | — | 212 | 0x5e5e8 | |
@@ -727,7 +727,7 @@ of radium 449 On a ray gun).** The member is the active one.
 | 58 | — | — | 157 | 0x5e6ea | |
 | 59 | — | — | 158 | 0x5e835 | |
 | 60 | any | — | 124 235 | 0x60520 | built §3j |
-| 61 | 290 power unit, 448 block of radium | — | 448 | 0x5ca20 | |
+| 61 | 290 power unit, 448 block of radium | — | 448 | 0x5ca20 | built (§3aj) |
 | 62 | 258 dirt pile | 257 hole | 66 267 | 0x5c2bc | built §3ab |
 | 63 | 118 lit lantern, 112 lit candle, 114 lit candelabra, 116 lit oil lamp, 110 lit torch | — | 110 112 114 116 118 | 0x5f340 || built §3e |
 | 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | built §3aa |
