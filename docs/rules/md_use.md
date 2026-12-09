@@ -603,6 +603,65 @@ it stopped).
 - Then `Splat! There is no effect.` (sound 5) for the splat, or `Kaboom! You blew the door down!` (sound 4) for
   the door, which also sets actor 65's talk flag 0x04.
 
+### 3ah. The pool table and the organ (rules 35 and 36)
+**The pool table (rule 35, the pool table 399 used; 0x5d080).** The active member needs a pool cue 401 readied
+(status 0x18 both set): else `You need a cue stick in your hands.` The balls are object 400 (frames 0 to the kind's
+frames less one: 0-6): one on the table's own tile and one on the tile west of it; a missing one is made with a
+random frame. If one cannot be made: `Aargh!` Then shots: before each but the first a pause of 200-500 (26d3:104,
+the count times 0x94f), a sound 28-30, a pause of 10-200, a sound 28-30; both balls take a new random frame and the
+map is redrawn; another shot follows while a roll of 0-40 is below the member's effective dexterity (7d1:576:
+dexterity, -3 with object flag 0x40 (at least 1), +3 with 0x80 (at most 30), 1 when asleep or held). After the
+last, one more such roll below it: `Good shot, old bean!`
+
+**The organ (rule 36, the pipe organ 165 or sheet music 409 used; 0x5d2e7).** Sheet music carried, or lying where
+no organ stands on the tile east of it: `Organ music must be played on a pipe organ.` Sheet music by an organ plays
+that organ. An organ with sheet music on the tile west of it: `Tocatta and Fugue in D minor (J.S. Bach).` and the
+tune (1fa9:c15). Without: `Press keys 1-0 to play -`, then each key 0-9 plays sound 38-47 (the key's code less
+10) and any other key ends (1fa9:2b5).
+
+The engine: MD's sound effects are not read yet (§3t): the sounds and the tune are its stand-ins.
+
+### 3ai. The lens holder and the drill (rules 38 and 39)
+**The lens holder (rule 38, the tiffany lens 206 or the tracking motor 314 On a lens holder 202; 0x60678).** A tool
+whose quality has bit 0x02: `The <name> is broken.` The lens wants the holder's frame 0 and is refused (`It has no
+effect.`) once actor 46's talk flag 0x80 is set; the motor wants frame 1 and actor 57's flag. The holder chosen, if
+in that frame, takes it; else a holder 202 in that frame among the 3x3 around the chosen one (1b09:ede) (DOS:
+md_deviations.md 5); none: `You cannot install it there.` Installed: the tool is put on the holder's tile, its
+quality 0, and the flag 0x80 set (actor 46 for the lens, 57 for the motor).
+
+**The drill (rule 39, the drill's head 441 used; 0x5fa09).** Sound 16. The head faces by its frame: 1 west, 3
+north, 4 east, any other south; the tile in front is searched for iron ore 445, a vein of coal 446 or a cave in 213.
+- None: a rock wall there (map tile 240-251, 222c:a4) gives a pile of rocks 442; else the drill strikes what stands
+  there (7d1:be1 picks it; 7d1:274c, 40: item 13e), and with nothing `There is nothing to drill into.` (sound 5).
+- Iron ore gives a pile of iron ore 443, a vein of coal a pile of coal 444; a cave in gives nothing.
+- A pile goes beside the drill: the eight tiles around the head, from the one its frame starts at (1: north, 3:
+  east, 4: south, others: west) going clockwise; a tile whose map tile is impassable or whose top object is a thing
+  (blood, ichor and sap 334-336 count as none) is passed. None free: `There is no room left for the ore.`; the pile
+  not made: `Not now.`; else a pile of 1 (its object flag 0x20 cleared).
+- Then the ore, vein or cave in loses 1 quality, gone at 1; a cave in is gone anyway.
+
+### 3aj. The ray guns' setting and radium (rules 40, 47, 61)
+**The setting (rule 40, the Belgian combine 45 or a ray gun 240/241 used; 0x5c929).** `It is set to "<s>".`, where s
+is `Combination` for quality 0, `Rifle` for 1, `Shotgun` above; a ray gun adds `  It has <n> charges left.` (its
+count). Then `  New setting (R%/S%/C)?` (Borland's printf drops each `%` before `/`: `(R/S/C)?`) and a key,
+upper-cased, until one of R, S, C, Return: S `Shotgun` (quality 2), R `Rifle` (1), C `Combination` (0), each on its
+own line; Return leaves it.
+
+**Radium (one handler, 0x5ca20: rule 61, a block of radium 448 On the power unit 290 or on itself; rule 47, chips
+of radium 449 On a ray gun).** The member is the active one.
+- A block used on itself: carried, `It has no effect.`; on the map, the object it lies in (the word table DS:0xc59c)
+  is the target when that is on the map at the block's place and level, else `It has no effect.`
+- Unless the member has the far-reaching power (count A and level, §3af), holds tongs 136 readied, or is actor 6:
+  the member is burnt (7d1:126d) and poisoned (status 0x08), `OUCH. It is very hot.`; then a new line.
+- A block on the power unit: `Radium has already been installed.` when it is installed (DOS: md_deviations.md 6);
+  else the block is deleted, sound 4, `The radium has been installed.`, the unit's frame goes up 1, actor 116's
+  talk flag 0x04 is set and, when actor 116 has flag 0x01, actor 96's 0x04 too. On anything else: `It has no
+  effect.`
+- Chips on a ray gun: above 210 charges, `The <gun> is fully charged.` Else each chip is 30 charges, up to 240: when
+  the chips (47a:1209: the stack's count) would pass it, only (240 - charges) / 30 are used, `The <gun> only needed
+  <n> radium blocks.` and `The <gun> is fully charged.`; the gun's count grows by 30 a chip and the chips used go
+  (the stack gone when all are).
+
 ## 4. The rules
 
 | rule | On | To | used by | handler | built |
@@ -632,8 +691,8 @@ it stopped).
 | 22 | 83 brass chest, 85 obsidian box, 87 steamer trunk, 304 open brass trunk | — | 51 52 231 273 | 0x5b7c9 | built §3ac |
 | 23 | — | — | 418 | 0x5e3b4 | read §3ae (the barge's moving: the timed sweep, 13j) |
 | 24 | — | — | 196 311 312 | 0x54420 | built §3u but the scenes (13h) and the dreams (13j) |
-| 25 | — | — | 333 | 0x5d583 | |
-| 26 | — | — | 73 74 75 76 | 0x60818 | read §3af |
+| 25 | — | — | 333 | 0x5d583 | built §3ag but objects hurt by the burst (13e) |
+| 26 | — | — | 73 74 75 76 | 0x60818 | built §3af |
 | 27 | — | — |  | 0x60b14 | never reached: no kind uses it (a battle frenzy: out of combat `That would be a waste outside of combat.`, sound 5; in combat `<name> enters a battle frenzy!`, sound 50, the member's object flag 0x80, one used up) |
 | 28 | — | — | 109 111 113 115 117 | 0x5f75a || built §3e |
 | 29 | 111 candlestick, 113 candelabra, 117 lantern, 115 oil lamp, 109 torches | — | 107 108 110 112 114 116 118 | 0x5f4be || built §3e |
@@ -648,7 +707,7 @@ it stopped).
 | 38 | 202 lens holder | — | 206 314 | 0x60678 | |
 | 39 | — | — | 441 | 0x5fa09 | |
 | 40 | — | — | 45 240 241 | 0x5c929 | |
-| 41 | 333 cannon | — | 138 | 0x5d7f7 | |
+| 41 | 333 cannon | — | 138 | 0x5d7f7 | built §3ag |
 | 42 | any | — | 160 | 0x5ff82 | built §3ae |
 | 43 | — | — | 150 | 0x60e40 | |
 | 44 | — | — | 152 222 421 | 0x60e58 |yes, §3b |
@@ -859,6 +918,6 @@ empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air
 
 ## Status
 IN PROGRESS: the dispatch and the tables built; the target picker built; handlers 1, 2, 3, 4, 5, 6, 7, 8 (not from afar or its scene), 9, 10-16 (digging and the shovel), 17, 18 (not its scene), 19, 20 (not in a
-dream), 21, 22, 31, 32, 33, 37, 42, 24 (the levers, with the power plant, md_power.md; not the scenes or the dreams), 62, 64, 28, 29, 30, 34, 44, 56, 57, 60, 63, 66, 67 (not its third click),
+dream), 21, 22, 25 (not the objects the burst hurts), 26, 31, 32, 33, 37, 41, 42, 24 (the levers, with the power plant, md_power.md; not the scenes or the dreams), 62, 64, 28, 29, 30, 34, 44, 56, 57, 60, 63, 66, 67 (not its third click),
 68, 69, 70, 71, 72 (not its scene), 74 built (with the lights' burn-down, taking off and level of light); 0 read (with
 R)est); the rest to read.

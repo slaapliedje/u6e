@@ -417,6 +417,8 @@ static uint8_t        g_lost[U6_MAX_ACTORS];   /* a dead companion: off the rost
 static char           g_lost_name[U6_MAX_ACTORS][16];
 static uint8_t        g_adead[U6_MAX_ACTORS];  /* 1 = slain and flagged dead (objlist 0x800 bit 0x10; usecode_use.md "Created and destroyed objects persist") */
 static uint8_t        g_alcohol;               /* drinks consumed (objlist 0x1c17): >3 staggers the Avatar, -1 per hour */
+static uint8_t        g_md_dizzy;              /* MD: dizziness in hours (objlist 0x1d05, DS:0x1686; md_use.md §3af) */
+static uint8_t        g_md_berry[16][2];       /* MD: the berry counts of actors 0-15 (objlist 0x1d2f, DS:0x16b0; md_use.md §3af) */
 static int            g_cast_spell=-1;       /* the spell the armed C)ast verb will cast       */
 static int            g_casting=0;           /* 1 = the C)ast spell-selection menu is open      */
 static int            g_save_menu=0;         /* the slot page: 1 = S)ave, 2 = restore (save_load.md §2b) */
@@ -9011,6 +9013,7 @@ static int player_step(world_t*w,int dx,int dy)
 {   int stepped;
     if(veh_aboard()){ int cost=vehicle_try_move(w,dx,dy); stepped=cost>0; if(stepped) vehicle_turns(w,cost); }
     else {
+        if(g_gd==&gamedef_md && g_md_dizzy && rng_range(&g_crng,2)){ static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1}; int d=(int)rng_range(&g_crng,8); dx=SX[d]; dy=SY[d]; msgcat(0,"you are dizzy!"); }   /* md_use.md §3af (0x181b1) */
         if(g_alcohol>3){ if(g_gl->stagger8){ if(rng_range(&g_crng,2)){ static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1}; int d=(int)rng_range(&g_crng,8); dx=SX[d]; dy=SY[d]; msgcat(0,"Hic!"); } }
             else if(rng_range(&g_crng,4)!=0){ dx=(int)rng_range(&g_crng,3)-1; dy=(int)rng_range(&g_crng,3)-1; msgcat(0,"Hic!"); } }   /* drunk (usecode_use.md Food) */
         if((dx||dy) && g_on.codex_way && !g_cg.on_quest && w->level==0 && obj_idx_at((w->px+dx)&(U6_SURFACE_TILES-1),(w->py+dy)&(U6_SURFACE_TILES-1),g_on.codex_way)>=0){   /* the way to the Codex (usecode_use.md) */
@@ -11449,14 +11452,17 @@ static void sched_pass(const world_t*w)
         g_actx[i]=(uint16_t)dx; g_acty[i]=(uint16_t)dy; g_actz[i]=(uint8_t)dz; g_sched_st[i]=0; sched_arrived(i); pay(i,10); warped++; }
     g_sched_pending=left; }
 /* what passes with each minute (the routine behind the clock): timers, what is worn, conditions, the tile underfoot */
+static void md_berry_cap(void);
 static void minute_effects(const world_t*w)
 {   wind_tick(w->level);                               /* the wind (wind.md §1) */
+    if(g_gd==&gamedef_md) md_berry_cap();               /* the berry counts at most 10 (md_use.md §3af) */
     dunguse_tick(w);                                   /* a lit torch burns, a keg fuse runs down (usecode_use.md) */
     ready_fx_tick();                                   /* rings, the storm cloak (equipment.md §8) */
     if(g_hour!=g_sched_hour){ g_sched_hour=g_hour; hour_tick();
         if(g_rest_hr>=0 && g_rest_counter) g_rest_counter--;
         g_rest_hr=g_hour; g_fished=0;
         if(g_alcohol) g_alcohol--;
+        if(g_md_dizzy) g_md_dizzy--;                   /* MD's dizziness (0x13899) */
         for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a<1||a>=U6_MAX_ACTORS) continue;
             { int on=actor_objn(a); if(a!=1&&!on_in(g_on.mana_kin,4,on)) continue;
 
@@ -14121,6 +14127,7 @@ static int do_save(const world_t *w)
         for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && !g_adead[i] && !g_temp[i] && g_actz[i]!=0xff && !is_party_member(i))
             sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], g_actz[i]);
     sav_set_alcohol(d, off+OL_GLOB, g_alcohol);
+    if(g_gd==&gamedef_md){ d[off+0x1d05]=g_md_dizzy; memcpy(d+off+0x1d2f, g_md_berry, sizeof g_md_berry); }   /* formats/objlist.md §4b */
     sav_set_avatar_name(d, off, g_avatar_name[0] ? g_avatar_name : "Avatar");
     if(g_gl->ol_talk){ for(int i=0;i<256;i++){ d[off+g_gl->ol_talk+i]=g_cg.talk_flags[i]; d[off+g_gl->ol_talk_hi+i]=g_cg.talk_flags_hi[i]; } }   /* SE: its own places (converse.md §6c) */
     else sav_set_talk_state(d, off, g_cg.talk_flags, g_cg.on_quest, g_cg.knows_gargish);   /* conversation state */
@@ -14859,6 +14866,7 @@ static int load_game(world_t *w)
     { int v = sav_get_vanish(d, ol); g_vanish_obj = (uint16_t)(v & 1023); g_vanish_frame = (uint8_t)(v >> 10); } }   /* obj_n | frame<<10 (objlist.md) */
     g_rest_counter = (uint8_t)sav_get_rest_counter(d, ol + OL_GLOB); g_rest_hr = -1;   /* the rest counter (rest.md §4; SE's 0x1cf2, hourly at 0x4c51) */
     g_alcohol = (uint8_t)sav_get_alcohol(d, ol + OL_GLOB);                         /* drinks (usecode_use.md Food; SE's 0x1d17, hourly at 0x4c5c) */
+    if(g_gd==&gamedef_md){ g_md_dizzy = d[ol + 0x1d05]; memcpy(g_md_berry, d + ol + 0x1d2f, sizeof g_md_berry); }   /* formats/objlist.md §4b */
     g_armageddon = 0;
     for(int i = 0; i < U6_MAX_ACTORS; i++) g_torch_fuel[i] = 0;                 /* relit below from the readied records */
     if(!OL_GLOB){ g_cg.avatar_sex = d[ol + 0x1c71]; g_cg.karma = d[ol + 0x1bf9]; }
@@ -18086,6 +18094,49 @@ static int md_h_bucket(int n){   /* rule 42 (0x5ff82) */
     else { n=msgcat(n,"The "); md_use_name(0,&n,s,g_mdu.on_row,-1,g_mdu.on_ra,g_mdu.on_rs,-1,-1); msgcat(n," is all wet."); }
     if(!md_in_dream()) mdth_set_frame(bi,br,0);
     return ok; }
+/* ---- the berries (md_use.md §3af) ---- */
+static int md_h_berry(int n){   /* rule 26 (0x60818) */
+    int a=use_actor(), k=mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs)-73, had=0; uint8_t*b=(a>=0&&a<16)?g_md_berry[a]:0;
+    if(a==6){ msgcat(n,"A mechanical person can't eat berries!"); return 0; }
+    sfx_play(50,0);
+    if(b) had=k==0?((b[0]&15)?g_alevel[a]:0):k==1?(b[0]>>4):k==2?(b[1]&15):0;
+    n=msgcat(n,"You eat a Martian berry. You feel "); n=msgcat(n,had?"an increase in the":"a"); n=msgcat(n," strange ");
+    switch(k){
+    case 0: msgcat(n,"relationship with things around you."); if(b) b[0]=(uint8_t)((b[0]&0xf0)|((b[0]+1)&15)); break;
+    case 1: msgcat(n,"sensitivity to the feelings of objects around you."); if(b) b[0]=(uint8_t)((b[0]&0x0f)|((((b[0]>>4)+1)&15)<<4)); break;
+    case 2: msgcat(n,"sense of your spatial location."); if(b) b[1]=(uint8_t)((b[1]&0xf0)|((b[1]+1)&15)); break;
+    default: msgcat(n,"sudden flush, dizziness, and nausea."); actor_wound(0,a,se_rand(5,20)+se_rand(5,20),0);
+        g_md_dizzy=(uint8_t)(g_md_dizzy+se_rand(1,2)); if(a>=0&&a<U6_MAX_ACTORS){ g_poison[a]=0; g_cg.poisoned[a]=0; } }
+    mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,0,0); build_blocked(); return 1; }
+static void md_berry_cap(void){ for(int a=0;a<16;a++){ uint8_t*b=g_md_berry[a];   /* the sweep's cap (0x12bed) */
+    if((b[0]&15)>10) b[0]=(uint8_t)((b[0]&0xf0)|10); if((b[0]>>4)>10) b[0]=(uint8_t)((b[0]&0x0f)|0xa0); if((b[1]&15)>10) b[1]=(uint8_t)((b[1]&0xf0)|10); } }
+/* ---- the cannon (md_use.md §3ag) ---- */
+static int md_h_load_cannon(int n){   /* rule 41 (0x5d7f7) */
+    int c=g_mdu.on_idx;
+    if(c<0){ msgcat(n,"It has no effect."); return 0; }
+    if(g_wobj[c].quality){ msgcat(n,"It already has steel cannon balls."); return 0; }
+    g_wobj[c].quality=1; md_keep(c); msgcat(n,"The cannon will fire steel cannon balls.");
+    mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); build_blocked(); return 1; }
+static int md_live_at(int x,int y){ for(int i=0;i<U6_MAX_ACTORS;i++){ int ax, ay; if(g_adead[i]||!actor_pos(i,&ax,&ay)) continue; if(ax==x&&ay==y) return i; } return -1; }   /* 1b09:1081 */
+static int md_h_cannon(int n){   /* rule 25 (0x5d583) */
+    static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1};
+    const world_t*w=g_wp; int c=g_mdu.idx, m=w->level?255:1023, d, x, y, lx, ly, r=0, ex[9], ey[9], ids[16], k;
+    if(c<0) return 0;
+    n=msgcat(n,"\nFire!"); sfx_play(48,0);
+    d=(se_frame(c)*2)&7; x=(g_wobj[c].x+SX[d])&m; y=(g_wobj[c].y+SY[d])&m;
+    for(int i=0;i<6 && md_live_at(x,y)<0;i++){ x=(x+SX[d])&m; y=(y+SY[d])&m; }
+    missile_fly(w,g_wobj[c].x,g_wobj[c].y,x,y,0x105,&lx,&ly);
+    if(lx!=x||ly!=y){ x=lx; y=ly;                                            /* stopped short: a door there? */
+        for(int j=0;j<g_ow.nobjs;j++){ int fr; if(!g_wobj[j].alive||g_wobj[j].obj_n!=173||g_wobj[j].x!=x||g_wobj[j].y!=y||(fr=se_frame(j))>=4) continue;
+            if(!g_wobj[c].quality) r=1;
+            else { md_set_fr(j,173,fr+2); if(fr>1) r=-1; } }
+        if(r!=-1){ x=(x+SX[(d+4)&7])&m; y=(y+SY[(d+4)&7])&m; } }
+    sfx_play(11,0);
+    for(k=0;k<9;k++){ ex[k]=x+(k%3)-1; ey[k]=y+(k/3)-1; }
+    { int nh=rays_from(w,x,y,9,ex,ey,0x107,0,ids,16); for(k=0;k<nh;k++) actor_wound(-1,ids[k],se_rand(1,15)+se_rand(1,15),0); }   /* objects hurt: item 13e */
+    if(r>0){ n=msgcat(n,"Splat! There is no effect."); sfx_play(5,0); }
+    else if(r<0){ n=msgcat(n,"Kaboom! You blew the door down!"); sfx_play(4,0); g_cg.talk_flags[65]|=0x04; }
+    build_blocked(); return 1; }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
@@ -18127,6 +18178,9 @@ static int md_use_run(int r,int n){
     case 32: return md_h_spyglass(n);
     case 33: return md_h_sextant(n);
     case 31: return md_h_turn(n);
+    case 26: return md_h_berry(n);
+    case 25: return md_h_cannon(n);
+    case 41: return md_h_load_cannon(n);
     case 42: return md_h_bucket(n);
     case 72: return md_h_valve(n);
     case 34: if(idx<0&&row<0) return 0; return md_h_container(idx,row,n);
@@ -19499,8 +19553,9 @@ int main(int argc, char **argv)
                date_from_save(g_savetmpl, g_objlist_off);                       /* the game date (moongates.md §1) */
                if(!OL_GLOB){ g_keg_timer=(uint8_t)(sav_get_keg_timer(g_savetmpl, g_objlist_off)&0xff); g_storm=(uint8_t)sav_get_timer(g_savetmpl, g_objlist_off, 13); }
                else { const uint8_t*ol_=g_savetmpl+g_objlist_off;                 /* SE: levels, rest counter and drinks from the starting objlist (the pack has none) */
-                   for(int i=1;i<U6_MAX_ACTORS;i++) g_alevel[i]=(int8_t)(ol_[0xff1+i]>8?8:ol_[0xff1+i]);
-                   g_rest_counter=sav_get_rest_counter(g_savetmpl, g_objlist_off+OL_GLOB); g_alcohol=(uint8_t)sav_get_alcohol(g_savetmpl, g_objlist_off+OL_GLOB); }
+                   for(int i=1;i<U6_MAX_ACTORS;i++) g_alevel[i]=(int8_t)(g_gd==&gamedef_se&&ol_[0xff1+i]>8?8:ol_[0xff1+i]);
+                   g_rest_counter=sav_get_rest_counter(g_savetmpl, g_objlist_off+OL_GLOB); g_alcohol=(uint8_t)sav_get_alcohol(g_savetmpl, g_objlist_off+OL_GLOB);
+                   if(g_gd==&gamedef_md){ g_md_dizzy=ol_[0x1d05]; memcpy(g_md_berry, ol_+0x1d2f, sizeof g_md_berry); } }
                if(g_gl->load_reset) g_gl->load_reset();
                sched_settle();
                md_power_load();
@@ -22141,6 +22196,37 @@ int main(int argc, char **argv)
                     #undef MDTL
                     #undef MDAT
                   }
+                  { int r4, h0, a1=use_actor();   /* the berries (md_use.md §3af) */
+                    #define MDTL(tool_) do{ g_msg[0]=0; g_se_on=0; g_next_verb=0; g_md_far=0; g_inv_sel=md_pack_find(a,(tool_)); (void)md_use_pack(&w,(tool_)); }while(0)
+                    memset(g_md_berry,0,sizeof g_md_berry); g_md_dizzy=0;
+                    pack_take(a,73,999); pack_new(a,73,0,2); MDTL(73);
+                    { int ok=strstr(g_msg,"You eat a Martian berry. You feel a strange relationship with things around you.")!=0 && (g_md_berry[a1][0]&15)==1 && (r4=md_pack_find(a,73))>=0 && g_ow.inv[r4].qty==1;
+                      MDTL(73); ok=ok && strstr(g_msg,"You feel an increase in the strange relationship")!=0 && (g_md_berry[a1][0]&15)==2 && md_pack_find(a,73)<0;
+                      pack_new(a,75,0,1); MDTL(75); ok=ok && strstr(g_msg,"a strange sense of your spatial location.")!=0 && (g_md_berry[a1][1]&15)==1;
+                      g_md_berry[a1][0]|=0xf0; md_berry_cap(); ok=ok && (g_md_berry[a1][0]>>4)==10;
+                      dbg_num("MD use berries=", ok); }
+                    h0=g_ahp[a1]; g_poison[a1]=255; g_cg.poisoned[a1]=1; pack_new(a,76,0,1); MDTL(76);
+                    dbg_num("MD use nausea berry=", strstr(g_msg,"a strange sudden flush, dizziness, and nausea.")!=0 && g_md_dizzy>=1 && g_md_dizzy<=2 && !g_poison[a1] && (g_ahp[a1]<h0||h0==0));
+                    g_ahp[a1]=(uint8_t)h0; memset(g_md_berry,0,sizeof g_md_berry); g_md_dizzy=0; pack_take(a,73,999); pack_take(a,75,999); pack_take(a,76,999);
+                    #undef MDTL
+                  }
+                  { static const int8_t CX[4]={0,1,0,-1}, CY[4]={-1,0,1,0}; int k=-1, dr=-1, t65=g_cg.talk_flags[65];   /* the cannon (md_use.md §3ag) */
+                    #define MDTL(tool_) do{ g_msg[0]=0; g_se_on=0; g_next_verb=0; g_md_far=0; g_inv_sel=md_pack_find(a,(tool_)); (void)md_use_pack(&w,(tool_)); }while(0)
+                    #define MDAT(i_) do{ if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) (void)md_use_target((i_),-1,-1); }while(0)
+                    for(int j=0;j<4&&k<0;j++){ int tx=(ox+CX[j])&1023, ty=(oy+CY[j])&1023; if(objworld_at(&g_ow,tx,ty)<0 && !(g_tflags[world_tile(&w,tx,ty)]&0x20)) k=j; }
+                    if(k>=0){ int ok; MDU(333,k,0); MDLIVE2(); dr=persist_obj_new(173,0,(ox+CX[k])&1023,(oy+CY[k])&1023,0); build_blocked();
+                      (void)md_use_map(g); ok=strstr(g_msg,"Fire!")!=0 && strstr(g_msg,"Splat! There is no effect.")!=0 && se_frame(dr)==0;
+                      pack_take(a,138,999); pack_new(a,138,0,3); MDTL(138); MDAT(g); ok=ok && strstr(g_msg,"The cannon will fire steel cannon balls.")!=0 && g_wobj[g].quality==1 && md_pack_find(a,138)<0;
+                      pack_new(a,138,0,1); MDTL(138); MDAT(g); ok=ok && strstr(g_msg,"It already has steel cannon balls.")!=0; pack_take(a,138,999);
+                      dbg_num("MD use cannon loads=", ok);
+                      g_msg[0]=0; g_se_on=0; (void)md_use_map(g); ok=se_frame(dr)==2 && !strstr(g_msg,"Kaboom");
+                      g_msg[0]=0; g_se_on=0; (void)md_use_map(g); ok=ok && se_frame(dr)==4 && strstr(g_msg,"Kaboom! You blew the door down!")!=0 && (g_cg.talk_flags[65]&0x04);
+                      dbg_num("MD use cannon blows the door down=", ok);
+                      obj_destroy(dr); build_blocked(); g_cg.talk_flags[65]=(uint8_t)t65; }
+                    else { dbg_num("MD use cannon loads=", -1); }
+                    #undef MDTL
+                    #undef MDAT
+                  }
                   #undef MDOIL
                   #undef MDLIVE2
                 }
@@ -22152,12 +22238,15 @@ int main(int argc, char **argv)
             if(g_savetmpl && g_objlist_off>=0){ static uint8_t keep[0x100]; int same=1, mod0=clock_minutes(&w), t118;   /* a round trip through MD's places (formats/objlist.md §4b) */
                 memcpy(keep, g_savetmpl+g_objlist_off+0x1bf1, sizeof keep);
                 g_cmode[2]=7; g_alevel[2]=5; g_rest_counter=9; g_cg.talk_flags_hi[5]=0x40; g_cg.talk_flags[118]^=0x01; t118=g_cg.talk_flags[118];
+                g_md_berry[2][0]=0x35; g_md_berry[15][1]=0x07; g_md_dizzy=3;
                 int sv=do_save(&w);
                 if(memcmp(keep, g_savetmpl+g_objlist_off+0x1bf1, sizeof keep)) same=0;
                 g_cmode[2]=4; g_alevel[2]=1; g_rest_counter=0; g_cg.talk_flags_hi[5]=0; g_cg.talk_flags[118]^=0x01;
+                memset(g_md_berry,0,sizeof g_md_berry); g_md_dizzy=0;
                 int ld=load_game(&w);
                 dbg_num("MD save round trip=", sv && ld && g_cmode[2]==7 && g_alevel[2]==5 && g_rest_counter==9 && g_cg.talk_flags_hi[5]==0x40 && g_cg.talk_flags[118]==t118 && clock_minutes(&w)==mod0);
-                dbg_num("MD save keeps the unknown block=", same); }
+                dbg_num("MD save keeps the unknown block=", same);
+                dbg_num("MD save berries and dizziness=", g_md_berry[2][0]==0x35 && g_md_berry[15][1]==0x07 && g_md_dizzy==3); }
         } }
     /* headless validation of SAVAGE-EMPIRE USE (only meaningful when booted on SE.PAK; g_gd==savage).
      * FOOD: force a gettable world obj to SE fruit (obj_n 197), USE twice -> qty 2->1 then alive->0 +
