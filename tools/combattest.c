@@ -85,6 +85,17 @@ int main(void){
     { uint16_t set[EQ_NSLOTS]={0}; CHECK(equip_ready(set,36)==EQ_HAND && equip_ready(set,38)==EQUIP_EFULL && equip_ready(set,110)==EQ_ARM2 && equip_ready(set,42)==EQ_ARM && equip_ready(set,44)==EQUIP_EFULL, "MD places: one pair of gloves, light in the off hand"); }
     CHECK(weapon_dmg(46)==45 && weapon_range(46)==9 && weapon_dmg(66)==8 && weapon_range(66)==1 && weapon_dmg(313)==254 && weapon_range(386)==4 && weapon_dmg(53)==0, "MD weapons: elephant gun 45/9, shovel 8, M60 254, sand trapper reaches 4");
     CHECK(armour_ac(39)==3 && armour_ac(4)==2 && armour_ac(1)==0 && armour_ac(22)==2, "MD armour: welding gloves 3, military helmet 2");
+    { mon_base_t mb; CHECK(monster_base(359,&mb) && mb.str==20 && mb.dex==20 && mb.hp==45 && mb.dmg==35 && mb.align==ALIGN_CHAOTIC, "MD sextelleger row");
+      CHECK(monster_base(343,&mb) && mb.hp==90 && mb.align==ALIGN_GOOD && monster_base(369,&mb) && mb.align==ALIGN_NEUTRAL && monster_base(378,&mb) && mb.align==ALIGN_EVIL, "MD alignments");
+      CHECK(!monster_base(1,&mb) && mb.dmg==1, "MD no row: a blow of 1"); }
+    CHECK(monster_type_flags(386)==0xb084 && monster_str_based(360) && !monster_str_based(359) && monster_movetype(378)==MT_AIR_LOW && monster_movetype(379)==MT_WATER_HIGH, "MD creature flags");
+    { int fr=-1, snd=0, uses=0;
+      CHECK(monster_remains_md(345,0,&fr)==341 && fr==3 && monster_remains_md(363,0,&fr)==337 && fr==2 && monster_remains_md(370,5,&fr)==340 && fr==0, "MD remains: bodies, plantellopes, casings");
+      CHECK(monster_remains_md(360,4,&fr)==338 && fr==7 && monster_remains_md(359,1,&fr)==338 && fr==1 && monster_remains_md(372,6,&fr)==159 && fr==3, "MD remains by the frame died in");
+      CHECK(monster_remains_md(378,0,&fr)==0 && monster_remains_md(1,0,&fr)==0 && monster_type_flags(1)==0x1000 && monster_remains_md(381,2,&fr)==0 && monster_remains_md(403,2,&fr)==403 && fr==2, "MD remains: none, or itself");
+      CHECK(md_missile(48,&snd,&uses)==575 && snd==6 && uses==64 && md_missile(240,&snd,&uses)==363 && uses==-2 && md_missile(40,&snd,&uses)==575 && uses==-3, "MD missiles");
+      CHECK(md_missile(50,&snd,&uses)==0 && snd==-1 && uses==-1 && weapon_missile(386)==364 && weapon_shoots(129) && weapon_shoots(40) && !weapon_shoots(50), "MD what flies");
+      CHECK(weapon_range(366)==3 && weapon_range(43)==4, "MD ranges, creatures too"); }
     rules_select(RULES_U6);
     CHECK(weapon_dmg(43)==15 && armour_ac(22)==7 && equip_class(22)==EQ_BODY, "U6 tables back");
     CHECK(weapon_ammo(41)==0 && weapon_missile(41)==566 && weapon_shoots(41), "U6 shooting back");

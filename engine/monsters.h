@@ -32,6 +32,7 @@ int monster_movetype(int obj_n);
  * frame, 255 = the creature's own frame as it died (the remains are then the creature's own object). */
 int monster_remains(int obj_n, int *frame);
 int monster_exp_se(int obj_n);                 /* SE: the experience for slaying one (se_combat.md §3d) */
+int monster_remains_md(int obj_n, int own, int *frame);   /* MD: the remains' kind (0 = nothing), frame (md_combat.md §3j) */
 /* The creature type's innate SPELLS as U6 spell numbers (combat.md §7b): *out points at the list,
  * returns its length (0 = casts nothing). */
 int monster_spells(int obj_n, const uint8_t **out);

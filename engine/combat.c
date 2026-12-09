@@ -42,7 +42,7 @@ static const struct { uint16_t obj_n; uint8_t ac; } MD_ARM[] = {
 int combat_hit(int attack_role, int foe_dex, rng_t *r)
 {
     int roll = 1 + rng_range(r, 30);                 /* 1..30 */
-    if (g_rules == RULES_SE) return roll >= (foe_dex + 30 - attack_role) / 2;   /* SE hits on the threshold too (se_combat.md §3) */
+    if (g_rules == RULES_SE || g_rules == RULES_MD) return roll >= (foe_dex + 30 - attack_role) / 2;   /* SE and MD hit on the threshold too (se_combat.md §3, md_combat.md §3c) */
     return ((foe_dex + 30 - attack_role) / 2 >= roll) ? 0 : 1;
 }
 
@@ -100,7 +100,9 @@ int weapon_is(int obj_n){ return (obj_n==91 && g_rules==RULES_U6) || weapon_dmg(
 /* §6c: never mind the distance, this weapon shoots (the morning star and halberd never do) */
 int weapon_shoots(int obj_n)
 {
-    if (g_rules == RULES_MD) return weapon_range(obj_n) > 1 && weapon_dmg(obj_n) > 0;   /* MD: provisional until md_combat.md §3 is read */
+    if (g_rules == RULES_MD) switch (obj_n){     /* md_combat.md §3c 3: these fly even at one tile */
+        case 40: case 41: case 42: case 43: case 44: case 45: case 46: case 47: case 48: case 129: case 261: case 240: case 241: return 1;
+        default: return 0; }
     if (g_rules == RULES_SE) switch (obj_n){     /* se_combat.md §3a 6 (the charged staff: the game layer) */
         case 31: case 32: case 37: case 39: case 40: case 50: case 137: case 138: case 240: case 241: return 1;
         default: return 0; }
@@ -127,10 +129,27 @@ int combat_dist(int dx,int dy)
     return (dx>=8||dy>=8) ? 9 : T[dx][dy];
 }
 
+/* MD's missiles (0x101af; md_combat.md §3d): the tile, *sound the sound (-1 none), *uses what a shot uses (an
+ * ammunition kind, -2 a charge, -3 nothing); 0 = not listed: it flies as itself, silently, and is thrown */
+int md_missile(int obj_n, int *sound, int *uses)
+{
+    static const uint16_t T[][4] = {   /* kind, tile, sound, uses */
+        {41,259,7,57},{42,259,7,57},{44,259,8,59},{45,259,8,59},{46,259,8,60},{47,574,6,63},{48,575,6,64},
+        {40,575,6,0xfffd},{240,363,10,0xfffe},{241,362,10,0xfffe},{129,266,6,0xfffe},{261,266,6,0xfffe},
+        {313,267,50,0xfffd},{366,367,34,0xfffd},{386,364,34,0xfffd},{364,365,6,0xfffd},{384,366,6,0xfffd} };
+    for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) if (T[i][0] == obj_n){
+        if (sound) *sound = T[i][2];
+        if (uses) *uses = (int16_t)T[i][3];
+        return T[i][1]; }
+    if (sound) *sound = -1;
+    if (uses) *uses = -1;
+    return 0;
+}
+
 /* §6b the tile a weapon throws or shoots (0 = not a missile weapon). */
 int weapon_missile(int obj_n)
 {
-    if (g_rules == RULES_MD) return 0;           /* MD's missiles: md_combat.md §3, not yet read */
+    if (g_rules == RULES_MD) return md_missile(obj_n, 0, 0);   /* md_combat.md §3d */
     if (g_rules == RULES_SE) switch (obj_n){     /* se_combat.md §3b */
         case 31: return 566;   /* bow: an arrow       */
         case 37: case 26: return 547;   /* atl atl, spear: a spear */

@@ -83,8 +83,44 @@ static const se_mon_t SE_MON[] = {
     {309,5,13,4,0,6,8,0x60,0x2840}, {336,9,11,4,0,8,10,0x60,0x0051}, {337,5,14,6,0,2,7,0x00,0x2020}, {328,0,0,30,10,0,20,0x20,0x3000},
     {329,20,30,20,0,3,10,0x00,0x6000}, {282,50,30,0,5,10,10,0x60,0x1011}, {292,0,0,0,5,0,10,0x60,0x1011},
 };
-static const se_mon_t *se_mon(int obj_n){ for (unsigned i = 0; i < sizeof SE_MON / sizeof SE_MON[0]; i++) if (SE_MON[i].obj_n == obj_n) return &SE_MON[i]; return 0; }
-int monster_type_flags(int obj_n){ const se_mon_t *m = rules_game() == RULES_SE ? se_mon(obj_n) : 0; return m ? m->flags : 0; }
+/* Martian Dreams' table (md_combat.md §4, segment 0x2de5): SE's layout, MD's rows */
+static const se_mon_t MD_MON[] = {
+    {343,25,25,25,0,6,90,0x40,0x6000}, {344,25,25,25,0,6,90,0x40,0x6000}, {342,22,22,22,0,6,60,0x20,0x6000}, {345,15,15,25,0,6,30,0x40,0x6000},
+    {346,18,18,22,0,6,60,0x40,0x6000}, {347,20,25,18,0,6,60,0x40,0x6000}, {348,25,25,25,0,6,90,0x40,0x6000}, {349,25,25,25,0,6,90,0x40,0x6000},
+    {350,25,25,25,0,6,90,0x40,0x6000}, {351,25,25,25,0,6,90,0x40,0x6000}, {352,25,25,25,0,6,90,0x40,0x6000}, {353,25,25,25,0,6,90,0x40,0x6000},
+    {354,25,25,25,0,6,90,0x40,0x6000}, {355,25,25,25,0,6,90,0x40,0x6000}, {356,25,25,25,0,6,90,0x40,0x6000}, {357,25,25,25,0,10,90,0x40,0x0000},
+    {358,25,15,10,4,12,40,0x40,0x0000}, {369,15,15,20,0,6,30,0x00,0x2080}, {359,20,20,10,4,35,45,0x60,0x2080}, {360,25,12,11,8,20,35,0x00,0x20a0},
+    {361,15,22,9,1,12,20,0x00,0x2080}, {372,20,15,10,8,25,40,0x60,0x6080}, {377,20,20,20,3,30,80,0x00,0x5400}, {378,10,20,15,0,6,10,0x20,0x0980},
+    {380,15,15,8,4,20,30,0x20,0x3080}, {373,30,10,9,3,30,100,0x60,0xe080}, {362,20,20,9,2,20,10,0x60,0xe0a0}, {383,20,12,3,4,25,30,0x60,0x3080},
+    {363,15,15,3,10,12,20,0x60,0x2080}, {364,20,19,10,2,10,20,0x20,0x20a0}, {145,20,19,10,2,12,20,0x20,0xa0a0}, {384,15,18,3,4,12,25,0x60,0x3080},
+    {385,10,22,10,1,4,10,0x60,0x3080}, {365,17,12,8,3,20,20,0x60,0x2080}, {374,15,15,3,1,16,20,0x60,0x3080}, {376,29,18,10,10,20,30,0x60,0x0020},
+    {379,20,20,15,5,25,30,0x60,0x1280}, {381,30,30,30,99,60,255,0x00,0x9000}, {386,25,25,10,4,18,40,0x60,0xb084}, {375,10,25,12,1,10,20,0x60,0x7080},
+    {366,15,15,15,2,15,30,0x20,0x6080}, {367,20,15,10,10,20,30,0x60,0x0020}, {387,10,25,10,2,12,20,0x20,0x3080}, {368,15,22,12,4,20,20,0x60,0x2080},
+    {398,20,18,8,2,15,90,0x00,0x7020}, {391,12,20,15,9,1,255,0x60,0x5020}, {408,25,18,5,3,12,90,0x00,0x8080}, {424,25,18,5,3,12,90,0x00,0x8080},
+    {403,20,20,10,99,12,255,0x20,0x8000},
+
+};
+/* the SE or MD row of obj_n (the two share the layout and the rules that read it) */
+static int se_rows(void){ return rules_game() == RULES_SE || rules_game() == RULES_MD; }
+static const se_mon_t *se_mon(int obj_n){
+    const se_mon_t *t = rules_game() == RULES_MD ? MD_MON : SE_MON;
+    unsigned n = rules_game() == RULES_MD ? sizeof MD_MON / sizeof MD_MON[0] : sizeof SE_MON / sizeof SE_MON[0];
+    for (unsigned i = 0; i < n; i++) if (t[i].obj_n == obj_n) return &t[i];
+    return 0; }
+int monster_type_flags(int obj_n){ const se_mon_t *m = se_rows() ? se_mon(obj_n) : 0; return m ? m->flags : rules_game() == RULES_MD ? 0x1000 : 0; }   /* MD: no row reads 0x1000 (md_combat.md §4) */
+
+/* MD's remains (0x83d1; md_combat.md §3j): what a dead one of obj_n becomes, own = the frame it died in; 0 = nothing */
+int monster_remains_md(int obj_n, int own, int *frame)
+{   *frame = 0;
+    if (obj_n == 370) return 340;                                  /* a rockworm's base: its casing */
+    if (monster_type_flags(obj_n) & 0x1800) return 0;              /* (no row reads 0x1000) */
+    if (obj_n >= 342 && obj_n <= 357){ *frame = obj_n - 342; return 341; }
+    if (obj_n >= 361 && obj_n <= 369){ *frame = obj_n - 361; return 337; }
+    if (obj_n == 359 || obj_n == 360){ *frame = ((obj_n - 359) * 4) | ((own >> 1) & 2) | 1; return 338; }
+    if (obj_n == 376){ *frame = 3; return 339; }
+    if (obj_n == 372){ *frame = own >> 1; return 159; }
+    if (obj_n == 408) return 253;
+    *frame = own; return obj_n; }
 
 /* SE: what slaying one of obj_n pays (0x1a6ad): (A x damage + (HP + armour) x dexterity) / 16, A the strength for
  * flag 0x20, else the dexterity; a kind not in the table pays nothing */
@@ -95,7 +131,7 @@ int monster_exp_se(int obj_n)
 
 int monster_base(int obj_n, mon_base_t *out)
 {
-    if (rules_game() == RULES_SE){ const se_mon_t *m = se_mon(obj_n);
+    if (se_rows()){ const se_mon_t *m = se_mon(obj_n);
         if (m){ out->str = m->str; out->dex = m->dex; out->intel = m->intel; out->hp = m->hp; out->dmg = m->dmg;
             out->align = (uint8_t)(((m->status & 0x60) >> 5) + 1); out->xp = 0; return 1; }
         out->str = out->dex = out->intel = out->hp = 0; out->dmg = 1; out->align = ALIGN_DEFAULT; out->xp = 0; return 0; }   /* no row: no stats, a blow of 1 (0x1a03d) */
@@ -117,7 +153,7 @@ int monster_roll_stat(int base, rng_t *r)
  * skiff, raft; a tangle vine pod never moves; everything else walks. */
 int monster_movetype(int obj_n)
 {
-    if (rules_game() == RULES_SE){ int f = monster_type_flags(obj_n); return (f & 0x200) ? MT_WATER_HIGH : (f & 0x100) ? MT_AIR_LOW : MT_LAND; }
+    if (se_rows()){ int f = monster_type_flags(obj_n); return (f & 0x200) ? MT_WATER_HIGH : (f & 0x100) ? MT_AIR_LOW : MT_LAND; }
     switch (obj_n){
     case 343: case 344: case 355: case 356: case 362: case 367: case 369: case 372: case 411: case 423: return MT_AIR_LOW;
     case 352: case 373: return MT_AIR_HIGH;                /* ghost, wisp: nothing on the map stops them */
@@ -194,14 +230,14 @@ static const uint16_t STRB[] = { 98, 347, 355, 362, 363, 365, 366, 367, 368, 370
     380, 381, 382, 383, 384, 385, 386, 387, 409, 410, 424, 427, 428, 429, 430, 431 };
 int monster_str_based(int obj_n)
 {
-    if (rules_game() == RULES_SE) return (monster_type_flags(obj_n) & 0x20) != 0;
+    if (se_rows()) return (monster_type_flags(obj_n) & 0x20) != 0;
     for (unsigned i = 0; i < sizeof STRB / sizeof STRB[0]; i++) if (STRB[i] == obj_n) return 1;
     return 0;
 }
 
 int monster_flags(int obj_n)
 {
-    if (rules_game() == RULES_SE) return (monster_type_flags(obj_n) & 0x100) ? MF_FLIES : 0;
+    if (se_rows()) return (monster_type_flags(obj_n) & 0x100) ? MF_FLIES : 0;
     for (unsigned i = 0; i < sizeof MF / sizeof MF[0]; i++) if (MF[i].obj_n == obj_n) return MF[i].f;
     return 0;
 }
@@ -229,7 +265,7 @@ static const mon_spells_t MSP[] = {
 };
 int monster_spells(int obj_n, const uint8_t **out)
 {
-    if (rules_game() == RULES_SE){ if (out) *out = 0; return 0; }
+    if (se_rows()){ if (out) *out = 0; return 0; }
     for (unsigned i = 0; i < sizeof MSP / sizeof MSP[0]; i++)
         if (MSP[i].obj_n == obj_n){ if (out) *out = MSP[i].sp; return MSP[i].n; }
     if (out) *out = 0;
@@ -269,7 +305,7 @@ static const mon_kit_t MKIT[] = {
 };
 int monster_kit(int obj_n, int list, const uint8_t **out)
 {
-    if (rules_game() == RULES_SE){ (void)list; if (out) *out = 0; return 0; }
+    if (se_rows()){ (void)list; if (out) *out = 0; return 0; }
     for (unsigned i = 0; i < sizeof MKIT / sizeof MKIT[0]; i++) if (MKIT[i].obj_n == obj_n){
         const uint8_t *l = list == 0 ? MKIT[i].wp : list == 1 ? MKIT[i].ar : MKIT[i].tr;
         int cap = list == 0 ? 5 : list == 1 ? 4 : 3, n = 0;

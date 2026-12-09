@@ -387,6 +387,7 @@ static uint8_t g_wt_keep[U6_MAX_ACTORS];     /* the worktype to return to after 
 static uint8_t g_res_q[8]; static int g_res_n;           /* who rises when the words are over */
 static uint16_t g_aready_id[U6_MAX_ACTORS][EQ_NSLOTS];  /* what a readied thing holds hangs on this id (a staff's charges) */
 static uint8_t  g_md_q[U6_MAX_ACTORS][EQ_NSLOTS];       /* MD: a readied thing's quality (a light's minutes of fuel; md_use.md §3e) */
+static uint8_t  g_md_n[U6_MAX_ACTORS][EQ_NSLOTS];       /* MD: a readied thing's quantity, a ray gun's or sprayer's charges (md_combat.md §3c) */
 static uint16_t g_aseq[U6_MAX_ACTORS][EQ_NSLOTS], g_rseq=4000;   /* when each thing was readied */
 static int8_t g_pts[U6_MAX_ACTORS];          /* each one's movement points */
 static uint8_t g_sched_st[U6_MAX_ACTORS];    /* 0 at its post; 1 about to set out; 2 on its way (combat.md §8b) */
@@ -419,6 +420,7 @@ static uint8_t        g_adead[U6_MAX_ACTORS];  /* 1 = slain and flagged dead (ob
 static uint8_t        g_alcohol;               /* drinks consumed (objlist 0x1c17): >3 staggers the Avatar, -1 per hour */
 static uint8_t        g_md_dizzy;              /* MD: dizziness in hours (objlist 0x1d05, DS:0x1686; md_use.md §3af) */
 static uint8_t        g_md_berry[16][2];       /* MD: the berry counts of actors 0-15 (objlist 0x1d2f, DS:0x16b0; md_use.md §3af) */
+static uint8_t        g_md_gasp[U6_MAX_ACTORS]; /* MD: gasping for air (status bit 0x40, set and cleared by the time routine's air check, item 13f) */
 static int            g_cast_spell=-1;       /* the spell the armed C)ast verb will cast       */
 static int            g_casting=0;           /* 1 = the C)ast spell-selection menu is open      */
 static int            g_save_menu=0;         /* the slot page: 1 = S)ave, 2 = restore (save_load.md §2b) */
@@ -6661,6 +6663,11 @@ static void inv_add_objn(int on, int qty)
     if(g_ow.ninv<OBJ_INV_MAX){ g_ow.inv[g_ow.ninv].obj_n=(uint16_t)on; g_ow.inv[g_ow.ninv].tile=basetile(on);
         g_ow.inv[g_ow.ninv].qty=(uint16_t)qty; g_ow.inv[g_ow.ninv].quality=(uint8_t)ql; g_ow.inv[g_ow.ninv].owner=(uint8_t)g_add_to; g_ow.inv[g_ow.ninv].in=0; g_ow.inv[g_ow.ninv].id=0; g_ow.inv[g_ow.ninv].seq=0; g_ow.ninv++; }
 }
+/* a thing of its own in a's pack, never merged with another: an MD ray gun keeps its own charges */
+static void inv_append(int a,int on,int q,int qty)
+{   if(g_ow.ninv>=OBJ_INV_MAX) return;
+    invitem_t*it=&g_ow.inv[g_ow.ninv++]; it->obj_n=(uint16_t)on; it->tile=basetile(on); it->qty=(uint16_t)qty; it->quality=(uint8_t)q;
+    it->owner=(uint8_t)a; it->in=0; it->id=0; it->seq=0; }
 static void inv_remove_objn(int on, int qty)
 {
     for(int i=0;i<g_ow.ninv && qty>0;i++) if(g_ow.inv[i].obj_n==on){
@@ -9637,7 +9644,7 @@ static void equip_to_member(int pi)
     int bset=g_ow.inv[g_inv_sel].quality;
     if(g_gl->ready_ok && equip_class(on)>=0){ int n=msgcat(0,"Ready-"); n=msgcat(n,dn); if(!g_gl->ready_ok(a,on,n)) return; g_msg[0]=0; }
     int r=equip_ready(g_aready[a], on);
-    if(r>=0){ g_aseq[actor_real(a)][r]=++g_rseq; g_aready_id[a][r]=g_ow.inv[g_inv_sel].id; g_md_q[a][r]=g_ow.inv[g_inv_sel].quality; }
+    if(r>=0){ g_aseq[actor_real(a)][r]=++g_rseq; g_aready_id[a][r]=g_ow.inv[g_inv_sel].id; g_md_q[a][r]=g_ow.inv[g_inv_sel].quality; g_md_n[a][r]=(uint8_t)(is_stackable(on)?0:g_ow.inv[g_inv_sel].qty); }
     if(ON_IS(on,g_wko.spellbook) && r>=0) g_abook[a][r==EQ_ARM2?1:0]=(uint8_t)bset;
     { int n=msgcat(0,"Ready-"); n=msgcat(n,dn);
       if(r==EQUIP_ENOTREADIABLE){ msgcat(n,"\nCan't be readied!"); return; }
@@ -9660,7 +9667,9 @@ static int equip_take_off(int a, int slot)
     ready_fx_off(a,on);
     if(ON_IS(on,g_on.torch) && g_torch_fuel[a]){ g_torch_fuel[a]=0; equip_refold(a); msgcat(0,"A torch burned out."); return 1; }   /* a lit torch taken off is used up (usecode_use.md) */
     { int mq=rules_game()==RULES_MD && !is_stackable(on); if(mq) g_cg.player_objq[on]=g_md_q[a][slot];   /* MD: its quality goes with it (a light's fuel) */
-      g_add_to=a; inv_add_objn(on,1); g_add_to=1; if(mq){ g_cg.player_objq[on]=0; g_md_q[a][slot]=0; } }
+      if(mq && g_md_n[a][slot]) inv_append(a,on,g_md_q[a][slot],g_md_n[a][slot]);   /* and its charges, a thing of its own */
+      else { g_add_to=a; inv_add_objn(on,1); g_add_to=1; }
+      if(mq){ g_cg.player_objq[on]=0; g_md_q[a][slot]=0; g_md_n[a][slot]=0; } }
     if(g_gl->unreadied) g_gl->unreadied(a,on);
     equip_refold(a);
     { char dn[40]; obj_name((uint16_t)basetile(on),dn,sizeof dn);
@@ -10325,8 +10334,13 @@ static int actor_objn(int i){
 /* the to-hit stats (combat.md §2): dexterity, 3 less when cursed, 1 asleep or in Time Stop; the attack
  * role is strength for the club, mace, spiked helm and two-handed hammer, or an unarmed blow of a
  * strength-based type (wobj 0), else dexterity; a glass sword (48) never misses (see the callers) */
-static int dex_adj(int a){ int v=g_adex[a]?g_adex[a]:15; if(g_curse[a]) v=(v<=3)?1:v-3; if(g_se_wild[a]&&(v+=3)>30) v=30; if((g_time_stop&&!is_party_member(a)&&a!=1)||g_asleep[a]) v=1; return v; }
+/* MD's strength and dexterity in a fight (0x8231, 0x8286; md_combat.md §3a): less 3 gasping for air, strength less 3
+ * for one of actors 0-15 with a berry A count; an egg's creature's +3 (status 0x80) waits for MD's eggs */
+static int md_str(int a){ int v=g_astr[a]?g_astr[a]:10; if(g_md_gasp[a]) v-=3; if(a<16 && (g_md_berry[a][0]&0x0f)) v-=3; return v<1?1:v>30?30:v; }
+static int md_dex(int a){ int v=g_adex[a]?g_adex[a]:10; if(g_md_gasp[a] && (v-=3)<1) v=1; if(g_asleep[a]) v=1; return v; }
+static int dex_adj(int a){ if(rules_game()==RULES_MD) return md_dex(a); int v=g_adex[a]?g_adex[a]:15; if(g_curse[a]) v=(v<=3)?1:v-3; if(g_se_wild[a]&&(v+=3)>30) v=30; if((g_time_stop&&!is_party_member(a)&&a!=1)||g_asleep[a]) v=1; return v; }
 static int hit_role(int att,int wobj){
+    if(rules_game()==RULES_MD) return (wobj==0 && monster_str_based(actor_objn(att))) ? md_str(att) : md_dex(att);   /* 0xa0e5 */
     int str=on_in(g_on.str_weapons,8,wobj) || (wobj==0 && monster_str_based(actor_objn(att)));
     if(!str) return dex_adj(att);
     int v=g_astr[att]?g_astr[att]:15; if(g_curse[att]) v=(v<=3)?1:v-3;
@@ -10427,7 +10441,8 @@ static void hit_flash(int a)
 {   int x,y; if(!g_wp||!actor_where(a,&x,&y)) return;
     { int vx=iabs_gl(x-(int)g_wp->px), vy=iabs_gl(y-(int)g_wp->py); if(vx>5||vy>5) return; }
     fx_show(g_wp,x,y,0x101,1); fx_clear(g_wp);
-    if(g_gd==&gamedef_se) se_sfx((a==1||is_party_member(a))?8:7); }   /* SE 0x1a181: after the flash, 8 for one of the party */
+    if(g_gd==&gamedef_se) se_sfx((a==1||is_party_member(a))?8:7);   /* SE 0x1a181: after the flash, 8 for one of the party */
+    if(g_gd==&gamedef_md) sfx_play((a==1||is_party_member(a))?1:2,0); }   /* MD 0x8f7d: 1 for one of the party, else 2 (md_combat.md §3f) */
 /* a blow wakes the struck, but not a deep sleeper (se_combat.md §3c) */
 static void wake_struck(int a){ if(!(g_on.deep_sleeper && actor_objn(a)==g_on.deep_sleeper)) g_asleep[a]=0; }
 /* the wound, whatever gave it (combat.md §3): at 0 "killed!", the experience, the remains; else what the blow does besides and how bad it looks */
@@ -10905,7 +10920,7 @@ static int item_count(int a,int on);
 static void item_spend(int a,int on,int n);
 static int field_at(int x,int y); static void field_add(int x,int y,uint16_t obj_n,uint8_t kind,uint8_t turns);
 static int spell_sleep_actor(int caster,int id);
-static int ammo_of(int wobj){ if(rules_game()==RULES_SE) return weapon_ammo(wobj); return on_in(g_on.bows,2,wobj)?g_on.arrows:on_in(g_on.crossbows,2,wobj)?g_on.bolts:0; }
+static int ammo_of(int wobj){ if(rules_game()==RULES_MD) return 0; if(rules_game()==RULES_SE) return weapon_ammo(wobj); return on_in(g_on.bows,2,wobj)?g_on.arrows:on_in(g_on.crossbows,2,wobj)?g_on.bolts:0; }
 static const char*ammo_out(int am){
     if(rules_game()==RULES_SE) switch(am){ case 41: return "Out of ammunition!"; case 36: return "Out of darts!"; case 26: return "Out of spears!"; default: return "Out of arrows!"; }
     return am==g_on.arrows?"Out of arrows!":"Out of bolts!"; }
@@ -11192,12 +11207,14 @@ static void wt_strike(const world_t*w,int i,int t,int wp,int x,int y,int tx,int 
     else npc_attack(w,i,wp,x,y,tx,ty);
     pay(i,10); }
 /* in reach and clear: strikes (1). Blocked: a sidestep at a right angle (0, *gx,*gy set). Beyond reach: 0 with the target's tile */
+/* how far a fighter reaches bare-handed: a neighbour, but MD's creatures that spit by their own range (md_combat.md §3d) */
+static int bare_range(int i){ return rules_game()==RULES_MD ? weapon_range(actor_objn(i)) : 1; }
 static int strike_or_aim(const world_t*w,int i,int t,int*gx,int*gy)
 {   int x=g_actx[i], y=g_acty[i], tx=0, ty=0; (void)actor_where(t,&tx,&ty);
     int d=-1, ax=iabs_(tx-x), ay=iabs_(ty-y);
     if(!member(i)&&!g_storm&&(ax>ay?ax:ay)<=5&&has_los(w,x,y,tx,ty)&&foe_cast(w,i,t,tx,ty)){ pay(i,10); return 1; }
     if(ax<8&&ay<8) d=combat_dist(ax,ay);
-    { int wp=d>=0?actor_pick_weapon(i,d):0, r=wp?weapon_range(wp):1;
+    { int wp=d>=0?actor_pick_weapon(i,d):0, r=wp?weapon_range(wp):bare_range(i);
       if(d>=0&&d<=r){
           if(missile_reaches(w,x,y,tx,ty)){ wt_strike(w,i,t,wp,x,y,tx,ty); return 1; }
           if(ROLL(1)){ *gx=x-(ty-y); *gy=y+(tx-x); } else { *gx=x+(ty-y); *gy=y-(tx-x); }
@@ -11326,7 +11343,7 @@ static void wt_stationary(const world_t*w,int i)
         if(j<0||j>=U6_MAX_ACTORS||j==i||!can_target(i,j)) continue;
         { int b=align_of(j); if(b==a||!b) continue;
           int d=combat_dist(iabs_(tx-x),iabs_(ty-y)), wp=actor_pick_weapon(i,d);
-          if(d>(wp?weapon_range(wp):1)) continue;                     /* out of its reach: bare-handed, only a neighbour (eggs.md §3b) */
+          if(d>(wp?weapon_range(wp):bare_range(i))) continue;         /* out of its reach: bare-handed, only a neighbour (eggs.md §3b), but MD's spitters */
           wt_strike(w,i,j,wp,x,y,tx,ty); return; } }
     pay(i,5); }
 static void wt_pace(const world_t*w,int i,int wt)
@@ -11674,7 +11691,7 @@ static void temp_purge(const world_t*w)
 /* one game turn of status: poison damage-over-time, then decay every timer. */
 /* ---- conditions as FLAGS with the reference's wear-off rolls (magic_skills.md §5b) ---- */
 static int int_adj(int a){ int v=g_aint[a]?g_aint[a]:10; if(g_curse[a]) v-=3; return v<1?1:v; }
-static int str_adj(int a){ int v=g_astr[a]?g_astr[a]:10; if(g_curse[a]) v=(v<=3)?1:v-3; return v; }
+static int str_adj(int a){ if(rules_game()==RULES_MD) return md_str(a); int v=g_astr[a]?g_astr[a]:10; if(g_curse[a]) v=(v<=3)?1:v-3; return v; }
 static int d30(void){ return (int)rng_range(&g_crng,30)+1; }
 static void charm_end(int id)                                   /* the charm lifts: the foe is itself again */
 {   if(!g_charm[id]) return;
@@ -12280,6 +12297,8 @@ static void se_remains_sync(const world_t*w)
         if(wrap_dist(g_actx[i],cx,span)>20||wrap_dist(g_acty[i],cy,span)>20) continue;
         (void)temp_obj_new(g_se_don[i],g_se_dfr[i],g_actx[i],g_acty[i],i); }
     build_blocked(); }
+/* the frame actor id stands in, of its own kind's tiles */
+static int own_frame(int id){ int on=actor_objn(id), b=basetile(on), t=g_atile[id]; return (t!=0xffff && b>0 && t>=b && t<b+64) ? t-b : 0; }
 static void actor_die(int id){
     sfx_play(15,0);
     if(id<1 || id>=U6_MAX_ACTORS) return;
@@ -12287,18 +12306,18 @@ static void actor_die(int id){
     int temp=(id>=160) || g_temp[id] || g_summon[id], sebody=-1, sefr=0;
     if(g_gd==&gamedef_se){ if((sebody=se_die(id,temp,&sefr))<0) return; }   /* SE: lies as its remains in its slot, or 0xa5d:0x19bf below */
     else if(g_gl->dying && g_gl->dying(id,temp)){ g_atile[id]=0xffff; g_ahp[id]=0; g_charm[id]=0; g_ally[id]=0; if(!temp) g_adead[id]=1; build_blocked(); return; }   /* it leaves nothing: its things go with it */
-    int on=actor_objn(id), fr=0, body=sebody>=0?sebody:monster_remains(on,&fr);
-    int x=g_actx[id], y=g_acty[id], lv=g_wp?g_wp->level:0;
+    int md=rules_game()==RULES_MD, on=actor_objn(id), fr=0, body=sebody>=0?sebody:md?monster_remains_md(on,own_frame(id),&fr):monster_remains(on,&fr);
+    int x=g_actx[id], y=g_acty[id], lv=g_wp?g_wp->level:0, blood=(body==338&&!md);   /* U6's blood; MD's 338 is a dead sextelleger */
     if(sebody>=0) fr=sefr;
-    else if(fr==255){ int b=basetile(on); fr=(g_atile[id]!=0xffff && b>0 && (int)g_atile[id]>=b && (int)g_atile[id]<b+64) ? (int)g_atile[id]-b : 0; }
-    if(body==338&&sebody<0) fr=(int)rng_range(&g_crng,3);
+    else if(fr==255) fr=own_frame(id);
+    if(blood&&sebody<0) fr=(int)rng_range(&g_crng,3);
     g_atile[id]=0xffff; g_ahp[id]=0; g_charm[id]=0; g_ally[id]=0;
     int bi=-1;
     if(body) bi = temp ? temp_obj_new(body,fr,x,y,id) : persist_obj_new(body,fr,x,y,id);
-    if(temp) kit_drop(id, body!=338 ? bi : -1, x, y);
-    if(g_pooled[id]&&!temp){ gear_to_body(id,body!=338?bi:-1,x,y); g_adead[id]=1; }           /* its things were in memory (npc_pack) */
+    if(temp) kit_drop(id, !blood ? bi : -1, x, y);
+    if(g_pooled[id]&&!temp){ gear_to_body(id,!blood?bi:-1,x,y); g_adead[id]=1; }           /* its things were in memory (npc_pack) */
     else if(!temp && g_wp && g_savetmpl){
-        if(bi>=0 && body!=338){                                    /* the inventory goes into the body */
+        if(bi>=0 && !blood){                                       /* the inventory goes into the body */
             (void)objects_reconcile(g_wp);                          /* the body's record exists now */
             int32_t bc; int bk, guard=0;
             while(guard++<64 && rec_locate(bi,&bc,&bk,0)){
@@ -12313,7 +12332,8 @@ static void actor_die(int id){
     build_blocked(); }
 
 static int msg_tail(void){ int n=0; while(g_msg[n]) n++; if(n) n=msgcat(n," "); return n; }
-static void hit_msg(int id){ if(g_ahp[id]==0) return; sfx_play(4,0); int mx=g_amaxhp[id]?g_amaxhp[id]:30, di=((int)g_ahp[id]*4)/mx; if(di>=4) return;
+static void md_words(int a);
+static void hit_msg(int id){ if(g_ahp[id]==0) return; if(g_gd==&gamedef_md){ md_words(id); return; } sfx_play(4,0); int mx=g_amaxhp[id]?g_amaxhp[id]:30, di=((int)g_ahp[id]*4)/mx; if(di>=4) return;
     char nm[24]; actor_name(id,nm,sizeof nm); int n=msg_tail();
     n=msgcat(n,nm); msgcat(n, di==0?" critical!":di==1?" heavily wounded.":di==2?" lightly wounded.":" barely wounded."); }
 /* the reference's actor_hit for a spell: damage, the kill (exp to the caster, a body), the state message;
@@ -14000,7 +14020,7 @@ static void pool_absorb(const uint8_t *d, int32_t n, int32_t ol, int only)
         int direct = (cur == b);
         if(direct && loc == 0x18){                            /* readied on the holder itself */
             { int rs=equip_ready(g_aready[owner], on);
-              if(rs>=0){ g_aseq[owner][rs]=(uint16_t)(3000-(o<3000?o:2999)); g_aready_id[owner][rs]=(uint16_t)(ON_IS(on,g_on.staff)?id_base+o+1:0); g_md_q[owner][rs]=rules_game()==RULES_MD?b[7]:0; }
+              if(rs>=0){ g_aseq[owner][rs]=(uint16_t)(3000-(o<3000?o:2999)); g_aready_id[owner][rs]=(uint16_t)(ON_IS(on,g_on.staff)?id_base+o+1:0); g_md_q[owner][rs]=rules_game()==RULES_MD?b[7]:0; g_md_n[owner][rs]=rules_game()==RULES_MD?b[6]:0; }
               if(ON_IS(on,g_wko.spellbook) && rs >= 0) for(int bi=0;bi<nbr;bi++) if(bookrec[bi]==o) g_abook[owner][rs==EQ_ARM2?1:0]=bookrs[bi]; }
             if(ON_IS(on,g_on.torch) && ((b[5] >> 2) & 0x3f) == 1) g_torch_fuel[owner] = b[6] ? b[6] : 1;   /* a lit torch relights with its fuel */
             if(ON_IS(on,g_on.invis_ring)) g_ainvis[owner] = 2;                    /* a worn invisibility ring hides its wearer at once (equipment.md §8) */
@@ -14057,7 +14077,7 @@ static int build_party_records(uint8_t *out)
         for(int sl = 0; sl < EQ_NSLOTS && nr < PARTY_REC_MAX; sl++) if(g_aready[a][sl]){
             int fr = 0, q = 0; if(ON_IS(g_aready[a][sl],g_on.torch) && g_torch_fuel[a]){ fr = 1; q = g_torch_fuel[a]; }   /* a lit torch: frame 1 + fuel (usecode_use.md) */
             int bs = ON_IS(g_aready[a][sl],g_wko.spellbook) ? g_abook[a][sl==EQ_ARM2?1:0] : 0; book = nr;
-            sav_encode_record(out + 8*nr++, 0x19, a, 0, 0, g_aready[a][sl], fr, q, rules_game()==RULES_MD ? g_md_q[a][sl] : 0);   /* MD keeps a readied thing's quality (md_use.md §3e) */
+            sav_encode_record(out + 8*nr++, 0x19, a, 0, 0, g_aready[a][sl], fr, rules_game()==RULES_MD ? g_md_n[a][sl] : q, rules_game()==RULES_MD ? g_md_q[a][sl] : 0);   /* MD keeps a readied thing's quality (md_use.md §3e) */
             nr = book_children(out, nr, bs, book);
             if(g_aready_id[a][sl]) for(int j = 0; j < g_ow.ninv && nr < PARTY_REC_MAX; j++) if(g_ow.inv[j].in == g_aready_id[a][sl]) nr = party_row_records(out, nr, j, book); } }
     if(g_keg_carried && nr < PARTY_REC_MAX) sav_encode_record(out + 8*nr++, 0x11, 1, 0, 0, g_on.keg, 1, 1, 0);   /* a lit keg in the pack: frame 1 (usecode_use.md) */
@@ -14387,9 +14407,9 @@ static void companion_die(const world_t*w,int id){
         if(g_status_actor==id) g_status_actor=1;
         sync_party_hp(); build_blocked(); return; }
     int none=g_gl->dying && g_gl->dying(id,0);                     /* nothing left: its things go with it */
-    int on=actor_objn(id), fr=0, body=monster_remains(on,&fr), x=g_actx[id], y=g_acty[id];
+    int md=rules_game()==RULES_MD, on=actor_objn(id), fr=0, body=md?monster_remains_md(on,own_frame(id),&fr):monster_remains(on,&fr), x=g_actx[id], y=g_acty[id];
     if(fr==255) fr=0;
-    if(body==338) fr=(int)rng_range(&g_crng,3);
+    if(body==338&&!md) fr=(int)rng_range(&g_crng,3);
     if(veh_aboard()){ x=(int)w->px; y=(int)w->py; }
     if(!none){ int bi=body?persist_obj_new(body,fr,x,y,id):-1;
       gear_to_body(id,bi,x,y); }
@@ -17413,7 +17433,7 @@ static void mdth_set(int idx,int row,int ra,int rs,int on,int q){
 static void mdth_take(int idx,int row,int ra,int rs,int all,int*track){
     if(row>=0){ int h=g_ow.inv[row].qty?g_ow.inv[row].qty:1; if(track && *track>row && (all||h<=1)) (*track)--; }
     if(idx>=0||row>=0) se_use_up(idx,row,all);
-    else if(ra>=0){ (void)equip_unready(g_aready[ra],rs); g_md_q[ra][rs]=0; equip_refold(ra); } }
+    else if(ra>=0){ (void)equip_unready(g_aready[ra],rs); g_md_q[ra][rs]=0; g_md_n[ra][rs]=0; equip_refold(ra); } }
 /* the first of this kind in actor a's pack, at any depth, not readied (0x1bc7e); -1 = none */
 static int md_pack_find(int a,int on){ npc_pack(a);
     for(int i=0;i<g_ow.ninv;i++) if(g_ow.inv[i].obj_n==on && (g_ow.inv[i].owner?g_ow.inv[i].owner:1)==a) return i;
@@ -17426,6 +17446,7 @@ static int md_light_with(int lidx,int lrow,int lra,int lrs,int tidx,int trow,int
         if(r>=0 && r!=EQ_ARM && r!=EQ_ARM2){ (void)equip_unready(g_aready[a],r); r=-1; }
         if(r<0){ msgcat(n,"\nYour hands are full."); sfx_play(5,0); return 0; }
         g_aseq[actor_real(a)][r]=++g_rseq;
+        g_md_n[a][r]=0;
         if(ton==109){ g_aready_id[a][r]=0; g_md_q[a][r]=0; }          /* a torch off its stack is a new one, unburnt (1b09:12ee) */
         else { g_aready_id[a][r]=g_ow.inv[trow].id; g_md_q[a][r]=g_ow.inv[trow].quality; }
         mdth_take(-1,trow,-1,0,0,&lrow); equip_refold(a); tra=a; trs=r; trow=-1; }
@@ -17582,7 +17603,6 @@ static int md_h_mirror(int n){
     if(x>=118 && x<=120 && y>=202 && y<=204 && w->level==2) return md_dream_free(80);
     msgcat(n,"You see yourself."); return 1; }
 /* rule 66 (0x5ea08): the spittoon; a member gasping for air has too dry a mouth */
-static uint8_t g_md_gasp[U6_MAX_ACTORS];   /* MD: gasping for air (status bit 0x40, set and cleared by the time routine's air check, item 13f) */
 static int md_h_spit(int n){ msgcat(n,g_md_gasp[use_actor()]?"Your mouth is too dry.":"You spit into the spittoon."); return 1; }
 /* rule 67 (0x5ea3d): the ruby slippers are readied by using them; readied, the heels click twice; the third
  * click asks about the Grand Finale (built with the scenes, item 13h) */
@@ -18552,7 +18572,7 @@ static int md_take_off(int a,int sl){
     if(on!=15 && !md_lit(on)) return 0;
     n=msgcat(0,"Unready-"); n=msgcat(n,nm); n=msgcat(n,"\n");
     if(on==15){ msgcat(n,"They won't come off!"); return 1; }
-    if(on==110){ msgcat(n,"\nA torch burns out."); (void)equip_unready(g_aready[a],sl); g_md_q[a][sl]=0; equip_refold(a); return 1; }
+    if(on==110){ msgcat(n,"\nA torch burns out."); (void)equip_unready(g_aready[a],sl); g_md_q[a][sl]=0; g_md_n[a][sl]=0; equip_refold(a); return 1; }
     obj_name((uint16_t)basetile(on-1),nm,sizeof nm); n=msgcat(n,"The "); n=msgcat(n,nm); msgcat(n," is extinguished.");
     (void)equip_unready(g_aready[a],sl); g_cg.player_objq[on-1]=g_md_q[a][sl]; g_add_to=a; inv_add_objn(on-1,1); g_add_to=1; g_cg.player_objq[on-1]=0;
     g_md_q[a][sl]=0; equip_refold(a); return 1; }
@@ -18565,7 +18585,7 @@ static void md_burn_tick(const world_t*w){ (void)w;
             if(g_md_q[a][sl]>1){ g_md_q[a][sl]--; continue; }
             if(on==116||on==118){ g_aready[a][sl]=(uint16_t)(on-1); g_md_q[a][sl]=0; obj_name((uint16_t)basetile(on-1),nm,sizeof nm);
                 n=msgcat(0,"The "); n=msgcat(n,nm); msgcat(n," is out of fuel."); }
-            else { obj_name((uint16_t)basetile(on),nm,sizeof nm); n=msgcat(0,nm); msgcat(n," went out."); (void)equip_unready(g_aready[a],sl); g_md_q[a][sl]=0; }
+            else { obj_name((uint16_t)basetile(on),nm,sizeof nm); n=msgcat(0,nm); msgcat(n," went out."); (void)equip_unready(g_aready[a],sl); g_md_q[a][sl]=0; g_md_n[a][sl]=0; }
             equip_refold(a); } } }
 /* MD's level of light (0x138f8; §3h): 7 by day from 7:20 to 17:20, a step each ten minutes from 6:40 and to 18:00,
  * none at night or below the surface; under 4 a light in a member's hands sets it to the light's own reach */
@@ -18576,8 +18596,252 @@ static int md_ambient(const world_t*w){
             for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[x][sl]){ int e=light_of(basetile(g_aready[x][sl])); if(e>m) m=e; } }
         if(m) a=m; }
     return a; }
+/* ==== MD: a blow (md_combat.md §3) ==== */
+static int g_md_pl;                                               /* the blow is the player's (stage 0 ran): its refusals are said */
+static int md_rowf(int a){ return monster_type_flags(actor_objn(a)); }
+static int md_slot_of(int a,int on){ if(a<0||a>=U6_MAX_ACTORS||!on) return -1; for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==on) return sl; return -1; }
+/* a weapon's setting (quality) and charges (quantity), readied */
+static int md_wq(int a,int on){ int sl=md_slot_of(a,on); return sl>=0?g_md_q[a][sl]:0; }
+static int md_wn(int a,int on){ int sl=md_slot_of(a,on); return sl>=0?g_md_n[a][sl]:0; }
+static void md_wn_spend(int a,int on,int n){ int sl=md_slot_of(a,on); if(sl>=0) g_md_n[a][sl]=(uint8_t)(g_md_n[a][sl]>n?g_md_n[a][sl]-n:0); }
+/* what the weapon can fire (§3b, §3c 2): *one a single shot, *many a spread; 0 = nothing (no ammunition) */
+static int md_fires(int a,int on,int*one,int*many)
+{   int q=md_wq(a,on), n=md_wn(a,on); *one=1; *many=0;
+    switch(on){
+    case 48: return item_count(a,64)>0;
+    case 47: return item_count(a,63)>0;
+    case 41: case 42: return item_count(a,57)>0;
+    case 46: return item_count(a,60)>0;
+    case 44: return item_count(a,59)>0;
+    case 43: *one=0; *many=1; return item_count(a,58)>0;
+    case 45: *one=q<2 && item_count(a,59)>0; *many=q!=1 && item_count(a,58)>0; return *one||*many;
+    case 129: case 261: return n>0;
+    case 240: case 241: *one=q<2; *many=q!=1; if(n<=0) return 0; if(*many*4+*one>n) *many=0; return *one||*many; }
+    return 1; }
+/* the flash (0x8f7d; the freeze ray's 0x9088; §3f): on screen, sound 1 for a member, else 2; a sleeper wakes */
+static void md_flash_at(int x,int y,int freeze,int mem)
+{   if(!g_wp) return;
+    if(iabs_gl(x-(int)g_wp->px)>5||iabs_gl(y-(int)g_wp->py)>5) return;
+    fx_show(g_wp,x,y,freeze?258:257,1); fx_clear(g_wp); sfx_play(mem?1:2,0); }
+static void md_flash(int a,int freeze){ int x,y; if(actor_where(a,&x,&y)) md_flash_at(x,y,freeze,member(a)); wake_struck(a); }
+/* the unharmed (0x7d85; §3g) */
+static int md_unharmed(int a)
+{   int k=actor_objn(a);
+    if(k==381||k==391||k==390||k==358||k==382) return 1;
+    switch(a){ case 60: case 64: case 82: case 84: case 89: case 90: case 92: case 93: case 103: case 104: case 105: case 109: case 119: case 120: return 1; }
+    return 0; }
+/* an actor's armour (0x89d2): the armour of each thing it wears */
+static int md_armour(int a){ int s=0; for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]) s+=armour_ac(g_aready[a][sl]); return s; }
+/* blood (0x9193; §3i): a creature with flag 0x2000, not on water or where 412-415 or 419 lie; an old pool is used again */
+static void md_blood(int x,int y,int fl)
+{   int on=(fl&0x4080)==0x4080?335:(fl&0x80)?336:(fl&0x4000)?334:0, old=-1;
+    if(!(fl&0x2000)||!on||!g_wp||tile_is_water(g_wp,x,y)) return;
+    for(int i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i]; if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=x||o->y!=y) continue;
+        if((o->obj_n>=412&&o->obj_n<=415)||o->obj_n==419) return;
+        if(o->obj_n>=334&&o->obj_n<=336) old=i; }
+    if(old>=0){ g_wobj[old].obj_n=(uint16_t)on; g_wobj[old].tile=(uint16_t)(basetile(on)+se_rand(0,2)); return; }
+    (void)temp_obj_new(on,se_rand(0,2),x,y,0); }
+/* how bad it looks (0xa199; §3e) */
+static void md_words(int a)
+{   int mx=g_amaxhp[a]?g_amaxhp[a]:1, lv=((int)g_ahp[a]*4)/mx; if(lv>=4||!g_ahp[a]) return;
+    int n=msg_tail(); n=msg_name(n,a);
+    if(lv==0){ msgcat(n," critical!"); return; }
+    n=msgcat(n,lv==1?" heavily":lv==2?" lightly":" barely"); msgcat(n,(md_rowf(a)&0x4080)?" wounded.":" damaged."); }
+/* the words for a death (0x92fe; §3j) */
+static void md_death_words(int a)
+{   if(actor_objn(a)==370) return;
+    int n=msg_tail(); n=msg_name(n,a); msgcat(n,a<16?" falls!":(md_rowf(a)&0x4080)?" killed!":" destroyed!"); }
+/* the experience for a death (§3j): evil and chaotic victims only */
+static int md_kill_exp(int v){ return (align_of(v)&0x20) ? monster_exp_se(actor_objn(v)) : 0; }
+/* what a death does besides its remains (0x92fe; §3j): the story, the blood; 1 = no remains (its things go with it) */
+static int md_dying(int id,int temp)
+{   int x,y, fr; (void)temp;
+    if(id==54||id==59){ g_cg.talk_flags[59]|=0x02; for(int a=51;a<=62;a++) if(a!=id && g_atile[a]!=0xffff && !g_adead[a]){ g_align_hostile[a]=1; g_achaos[a]=0; g_agood[a]=0; g_wt_force[a]=8; } }
+    if(id==18||id==26){ int n=msg_tail(); msgcat(n,"You have killed someone whose help you need to win the game!"); }
+    if(id==91) g_cg.talk_flags[91]|=0x10;
+    if(actor_where(id,&x,&y)) md_blood(x,y,md_rowf(id));
+    return monster_remains_md(actor_objn(id),own_frame(id),&fr)==0; }
+static int md_wound_to(int def){ if(md_unharmed(def)){ g_ahp[def]=255; return -1; } return def; }
+static void md_hurt(int mode,int dmg,int def,int oi,int att,int picked);
+/* the unharmed struck (§3g) */
+static void md_unharmed_words(int def,int att)
+{   int n=msg_tail();
+    if(def==105){ n=msg_name(n,25); msgcat(n," critical!"); }
+    else if(def==60){ n=msg_name(n,60); msgcat(n," critical!"); }
+    else if(def==82){ n=msg_name(n,82); msgcat(n," heavily wounded."); }
+    else if(def==104){ n=msg_name(n,104); msgcat(n,(g_cg.talk_flags[104]&0x04)?" critical!":" heavily wounded."); g_cg.talk_flags[104]|=0x20; }
+    else if(actor_objn(def)==391){ msgcat(n,strcmp(g_avatar_title,"milady")?"How dare you, young man!":"How dare you, young woman!");
+        if(att>=0) for(int k=0;k<3 && g_ahp[att];k++) md_hurt(0,45,att,-1,def,0); }
+    else msgcat(n,"It has no effect.");
+    if(def==103||def==109) g_cg.talk_flags[107]|=0x08;
+    g_ahp[def]=255;
+    if(def==104 && !g_talking) talk(104); }
+/* the wound (0x9a74; §3g): an actor */
+static void md_wound(int mode,int dmg,int def,int att)
+{   int x,y, fl=md_rowf(def), hp=g_ahp[def];
+    if(dmg<0 || !actor_where(def,&x,&y)) return;
+    md_flash(def,mode==1);
+    if(md_unharmed(def)){ md_unharmed_words(def,att); return; }
+    if(member(def)&&g_bot_tough) dmg=0;                            /* BOTTOUGH.TXT */
+    if(mode==0 && se_rand(6,100)<=dmg) md_blood(x,y,fl);
+    if(dmg>=hp){ md_death_words(def); g_ahp[def]=0;
+        if(member(def)) sync_party_hp();
+        else { int gain=md_kill_exp(def); g_charm[def]=0; g_ally[def]=0; actor_die(def); if(att>=1&&att<U6_MAX_ACTORS) grant_exp(att,gain); }
+        return; }
+    g_ahp[def]=(uint8_t)(hp-dmg); if(member(def)) sync_party_hp(); }
+/* a thing that can be broken (DS:0xe5c), and the plants (DS:0xe86) */
+static const uint16_t MD_BREAKS[5]={179,388,307,300,217};   /* the plants: MD_PLANTS (DS:0xe86) */
+static void md_obj_wound(int mode,int dmg,int oi)
+{   wobj_t*o=&g_wobj[oi]; int k=o->obj_n, x=o->x, y=o->y, n;
+    if(k==160){ int f=se_frame(oi);
+        if(mode==3&&f==2){ msgcat(msg_tail(),"The ice thaws."); o->tile=(uint16_t)(basetile(160)+1); md_keep(oi); }
+        else if(mode==1&&f==1){ msgcat(msg_tail(),"The water freezes."); o->tile=(uint16_t)(basetile(160)+3); md_keep(oi); }
+        return; }
+    if(!on_list(MD_BREAKS,5,k) || !o->qty) return;
+    if((mode==1||mode==2) && !on_list(MD_PLANTS,8,k)) return;
+    md_flash_at(x,y,mode==1,0);
+    if(mode==3 && on_list(MD_FLAMMABLE,15,k)) dmg=o->qty;
+    if(o->qty>dmg){
+        if(k==307){ msgcat(msg_tail(),"The pod splits open!"); obj_destroy(oi); if(g_wp) (void)se_hatch_creature(g_wp,x,y,384); build_blocked(); return; }
+        if(k==388 && se_frame(oi)==0){ o->quality=(uint8_t)se_rand(11,18); sfx_play(0x22,0); }
+        o->qty=(uint16_t)(o->qty-dmg); md_keep(oi); return; }
+    if(k==217){ sfx_play(26,0); n=se_frame(oi); o->obj_n=218; o->tile=(uint16_t)(basetile(218)+n); md_keep(oi); build_blocked(); return; }
+    sfx_play(0,0); obj_destroy(oi); build_blocked(); }
+/* the struck one turns (0xa353; §3h) */
+static void md_turns(int dmg,int att,int def)
+{   if(def<1||def>=U6_MAX_ACTORS||member(def)||align_of(def)!=0||!g_ahp[def]) return;
+    int wt=wt_now(def); if(wt>=0x11&&wt<0x80) return;
+    if(wt_now(att)==2 && dmg>0 && (md_rowf(def)&0x4080)==0x4000){ int n=msg_tail(); n=msg_name(n,def); msgcat(n," attacks!"); }
+    if(def<0xc0 && wt>=0x80 && member(att)){ g_wt_force[def]=0x9b; return; }   /* MD's 0xa0, read as U6's fighting back until MD's worktypes are read */
+    if(align_of(att)==0x40){ g_align_hostile[def]=1; g_achaos[def]=0; }
+    if(def>=0xc0) g_wt_force[def]=8; }
+/* hurt (0xa45c; §3e): harm mode 0 normal, 1 freeze, 2 weed killer, 3 heat; def an actor or -1 and oi a thing */
+static void md_hurt(int mode,int dmg,int def,int oi,int att,int picked)
+{   if(dmg<0) dmg=1; else if(dmg>=2&&dmg<=254) dmg=se_rand(1,dmg);
+    if(mode!=2){ int arm=def>=0?md_armour(def):(oi>=0&&g_wobj[oi].obj_n==388&&se_frame(oi)==0)?2:0;
+        if(arm>0&&dmg<255) dmg-=se_rand(1,arm); }
+    if(dmg<=0){ int n=msg_tail();
+        if(def>=0){ md_flash(def,mode==1); n=msg_name(n,def); }
+        else if(oi>=0){ char nm[40]; md_flash_at(g_wobj[oi].x,g_wobj[oi].y,mode==1,0); obj_name(g_wobj[oi].tile,nm,sizeof nm); if(nm[0]>='a'&&nm[0]<='z') nm[0]=(char)(nm[0]-32); n=msgcat(n,nm); }
+        msgcat(n," grazed."); return; }
+    if(def<0){ if(oi>=0) md_obj_wound(mode,dmg,oi); return; }
+    md_wound(mode,dmg,def,att);
+    if(picked) md_turns(dmg,att,def);
+    if(!g_ahp[def]||g_atile[def]==0xffff) return;
+    if(att>=0 && (md_rowf(att)&0x04) && !se_rand(0,3) && !md_unharmed(def)){ int n=msg_tail(); g_paralyze[def]=255; n=msg_name(n,def); msgcat(n," paralyzed!"); }
+    md_words(def); }
+/* paralyzed by the freeze ray (§3c): 1 = it took */
+static int md_freeze(int def,int dmg,int att)
+{   int f=md_rowf(def), n;
+    if(!(f&0x4080)){ msgcat(msg_tail(),"It has no effect."); return 0; }
+    g_paralyze[def]=255; n=msg_tail(); n=msg_name(n,def); msgcat(n," paralyzed!");
+    if((f&0x4080)==0x80) md_hurt(1,dmg,def,-1,att,0); else md_flash(def,1);
+    return 1; }
+/* the cone (0xf1a3): the 12 tiles toward the target, by the direction from the attacker */
+static const int8_t MD_CONE_DIR[81]={7,7,0,0,0,0,1,1,1, 7,7,7,0,0,0,1,1,1, 7,7,7,0,0,1,1,1,2, 6,6,7,7,0,1,2,2,2, 6,6,6,6,0,2,2,2,2,
+    6,6,6,5,4,3,3,2,2, 6,5,5,5,4,4,3,3,3, 5,5,5,4,4,4,3,3,3, 5,5,5,4,4,4,4,3,3};
+static const int8_t MD_CONE[8][12][2]={
+    {{0,-1},{0,-2},{-1,-2},{1,-2},{0,-3},{-1,-3},{1,-3},{0,-4},{-1,-4},{1,-4},{-2,-4},{2,-4}},
+    {{1,-1},{1,-2},{2,-1},{2,-2},{2,-3},{3,-2},{3,-3},{2,-4},{4,-2},{3,-4},{4,-3},{4,-4}},
+    {{1,0},{2,0},{2,-1},{2,1},{3,0},{3,-1},{3,1},{4,0},{4,-1},{4,1},{4,-2},{4,2}},
+    {{1,1},{1,2},{2,1},{2,2},{2,3},{3,2},{3,3},{2,4},{4,2},{3,4},{4,3},{4,4}},
+    {{0,1},{0,2},{-1,2},{1,2},{0,3},{-1,3},{1,3},{0,4},{-1,4},{1,4},{-2,4},{2,4}},
+    {{-1,1},{-1,2},{-2,1},{-2,2},{-2,3},{-3,2},{-3,3},{-2,4},{-4,2},{-3,4},{-4,3},{-4,4}},
+    {{-1,0},{-2,0},{-2,-1},{-2,1},{-3,0},{-3,-1},{-3,1},{-4,0},{-4,-1},{-4,1},{-4,-2},{-4,2}},
+    {{-1,-1},{-1,-2},{-2,-1},{-2,-2},{-2,-3},{-3,-2},{-3,-3},{-2,-4},{-4,-2},{-3,-4},{-4,-3},{-4,-4}} };
+/* a thing a bolt stops at: one that can be broken, or a bucket */
+static int md_bolt_obj(int x,int y){ for(int i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i]; if(o->alive&&o->parent==WOBJ_PARENT_NONE&&o->x==x&&o->y==y&&(on_list(MD_BREAKS,5,o->obj_n)||o->obj_n==160)) return i; } return -1; }
+/* the 12 bolts fly together (0xe453): each stops at the first actor, breakable thing or bucket; who and what
+ * they end on, each once, goes in ids[] (actors) and objs[] */
+static void md_bolts(const world_t*w,int sx,int sy,const int*ex,const int*ey,int tile,int*ids,int*ni,int*objs,int*no)
+{   int M=(w->level==0?U6_SURFACE_TILES:256)-1, cx[12],cy[12],err[12],adx[12],ady[12],stx[12],sty[12],live[12];
+    *ni=*no=0;
+    for(int b=0;b<12;b++){ int dx=ex[b]-sx, dy=ey[b]-sy; adx[b]=dx<0?-dx:dx; ady[b]=dy<0?-dy:dy; stx[b]=dx<0?-1:1; sty[b]=dy<0?-1:1; err[b]=adx[b]-ady[b]; cx[b]=sx; cy[b]=sy; live[b]=1; }
+    for(int st=0;st<8;st++){ int any=0; g_fx_extra=0; g_fx_on=0;
+        for(int b=0;b<12;b++){ if(!live[b]) continue; if(cx[b]==(ex[b]&M)&&cy[b]==(ey[b]&M)){ live[b]=0; continue; }
+            { int e2=2*err[b]; if(e2>-ady[b]){ err[b]-=ady[b]; cx[b]=(cx[b]+stx[b])&M; } if(e2<adx[b]){ err[b]+=adx[b]; cy[b]=(cy[b]+sty[b])&M; } }
+            if(missile_boundary_at(w,cx[b],cy[b])){ live[b]=0; continue; }
+            any=1;
+            if(tile){ if(!g_fx_on){ g_fx_on=1; g_fx_tile=(uint16_t)tile; g_fx_x=cx[b]; g_fx_y=cy[b]; } else if(g_fx_extra<(int)(sizeof g_fx_ex/sizeof g_fx_ex[0])){ g_fx_ex[g_fx_extra]=cx[b]; g_fx_ey[g_fx_extra]=cy[b]; g_fx_extra++; } }
+            { int a=actor_on(w,cx[b],cy[b]), o=a<0?md_bolt_obj(cx[b],cy[b]):-1, dup=0;
+              if(a>=0){ for(int k=0;k<*ni;k++) if(ids[k]==a) dup=1; if(!dup&&*ni<12) ids[(*ni)++]=a; live[b]=0; }
+              else if(o>=0){ for(int k=0;k<*no;k++) if(objs[k]==o) dup=1; if(!dup&&*no<12) objs[(*no)++]=o; live[b]=0; } } }
+        if(!any) break;
+        if(tile){ compose_map(w); present_map(); vsync_pump(); vsync_pump(); } }
+    g_fx_extra=0; g_fx_on=0; if(tile){ compose_map(w); present_map(); } }
+/* the spread (0x8a64; §3c 4) */
+static void md_spread(const world_t*w,int att,int wobj,int tx,int ty)
+{   static const uint16_t SH[4]={0x106,0x106,0x14e,0x14f}; static const uint8_t MO[4]={0,0,3,1}, DM[4]={20,20,25,10}, SN[4]={8,8,10,10};
+    int k=wobj==43?0:wobj==45?1:wobj==240?2:3, ax, ay, M=(w->level==0?U6_SURFACE_TILES:256)-1, ex[12], ey[12], ids[12], objs[12], ni, no;
+    if(!actor_where(att,&ax,&ay)) return;
+    { int dx=tx-ax, dy=ty-ay, span=M+1; if(dx>span/2) dx-=span; if(dx<-span/2) dx+=span; if(dy>span/2) dy-=span; if(dy<-span/2) dy+=span;
+      dx=dx<-4?-4:dx>4?4:dx; dy=dy<-4?-4:dy>4?4:dy;
+      int d=MD_CONE_DIR[(dy+4)*9+dx+4]; for(int b=0;b<12;b++){ ex[b]=(ax+MD_CONE[d][b][0])&M; ey[b]=(ay+MD_CONE[d][b][1])&M; } }
+    sfx_play(SN[k],0);
+    md_bolts(w,ax,ay,ex,ey,SH[k],ids,&ni,objs,&no);
+    for(int i=0;i<ni;i++){ int a=ids[i], n;
+        if(a==att) continue;
+        if(se_rand(1,MO[k]==1?45:60)<=md_dex(a)){ char nm[24]; n=msg_tail(); actor_name(a,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," dodges!"); sfx_play(3,0); continue; }
+        if(MO[k]==1) (void)md_freeze(a,DM[k],att); else md_hurt(MO[k],DM[k],a,-1,att,0); }
+    for(int i=0;i<no;i++){ int o=objs[i];
+        if(!g_wobj[o].alive) continue;
+        if(MO[k]==1){ if(g_wobj[o].obj_n==160&&se_frame(o)==1) md_obj_wound(1,DM[k],o); else msgcat(msg_tail(),"It has no effect."); }
+        else md_hurt(MO[k],DM[k],-1,o,att,0); }
+    if(wobj==43||wobj==45) item_spend(att,58,1); else md_wn_spend(att,wobj,4); }
+/* the blow (0xa6f2; §3c): 0 = nothing done (out of range), 1 = done */
+static int md_blow(const world_t*w,int att,int wobj,int tx,int ty,int dist,int pl)
+{   int wk=wobj?wobj:actor_objn(att), one, many, ax, ay, M=(w->level==0?U6_SURFACE_TILES:256)-1;
+    if(dist>weapon_range(wk)){ if(pl){ msgcat(msg_tail(),"Out of range!"); } return 0; }
+    if(!md_fires(att,wobj,&one,&many)) return 1;
+    if(!actor_where(att,&ax,&ay)) return 1;
+    int mode=wobj==240?3:wobj==241?1:0, spray=(wobj==129||wobj==261);
+    if(one){
+        int flies=dist>1 || weapon_shoots(wobj), dmg;
+        if(!wobj){ mon_base_t mb; dmg=monster_base(actor_objn(att),&mb)?mb.dmg:1; } else { dmg=weapon_dmg(wobj); if(dmg<=0) dmg=1; }
+        int id=actor_on(w,tx,ty), oi=id<0?objworld_at(&g_ow,tx,ty):-1, hit=-1;
+        if(id>=0 && !spray) hit=combat_hit(hit_role(att,wobj),md_dex(id),&g_crng);
+        if(flies){ int snd, uses, tile=md_missile(wk,&snd,&uses), lx, ly;
+            if(snd>=0) sfx_play(snd,0);
+            missile_fly(w,ax,ay,tx,ty,tile,&lx,&ly); if(tile) fx_clear(w);
+            if(uses>=0) item_spend(att,uses,1); else if(uses==-2) md_wn_spend(att,wobj,1);
+            tx=lx; ty=ly; id=actor_on(w,tx,ty); oi=id<0?objworld_at(&g_ow,tx,ty):-1; }
+        else if(g_wp && iabs_gl(ax-(int)g_wp->px)<6 && iabs_gl(ay-(int)g_wp->py)<6) sfx_play(0,0);
+        if(hit<0){ hit=1; if(id>=0 && !spray) hit=combat_hit(hit_role(att,wobj),md_dex(id),&g_crng); }
+        if(!hit) sfx_play(3,0);
+        else if(id==att || (id<0&&oi<0)) ;
+        else if(wobj==241){
+            if(id<0 && g_wobj[oi].obj_n==160 && se_frame(oi)==1) md_obj_wound(1,dmg,oi);
+            else if(id>=0) (void)md_freeze(id,dmg,att);
+            else msgcat(msg_tail(),"It has no effect."); }
+        else if(spray){ int q=md_wq(att,wobj), k=id>=0?actor_objn(id):g_wobj[oi].obj_n, n;
+            if(q){ if(k==145){ if(id>=0) se_look_set(id,basetile(364)+own_frame(id)); else { int f=se_frame(oi); g_wobj[oi].obj_n=364; g_wobj[oi].tile=(uint16_t)(basetile(364)+f); md_keep(oi); } }
+                   else if(id>=0 && g_ainvis[id]){ g_ainvis[id]=0; n=msg_tail(); n=msg_name(n,id); msgcat(n," becomes visible!"); }
+                   else msgcat(msg_tail(),"It has no effect."); }
+            else if((monster_type_flags(k)&0x4080)==0x80) md_hurt(2,dmg,id,oi,att,pl);
+            else msgcat(msg_tail(),"It has no effect."); }
+        else if(wobj==40){
+            if(id>=0 && align_of(id)!=0x40){ int n; md_flash(id,0);
+                g_charm_sv[id]=(uint8_t)((g_hostile[id]?1:0)|(g_align_hostile[id]?2:0)|(g_alert[id]?4:0));
+                g_wt_keep[id]=g_wt_force[id]; g_charm[id]=255; g_ally[id]=1; g_hostile[id]=0; g_alert[id]=0;
+                n=msg_tail(); { char nm[24]; actor_name(id,nm,sizeof nm); n=msgcat(n,nm); } msgcat(n," charmed!"); } }
+        else md_hurt(mode,dmg,id,oi,att,pl);
+    }
+    if(many) md_spread(w,att,wobj,tx,ty);
+    (void)M; return 1; }
+/* stage 0: the player's ammunition, before the target is named (0xadca; §3b); stage 1: the whole blow */
+static int md_atk_check(const world_t*w,int att,int*wobj,int tx,int ty,int dist,int*ranged,int stage,int n)
+{   int one, many; (void)ranged;
+    if(stage==0){ g_md_pl=1;
+        if(md_fires(att,*wobj,&one,&many)) return -1;
+        msgcat(n,*wobj==48?"Out of arrows!":"Out of ammunition!"); sfx_play(5,0); g_md_pl=0; return 0; }
+    { int pl=g_md_pl; g_md_pl=0; return md_blow(w,att,*wobj,tx,ty,dist,pl); } }
+/* MD's wear-offs (the turn's sweep, 0x130ff): a charm 1 time in 26; actor 6 shakes off paralysis at once */
+static void md_status_tick(void)
+{   for(int a=1;a<U6_MAX_ACTORS;a++){ if(a!=1&&g_atile[a]==0xffff) continue;
+        if(g_charm[a] && !se_rand(0,25)) charm_end(a);
+        if(a==6) g_paralyze[a]=0; } }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -22701,6 +22965,51 @@ int main(int argc, char **argv)
                     #undef MDTL
                     #undef MDAT
                   }
+                  { int ok, s, r, wo, sl, k, fx=-1, fy=-1, fx2=-1, fy2=-1, d1=g_adex[1], e1=g_aexp[1];   /* MD's blow (md_combat.md §3) */
+                    static uint8_t hpk[U6_MAX_ACTORS]; uint16_t kr[EQ_NSLOTS]; uint8_t kq[EQ_NSLOTS], kn[EQ_NSLOTS];
+                    memcpy(hpk,g_ahp,sizeof hpk); memcpy(kr,g_aready[1],sizeof kr); memcpy(kq,g_md_q[1],sizeof kq); memcpy(kn,g_md_n[1],sizeof kn);
+                    #define MDCLEAN(x_,y_) do{ for(int i_=0;i_<g_ow.nobjs;i_++) if(g_wobj[i_].alive&&g_wobj[i_].parent==WOBJ_PARENT_NONE&&g_wobj[i_].x==(x_)&&g_wobj[i_].y==(y_)) obj_destroy(i_); build_blocked(); }while(0)
+                    #define MDGONE(s_) do{ if((s_)>=0){ g_atile[s_]=0xffff; g_temp[s_]=0; g_ahp[s_]=0; build_blocked(); } }while(0)
+                    for(int dy=-1;dy<=1;dy++) for(int dx=-1;dx<=1;dx++){ int tx=((int)w.px+dx)&1023, ty=((int)w.py+dy)&1023;
+                        if((!dx&&!dy)||npc_at(&w,tx,ty)>=0||objworld_at(&g_ow,tx,ty)>=0||missile_boundary_at(&w,tx,ty)||obj_blocks_at(tx,ty)) continue;
+                        if(fx<0){ fx=tx; fy=ty; } else if(fx2<0){ fx2=tx; fy2=ty; } }
+                    pack_take(1,58,999); wo=43; g_msg[0]=0; r=md_atk_check(&w,1,&wo,fx,fy,1,NULL,0,0);
+                    dbg_num("MD blow out of ammunition=", r==0 && strstr(g_msg,"Out of ammunition!")!=0 && !g_md_pl);
+                    memset(g_aready[1],0,sizeof kr); memset(g_md_q[1],0,sizeof kq); memset(g_md_n[1],0,sizeof kn); g_adex[1]=30;
+                    s=fx>=0?se_hatch_creature(&w,fx,fy,345):-1;
+                    if(s>=0){ g_adex[s]=1; g_ahp[s]=g_amaxhp[s]=200; pack_take(1,57,999); pack_new(1,57,0,3); g_msg[0]=0;
+                      r=md_blow(&w,1,41,fx,fy,1,1);
+                      dbg_num("MD blow shot=", r==1 && pack_count(1,57)==2 && g_ahp[s]<200 && g_ahp[s]>=185 && strstr(g_msg," barely wounded.")!=0);
+                      g_ahp[s]=1; g_msg[0]=0; r=md_blow(&w,1,41,fx,fy,1,1); k=obj_idx_at(fx,fy,341);
+                      dbg_num("MD blow kills=", pack_count(1,57)==1 && g_atile[s]==0xffff && strstr(g_msg," killed!")!=0 && k>=0 && se_frame(k)==3 && g_aexp[1]==e1);
+                      MDCLEAN(fx,fy); MDGONE(s); pack_take(1,57,999); } else dbg_num("MD blow shot=",0);
+                    s=fx>=0?se_hatch_creature(&w,fx,fy,359):-1;
+                    if(s>=0){ g_adex[s]=1; g_ahp[s]=1; pack_new(1,57,0,1); g_msg[0]=0; r=md_blow(&w,1,41,fx,fy,1,1); k=obj_idx_at(fx,fy,338);
+                      dbg_num("MD blow experience=", g_atile[s]==0xffff && g_aexp[1]==e1+105 && k>=0 && (se_frame(k)&~2)==1 && strstr(g_msg," killed!")!=0);
+                      MDCLEAN(fx,fy); MDGONE(s); pack_take(1,57,999); g_aexp[1]=(uint16_t)e1; } else dbg_num("MD blow experience=",0);
+                    if(fx2>=0){ int b=persist_obj_new(160,1,fx2,fy2,0); build_blocked(); sl=equip_ready(g_aready[1],241);
+                      ok=0; if(sl>=0 && b>=0){ g_md_q[1][sl]=1; g_md_n[1][sl]=3; g_msg[0]=0; r=md_blow(&w,1,241,fx2,fy2,1,1);
+                        ok=r==1 && se_frame(b)==3 && strstr(g_msg,"The water freezes.")!=0 && g_md_n[1][sl]==2;
+                        g_md_q[1][sl]=2; g_md_n[1][sl]=3; g_msg[0]=0; wo=241; r=md_atk_check(&w,1,&wo,fx2,fy2,1,NULL,0,0);
+                        ok=ok && r==0 && strstr(g_msg,"Out of ammunition!")!=0; }
+                      dbg_num("MD blow freeze ray=", ok);
+                      memset(g_aready[1],0,sizeof kr); memset(g_md_n[1],0,sizeof kn); MDCLEAN(fx2,fy2);
+                      b=persist_obj_new(217,0,fx2,fy2,0); if(b>=0){ g_wobj[b].qty=1; g_msg[0]=0; md_hurt(0,5,-1,b,1,0); }
+                      dbg_num("MD blow pitcher breaks=", b>=0 && g_wobj[b].alive && g_wobj[b].obj_n==218);
+                      MDCLEAN(fx2,fy2); } else { dbg_num("MD blow freeze ray=",0); dbg_num("MD blow pitcher breaks=",0); }
+                    s=fx>=0?se_hatch_creature(&w,fx,fy,345):-1;
+                    if(s>=0){ g_adex[s]=1; g_ahp[s]=g_amaxhp[s]=200; sl=equip_ready(g_aready[1],43); pack_take(1,58,999); pack_new(1,58,0,2); g_msg[0]=0;
+                      r=sl>=0?md_blow(&w,1,43,fx,fy,1,1):0;
+                      dbg_num("MD blow spread=", r==1 && pack_count(1,58)==1 && ((g_ahp[s]<200 && g_ahp[s]>=180 && strstr(g_msg," barely wounded.")!=0) || strstr(g_msg," dodges!")!=0));
+                      MDCLEAN(fx,fy); MDGONE(s); pack_take(1,58,999); memset(g_aready[1],0,sizeof kr); } else dbg_num("MD blow spread=",0);
+                    s=fx>=0?se_hatch_creature(&w,fx,fy,381):-1;
+                    if(s>=0){ g_msg[0]=0; md_hurt(2,10,s,-1,1,0); dbg_num("MD blow unharmed=", g_ahp[s]==255 && strstr(g_msg,"It has no effect.")!=0); MDGONE(s); } else dbg_num("MD blow unharmed=",0);
+                    s=fx>=0?se_hatch_creature(&w,fx,fy,376):-1;
+                    if(s>=0){ g_ahp[s]=100; g_amaxhp[s]=200; g_msg[0]=0; md_words(s); dbg_num("MD blow damaged=", strstr(g_msg," lightly damaged.")!=0); MDGONE(s); } else dbg_num("MD blow damaged=",0);
+                    #undef MDCLEAN
+                    #undef MDGONE
+                    memcpy(g_ahp,hpk,sizeof hpk); sync_party_hp(); memcpy(g_aready[1],kr,sizeof kr); memcpy(g_md_q[1],kq,sizeof kq); memcpy(g_md_n[1],kn,sizeof kn); equip_refold(1);
+                    g_adex[1]=(uint8_t)d1; g_msg[0]=0; }
                   #undef MDOIL
                   #undef MDLIVE2
                 }

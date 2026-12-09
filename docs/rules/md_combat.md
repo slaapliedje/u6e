@@ -9,7 +9,7 @@
 > - Tools        : objdump (8086), the RE workspace's md_overlays.py, u6fnmatch.py, fndiff.py, mdread.py; tools/objsurvey (names)
 > - Validated by : `make combattest` "MD ready classes", "MD places", "MD weapons", "MD armour" (equip.c and combat.c against the tables below).
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-07 (§1 readying, §2 weapons and armour)
+> - Last updated : 2026-12-09 (§3 a blow, §4 the creature table); 2026-12-07 (§1 readying, §2 weapons and armour)
 
 ## 1. Readying (0x21e9c)
 
@@ -75,9 +75,316 @@ parka 2, 27 denim jeans 1, 30 chaps and jeans 3, 34 driving gloves 1, 36 work gl
 39 welding gloves 3. Everything else 0. How the actor's armour class sums these: SE's rule (se_combat.md §2),
 pending a check of MD's caller.
 
-What shoots, its missile and ammunition: §3, not yet read. Until then the engine treats a weapon reaching
-past 1 as shooting, with no missile drawn and no ammunition spent (a placeholder, not a reading).
+What shoots, its missile and ammunition: §3.
 
-## 5. Open questions
+## 3. A blow (0xadca, 0xa6f2, 0xa0e5, 0xa45c, 0x9a74)
+
+MD's blow is its own code, not SE's (the RE workspace's function match pairs almost none of it).
+
+### 3a. Strength and dexterity in a fight (0x8231, 0x8286)
+
+What a fight reads is not the stat but this: **strength** less 3 while gasping for air (actor status 0x40, the
+air of item 13f), less 3 for a member (actors 0-15) whose first berry count is not 0 (md_use.md §3af), plus 3
+with status 0x80, kept within 1-30; **dexterity** less 3 while gasping (at least 1), plus 3 with status 0x80 (at
+most 30), and 1 while asleep (actor flag 0x04, DS:0x6cba). Status 0x80 is a creature's from its egg (0x16b6f).
+
+### 3b. The player's A)ttack (0xadca)
+
+Once for each readied weapon, or once bare-handed. Before the target is named, the weapon's ammunition is looked
+for in the attacker's pack, not counting what is readied (1b09:1026):
+- the bow (48) without an arrow (64): `Out of arrows!`;
+- the sling (47) without a sling stone (63), the derringer and revolver (41, 42) without a pistol round (57), the
+  elephant gun (46) without an elephant gun round (60), the rifle (44) without a rifle round (59), the shotgun (43)
+  without a shotgun shell (58): `Out of ammunition!`;
+- the Belgian combine (45): it fires when it has a rifle round and is not set to `Shotgun` (quality 2), or a
+  shotgun shell and is not set to `Rifle` (quality 1); else `Out of ammunition!`;
+- the weed sprayer (129) and spray gun (261) with no charges (quantity 0), the heat and freeze ray guns (240,
+  241) with none, or set to spread (quality 2) with fewer than 4: `Out of ammunition!`.
+
+Each with sound 5, and that weapon's turn ends. Then the target: the attacker itself `pass.`; anyone or anything
+by its name and `.`; nothing there by the ground's name and `.`. The M60 machine gun (313) has its own blow
+(7d1:5fef, not yet read). The blow (3c) answers 2 `Out of range!` or 3 `That is not possible.` (sound 5).
+
+### 3c. The blow (0xa6f2; weapon, target tile, attacker)
+
+1. Past the weapon's range (§2): 2.
+2. The ammunition again, for anyone (a fighter other than the player who lacks it does nothing, silently): as
+   3b. Then how it fires:
+   - the Belgian combine and the ray guns by their setting (quality): 0 both a single shot and a spread, 1 a
+     single shot only, 2 a spread only. The combine fires its single shot only with a rifle round and its
+     spread only with a shotgun shell. A ray gun has charges (quantity): a single shot costs 1, a spread 4; when
+     both would cost more than it has, the spread is dropped. Nothing left to fire: it does nothing;
+   - the shotgun a spread only; every other weapon a single shot.
+   - The kind of harm: 3 the heat ray, 1 the freeze ray, else 0; weed killer is 2 (below).
+3. **The single shot.** It flies (3d) when the target is more than one tile away, or always for the guns 41-48,
+   the sprayers 129 and 261, the ray guns and Cupid's bow (40). Its damage: bare-handed, the creature table's
+   (§4; no row 1); a weapon, §2's (none 1). The target is who is on the tile (a rockworm's base, 370 or 371, is
+   its rockworm, the actor its quality names, unless that one is dead: actor flag 0x10).
+   - At an actor, except with a sprayer: the hit (0xa0e5). A thing is always hit. A weapon that flies may end on
+     someone else; then the hit is rolled for whoever it ended on, unless it was rolled already.
+   - Not flying, within 6 of the party: sound 0. A miss: sound 3, and nothing more of the single shot.
+   - **The freeze ray:** a bucket of water (160, frame 1) freezes: `The water freezes.`, frame 3. A creature whose
+     row has flag 0x4000 or 0x80 is paralyzed (actor flag 0x02): `<Name> paralyzed!` (the name with a capital);
+     with 0x80 and not 0x4000 it is then hurt as harm 1, else it only flashes (§3f). Anything else: `It has no
+     effect.`
+   - **The sprayers** (129, 261): with paint (quality not 0), monster footprints (145) become a proto martian
+     (364), frame kept; an invisible one (status 0x02) shows: `<Name> becomes visible!`; else `It has no effect.`
+     With weed killer (quality 0), a creature with a row, flag 0x80 and not 0x4000 is hurt as harm 2; else `It
+     has no effect.`
+   - **Cupid's bow** (40): an actor not already good (alignment 0x40) flashes, its alignment is kept aside
+     (DS:0x45cc), it becomes good with status 0x04: `<name> charmed!`.
+   - Otherwise it is hurt (3e) with its harm.
+4. **The spread** (0x8a64; DS:0x704 set skips it once): sound 8 (the shotgun, the combine) or 10 (the ray guns);
+   12 bolts fly from the attacker to the 12 tiles of the cone toward the target (below); whoever and whatever
+   they end on (each once) is struck:
+   - the freeze ray: a bucket of water freezes as above; an actor dodges when 1-45 is not above its dexterity
+     (`<name> dodges!`, sound 3), else it is paralyzed as above (hurt by 10 as harm 1 when 0x80 without 0x4000),
+     or `It has no effect.`;
+   - the others: an actor dodges when 1-60 is not above its dexterity; anyone else and every thing is hurt (3e):
+     the shotgun and combine 20 as harm 0, the heat ray 25 as harm 3.
+   Then the shotgun and the combine use one shotgun shell; a ray gun 4 charges.
+
+**The cone** (0xf1a3): the direction from the attacker to the target (each of dx, dy cut to -4..4, the table at
+DS:0xaa3 by [dy+4][dx+4]) is one of eight; its 12 tiles (DS:0x9e3 and 0xa43, 12 per direction) are, for north,
+(0,-1) (0,-2) (-1,-2) (1,-2) (0,-3) (-1,-3) (1,-3) (0,-4) (-1,-4) (1,-4) (-2,-4) (2,-4), and the same turned for
+the others (the diagonals: (1,-1) (1,-2) (2,-1) (2,-2) (2,-3) (3,-2) (3,-3) (2,-4) (4,-2) (3,-4) (4,-3) (4,-4)).
+A bolt stops at the first actor, thing that can be broken (3e) or bucket on its way (0xe453; read from where it
+fills the list, the drawing not traced).
+
+### 3d. The flight (0x8cdc)
+
+| weapon | missile tile | sound | uses |
+|---|---|---|---|
+| 41 derringer, 42 revolver | 259 | 7 | a pistol round (57) |
+| 44 rifle, 45 Belgian combine | 259 | 8 | a rifle round (59) |
+| 46 elephant gun | 259 | 8 | an elephant gun round (60) |
+| 47 sling | 574 | 6 | a sling stone (63) |
+| 48 bow | 575 | 6 | an arrow (64) |
+| 40 Cupid's bow and arrows | 575 | 6 | nothing |
+| 240 heat ray gun | 363 | 10 | a charge |
+| 241 freeze ray gun | 362 | 10 | a charge |
+| 129 weed sprayer, 261 spray gun | 266 | 6 | a charge |
+| 313 M60 machine gun | 267 | 50 | nothing |
+| 366 cave worm | 367 | 34 | nothing |
+| 386 sand trapper | 364 | 34 | nothing |
+| 364 proto martian | 365 | 6 | nothing |
+| 384 pod devil | 366 | 6 | nothing |
+
+(DS:0xc72 kinds, 0xc94 tiles, 0xcb6 sounds, 0xcd8 what is used.) Anything else flies as itself, silently: a
+thrown weapon, when the target is more than one tile away, lands where the flight ended (gone in deep water,
+0x47a:0x13c5), and the next of its kind in the pack is readied in its place (one off a stack). The sound
+plays before the flight; it goes as far as the weapon's range toward the target and stops at what blocks it.
+
+### 3e. Hurt (0xa45c; harm, damage, target, attacker)
+
+- Damage d from 2 to 254 rolls 1-d (-1 counts as 1). Except for weed killer (harm 2), armour takes 1-a off: an
+  actor's (0x89d2: the armour, §2, of each thing it wears, status 0x18), a glow worm (388) at frame 0 has 2.
+- Nothing left: it flashes (§3f; the freeze flash for harm 1): `<Name> grazed.`
+- Otherwise the wound (3g); then, for an actor: when it is the target the player picked, the struck one turns
+  (§3h); a creature with flag 0x04 that dealt it paralyzes 1 time in 4 (`<Name> paralyzed!`, actor flag 0x02), unless the victim is one of the unharmed (3g); and, when still alive
+  and hurt, how bad it looks: hit points × 4 / its most, 0 `<Name> critical!`, 1 `heavily`, 2 `lightly`, 3
+  `barely`, then ` wounded.` for a creature whose row has 0x4000 or 0x80, else ` damaged.` (0xa199).
+
+### 3f. The flash (0x8f7d; the freeze ray's 0x9088)
+
+On screen (within 5 of the party): tile 257 (the freeze ray's 258), sound 1 for a member, else 2. A sleeper
+(actor flag 0x04) wakes and stands as its own kind.
+
+### 3g. The wound (0x9a74)
+
+Only on the party's level, and only a damage of 0 or more.
+- An **actor**: it flashes. The **unharmed** (0x7d85: whose own kind is 381 dust devil, 391 your mother, 390
+  shadowlord, 358 or 382 mechanical man, and actors 60, 64, 82, 84, 89, 90, 92, 93, 103, 104, 105, 109, 119, 120)
+  take nothing (hit points 255), but: actor 105 `<actor 25's name> critical!`; 60 `<its name> critical!`; 82
+  `<its name> heavily wounded.`; 104 `<its name> critical!` once actor 104's talk flag 0x04 is set, else
+  `heavily wounded.`, and then talk flag 0x20 and its talk (2f83:34); `your mother` (391): `How dare you, young
+  man!` (`woman` by DS:0x16a8) and three blows of 45 back at the attacker; actors 103 and 109 set actor 107's...
+  (talk flag 0x08 of DS:0x6f31) and 1534:906; 64 7d1:632c. Any other of them: `It has no effect.`
+  - The heat ray (harm 3) on a creature with flag 0x08: `It has no effect.` (no row has it).
+  - Harm 0: when a roll of 6-100 is not above the damage, it bleeds (§3i) (not actor 0 while DS:0x16d4 is 0xe0;
+    actor 0 then never drops below 1 hit point either).
+  - At or below its hit points' worth: it dies (§3j). Else the damage comes off; a creature with flag 0x40 would
+    split (`<name> divides!`; no row has it).
+- A **thing** that can be broken (DS:0xe5c: 179 closed door, 388 glow worm, 307 devil pod, 300 devil plant, 217
+  glass pitcher), with hit points in its quantity (not 0): harm 1 and 2 hurt only the plants (DS:0xe86: 205 vine,
+  408 tree, 168 Porcupod, 170 flower, 171 hard-shelled plant, 300 devil plant, 307 devil pod, 299 hedge). It
+  flashes; the heat ray burns a thing that burns (md_use.md §3c) to nothing. With hit points left: a devil pod
+  `The pod splits open!` and a pod devil (384) stands there; a glow worm at frame 0 gets quality 11-18 and sound
+  0x22; the damage comes off. None left: a glass pitcher breaks (sound 26) into broken crystal (218) (and when
+  DS:0x16d4 is 0x44 and no pitcher is left near (0x47,0x55)... actor 84's talk flag 0x40); anything else is gone
+  (sound 0).
+- A **bucket** (160): the heat ray thaws ice (frame 2): `The ice thaws.`, frame 1; the freeze ray freezes water.
+
+### 3h. The struck one turns (0xa353)
+
+Only for an actor that is neutral (alignment 0), not a member and not working at 0x11-0x7f. Struck by a member
+(worktype 2) for more than 0, a person (flag 0x4000 without 0x80) says `<Name> attacks!`. Then: an actor below
+0xc0 working at 0x80 or above, struck by a member, works at 0xa0, and nothing more; otherwise, struck by a good
+actor (alignment 0x40), it turns evil (0x20), and a temporary actor (0xc0 and up) works at 8 (attack).
+
+### 3i. Blood (0x9193)
+
+Only for a creature with flag 0x2000, not on water (0x222c:33) or where 412-415 or 419 lie: 334 blood for 0x4000
+alone, 336 sap for 0x80 alone, 335 ichor for both; an old pool of any of the three there is used again. A
+temporary thing (status 0x20) at frame 0-2.
+
+### 3j. A death (0x92fe)
+
+- **The words:** none for a rockworm's base (370) or during a scene (DS:0x2805); actors 0-15 `<Name> falls!`;
+  a creature with flag 0x4000 or 0x80 `<Name> killed!`; anything else `<Name> destroyed!`.
+- **The experience** goes to the striker: for an evil or chaotic victim (alignment bit 0x20), (A × damage +
+  (HP + armour) × dexterity) / 16 from its row, A its strength with flag 0x20, else its dexterity (SE's rule).
+- **Rockworms:** a rockworm's base (370) dying takes its living rockworm (372) instead; a rockworm's death takes
+  its base with it, silently.
+- **The giant maw** (373) takes its tentacles (362; the temporary actors 0xc0-0xff whose quality is the maw)
+  with it, adding their experience; on level 3 the hole at (0x87,0x17) closes (1d2) and the thing 0xe0 is laid
+  at (0x7f,0x18) (`Aargh!` when it cannot be), actor 102's talk flags 0x22, and its talk.
+- **The story:** actor 54 or 59: actor 59's talk flag 0x02, and actors 51-62 turn evil and attack (worktype 8).
+  Actor 18 or 26: `You have killed someone whose help you need to win the game!`; actors 10-15, 16-28, 32,
+  34-52, 55-58, 61, 62, 66 and 70 are the historical figures (DS:0xf15 2: `One of the important historical
+  figures you were here to rescue is dead...`, md_deviations open). Actor 91: its talk flag 0x10.
+- **A member** leaves the party (the list closes up).
+- **Remains** (0x83d1): the actor itself turns into them where it lies: 342-357 (the people) a body (341) at
+  frame (kind - 342); 361-369 a dead plantellope (337) at frame (kind - 361); 359, 360 a dead sextelleger (338) at
+  frame (kind - 359) × 4 + 1, + 2 when its frame was 4 or more; 376 agrobot 339 at frame 3; 372 rockworm a
+  rockworm (159) at half its frame; 408 tree a tree stump (253); 370 a rockworm casing (340). A creature with flag
+  0x800 or 0x1000 leaves nothing, and with 0x800 7d1:5f2b plays where it was. Others lie as themselves. Blood
+  (§3i) where it fell, and for the giant maw on its three other tiles too.
+- The leader's death: SE's (§3e of se_combat.md; `Overcome by your wounds, you fall unconscious.....`, not yet
+  read).
+
+### 3k. What the engine builds, and what waits
+
+Built (2026-12-09): 3a (without status 0x80: MD's eggs are not built), 3b, 3c, 3d (ammunition and charges;
+a ray gun's or sprayer's charges travel with it readied, in the save's readied record), 3e, 3f, 3g, 3h, 3i,
+3j (the words, the experience, the story's deaths, the remains, the blood); the wear-offs: a charm ends 1 time
+in 26 each turn, paralysis as U6's roll on the effective strength, and actor 6 shakes it off at once (0x130ff).
+The engine's remains are an object made where the actor lay, its things inside (U6's way); DOS turns the actor
+itself into them. What the player sees is the same.
+
+Waiting:
+- the M60's own blow (7d1:5fef) — it fires as a plain single shot until read;
+- a thrown weapon (none of MD's weapons reaches past one tile without being in the missile table, so it never
+  happens in play);
+- the rockworms and the giant maw's tentacles (actor quality links them; the engine keeps none yet; item 13j);
+- what the wound's worktype switch (9-12) and the words' change on `critical!` do (fleeing), and worktype 0xa0
+  of §3h (built as U6's fighting back, 0x9b, until MD's worktypes are read);
+- 1534:906 (actors 103 and 109 struck), 7d1:632c (actor 64 struck), 7d1:5caf and 7d1:5db2 (calls in hurt for
+  a strength-based attacker on a 0x80 target, and for attacker kind 379), the pitcher's actor-84 check, and
+  what DS:0xf15 (a needed or historical figure dead) does later;
+- MD's own sounds: the numbers above play the engine's U6 set until MD's are read.
+
+## 4. The creature table (segment 0x2de5)
+
+SE's layout (se_combat.md §4) at other places: 49 creatures by obj_n (0x2de5:2, ended by 0), then a byte column
+each: strength (0x67), dexterity (0x99), intelligence (0xcb), armour (0xfd), damage (0x12f), HP (0x161), the status
+byte a new one gets (0x193: its alignment, bits 0x60: 0 neutral, 0x20 evil, 0x40 good, 0x60 chaotic), and a word
+of flags (0x1c6). A thing not in the table reads the word before the flags (0x1000) and no stats; the row lookup
+is 0x1649:0xa. The rolls of strength, dexterity, intelligence and HP are SE's.
+
+What the flag bits do, where MD reads them:
+- 0x20: its own blow rolls to hit on strength, not dexterity (0xa0e5); the experience its death pays uses
+  strength (0x946f).
+- 0x80 and 0x4000: alive in the sense of the wounds: either one, `wounded` (else `damaged`, §3); the freeze ray
+  paralyzes either (§3); weed killer harms 0x80 without 0x4000 (the plants and beasts, not people).
+- 0x04: its blow that lands paralyzes 1 time in 4 (0xa614; the sand trapper).
+- 0x100, 0x200, 0x400: the steps (0x10714): read as SE's flier (0x100) and swimmer (0x200) until MD's
+  movement is read (item 13j); 0x400 is not yet read.
+- 0x800, 0x1000, 0x2000: the remains (0x83d1, not yet read), 0x2000 also blood.
+- 0x8000: the steps (0x1081c, not yet read).
+- 0x08 (immune to the heat ray) and 0x10 (the heat ray doubled) are tested (0x9cd6, 0x9cfb) but no row has them;
+  0x40 (splits when wounded, `%s divides!`, 0x9d99) likewise.
+
+| creature | str | dex | int | armour | damage | HP | status | flags |
+|---|---|---|---|---|---|---|---|---|
+| 343 yourself | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 344 yourself | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 342 poor monk | 22 | 22 | 22 | 0 | 6 | 60 | 0x20 | 0x6000 |
+| 345 scientist | 15 | 15 | 25 | 0 | 6 | 30 | 0x40 | 0x6000 |
+| 346 young woman | 18 | 18 | 22 | 0 | 6 | 60 | 0x40 | 0x6000 |
+| 347 cowboy | 20 | 25 | 18 | 0 | 6 | 60 | 0x40 | 0x6000 |
+| 348 gentleman | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 349 uniformed man | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 350 adventurer | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 351 common fellow | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 352 man | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 353 man in white | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 354 lady | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 355 woman | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 356 adventuress | 25 | 25 | 25 | 0 | 6 | 90 | 0x40 | 0x6000 |
+| 357 metal woman | 25 | 25 | 25 | 0 | 10 | 90 | 0x40 | 0x0000 |
+| 358 mechanical man | 25 | 15 | 10 | 4 | 12 | 40 | 0x40 | 0x0000 |
+| 369 martian | 15 | 15 | 20 | 0 | 6 | 30 | 0x00 | 0x2080 |
+| 359 sextelleger | 20 | 20 | 10 | 4 | 35 | 45 | 0x60 | 0x2080 |
+| 360 bushalo | 25 | 12 | 11 | 8 | 20 | 35 | 0x00 | 0x20a0 |
+| 361 plantellope | 15 | 22 | 9 | 1 | 12 | 20 | 0x00 | 0x2080 |
+| 372 rockworm | 20 | 15 | 10 | 8 | 25 | 40 | 0x60 | 0x6080 |
+| 377 wisp | 20 | 20 | 20 | 3 | 30 | 80 | 0x00 | 0x5400 |
+| 378 airsquid | 10 | 20 | 15 | 0 | 6 | 10 | 0x20 | 0x0980 |
+| 380 airsquid | 15 | 15 | 8 | 4 | 20 | 30 | 0x20 | 0x3080 |
+| 373 giant maw | 30 | 10 | 9 | 3 | 30 | 100 | 0x60 | 0xe080 |
+| 362 tentacle | 20 | 20 | 9 | 2 | 20 | 10 | 0x60 | 0xe0a0 |
+| 383 creeping cactus | 20 | 12 | 3 | 4 | 25 | 30 | 0x60 | 0x3080 |
+| 363 ammonoid | 15 | 15 | 3 | 10 | 12 | 20 | 0x60 | 0x2080 |
+| 364 proto martian | 20 | 19 | 10 | 2 | 10 | 20 | 0x20 | 0x20a0 |
+| 145 monster footprints | 20 | 19 | 10 | 2 | 12 | 20 | 0x20 | 0xa0a0 |
+| 384 pod devil | 15 | 18 | 3 | 4 | 12 | 25 | 0x60 | 0x3080 |
+| 385 jumping bean | 10 | 22 | 10 | 1 | 4 | 10 | 0x60 | 0x3080 |
+| 365 hedgehog | 17 | 12 | 8 | 3 | 20 | 20 | 0x60 | 0x2080 |
+| 374 creeper | 15 | 15 | 3 | 1 | 16 | 20 | 0x60 | 0x3080 |
+| 376 agrobot | 29 | 18 | 10 | 10 | 20 | 30 | 0x60 | 0x0020 |
+| 379 canal worm | 20 | 20 | 15 | 5 | 25 | 30 | 0x60 | 0x1280 |
+| 381 dust devil | 30 | 30 | 30 | 99 | 60 | 255 | 0x00 | 0x9000 |
+| 386 sand trapper | 25 | 25 | 10 | 4 | 18 | 40 | 0x60 | 0xb084 |
+| 375 oxy leech | 10 | 25 | 12 | 1 | 10 | 20 | 0x60 | 0x7080 |
+| 366 cave worm | 15 | 15 | 15 | 2 | 15 | 30 | 0x20 | 0x6080 |
+| 367 janitor | 20 | 15 | 10 | 10 | 20 | 30 | 0x60 | 0x0020 |
+| 387 bushrat | 10 | 25 | 10 | 2 | 12 | 20 | 0x20 | 0x3080 |
+| 368 planther | 15 | 22 | 12 | 4 | 20 | 20 | 0x60 | 0x2080 |
+| 398 minotaur | 20 | 18 | 8 | 2 | 15 | 90 | 0x00 | 0x7020 |
+| 391 your mother | 12 | 20 | 15 | 9 | 1 | 255 | 0x60 | 0x5020 |
+| 408 tree | 25 | 18 | 5 | 3 | 12 | 90 | 0x00 | 0x8080 |
+| 424 something you shouldn'tt | 25 | 18 | 5 | 3 | 12 | 90 | 0x00 | 0x8080 |
+| 403 huge red spot | 20 | 20 | 10 | 99 | 12 | 255 | 0x20 | 0x8000 |
+
+## 5. The berries' powers (md_use.md §3af)
+
+Each of actors 0-15 has three counts: A (berry 73), B (74), C (75). The powers belong to the active member
+(DS:0x4ea4 at DS:0x167a).
+
+### 5a. Far-reaching (A)
+
+The power is there when the member's A is not 0 and its level (the byte table at DS:0x4eb6) is not 0; every
+member has a level, so A alone decides. With it:
+- **G)et** from more than one tile: the thing must be within 8 in the line of sight (7d1:cfc, a flight of no
+  tile and range 8), else `Blocked!` (sound 5); then sound 50, and it flies to the leader (md_look.md §5). The
+  same test stands in the drop (0x5cb9), M)ove (0x6f31, 0x6f88), U)se (0x7441, 0x75f7) and two more (0x60be,
+  0x66f9) not yet traced.
+- **The crosshair's reach** (DS:0x1b87): level + 1 for the verb at 0x13d4e (not yet matched to its key);
+  without the power that verb's reach is 0xff (not yet understood).
+- Radium does not burn (md_look.md §5.5, md_use.md §3x).
+- It costs 3 of the member's strength in a fight (0x8254; §3a).
+
+### 5b. Feelings of objects (B)
+
+GAME.EXE reads B only where it wears off (5d). What it does must be elsewhere (the talk scripts, probably):
+not yet found.
+
+### 5c. Spatial sense (C)
+
+The view's routine at 0x11882, with C not 0 (or DS:0xea4 set), fills the light grid of the 24 x 24 around the
+party (0x6fc6 cells 4, 0x3e84 cells 3) before the rest of its work: read so far only that far; it is probably
+seeing in the dark.
+
+### 5d. Wearing off (the turn's sweep, 0x13251)
+
+For each of actors 0-7, each count above 0 loses 1 when a roll of 1 to 4 x its effective intelligence comes up
+1 (0x82d0: the intelligence less 3 while gasping for air, or for an egg's creature other than actor 1; at least
+1). A count that reaches 0, for a party member: sound 50 and `A psychic power fades...` (actor 0 only while
+DS:0x16aa has 0x10, the others only while it has not: the dream, item 13j), and DS:0xf12, 0xf13 set; when it
+is the active member's B, the map is redrawn (DS:0x1431). The every-turn sweep at 0x12bed also brings any count
+above 10 down to 10 (md_use.md §3af).
+
+## 6. Open questions
 
 - The winged shoes' level-2 actor (obj 146, named "something you shouldn't"): what it does once made.
