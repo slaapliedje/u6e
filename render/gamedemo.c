@@ -4128,13 +4128,10 @@ static void build_blocked(void)
 }
 static void build_blocked_full(void)
 {
-    /* the per-object work lists are 52 KB at the full object count and live only for this call, so
-     * they come from the pool (a mark/reset costs nothing). Margin on a 4 MB machine: memory_streaming.md */
-    plat_mark wm=plat_chip_mark();
-    uint8_t  *cls=(uint8_t*)plat_alloc_chip((uint32_t)g_ow.nobjs+1u);          /* per object: bit 0 fg, bit 1 light/sight, bit 7 alive */
-    uint16_t *bkt=(uint16_t*)plat_alloc_chip(((uint32_t)g_ow.nobjs+1u)*2u);    /* per object: its bucket */
-    uint16_t *cur=(uint16_t*)plat_alloc_chip(3u*OBKT*OBKT*2u), *curfg=cur?cur+OBKT*OBKT:NULL, *curls=cur?cur+2*OBKT*OBKT:NULL;
-    if(!cls||!bkt||!cur){ plat_chip_reset(wm); return; }                       /* keeps the last map: never seen at the margins measured */
+    /* No scratch, so it cannot fail for want of memory (memory_streaming.md, 2026-12-08): an object's class and
+     * bucket are worked out again in the second pass, and the indexes are filled from the back, a counting sort
+     * without cursors. It used to take 52 KB of work lists from the pool and keep the old map when they could
+     * not be had: on a 4 MB machine an opened door then stayed shut to the party. */
     g_blocked_epoch++;                                 /* the map changed: walkers search their routes again */
     if(!g_cls_ready) obj_class_init();
     sb_clear(&g_blocked); sb_clear(&g_sightblk);
@@ -4143,12 +4140,13 @@ static void build_blocked_full(void)
      * FOREGROUND ones (obj_is_fg; pass 1 of compose_map scans only these) and of the LIGHT/SIGHT
      * ones (obj_is_lightsight; compute_light/vis scan only these), so a view visits only the
      * objects in the buckets it overlaps. One pass classifies each object, counts it into all three
-     * and sets its blocking bits; a second fills the indexes in object order. */
+     * and sets its blocking bits; a second, from the last object back, fills the indexes (each bucket's
+     * objects come out in object order). */
     memset(g_obkt_start,0,sizeof g_obkt_start); memset(g_fgbkt_start,0,sizeof g_fgbkt_start);
     memset(g_lsbkt_start,0,sizeof g_lsbkt_start);
     memset(g_bb_sum,0,sizeof g_bb_sum);
     for(int32_t i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i];
-        if(!o->alive){ cls[i]=0; continue; }
+        if(!o->alive) continue;
         int t=o->tile;
         if(t<2048){
             int32_t idx=(int32_t)o->y*1024+o->x;
@@ -4170,12 +4168,11 @@ static void build_blocked_full(void)
                 int32_t fb=(int32_t)(o->y>>3)*(1024/8)+(o->x>>3); g_force_blk[fb>>3]|=(uint8_t)(1u<<(fb&7));
                 g_force_idx[g_force_n++]=idx; }
         }
-        uint8_t c=(uint8_t)(obj_class(o)|0x80); cls[i]=c;
-        int b=((o->y>>4)&(OBKT-1))*OBKT+((o->x>>4)&(OBKT-1)); bkt[i]=(uint16_t)b;
+        int c=obj_class(o), b=bb_bucket(o->x,o->y);
         g_bb_sum[b]+=bb_term(i,o);
-        g_obkt_start[b+1]++;
-        if(c&1) g_fgbkt_start[b+1]++;
-        if(c&2) g_lsbkt_start[b+1]++;
+        g_obkt_start[b]++;                                 /* counted in its own slot: the sums below make it the bucket's end */
+        if(c&1) g_fgbkt_start[b]++;
+        if(c&2) g_lsbkt_start[b]++;
     }
     for(int gap=g_force_n/2;gap>0;gap/=2) for(int i=gap;i<g_force_n;i++){ int32_t v=g_force_idx[i]; int j=i;   /* shell sort */
         while(j>=gap && g_force_idx[j-gap]>v){ g_force_idx[j]=g_force_idx[j-gap]; j-=gap; } g_force_idx[j]=v; }
@@ -4183,17 +4180,18 @@ static void build_blocked_full(void)
     for(int i=0;i<g_nfields;i++) if(g_fields[i].kind==3){    /* energy/force field blocks passage (§5a) */
         sb_set(&g_blocked,g_fields[i].x,g_fields[i].y); g_bb_fx[g_bb_nf]=g_fields[i].x; g_bb_fy[g_bb_nf]=g_fields[i].y; g_bb_nf++; }
     g_bb_ok=1; g_bb_level=g_cur_level;
-    for(int b=0;b<OBKT*OBKT;b++){
-        g_obkt_start[b+1]=(uint16_t)(g_obkt_start[b+1]+g_obkt_start[b]);
-        g_fgbkt_start[b+1]=(uint16_t)(g_fgbkt_start[b+1]+g_fgbkt_start[b]);
-        g_lsbkt_start[b+1]=(uint16_t)(g_lsbkt_start[b+1]+g_lsbkt_start[b]); }
-    {   memcpy(cur,g_obkt_start,OBKT*OBKT*2); memcpy(curfg,g_fgbkt_start,OBKT*OBKT*2); memcpy(curls,g_lsbkt_start,OBKT*OBKT*2);
-        for(int32_t i=0;i<g_ow.nobjs;i++){ uint8_t c=cls[i]; if(!c) continue;
-            int b=bkt[i];
-            g_obkt_idx[cur[b]++]=(uint16_t)i;
-            if(c&1) g_fgbkt_idx[curfg[b]++]=(uint16_t)i;
-            if(c&2) g_lsbkt_idx[curls[b]++]=(uint16_t)i; } }
-    plat_chip_reset(wm);
+    for(int b=1;b<OBKT*OBKT;b++){                      /* running sums: each slot now holds its bucket's end */
+        g_obkt_start[b]=(uint16_t)(g_obkt_start[b]+g_obkt_start[b-1]);
+        g_fgbkt_start[b]=(uint16_t)(g_fgbkt_start[b]+g_fgbkt_start[b-1]);
+        g_lsbkt_start[b]=(uint16_t)(g_lsbkt_start[b]+g_lsbkt_start[b-1]); }
+    g_obkt_start[OBKT*OBKT]=g_obkt_start[OBKT*OBKT-1]; g_fgbkt_start[OBKT*OBKT]=g_fgbkt_start[OBKT*OBKT-1];
+    g_lsbkt_start[OBKT*OBKT]=g_lsbkt_start[OBKT*OBKT-1];
+    for(int32_t i=g_ow.nobjs-1;i>=0;i--){ const wobj_t*o=&g_wobj[i];   /* from the back: a slot counts down to its bucket's start */
+        if(!o->alive) continue;
+        int c=obj_class(o), b=bb_bucket(o->x,o->y);
+        g_obkt_idx[--g_obkt_start[b]]=(uint16_t)i;
+        if(c&1) g_fgbkt_idx[--g_fgbkt_start[b]]=(uint16_t)i;
+        if(c&2) g_lsbkt_idx[--g_lsbkt_start[b]]=(uint16_t)i; }
 }
 
 /* the cells whose blocking bits an incremental build redoes: the changed buckets, and the one-cell strips left
@@ -4209,9 +4207,10 @@ static int bb_in_region(int cx,int cy){
     return 0; }
 static void sb_clr(sparsebits_t*s,int x,int y){ unsigned p=s->page[SB_PAGE_OF(x,y)]; if(p) s->store[(int32_t)(p-1)*SB_PAGE_BYTES+SB_BYTE_OF(x,y)]&=(uint8_t)~(1u<<(x&7)); }
 static void bb_set_if(sparsebits_t*s,int x,int y){ if(bb_in_region(x,y)) sb_set(s,x,y); }
-/* returns 1 when done incrementally, 0 when the caller must rebuild in full. Its scratch stays below the full
- * build's 52 KB (a 4 MB ST's pool): the sums go once the changed buckets are listed, the object list is sized
- * to the touched buckets, and the three indexes are rebuilt one after another through one buffer. */
+/* returns 1 when done incrementally, 0 when the caller must rebuild in full (which needs no memory, so short of
+ * pool this is only slower). Its scratch is kept small: the sums (16 KB) go once the changed buckets are listed,
+ * the object list is sized to the touched buckets, and the three indexes are rebuilt one after another through
+ * one buffer. */
 #define BB_MAXD 48
 /* rebuild one bucket index: kept runs copied a run at a time, each changed bucket's objects (grouped by bucket,
  * in index order: ord[ost[q]..ost[q+1]) for the q-th changed bucket, ascending) written in its place */
@@ -4231,6 +4230,8 @@ static void bb_reindex(uint16_t*start,uint16_t*idx,int which,const uint8_t*dirty
 /* clear the 16 cells of an aligned run (x0 % 16 == 0): two bytes of one page row */
 static void sb_clr16(sparsebits_t*s,int x0,int y){ unsigned p=s->page[SB_PAGE_OF(x0,y)];
     if(p){ uint8_t*b=s->store+(int32_t)(p-1)*SB_PAGE_BYTES+SB_BYTE_OF(x0,y); b[0]=0; b[1]=0; } }
+/* an object's bucket, 0xffff when it is not on the map (worked out where it is needed: a list of them was 24 KB) */
+static inline unsigned bb_obj_bucket(int32_t i){ const wobj_t*o=&g_wobj[i]; return o->alive ? (unsigned)bb_bucket(o->x,o->y) : 0xffffu; }
 static int build_blocked_incr(void)
 {
     if(!g_bb_ok || g_bb_level!=g_cur_level || !g_cls_ready) return 0;
@@ -4238,14 +4239,12 @@ static int build_blocked_incr(void)
     int32_t n=g_ow.nobjs; int span=(g_cur_level==0)?U6_SURFACE_TILES:256, nb=span>>4;
     int16_t dl[BB_MAXD+1]; uint32_t ds[BB_MAXD]; int nd=0, over=0;
     plat_mark wm=plat_chip_mark();
-    uint16_t *bkt=(uint16_t*)plat_alloc_chip((uint32_t)n*2u+2u);      /* per object: its bucket, 0xffff = not on the map */
-    if(!bkt){ plat_chip_reset(wm); return 0; }
     plat_mark wm2=plat_chip_mark();
     {   uint32_t *sum=(uint32_t*)plat_alloc_chip(OBKT*OBKT*4u);
         if(!sum){ plat_chip_reset(wm); return 0; }
         memset(sum,0,OBKT*OBKT*4u);
         const wobj_t*o=g_wobj;
-        for(int32_t i=0;i<n;i++,o++){ if(!o->alive){ bkt[i]=0xffff; continue; } int b=bb_bucket(o->x,o->y); bkt[i]=(uint16_t)b; sum[b]+=bb_term(i,o); }
+        for(int32_t i=0;i<n;i++,o++){ if(!o->alive) continue; sum[bb_bucket(o->x,o->y)]+=bb_term(i,o); }
         for(int b=0;b<OBKT*OBKT;b++) if(sum[b]!=g_bb_sum[b]){ if(nd<BB_MAXD){ dl[nd]=(int16_t)b; ds[nd]=sum[b]; nd++; } else over=1; }
         plat_chip_reset(wm2); }                                        /* the sums are listed: give their 16 KB back */
     if(over){ plat_chip_reset(wm); return 0; }                         /* a level's worth: the full rebuild is as cheap */
@@ -4269,7 +4268,7 @@ static int build_blocked_incr(void)
     for(int q=0;q<nd;q++){ int bx=dl[q]%OBKT, by=dl[q]/OBKT;           /* the changed buckets and their eight neighbours */
         for(int dy=-1;dy<=1;dy++) for(int dx=-1;dx<=1;dx++) touch[((by+dy+nb)%nb)*OBKT+((bx+dx+nb)%nb)]=1; }
     int32_t nc=0, ndo=0;
-    for(int32_t i=0;i<n;i++){ unsigned b=bkt[i]; if(b!=0xffff && touch[b]){ nc++; if(dirty[b]) ndo++; } }
+    for(int32_t i=0;i<n;i++){ unsigned b=bb_obj_bucket(i); if(b!=0xffff && touch[b]){ nc++; if(dirty[b]) ndo++; } }
     uint16_t *col=(uint16_t*)plat_alloc_chip((uint32_t)nc*2u+2u);      /* the objects in touched buckets, in index order */
     uint16_t *ord=(uint16_t*)plat_alloc_chip((uint32_t)ndo*2u+2u);     /* the changed buckets' objects, grouped by bucket */
     uint8_t  *ocl=(uint8_t*)plat_alloc_chip((uint32_t)ndo+2u);
@@ -4278,10 +4277,10 @@ static int build_blocked_incr(void)
     if(!col||!ord||!ocl||!tmp){ plat_chip_reset(wm); return 0; }
     uint16_t ost[BB_MAXD+1];
     {   uint16_t cnt[BB_MAXD]; memset(cnt,0,sizeof cnt);
-        nc=0; for(int32_t i=0;i<n;i++){ unsigned b=bkt[i]; if(b==0xffff || !touch[b]) continue; col[nc++]=(uint16_t)i; if(dirty[b]) cnt[dirty[b]-1]++; }
+        nc=0; for(int32_t i=0;i<n;i++){ unsigned b=bb_obj_bucket(i); if(b==0xffff || !touch[b]) continue; col[nc++]=(uint16_t)i; if(dirty[b]) cnt[dirty[b]-1]++; }
         ost[0]=0; for(int q=0;q<nd;q++) ost[q+1]=(uint16_t)(ost[q]+cnt[q]);
         uint16_t at[BB_MAXD]; memcpy(at,ost,(size_t)nd*2);
-        for(int32_t k=0;k<nc;k++){ int i=col[k]; unsigned b=bkt[i]; if(!dirty[b]) continue; int q=dirty[b]-1, j=at[q]++;
+        for(int32_t k=0;k<nc;k++){ int i=col[k]; unsigned b=bb_obj_bucket(i); if(!dirty[b]) continue; int q=dirty[b]-1, j=at[q]++;
             ord[j]=(uint16_t)i; ocl[j]=(uint8_t)obj_class(&g_wobj[i]); } }
     g_blocked_epoch++;                                                 /* the map changed: walkers search their routes again */
     g_bb_dirty=dirty; g_bb_span=span;

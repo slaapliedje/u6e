@@ -217,8 +217,8 @@ still parses. Measured, SE on the 4 MB Falcon: **777 KB free** after boot (was 1
 
 ## Follow-ups (not done)
 
-- `build_blocked` keeps the last blocking map when its scratch can't be had; with the margins above
-  that no longer happens, but a failure there is silent.
+- ~~`build_blocked` keeps the last blocking map when its scratch can't be had~~: closed 2026-12-08, the full
+  rebuild takes no scratch (see that date below).
 
 - Finer streaming granularity (per scene inside INTRO) if a smaller-RAM config ever matters — the
   directory already allows it; only the group masks change.
@@ -249,7 +249,8 @@ screens. Nobody had run that machine since the first round. BSS is now 1,033,080
 - **The planar path's buffers** (167 KB, render/rdr_st.c) come from the pool in that backend's `rdr_init`:
   the unified GAME.PRG links the ST backend and a TT or Falcon never uses it.
 - **`build_blocked`'s work lists** (52 KB at the full object count) are pool transients inside a mark /
-  reset. If they don't fit it keeps the last map; at these margins that has not happened.
+  reset. If they don't fit it keeps the last map; at these margins that has not happened. (2026-12-08: it
+  happened; the full rebuild now takes none, see below.)
 - **The black paper stub** (64 KB, SE/MD only) is allocated in that branch.
 
 | 4 MB, no Fast RAM | pool before | pool now | free after the core, before | now |
@@ -341,3 +342,33 @@ The release GAMEST.PRG at 4 MB, nothing else loaded (MEMINFO.BIN):
 |---|--:|--:|
 | ST, TOS 1.04 | 784 KB | 629 KB |
 | Mega STe, TOS 2.06 | 727 KB | 572 KB |
+
+## 2026-12-08: the blocking map is rebuilt without scratch
+
+The bot's U6 smoke run stopped at the castle's first door: "opened!", then the party could not step into the
+doorway. MD's L)ook commit had added 30 KB of code, and on the bot's machine (a 4 MB Falcon, no Fast RAM, the dev
+build with its test hooks) the free pool in play fell from 46 KB to 16 KB, below the full rebuild's 52 KB of work
+lists. The rebuild then kept the old map without a word (a temporary console line counted 8 skipped rebuilds in
+the first two minutes), so the opened door stayed shut to the party.
+
+- **The full rebuild takes no memory.** Each object's class and bucket are worked out again in a second pass
+  instead of kept in two per-object lists (25 KB), and the three bucket indexes are filled from the last object
+  back, each bucket's slot counting down from its end to its start, instead of through a cursor per bucket
+  (24 KB). The indexes come out byte for byte as before: a `-DBBVERIFY` build (each incremental rebuild checked
+  against a full one) ran the bot's castle and bridge on a 14 MB Falcon with no mismatch.
+- **The incremental rebuild** no longer keeps a per-object bucket list (24 KB at the full object count); its
+  largest piece is now the 16 KB of bucket sums. When it can't have its scratch it hands over to the full
+  rebuild, which is only slower.
+
+| 4 MB, no Fast RAM, U6 | code | free after the pack | free in play (after the template) |
+|---|--:|--:|--:|
+| Falcon, dev `gamef.prg`, 2026-12-07 | 1,035 KB | 201 KB | 46 KB |
+| Falcon, dev `gamef.prg`, now | 1,066 KB | 171 KB | 16 KB |
+| TT, release `GAME.PRG`, now | 786 KB | 361 KB | 205 KB |
+
+Players run the release program and keep about 200 KB in play on the tightest machine. The dev build is what
+the bot runs: at 16 KB in play, other transients (a level change, a save) are close to failing on a 4 MB
+machine, and MD's remaining engine adds code. Before the bot phase either the dev build gives back BSS (the
+headless checks' shared pair `g_tst_al0`/`g_tst_pl0`, 24 KB, is dev-only) or the bot runs a build without the
+make-check scenarios.
+
