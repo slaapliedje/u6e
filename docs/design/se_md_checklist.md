@@ -62,6 +62,9 @@ list once SE's seams exist.
       the freeze ray, sprayers, Cupid's bow, hurt, the wound, the unharmed, things that break, death, remains,
       blood, experience, MD's effective strength and dexterity); waiting: §3k's list (the M60, rockworms and
       the maw's tentacles, fleeing, a few unread calls), then the berries' powers, the dream powers, the hazards.
+      2026-12-09: the far-reaching power and the powers wearing off (§5a, §5d); the hazards (§6: porcupods,
+      steam leaks, power cables, dust devils, traps; slip 9). Waiting: §5b/§5c (they need the view's grids),
+      the dream powers (13j), §3k's list.
     - 13f. **Rest and food.** MD's rest rules, food and drink.
     - 13g. **Panel and screens.** MDSCREEN, MDBACK, MDINV, MDFACES, FONTS, MDCURSOR as DOS draws them.
     - 13h. **Front end and scenes.** TITLE, the intro, character creation with the Lowell interview

@@ -389,6 +389,35 @@ DS:0x16aa has 0x10, the others only while it has not: the dream, item 13j), and 
 is the active member's B, the map is redrawn (DS:0x1431). The every-turn sweep at 0x12bed also brings any count
 above 10 down to 10 (md_use.md §3af).
 
-## 6. Open questions
+## 6. Harmful things on a tile (0x12780, 0x12382)
+
+**Who is checked** (0x12780; actor, x, y), as SE's (se_combat.md §3h): each actor when it steps, and every
+actor near the party as time passes, once per pass (bit 0x08 of its byte in the far table at DS:0x45cc).
+Passed over: one whose creature row has both 0x100 and 0x400, one off the party's level, one outside the 40 x
+40 window around the party. The things on its tile, in order, but itself: one whose tile has tile flag 3 bit
+0x04 covers the ground and nothing harms; the first whose tile has tile flag 1 bit 0x08 harms, by its kind.
+**The ground never harms** in MD: its entry (0x1237b) returns at once.
+
+**The harm** (0x12382; the one standing, the thing): the mark is set first. The unharmed (0x7d85, §3g) and
+the dead take nothing. Then by the thing's kind, a damage that goes straight to the wound (§3g; no armour)
+with its harm:
+- **Porcupod** (168): 1-20, harm 0.
+- **steam leak** (209): none for actor 6; else from half its hit points to half its most (7d1:64e), harm 3.
+- **power cable** (215): sound 21; (1-20) + (1-20), harm 0.
+- **dust devil** (381; but dust devils are themselves unharmed): (1-10) + (1-10), harm 0.
+- **a trap** (463), by its quality (0: a roll of 1-8; the map has quality 20 at (202-205, 154-157, 2) and 0 at
+  (82-84, 27 and 36, 3)):
+  - 20: `It's hot here!` and 1-20, harm 0.
+  - else only while the one standing has 2 hit points or more (see slip 9), by the quality:
+    1 `Fire!` sound 9, harm 3; 2 `Frost!` sound 10, harm 1; 3 `Fire bomb!` sound 11, a burst (the cannon's, md_use.md
+    §3ag, tile 0x107, which hurts nobody here) at a tile in the 3 x 2 around the party (x - 1 to + 1, y - 1 to 0),
+    harm 3; 4 `Fragmentation bomb!` the same with tile 0x106, harm 0; 5 `Steam jet!` sound 25, a flight
+    (tile 0x104) from a tile up to 2 aside and 1-5 north of the party to the party, harm 3; 6 `Heat Ray!` sound 10,
+    the same flight with tile 0x16b, harm 3; 7 `Freeze Ray!` sound 10, tile 0x16a, harm 1; 8 `Acid!` sound 26,
+    harm 0; above 8 nothing said, harm 0. The damage: 1 to its hit points less 2 (DOS's roll swaps bounds the
+    wrong way round: at 2 hit points 0-1), so a trap never kills.
+- DS:0xf13 is set for traps (a redraw); nothing else is said.
+
+## 7. Open questions
 
 - The winged shoes' level-2 actor (obj 146, named "something you shouldn't"): what it does once made.

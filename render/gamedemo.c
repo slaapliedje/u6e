@@ -199,7 +199,7 @@ typedef struct GameLayer {
     void (*touch)(int att,int def);                             /* what a creature's blow does besides harm: dragging, dissolving, robbing, poison (combat.md) */
     void (*shot_spend)(const world_t*w,int att,int wobj,int sx,int sy,int lx,int ly,int id);   /* what a shot uses up or leaves behind: arrows, bolts, thrown things, wands (combat.md) */
     void (*hazard)(int a,int t);                                /* what a harmful tile or field does to one on it, by tile number (combat.md §5) */
-    uint8_t hazard_obj_first;                                   /* SE: the things on a tile are looked at before the ground (se_combat.md §6) */
+    uint8_t hazard_obj_first;                                   /* 2 = MD: only the things, never the ground. SE: the things on a tile are looked at before the ground (se_combat.md §6) */
     int  (*foe_cast)(const world_t*w,int i,int tid,int tx,int ty);   /* a hostile's charge roll and spell (combat.md §7b); 1 = cast */
     int  (*atk_check)(const world_t*w,int att,int*wobj,int tx,int ty,int dist,int*ranged,int stage,int n);   /* the game's own refusals around a blow: stage 0 the player's before the name, 1 the blow's (SE, se_combat.md §3a); -1 = strike on, else its cost; NULL = U6's range and ammunition */
     int  (*hit_rule)(int att,int wobj,int def,int role);         /* a hit by the game's own rule (SE's spear, staff, Myrmidex); -1 = the roll */
@@ -11653,6 +11653,7 @@ static void field_remove(int i){ g_view_ct++;
 /* what a damaging tile does to who is on it, once a minute and on stepping in (magic_skills.md §5a) */
 static uint8_t g_hz_done[U6_MAX_ACTORS];
 static void u6_hazard_hit(int a,int t);
+static int g_hz_obj=-1;   /* the thing on the tile that harms (MD's hazard needs its kind and quality), -1 for the ground */
 static void hazard_hit(int a,int t){ if(g_gl->hazard) g_gl->hazard(a, t); }
 static void u6_hazard_hit(int a,int t)
 {   int on=actor_objn(a), f=monster_flags(on), prot=g_protect[a]!=0; char nm[24];
@@ -11671,11 +11672,12 @@ static void u6_hazard_hit(int a,int t)
 static void hazard_check(const world_t*w,int a)
 {   int x,y,on; if(a<1||a>=U6_MAX_ACTORS||g_hz_done[a]||g_atile[a]==0xffff||!g_ahp[a]||!actor_where(a,&x,&y)) return;
     if(g_gl->hazard_obj_first){ int b=((y>>4)&(OBKT-1))*OBKT+((x>>4)&(OBKT-1)), f;    /* SE (0x45a4): the things there first, then the ground */
-        on=actor_objn(a); f=monster_type_flags(on); if(on==233||(f&0x500)==0x500) return;
+        int md=g_gl->hazard_obj_first==2;                                      /* MD (0x12780): no actor 233, no stalk, and the ground never harms */
+        on=actor_objn(a); f=monster_type_flags(on); if((on==233&&!md)||(f&0x500)==0x500) return;
         for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ const wobj_t*o=&g_wobj[g_obkt_idx[k]]; if(!o->alive||o->x!=x||o->y!=y) continue;
             if(g_tflags3 && (g_tflags3[o->tile]&4)) return;                      /* something there covers the ground */
-            if((g_tflags1[o->tile]&8)||o->obj_n==292){ hazard_hit(a,o->tile); return; } }
-        { int t=world_tile(w,x,y); if(g_tflags1[t]&8) hazard_hit(a,t); }
+            if((g_tflags1[o->tile]&8)||(o->obj_n==292&&!md)){ g_hz_obj=g_obkt_idx[k]; hazard_hit(a,o->tile); g_hz_obj=-1; return; } }
+        if(!md){ int t=world_tile(w,x,y); if(g_tflags1[t]&8) hazard_hit(a,t); }
         return; }
     on=actor_objn(a); if((on&&(on==g_on.balloon||on==g_on.skiff||on==g_on.raft||on==g_on.ship))||(monster_flags(on)&MF_FLIES)) return;
     { int t=world_tile(w,x,y); if(g_tflags1[t]&8){ hazard_hit(a,t); return; } }
@@ -18701,6 +18703,35 @@ static void md_wound(int mode,int dmg,int def,int att)
         else { int gain=md_kill_exp(def); g_charm[def]=0; g_ally[def]=0; actor_die(def); if(att>=1&&att<U6_MAX_ACTORS) grant_exp(att,gain); }
         return; }
     g_ahp[def]=(uint8_t)(hp-dmg); if(member(def)) sync_party_hp(); }
+/* DOS's roll (26ce:27): the bounds unsigned, swapped when the top is the lower */
+static int md_roll(int lo,int hi){ unsigned a=(uint16_t)lo, b=(uint16_t)hi; if(b<a){ unsigned t=a; a=b; b=t; } return (int)a+se_rand(0,(int)(b-a)); }
+/* MD's harmful things (0x12382; md_combat.md §6): what the thing at g_hz_obj does to actor a standing on it */
+static void md_hazard_hit(int a,int t)
+{   int oi=g_hz_obj, k, q, d=0, mode=0, n, hp;
+    (void)t; g_hz_done[a]=1;
+    if(oi<0 || md_unharmed(a) || !g_ahp[a]) return;
+    k=g_wobj[oi].obj_n; hp=g_ahp[a];
+    if(k==168) d=se_rand(1,20);
+    else if(k==209){ if(a==6) return; mode=3; d=md_roll(hp/2,se_max_hp(a)/2); }
+    else if(k==215){ sfx_play(21,0); d=se_rand(1,20)+se_rand(1,20); }
+    else if(k==381) d=se_rand(1,10)+se_rand(1,10);
+    else if(k==463){ world_t*w=(world_t*)g_wp; int px=w?(int)w->px:0, py=w?(int)w->py:0, m=(w&&w->level)?0xff:0x3ff;
+        static const char*const SAY[8]={"Fire!","Frost!","Fire bomb!","Fragmentation bomb!","Steam jet!","Heat Ray!","Freeze Ray!","Acid!"};
+        static const int8_t SND[8]={9,10,11,11,25,10,10,26}, MODE[8]={3,1,3,0,3,3,1,0};
+        static const int16_t TILE[8]={0,0,0x107,0x106,0x104,0x16b,0x16a,0};
+        q=g_wobj[oi].quality; if(!q) q=se_rand(1,8);
+        if(q==20){ n=msg_end(); msgcat(n,g_msg[0]?"\nIt's hot here!":"It's hot here!"); d=se_rand(1,20); }
+        else { if((g_dos_slips?g_ahp[0]:hp)<2) return;                       /* slip 9: DOS tests actor 0's hit points */
+            if(q>=1&&q<=8){ int i=q-1; n=msg_end(); n=msgcat(n,g_msg[0]?"\n":""); msgcat(n,SAY[i]); mode=MODE[i];
+                if(i!=2&&i!=3) sfx_play(SND[i],0);
+                if(w&&(i==2||i==3)){ int ex[9],ey[9],ids[16], bx=(px+se_rand(0,2)-1)&m, by=(py+se_rand(0,1)-1)&m;
+                    sfx_play(SND[i],0); for(int j=0;j<9;j++){ ex[j]=bx+(j%3)-1; ey[j]=by+(j/3)-1; }
+                    (void)rays_from(w,bx,by,9,ex,ey,TILE[i],0,ids,16); }                        /* the burst hurts nobody here */
+                if(w&&i>=4&&i<=6){ int lx,ly, sx=(px+se_rand(0,2)+se_rand(0,2)-2)&m, sy=(py+se_rand(0,4)-5)&m;
+                    missile_fly(w,sx,sy,px,py,TILE[i],&lx,&ly); fx_clear(w); } }
+            d=md_roll(1,hp-2); } }
+    else return;
+    if(d) md_wound(mode,d,a,-1); }
 /* a thing that can be broken (DS:0xe5c), and the plants (DS:0xe86) */
 static const uint16_t MD_BREAKS[5]={179,388,307,300,217};   /* the plants: MD_PLANTS (DS:0xe86) */
 static void md_obj_wound(int mode,int dmg,int oi)
@@ -18859,7 +18890,7 @@ static void md_status_tick(void)
             c--; b[k==2]=(uint8_t)((b[k==2]&~(15<<sh))|(c<<sh));
             if(!c && member(a)){ sfx_play(50,0); msgcat(msg_end(),g_msg[0]?"\nA psychic power fades...":"A psychic power fades..."); } } } }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -23048,6 +23079,18 @@ int main(int argc, char **argv)
                       g_aint[a1]=1; n0=0; g_msg[0]=0; for(int t=0;t<400 && (g_md_berry[a1][0]&15);t++){ md_status_tick(); n0++; }
                       dbg_num("MD power fades=", !(g_md_berry[a1][0]&15) && strstr(g_msg,"A psychic power fades...")!=0 && (g_md_berry[a1][0]&0xf0)==(b0&0xf0));
                       g_md_berry[a1][0]=(uint8_t)b0; g_alevel[a1]=(int8_t)lv; g_aint[a1]=(uint8_t)in0; g_msg[0]=0; }
+                    { int a1=use_actor(), h0=g_ahp[a1], x0=0, y0=0, o, ok, sl=g_dos_slips;   /* MD's harmful things (md_combat.md §6) */
+                      #define MDHZ(on_,q_) do{ o=temp_obj_new((on_),0,x0,y0,(q_)); build_blocked(); memset(g_hz_done,0,sizeof g_hz_done); g_msg[0]=0; if(o>=0) hazard_check(&w,a1); }while(0)
+                      #define MDHZ_END() do{ if(o>=0) obj_destroy(o); build_blocked(); memset(g_hz_done,0,sizeof g_hz_done); g_ahp[a1]=(uint8_t)h0; }while(0)
+                      ok=actor_where(a1,&x0,&y0);
+                      g_ahp[a1]=200; MDHZ(209,0); dbg_num("MD hazard steam=", ok && o>=0 && g_ahp[a1]<200); MDHZ_END();
+                      g_ahp[a1]=200; MDHZ(215,0); dbg_num("MD hazard cable=", ok && o>=0 && g_ahp[a1]<=198 && g_ahp[a1]>=160); MDHZ_END();
+                      g_ahp[a1]=200; MDHZ(463,20); dbg_num("MD hazard hot=", ok && o>=0 && strstr(g_msg,"It's hot here!")!=0 && g_ahp[a1]<200 && g_ahp[a1]>=180); MDHZ_END();
+                      g_ahp[a1]=50; MDHZ(463,1); dbg_num("MD hazard trap=", ok && o>=0 && strstr(g_msg,"Fire!")!=0 && g_ahp[a1]<50 && g_ahp[a1]>=2); MDHZ_END();
+                      g_dos_slips=0; g_ahp[a1]=1; MDHZ(463,8); dbg_num("MD hazard trap spares=", ok && o>=0 && g_ahp[a1]==1 && !strstr(g_msg,"Acid!")); MDHZ_END(); g_dos_slips=sl;
+                      #undef MDHZ
+                      #undef MDHZ_END
+                      g_msg[0]=0; }
                     #undef MDCLEAN
                     #undef MDGONE
                     memcpy(g_ahp,hpk,sizeof hpk); sync_party_hp(); memcpy(g_aready[1],kr,sizeof kr); memcpy(g_md_q[1],kq,sizeof kq); memcpy(g_md_n[1],kn,sizeof kn); equip_refold(1);

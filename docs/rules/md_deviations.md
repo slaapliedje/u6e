@@ -25,6 +25,7 @@ back at each slip's site.
 | 6 | `Radium has already been installed.` when the power unit's frame is already past 0 | md_use.md §3aj | Tests a local word the routine never sets (-0xa): whatever the stack held, so a second block can be installed, raising the frame again |
 | 7 | Aligning the lenses at night waits until the coming 05:00 | md_use.md §3ak | Waits (28 - hour) x 60 + 60 - minute minutes, which from midnight to 05:00 runs to 05:00 of the next day, a day too long (the engine takes the wait modulo a day) |
 | 8 | The healing elixir aimed at the leader heals actor 1 | md_use.md §3am | Heals only on the picker's 0, the crosshair never moved off the leader; moved away and back it gives actor 1 and the elixir does nothing (L)ook takes both as `Yourself`). The engine's picker does not record whether the crosshair moved, so the DOS branch is not kept |
+| 9 | A trap (463) hurts only one with 2 hit points or more, so it never kills | md_combat.md §6 | Tests actor 0's hit points (the dream self, 200 at the start), not the one standing: at 1 hit point the roll of 1 to (hit points less 2) runs 1-65535 and kills |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 
