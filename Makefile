@@ -840,7 +840,8 @@ GAME_SRC := platform/detect.c platform/platmem.c platform/platfile.c platform/pl
 # $(1)=output .prg  $(2)=sources  $(3)=obj subdir  $(4)=extra CFLAGS  $(5)=extra link libs
 HYBRID_INC := -Iplatform -Irender -Iengine -Idataformats
 # U6E_RELEASE=1 (make release): the player's programs, without the headless test hooks (gamedemo.c TEST_REQ)
-REL_DEF := $(if $(U6E_RELEASE),-DU6E_RELEASE)
+# U6E_BOT=1 with it (make bot-prg): the bot's program, a release build that still reads the bot's three files
+REL_DEF := $(if $(U6E_RELEASE),-DU6E_RELEASE) $(if $(U6E_BOT),-DU6E_BOT)
 define HYBRID_BUILD
 	@mkdir -p $(BUILD)/$(3)
 	@for s in $(2); do o=$(BUILD)/$(3)/`echo $$s | tr / _`.o; \
@@ -1053,7 +1054,7 @@ $(eval $(call SHOT_WOU,md,MD,world-md))
 # The bot's quick check after a change (docs/design/bot_harness.md §5b): U6 castle + bridge against
 # the baseline in build/bot-baseline (take it at a good commit: tools/bot/smoke.sh baseline), and
 # the Savage Empire smoke run. The SE talk sweep is separate: python3 tools/bot/se.py OUT talk.
-bot-smoke: game-falcon convkw $(BUILD)/mksave world-se $(BUILD)/NEWDESK.INF
+bot-smoke: bot-prg convkw $(BUILD)/mksave world-se $(BUILD)/NEWDESK.INF
 	tools/bot/smoke.sh
 
 # SE conversations on the VM (converse.md §6c): stage SETALK.BIN in a copy of the SE run folder, talk to
@@ -1464,10 +1465,18 @@ st-disks-tt:
 # the player's zip: programs + CONVERT.TOS, no game data (needs no refdata to build)
 .PHONY: release
 # The programs are built apart, in $(BUILD)/rel, with U6E_RELEASE: no test hooks (about 250 KB less
-# code; a 4 MB ST needs it). make check and the bot keep using the ordinary builds.
+# code; a 4 MB ST needs it). make check keeps using the ordinary builds; the bot uses bot-prg below.
 release:
 	$(MAKE) BUILD=$(BUILD)/rel U6E_RELEASE=1 convert game game-st game-vcard
 	PRG_BUILD=$(BUILD)/rel BUILD=$(BUILD) scripts/make-release.sh $(RELEASE_VERSION)
+
+# The bot's program (tools/bot: smoke.sh, se.py), $(BUILD)/bot/gamef.prg: the release Falcon build plus the
+# three files the bot stages (BOT.REQ, MAGIC.REQ, BOTTOUGH.TXT). The bot plays what a player runs, in a
+# player's memory: the dev build's test scenarios (~280 KB) had left a 4 MB Falcon 16 KB in play
+# (memory_streaming.md, 2026-12-08).
+.PHONY: bot-prg
+bot-prg:
+	$(MAKE) BUILD=$(BUILD)/bot U6E_RELEASE=1 U6E_BOT=1 game-falcon
 
 clean:
 	rm -rf $(BUILD)

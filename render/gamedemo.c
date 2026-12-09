@@ -47,8 +47,14 @@
 /* The headless test hooks: make check and the bot stage a file (*.REQ, *.BIN) and the game runs that
  * scenario. A player's folder holds none of them, so a release build (U6E_RELEASE) treats every one as
  * absent and the compiler drops the scenarios' code (about 200 KB a 4 MB ST needs for play).
- * MENU.REQ, MEMINFO.BIN, DIAG.REQ and the renderer switches stay: players and testers use them. */
-#ifdef U6E_RELEASE
+ * MENU.REQ, MEMINFO.BIN, DIAG.REQ and the renderer switches stay: players and testers use them.
+ * The bot's program (make bot-prg, U6E_BOT) is a release build that still reads the three files tools/bot
+ * stages, so the bot plays what a player runs, in a player's memory (memory_streaming.md, 2026-12-08). */
+#if defined(U6E_RELEASE) && defined(U6E_BOT)
+#define TEST_BOTFILE(name)   (__builtin_strcmp(name,"BOT.REQ")==0 || __builtin_strcmp(name,"MAGIC.REQ")==0 || __builtin_strcmp(name,"BOTTOUGH.TXT")==0)
+#define TEST_REQ(name,lenp)  (TEST_BOTFILE(name) ? plat_load_file(name,1,lenp) : ((void)(lenp), (void*)0))
+#define TEST_FSIZE(name)     0
+#elif defined(U6E_RELEASE)
 #define TEST_REQ(name,lenp)  ((void)(lenp), (void*)0)
 #define TEST_FSIZE(name)     0
 #else

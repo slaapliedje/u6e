@@ -366,9 +366,14 @@ the first two minutes), so the opened door stayed shut to the party.
 | Falcon, dev `gamef.prg`, now | 1,066 KB | 171 KB | 16 KB |
 | TT, release `GAME.PRG`, now | 786 KB | 361 KB | 205 KB |
 
-Players run the release program and keep about 200 KB in play on the tightest machine. The dev build is what
-the bot runs: at 16 KB in play, other transients (a level change, a save) are close to failing on a 4 MB
-machine, and MD's remaining engine adds code. Before the bot phase either the dev build gives back BSS (the
-headless checks' shared pair `g_tst_al0`/`g_tst_pl0`, 24 KB, is dev-only) or the bot runs a build without the
-make-check scenarios.
+Players run the release program and keep about 200 KB in play on the tightest machine. The dev build was what
+the bot ran: at 16 KB in play, other transients (a level change, a save) were close to failing on a 4 MB
+machine, and 10 KB more code (MD's lights) then cost the save template, so a new game had no opening
+gargoyles. **The bot now runs its own program**, `make bot-prg` (build/bot/gamef.prg): the release Falcon build
+with only the three files the bot stages still read (`U6E_BOT`, gamedemo.c `TEST_REQ`; the names are folded at
+compile time, so the other scenarios' code is dropped as in a release). 765 KB of code; 1891 KB of pool at boot
+on the 4 MB Falcon (the dev build: 1560). The bot so plays what a player runs, in a player's memory; make check
+keeps the dev build. The smoke's U6 run plays the same as the baseline taken with the dev build; three long
+conversation texts end a character sooner, because the status line's free-pool field has three digits now
+(tools/bot/tcmp.py compares such texts up to the shorter one).
 

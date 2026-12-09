@@ -5,8 +5,8 @@
   se.py OUT [--from CKPT] [segment | save:CKPT ...]   segments: smoke, talk, and the route's chapters
                                                      (docs/design/se_walkthrough.md; default: smoke talk)
 
-SE_START=x,y starts the party there (a pack built with that start). The drive folder (BOT_SE_HD, default build/se-bot) is rebuilt from build/SE.PAK and build/gamef.prg
-each run: `make world-se build/gamef.prg` first. smoke boots SE and checks that walking, looking,
+SE_START=x,y starts the party there (a pack built with that start). The drive folder (BOT_SE_HD, default build/se-bot) is rebuilt from build/SE.PAK and the
+bot's program build/bot/gamef.prg each run: `make world-se bot-prg` first. smoke boots SE and checks that walking, looking,
 talking and save/restore answer; talk speaks every keyword of every scripted actor it can walk to
 (BOTTOUGH.TXT: the party takes no damage, so the jungle does not end the sweep)."""
 import json, os, shutil, signal, subprocess, sys, time
@@ -48,7 +48,7 @@ def prepare(hd, tough, start=None):
     if os.path.isdir(hd): shutil.rmtree(hd)
     os.makedirs(hd)
     b = os.path.join(ROOT, 'build')
-    prg = {'st': ('gamest.prg', 'GAMEST.PRG'), 'tt': ('game.prg', 'GAME.PRG')}.get(MACHINE, ('gamef.prg', 'GAMEF.PRG'))
+    prg = {'st': ('gamest.prg', 'GAMEST.PRG'), 'tt': ('game.prg', 'GAME.PRG')}.get(MACHINE, ('bot/gamef.prg', 'GAMEF.PRG'))   # the Falcon: make bot-prg
     for src, dst in (('SE.PAK', 'U6.PAK'), ('SAVE.SE', 'SAVE.000'), prg, ('NEWDESK.INF', 'NEWDESK.INF')):
         shutil.copyfile(os.path.join(b, src), os.path.join(hd, dst))
     if start:
