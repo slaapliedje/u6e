@@ -2,20 +2,25 @@
 
 Games: Martian Dreams (U6's U)se is usecode_use.md, Savage Empire's se_use.md)
 Implemented by: /render gamedemo.c — `gl_md` `.use` / `.use_pack` (`md_use_map`, `md_use_pack`, `md_use_go`,
-`md_use_target`), the tables `MD_USES` and `MD_RULES`
+`md_use_target`), the tables `MD_USES` and `MD_RULES`; the lights `md_light_with`, `md_h_douse`, `md_h_burn`,
+`md_pyre`, `md_h_oil`, and `gl_md` `.take_off` / `.burn_tick` / `.ambient` (`md_take_off`, `md_burn_tick`,
+`md_ambient`); a readied thing's quality `g_md_q`
 Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 
 > Provenance
 > - Derived from : READING the user's own DOS Martian Dreams GAME.EXE (md.bin): U)se 0x261ac, the dispatch
 >                  0x25f0d and its helpers 0x25c31 (gather), 0x25cfe (asks?), 0x25dcd/0x25d73 (match), 0x25e6d/
 >                  0x25e47 (choose); the tables at image 0x2e080 (objects) and 0x2e670 (rules); the handlers in
->                  the overlays 86, 93 and 95 (addresses below are the overlays' linear addresses, md_ovl.bin).
+>                  the overlays 84, 86, 93 and 95 (addresses below are the overlays' linear addresses, md_ovl.bin);
+>                  for the lights also the time routine 0x12b27 (the burn-down, the level of light 0x138f8), the
+>                  unready routine 0x221e8 / 0x2213d, the find routine 0x1bc7e, the lists DS:0xd80 (unlit lights),
+>                  DS:0xd8a (lit lights), DS:0xd94 (what burns) and the creature table at 0x2de50 (flags at +0x1c6).
 >                  The disassembly stays outside the repo.
 > - References   : se_use.md (Savage Empire: one switch, not a table)
 > - Tools        : objdump -m i8086; the RE workspace's mdread.py, md_usetab.py; tools/objsurvey (names)
 > - Validated by : `make check-md-use` (MD use ... wants)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-08
+> - Last updated : 2026-12-08 (the lights, §3e-§3i)
 
 ## 1. The front (0x261ac)
 
@@ -72,6 +77,75 @@ Locked (quality bit 0x80): `It is apparently locked.` Else by frame:
 | 4, 5 | 7 | stays |
 | 6, 7 | 5 | stays |
 
+### 3e. Lights: lighting, refuelling, putting out (rules 28, 29, 30, 63)
+A light's KIND says whether it burns: torches 109 / lit torch 110, candlestick 111 / lit candle 112, candelabra
+113 / lit candelabra 114, oil lamp 115 / lit oil lamp 116, lantern 117 / lit lantern 118. Its QUALITY is its
+fuel in minutes (the look reads it, md_look.md). A readied thing keeps its quality (and the save writes it).
+
+**Lighting (rule 29, 0x5f4be): a lighter (matches 107, the tinder box 108 or a burning light) On an unlit light.**
+1. The light in the pack goes into a hand of its carrier first: from a pile of torches a new torch (unburnt,
+   1b09:12ee), anything else itself (the ready routine 2077:172c). No free hand: `Your hands are full.` (a line
+   before; sound 5) and nothing more.
+2. `(using <lighter>)` (DOS starts it with a back-quote, left out as in §3c); matches are named `a match`.
+3. If the light has no fuel: the oil lamp and the lantern need a can of lamp oil 124 in the pack of whoever holds
+   the light (on the map: the leader), at any depth but not readied (0x1bc7e). None: `There is no fuel.` (a line
+   before; sound 5), and the light stays unlit (in the hand, if step 1 put it there); else one can is used. The
+   new fuel: the oil lamp 255, the lantern 180, the candlestick and candelabra 100, a torch 180. A light with
+   fuel left keeps it.
+4. The light turns to its lit kind (its frame kept). A match used to light it is used up (one from the pile);
+   the tinder box and a burning light are not.
+
+**An unlit light used alone (rule 28, 0x5f75a):** the leader's tinder box, else a match, does step 1-4. Neither:
+`Nothing to light the <name> with.` (a line before; sound 5).
+
+**Lamp oil On the oil lamp or the lantern (rule 30, 0x5f7ce),** lit or not: the lantern with 126 or more, the oil
+lamp with 178 or more: `It's already full.` (a line before; sound 5). Else one can is used and the fuel becomes
+180 (lantern) or 255 (oil lamp).
+
+**A burning light used On a burning light (rule 63, 0x5f340):**
+- On another one: `It's already lit.`
+- On itself: a lit torch (kind 110, any frame) in hand: `No.` (it is put out by taking it off, §3g); a lit
+  torch on the map or in the pack is gone: `A torch burns out.` Any other light turns to its unlit kind, its
+  fuel kept: `The <unlit name> is extinguished.`
+
+### 3f. Burning down (the time routine 0x12b27)
+The time routine runs with the minutes that pass; the turn loop calls it with one minute each time every actor
+has used its movement points (0x1ad88), i.e. once a world turn. For each party member, each burning light in
+hand (readied): half the time (a roll of 0 or 1) it burns: fuel over the minutes passed: the minutes are taken
+off; else it runs out: the lit oil lamp and lit lantern turn unlit with no fuel, `The <unlit name> is out of
+fuel.`; a lit torch, lit candle or lit candelabra is gone, `<lit name> went out.` (DOS prints the name without
+an article or capital; §6). Lights on the map or in the pack do not burn down. (The same routine's heat, cold and
+air checks are item 13f's.)
+
+### 3g. Taking off (the unready routine 0x221e8, 0x2213d)
+`Unready-<name>`, a new line, then:
+- the winged shoes 15: `They won't come off!` and they stay;
+- a lit torch (110, frame 0): a blank line, `A torch burns out.`, and it is gone;
+- any other burning light (DS:0xd8a): rule 63 on itself (`The <unlit name> is extinguished.`), then it comes
+  off into the pack as anything does, its fuel kept.
+
+### 3h. The level of light (0x138f8, at the end of the time routine)
+By the clock (minutes since midnight): before 6:40 and after 18:00, 0; 6:40-7:19 (minutes-400)/10+2; 7:20-17:20
+7 (full); 17:21-18:00 (1080-minutes)/10+2. Below the surface (any level over 0): 0. Then, under 4, the
+brightest light any party member has readied sets it: the light bits of its tile (tile flags 2, bits 0-1): the
+lit torch, candle and candelabra 1, the lit oil lamp and lantern 2. The view lights a radius of the level about
+the leader (lighting.md §2). Lights on the map light their own tiles as in U6.
+
+### 3i. A flame On anything (rule 19, 0x5f437)
+Used by matches, the tinder box and the burning lights; nothing is used up.
+- What burns (DS:0xd94: dollars 24, rubles 132, photograph 185, thread 62, box of cigars 101, matches 107, book
+  148, map 150, note 151, wormsbane seeds 158, scroll 243, live Martian seed 252, pile of coal 444, huge lump of
+  coal 447, chunk of ice 256 (sic)): `You incinerated the <name>.` (a line before), sound 9, and the whole of
+  it is gone.
+- Rubles: `The paper money flares into a great pyre!` On the map (0x52473) a fire starts on their tile and the
+  pyre (0x5266c, 0x5252f) burns a generation at a time: on each burning tile sound 9; everyone standing there
+  whose creature flags (0x2de50+0x1c6) have 0x80 or 0x4000 takes 1-10 (the routine 7d1:1d64, kind 3) — except
+  kind 343, the table's first entry (§6); everything there that burns is gone; for each pile of rubles burnt
+  there, every one of the eight neighbouring tiles with rubles on it catches fire in the next generation; the
+  fire then goes out. It ends when a generation sets nothing alight. Rubles in the pack: their carrier takes
+  1-10 (§6) and they are gone.
+- Anything else, actors included: `It has no effect.` (sound 5).
+
 ## 4. The rules
 
 | rule | On | To | used by | handler | built |
@@ -95,7 +169,7 @@ Locked (quality bit 0x80): `It is apparently locked.` Else by frame:
 | 16 | 444 pile of coal | 233 furnace | 66 267 | 0x5c729 | |
 | 17 | 86 wooden crate | — | 102 272 273 | 0x5b7c9 | |
 | 18 | 427 hatch | — | 102 272 | 0x5b867 | |
-| 19 | any | — | 107 108 110 112 114 116 118 | 0x5f437 | |
+| 19 | any | — | 107 108 110 112 114 116 118 | 0x5f437 || built §3i |
 | 20 | 251 covered martain seed | — | 50 54 55 71 72 242 264 | 0x5b99d | |
 | 21 | 130 oxium geode | — | 51 52 231 273 | 0x5bafc | |
 | 22 | 83 brass chest, 85 obsidian box, 87 steamer trunk, 304 open brass trunk | — | 51 52 231 273 | 0x5b7c9 | |
@@ -104,9 +178,9 @@ Locked (quality bit 0x80): `It is apparently locked.` Else by frame:
 | 25 | — | — | 333 | 0x5d583 | |
 | 26 | — | — | 73 74 75 76 | 0x60818 | |
 | 27 | — | — |  | 0x60b14 | |
-| 28 | — | — | 109 111 113 115 117 | 0x5f75a | |
-| 29 | 111 candlestick, 113 candelabra, 117 lantern, 115 oil lamp, 109 torches | — | 107 108 110 112 114 116 118 | 0x5f4be | |
-| 30 | 117 lantern, 118 lit lantern, 115 oil lamp, 116 lit oil lamp | — | 124 | 0x5f7ce | |
+| 28 | — | — | 109 111 113 115 117 | 0x5f75a || built §3e |
+| 29 | 111 candlestick, 113 candelabra, 117 lantern, 115 oil lamp, 109 torches | — | 107 108 110 112 114 116 118 | 0x5f4be || built §3e |
+| 30 | 117 lantern, 118 lit lantern, 115 oil lamp, 116 lit oil lamp | — | 124 | 0x5f7ce || built §3e |
 | 31 | — | — | 411 | 0x5f8a2 | |
 | 32 | — | — | 94 | 0x5fd5b | |
 | 33 | — | — | 96 | 0x5e4c9 | |
@@ -139,7 +213,7 @@ Locked (quality bit 0x80): `It is apparently locked.` Else by frame:
 | 60 | any | — | 124 235 | 0x60520 | |
 | 61 | 290 power unit, 448 block of radium | — | 448 | 0x5ca20 | |
 | 62 | 258 dirt pile | 257 hole | 66 267 | 0x5c2bc | |
-| 63 | 118 lit lantern, 112 lit candle, 114 lit candelabra, 116 lit oil lamp, 110 lit torch | — | 110 112 114 116 118 | 0x5f340 | |
+| 63 | 118 lit lantern, 112 lit candle, 114 lit candelabra, 116 lit oil lamp, 110 lit torch | — | 110 112 114 116 118 | 0x5f340 || built §3e |
 | 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | |
 | 65 | 287 metal woman | — | 426 | 0x5b957 | |
 | 66 | — | — | 286 | 0x5ea08 | |
@@ -288,10 +362,26 @@ Locked (quality bit 0x80): `It is apparently locked.` Else by frame:
 - What DOS's target picker (0x25972) allows (reach, actors, the pack) is not yet read; the engine takes the
   thing under the crosshair or a pack row, an actor first.
 - The handlers not yet built answer `Nothing happens.` (an engine stand-in, not DOS's words).
+- SLIP (intent built): rubles burnt in the pack hurt actor 0 in DOS (0x52507 pushes 0), a slot no actor fills
+  (the time routine skips it); the engine hurts their carrier, as the flaring money evidently means. DOS branch:
+  hurt no one.
+- Possible slip (DOS kept): the pyre spares creature kind 343 ("yourself", one of the two Avatar kinds), because
+  the creature lookup's index 0 is taken for "none" (0x52573). Not yet decided whether to keep.
+- Possible slip (DOS kept): `<lit name> went out.` has no article or capital (`lit torch went out.`).
+- The pyre's fires burn in the order the engine finds them (DOS: by object slot, highest first); the number of
+  times someone standing in it is hurt can differ when two piles set the same tile alight.
+- The ready routine DOS uses to put a light into a hand (2077:172c) is not yet read: the engine only finds a
+  free hand (no weight check, no message).
+- The pyre's fire is shown a moment on each burning tile (the engine's one-tile overlay); DOS draws the fire
+  objects it creates and waits (26d3:104).
 
 ## 7. Test hook
 `make check-md-use`: `MD use crate opens`, `MD use door opens`, `MD use automatic door`, `MD use gate`,
-`MD use can't be used`.
+`MD use can't be used`; the lights: `MD use nothing to light with`, `torch lit with a match`, `torch burns out`,
+`lantern no fuel`, `lantern burns oil`, `oil fills the lantern`, `oil already full`, `lantern put out`, `book
+incinerated`, `flame no effect`, `rubles pyre`, `candle went out`, `lantern out of fuel`, `light level`, `readied
+lantern put out`, `lamp taken off goes out`, `lit torch taken off`, `candle into the hand`.
 
 ## Status
-IN PROGRESS: the dispatch and the tables built; handlers 34, 44, 56, 70 built; the rest to read.
+IN PROGRESS: the dispatch and the tables built; handlers 19, 28, 29, 30, 34, 44, 56, 63, 70 built (with the
+lights' burn-down, taking off and level of light); the rest to read.

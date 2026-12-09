@@ -183,6 +183,8 @@ typedef struct GameLayer {
     void (*ready_on)(int a,int on);                             /* a readied thing takes effect (equipment.md §8) */
     void (*ready_off)(int a,int on);                            /* a readied thing comes off */
     void (*unreadied)(int a,int on);                            /* it is back in the pack (SE's flintlock keeps its load) */
+    int  (*take_off)(int a,int slot);                           /* the game takes it off itself (MD's lights, md_use.md §3g); 1 = done */
+    int  (*ambient)(const world_t*w);                           /* the game's own level of light, 0..7 (MD, md_use.md §3h) */
     int  (*ready_fr)(int a,int on);                             /* the frame a readied thing shows (SE's loaded flintlock); NULL = 0 */
     void (*ready_tick)(void);                                   /* what readied things do each turn */
     int  (*theft)(const world_t*w,int idx);                     /* taking this is theft (usecode_use.md, Theft); 0 = never */
@@ -383,6 +385,7 @@ static int16_t g_play_obj[U6_MAX_ACTORS];    /* the instrument under a musician 
 static uint8_t g_wt_keep[U6_MAX_ACTORS];     /* the worktype to return to after a retreat */
 static uint8_t g_res_q[8]; static int g_res_n;           /* who rises when the words are over */
 static uint16_t g_aready_id[U6_MAX_ACTORS][EQ_NSLOTS];  /* what a readied thing holds hangs on this id (a staff's charges) */
+static uint8_t  g_md_q[U6_MAX_ACTORS][EQ_NSLOTS];       /* MD: a readied thing's quality (a light's minutes of fuel; md_use.md §3e) */
 static uint16_t g_aseq[U6_MAX_ACTORS][EQ_NSLOTS], g_rseq=4000;   /* when each thing was readied */
 static int8_t g_pts[U6_MAX_ACTORS];          /* each one's movement points */
 static uint8_t g_sched_st[U6_MAX_ACTORS];    /* 0 at its post; 1 about to set out; 2 on its way (combat.md §8b) */
@@ -702,7 +705,7 @@ static int            g_pending_verb;      /* 0/'L'/'G'/'U'/'T'/'M' awaiting a t
 #define SEON_MDTO 19                                        /* MD's "To -" */
 #define SEON_OFFER 16                                       /* the totems' offering (0x12ef7, se_invoke.md) */
 static int g_se_on;                                       /* SE's "On " prompt (se_use.md §5): which handler asks */
-static int se_on_map(world_t*w,int dx,int dy); static int se_on_pack(world_t*w,int row); static int md_use_target(int idx,int row,int act); static int se_under(int tx,int ty);
+static int se_on_map(world_t*w,int dx,int dy); static int se_on_pack(world_t*w,int row); static int md_use_target(int idx,int row,int act); static int md_use_target_at(int idx,int row,int act,int ra,int rs); static int se_under(int tx,int ty);
 static int            g_fx_on;             /* one-tile overlay drawn over everything: a cannonball in flight / a burst (cannons.md §1) */
 #define TILE_TARGET_CURSOR 365               /* the A)ttack crosshair (combat.md §6b) */
 /* the moongate walk (moongates.md §2b): phases 0 none, 1 walking in, 2 a member dissolving on the gate,
@@ -4617,6 +4620,7 @@ static int g_light_force=-1;                                 /* a flash: this le
 static int ambient_level(const world_t*w)
 {   int mn=clock_minutes(w), hour=mn/60, m=mn%60, a;
     if(g_light_force>=0) return g_light_force;
+    if(g_gl->ambient) return g_gl->ambient(w);
     if(eclipse_now()||hour<5||hour>19||(w->level>=1&&w->level<=4)) a=0;
     else if(hour==5) a=m/10+1; else if(hour==19) a=(59-m)/10+1; else a=7;
     if(a<4){ if(g_spell_light_turns>0) a=4;
@@ -9609,7 +9613,7 @@ static void equip_to_member(int pi)
     int bset=g_ow.inv[g_inv_sel].quality;
     if(g_gl->ready_ok && equip_class(on)>=0){ int n=msgcat(0,"Ready-"); n=msgcat(n,dn); if(!g_gl->ready_ok(a,on,n)) return; g_msg[0]=0; }
     int r=equip_ready(g_aready[a], on);
-    if(r>=0){ g_aseq[actor_real(a)][r]=++g_rseq; g_aready_id[a][r]=g_ow.inv[g_inv_sel].id; }
+    if(r>=0){ g_aseq[actor_real(a)][r]=++g_rseq; g_aready_id[a][r]=g_ow.inv[g_inv_sel].id; g_md_q[a][r]=g_ow.inv[g_inv_sel].quality; }
     if(ON_IS(on,g_wko.spellbook) && r>=0) g_abook[a][r==EQ_ARM2?1:0]=(uint8_t)bset;
     { int n=msgcat(0,"Ready-"); n=msgcat(n,dn);
       if(r==EQUIP_ENOTREADIABLE){ msgcat(n,"\nCan't be readied!"); return; }
@@ -9625,12 +9629,14 @@ static void equip_to_member(int pi)
 static int equip_take_off(int a, int slot)
 {
     if(slot>=0 && slot<EQ_NSLOTS && g_aready[a][slot]==76){ msgcat(0,"Magical energy prevents you from removing the amulet."); return 1; }   /* equipment.md §8 */
+    if(g_gl->take_off && slot>=0 && slot<EQ_NSLOTS && g_aready[a][slot] && g_gl->take_off(a,slot)) return 1;
     int on=equip_unready(g_aready[a], slot);
     if(!on) return 0;
     if(ON_IS(on,g_wko.spellbook)){ int i2=slot==EQ_ARM2?1:0, st=g_abook[a][i2]; g_abook[a][i2]=0; g_cg.player_objq[on]=(uint8_t)st; g_add_to=a; inv_add_objn(on,1); g_add_to=1; g_cg.player_objq[on]=0; equip_refold(a); return 1; }
     ready_fx_off(a,on);
     if(ON_IS(on,g_on.torch) && g_torch_fuel[a]){ g_torch_fuel[a]=0; equip_refold(a); msgcat(0,"A torch burned out."); return 1; }   /* a lit torch taken off is used up (usecode_use.md) */
-    g_add_to=a; inv_add_objn(on,1); g_add_to=1;
+    { int mq=rules_game()==RULES_MD && !is_stackable(on); if(mq) g_cg.player_objq[on]=g_md_q[a][slot];   /* MD: its quality goes with it (a light's fuel) */
+      g_add_to=a; inv_add_objn(on,1); g_add_to=1; if(mq){ g_cg.player_objq[on]=0; g_md_q[a][slot]=0; } }
     if(g_gl->unreadied) g_gl->unreadied(a,on);
     equip_refold(a);
     { char dn[40]; obj_name((uint16_t)basetile(on),dn,sizeof dn);
@@ -13443,7 +13449,8 @@ static int panel_select_slot(world_t*w,int sl)
 {   int a=g_status_actor; uint16_t on=(a>=1&&a<U6_MAX_ACTORS)?g_aready[a][sl]:0;
     if(g_pending_verb=='A'){ char nm[24]; nm[0]=0; if(on) obj_name((uint16_t)basetile(on),nm,sizeof nm); attack_panel(w,nm); return 1; }
     if(!on) return 0;
-    if(g_pending_verb=='L'){ invitem_t it; it.in=0; it.id=0; it.seq=0; it.owner=1; it.obj_n=on; it.tile=(uint16_t)basetile(on); it.qty=1; it.quality=0; g_pending_verb=0; look_pack_item(&it); return 1; }
+    if(g_pending_verb=='L'){ invitem_t it; it.in=0; it.id=0; it.seq=0; it.owner=1; it.obj_n=on; it.tile=(uint16_t)basetile(on); it.qty=1; it.quality=rules_game()==RULES_MD?g_md_q[a][sl]:0; g_pending_verb=0; look_pack_item(&it); return 1; }
+    if(g_pending_verb=='X' && (g_se_on==SEON_MD||g_se_on==SEON_MDTO)){ g_pending_verb=0; g_pan_focus=0; (void)md_use_target_at(-1,-1,-1,a,sl); g_pending_verb=g_next_verb; g_next_verb=0; return 1; }   /* MD's On / To: a readied thing (md_use.md §2) */
     if(g_pending_verb=='U'){ g_pan_focus=0; g_use_readied=1; g_use_slot=sl; int pr=use_pack_item(w,on); g_use_readied=0; g_use_slot=-1;         /* a readied thing in use */
         g_pending_verb=g_next_verb?g_next_verb:(pr==2)?'O':(pr==3)?'P':(pr==4)?'C':0; g_next_verb=0; g_tcur_dx=g_tcur_dy=0; return 1; }
     if(g_pending_verb=='I'){ g_pending_verb=0; pick_take(w,-1,sl); return 1; }
@@ -13960,7 +13967,7 @@ static void pool_absorb(const uint8_t *d, int32_t n, int32_t ol, int only)
         int direct = (cur == b);
         if(direct && loc == 0x18){                            /* readied on the holder itself */
             { int rs=equip_ready(g_aready[owner], on);
-              if(rs>=0){ g_aseq[owner][rs]=(uint16_t)(3000-(o<3000?o:2999)); g_aready_id[owner][rs]=(uint16_t)(ON_IS(on,g_on.staff)?id_base+o+1:0); }
+              if(rs>=0){ g_aseq[owner][rs]=(uint16_t)(3000-(o<3000?o:2999)); g_aready_id[owner][rs]=(uint16_t)(ON_IS(on,g_on.staff)?id_base+o+1:0); g_md_q[owner][rs]=rules_game()==RULES_MD?b[7]:0; }
               if(ON_IS(on,g_wko.spellbook) && rs >= 0) for(int bi=0;bi<nbr;bi++) if(bookrec[bi]==o) g_abook[owner][rs==EQ_ARM2?1:0]=bookrs[bi]; }
             if(ON_IS(on,g_on.torch) && ((b[5] >> 2) & 0x3f) == 1) g_torch_fuel[owner] = b[6] ? b[6] : 1;   /* a lit torch relights with its fuel */
             if(ON_IS(on,g_on.invis_ring)) g_ainvis[owner] = 2;                    /* a worn invisibility ring hides its wearer at once (equipment.md §8) */
@@ -14017,7 +14024,7 @@ static int build_party_records(uint8_t *out)
         for(int sl = 0; sl < EQ_NSLOTS && nr < PARTY_REC_MAX; sl++) if(g_aready[a][sl]){
             int fr = 0, q = 0; if(ON_IS(g_aready[a][sl],g_on.torch) && g_torch_fuel[a]){ fr = 1; q = g_torch_fuel[a]; }   /* a lit torch: frame 1 + fuel (usecode_use.md) */
             int bs = ON_IS(g_aready[a][sl],g_wko.spellbook) ? g_abook[a][sl==EQ_ARM2?1:0] : 0; book = nr;
-            sav_encode_record(out + 8*nr++, 0x19, a, 0, 0, g_aready[a][sl], fr, q, 0);
+            sav_encode_record(out + 8*nr++, 0x19, a, 0, 0, g_aready[a][sl], fr, q, rules_game()==RULES_MD ? g_md_q[a][sl] : 0);   /* MD keeps a readied thing's quality (md_use.md §3e) */
             nr = book_children(out, nr, bs, book);
             if(g_aready_id[a][sl]) for(int j = 0; j < g_ow.ninv && nr < PARTY_REC_MAX; j++) if(g_ow.inv[j].in == g_aready_id[a][sl]) nr = party_row_records(out, nr, j, book); } }
     if(g_keg_carried && nr < PARTY_REC_MAX) sav_encode_record(out + 8*nr++, 0x11, 1, 0, 0, g_on.keg, 1, 1, 0);   /* a lit keg in the pack: frame 1 (usecode_use.md) */
@@ -17314,12 +17321,17 @@ static const MdUse MD_USES[125]={
 {283,{57,255}},{441,{39,255}},{50,{20,255}},{51,{21,22,255}},{418,{23,255}},{104,{34,255}},{45,{40,255}},{455,{54,255}},{448,{61,255}},{87,{34,255}},{323,{64,255}},{148,{1,255}},{235,{37,60,255}},{83,{34,255}},{304,{34,255}},{77,{64,255}},{160,{42,71,255}},{75,{26,255}},{199,{64,255}},{184,{64,255}},{124,{30,60,255}},{113,{28,255}},{111,{28,255}},{333,{25,255}},{222,{44,255}},{444,{64,255}},{70,{255}},{280,{57,255}},{288,{64,255}},{331,{53,255}},{440,{64,255}},{282,{57,255}},{121,{55,255}},{144,{46,255}},{241,{40,255}},{152,{44,255}},{181,{70,255}},{231,{3,21,22,255}},{119,{48,255}},{427,{64,255}},{147,{69,255}},{426,{65,255}},{240,{40,255}},{67,{9,10,11,255}},{296,{52,255}},{443,{64,255}},{54,{20,255}},{117,{28,255}},{114,{29,19,63,255}},{112,{29,19,63,255}},{118,{29,19,63,255}},{116,{29,19,63,255}},{110,{29,19,63,255}},{196,{24,255}},{272,{17,18,255}},{293,{64,255}},{284,{34,255}},{273,{21,22,17,255}},{263,{9,10,11,255}},{264,{20,255}},{267,{9,10,11,12,13,14,15,16,62,255}},{327,{9,10,11,255}},{265,{255}},{242,{20,255}},{266,{255}},{261,{49,255}},{55,{20,255}},{227,{56,255}},{88,{68,255}},{150,{43,255}},{107,{29,19,255}},{151,{1,255}},{85,{34,255}},{115,{28,255}},{131,{64,255}},{212,{50,255}},{324,{74,255}},{74,{26,255}},{458,{45,255}},{65,{9,10,11,255}},{165,{36,255}},{69,{255}},{53,{8,255}},{401,{2,255}},{399,{35,255}},{102,{17,18,255}},{449,{47,73,255}},{68,{255}},{123,{51,255}},{442,{64,255}},{78,{64,255}},{332,{51,255}},{38,{2,255}},{12,{67,255}},{72,{20,255}},{243,{1,255}},{71,{20,255}},{96,{33,255}},{409,{36,255}},{421,{44,255}},{66,{9,10,11,12,13,14,15,16,62,255}},{52,{7,21,22,255}},{179,{56,255}},{76,{26,255}},{286,{66,255}},{94,{32,255}},{138,{41,255}},{311,{24,255}},{312,{24,255}},{411,{31,255}},{106,{0,255}},{73,{26,255}},{281,{57,255}},{206,{38,255}},{108,{29,19,255}},{136,{2,255}},{109,{28,255}},{314,{38,255}},{220,{72,255}},{129,{49,255}},{128,{48,255}},{86,{34,255}},{157,{58,255}},{158,{59,255}},{135,{4,5,6,255}}};
 
 static int md_search(int idx,int n);
-static struct { int idx, row, nc, on_n, on_idx, on_row, on_act; uint8_t c[10]; } g_mdu;
+/* a thing in U)se: on the map (idx), a pack row (row) or readied (actor ra's slot rs); the target may be an actor */
+static struct { int idx, row, ra, rs, nc, on_n, on_idx, on_row, on_act, on_ra, on_rs; uint8_t c[10]; } g_mdu;
 static int md_rule_asks(int r,int to){ return (to?MD_RULES[r].to:MD_RULES[r].on)[0]!=-1; }
 static int md_rule_takes(const int16_t*l,int on){ if(l[0]==-2) return 1; if(l[0]==-1) return on<0; for(int i=0;l[i]!=-1;i++) if(l[i]==on) return 1; return 0; }
 static int md_list_score(const int16_t*l){ return l[0]==-2?0:l[0]==-1?1:2; }
-static void md_use_name(int n0,int*n,int idx,int row,int act){   /* the article and the name (0x4bb6 + 0x1f7e9) */
-    uint16_t t=act>=0?npc_tile(act):idx>=0?g_wobj[idx].tile:g_ow.inv[row].tile; char nm[40]; (void)n0;
+static int mdth_on(int idx,int row,int ra,int rs){ return idx>=0?g_wobj[idx].obj_n:row>=0?g_ow.inv[row].obj_n:ra>=0?g_aready[ra][rs]:-1; }
+static uint16_t mdth_tile(int idx,int row,int ra,int rs,int act){ return (uint16_t)(act>=0?npc_tile(act):idx>=0?g_wobj[idx].tile:row>=0?g_ow.inv[row].tile:basetile(g_aready[ra][rs])); }
+static int mdth_q(int idx,int row,int ra,int rs){ return idx>=0?g_wobj[idx].quality:row>=0?g_ow.inv[row].quality:ra>=0?g_md_q[ra][rs]:0; }
+static int mdth_holder(int idx,int row,int ra){ (void)idx; return ra>=0?ra:row>=0?(g_ow.inv[row].owner?g_ow.inv[row].owner:1):use_actor(); }   /* on the map: the leader */
+static void md_use_name(int n0,int*n,int idx,int row,int act,int ra,int rs){   /* the article and the name (0x4bb6 + 0x1f7e9) */
+    uint16_t t=mdth_tile(idx,row,ra,rs,act); char nm[40]; (void)n0;
     *n=msgcat(*n,look_article(t)); obj_name(t,nm,sizeof nm); *n=msgcat(*n,nm); }
 /* the handlers built (§3) */
 static int md_h_container(int idx,int row,int n){
@@ -17347,10 +17359,110 @@ static int md_h_gate(int idx,int n){
     g_wobj[idx].tile=(uint16_t)(basetile(181)+NF[fr]); g_wobj[idx].x=(uint16_t)((g_wobj[idx].x+MX[fr])&1023);
     if(g_wobj[idx].dirty!=WOBJ_DIRTY_DROPPED) g_wobj[idx].dirty=WOBJ_DIRTY_STATE;
     build_blocked(); return 1; }
+/* ---- MD's lights (md_use.md §3e-§3h): a light's kind says lit or not, its quality its minutes of fuel ---- */
+static int md_lit(int on){ return on==110||on==112||on==114||on==116||on==118; }
+static int md_unlit(int on){ return on==109||on==111||on==113||on==115||on==117; }
+static int md_fresh(int on){ if(md_lit(on)) on--; return (on==111||on==113)?100:on==115?255:180; }   /* the fuel a light lit with none gets */
+static const uint16_t MD_FLAMMABLE[15]={24,132,185,62,101,107,148,150,151,158,243,252,444,447,256};   /* DS:0xd94 */
+/* a thing turns into another kind (its frame kept) with this quality */
+static void mdth_set(int idx,int row,int ra,int rs,int on,int q){
+    if(idx>=0){ int fr=se_frame(idx); moved_register(idx); g_wobj[idx].obj_n=(uint16_t)on; g_wobj[idx].tile=(uint16_t)(basetile(on)+fr); g_wobj[idx].quality=(uint8_t)q;
+        if(g_wobj[idx].dirty!=WOBJ_DIRTY_DROPPED) g_wobj[idx].dirty=WOBJ_DIRTY_STATE; build_blocked(); }
+    else if(row>=0){ int fr=(int)g_ow.inv[row].tile-basetile(g_ow.inv[row].obj_n); g_ow.inv[row].obj_n=(uint16_t)on; g_ow.inv[row].tile=(uint16_t)(basetile(on)+fr); g_ow.inv[row].quality=(uint8_t)q; }
+    else if(ra>=0){ g_aready[ra][rs]=(uint16_t)on; g_md_q[ra][rs]=(uint8_t)q; equip_refold(ra); } }
+/* one of a thing used up, or all of it; *track follows a later pack row when this one's row goes */
+static void mdth_take(int idx,int row,int ra,int rs,int all,int*track){
+    if(row>=0){ int h=g_ow.inv[row].qty?g_ow.inv[row].qty:1; if(track && *track>row && (all||h<=1)) (*track)--; }
+    if(idx>=0||row>=0) se_use_up(idx,row,all);
+    else if(ra>=0){ (void)equip_unready(g_aready[ra],rs); g_md_q[ra][rs]=0; equip_refold(ra); } }
+/* the first of this kind in actor a's pack, at any depth, not readied (0x1bc7e); -1 = none */
+static int md_pack_find(int a,int on){ npc_pack(a);
+    for(int i=0;i<g_ow.ninv;i++) if(g_ow.inv[i].obj_n==on && (g_ow.inv[i].owner?g_ow.inv[i].owner:1)==a) return i;
+    return -1; }
+/* rule 29 (0x5f4be): light T with the lighter L (matches, the tinder box or a burning light) */
+static int md_light_with(int lidx,int lrow,int lra,int lrs,int tidx,int trow,int tra,int trs,int n){
+    int ton=mdth_on(tidx,trow,tra,trs), lon=mdth_on(lidx,lrow,lra,lrs);
+    if(trow>=0){                                                    /* in the pack: first into a hand of its carrier */
+        int a=g_ow.inv[trow].owner?g_ow.inv[trow].owner:1, r=equip_ready(g_aready[a],ton);
+        if(r>=0 && r!=EQ_ARM && r!=EQ_ARM2){ (void)equip_unready(g_aready[a],r); r=-1; }
+        if(r<0){ msgcat(n,"\nYour hands are full."); sfx_play(5,0); return 0; }
+        g_aseq[actor_real(a)][r]=++g_rseq;
+        if(ton==109){ g_aready_id[a][r]=0; g_md_q[a][r]=0; }          /* a torch off its stack is a new one, unburnt (1b09:12ee) */
+        else { g_aready_id[a][r]=g_ow.inv[trow].id; g_md_q[a][r]=g_ow.inv[trow].quality; }
+        mdth_take(-1,trow,-1,0,0,&lrow); equip_refold(a); tra=a; trs=r; trow=-1; }
+    { char nm[40]; n=msgcat(n,"(using ");
+      if(lon==107) n=msgcat(n,"a match"); else { obj_name(mdth_tile(lidx,lrow,lra,lrs,-1),nm,sizeof nm); n=msgcat(n,nm); }
+      n=msgcat(n,")"); }
+    if(md_unlit(ton)){ int q=mdth_q(tidx,trow,tra,trs);
+        if(!q){
+            if(ton==115||ton==117){ int oil=md_pack_find(mdth_holder(tidx,trow,tra),124);   /* the lamp and the lantern burn oil */
+                if(oil<0){ msgcat(n,"\nThere is no fuel."); sfx_play(5,0); return 0; }
+                mdth_take(-1,oil,-1,0,0,&lrow); }
+            q=md_fresh(ton); }
+        mdth_set(tidx,trow,tra,trs,ton+1,q); }
+    if(lon==107) mdth_take(lidx,lrow,lra,lrs,0,0);                  /* one match is used */
+    return 1; }
+/* rule 28 (0x5f75a): an unlit light used alone: the leader's tinder box, else a match */
+static int md_h_light_self(int n){
+    int a=use_actor(), lr=md_pack_find(a,108); if(lr<0) lr=md_pack_find(a,107);
+    if(lr<0){ char nm[40]; obj_name(mdth_tile(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,-1),nm,sizeof nm);
+        n=msgcat(n,"\nNothing to light the "); n=msgcat(n,nm); msgcat(n," with."); sfx_play(5,0); return 0; }
+    return md_light_with(-1,lr,-1,0,g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,n); }
+/* rule 63 (0x5f340): a burning light used on itself goes out; on another light, it is already lit */
+static int md_h_douse(int n){
+    int idx=g_mdu.idx, row=g_mdu.row, ra=g_mdu.ra, rs=g_mdu.rs, on=mdth_on(idx,row,ra,rs);
+    if(g_mdu.on_act>=0 || g_mdu.on_idx!=idx || g_mdu.on_row!=row || g_mdu.on_ra!=ra || (ra>=0 && g_mdu.on_rs!=rs)){ msgcat(n,"It's already lit."); return 0; }
+    if(on==110){ if(ra>=0){ msgcat(n,"No."); return 0; }             /* a torch in hand is taken off to put it out */
+        mdth_take(idx,row,ra,rs,1,0); msgcat(n,"A torch burns out."); return 1; }
+    { char nm[40]; mdth_set(idx,row,ra,rs,md_lit(on)?on-1:on,mdth_q(idx,row,ra,rs)); obj_name(mdth_tile(idx,row,ra,rs,-1),nm,sizeof nm);
+      n=msgcat(n,"The "); n=msgcat(n,nm); msgcat(n," is extinguished."); }
+    return 1; }
+/* the rubles' pyre (0x52473, 0x5252f, 0x5266c): each burning tile hurts who stands in it, burns what burns there,
+ * and a pile of rubles burnt there sets every neighbouring pile alight, a generation at a time */
+static const uint16_t MD_NOBURN[7]={343,357,358,376,381,367,403};   /* creature flags 0x4080 clear, and the table's first kind (0x52584) */
+static void md_pyre(const world_t*w,int x,int y){
+    enum { CAP=96 }; int fx[2][CAP], fy[2][CAP], nf[2]={1,0}, g=0, span=(w->level==0)?U6_SURFACE_TILES:256;
+    fx[0][0]=x; fy[0][0]=y;
+    while(nf[g]){ nf[g^1]=0;
+        for(int f=0;f<nf[g];f++){ int tx=fx[g][f], ty=fy[g][f], rub=0;
+            fx_show(w,tx,ty,basetile(133),4); fx_clear(w); sfx_play(9,0);
+            for(int a=1;a<U6_MAX_ACTORS;a++){ int ax,ay;
+                if(a==1){ ax=(int)w->px; ay=(int)w->py; } else if(!actor_pos(a,&ax,&ay)) continue;
+                if(ax!=tx||ay!=ty||on_list(MD_NOBURN,7,actor_objn(a))) continue;
+                actor_wound(-1,a,1+(int)rng_range(&g_crng,10),0); }
+            for(int i=0;i<g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i];
+                if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=tx||o->y!=ty||!on_list(MD_FLAMMABLE,15,o->obj_n)) continue;
+                if(o->obj_n==132) rub++;
+                obj_destroy(i); }
+            for(int k=0;k<rub;k++) for(int dy=-1;dy<=1;dy++) for(int dx=-1;dx<=1;dx++){ int nx=(tx+dx)&(span-1), ny=(ty+dy)&(span-1), j=obj_idx_at(nx,ny,132);
+                if((dx||dy) && j>=0 && g_wobj[j].alive && nf[g^1]<CAP){ fx[g^1][nf[g^1]]=nx; fy[g^1][nf[g^1]]=ny; nf[g^1]++; } } }
+        g^=1; }
+    build_blocked(); }
+/* rule 19 (0x5f437): a flame on anything: what burns is incinerated, rubles flare into a pyre */
+static int md_h_burn(int n){
+    int idx=g_mdu.on_idx, row=g_mdu.on_row, ra=g_mdu.on_ra, rs=g_mdu.on_rs, on=g_mdu.on_act>=0?-1:mdth_on(idx,row,ra,rs);
+    if(on==132){ n=msgcat(n,"The paper money flares into a great pyre!");
+        if(idx>=0){ int x=g_wobj[idx].x, y=g_wobj[idx].y; md_pyre(g_wp,x,y); return 1; }
+        actor_wound(-1,mdth_holder(idx,row,ra),1+(int)rng_range(&g_crng,10),0);   /* in the pack: its carrier (DOS: actor 0; md_use.md §6) */
+        mdth_take(idx,row,ra,rs,1,0); return 1; }
+    if(on>=0 && on_list(MD_FLAMMABLE,15,on)){ char nm[40]; obj_name(mdth_tile(idx,row,ra,rs,-1),nm,sizeof nm);
+        n=msgcat(n,"\nYou incinerated the "); n=msgcat(n,nm); msgcat(n,"."); sfx_play(9,0); mdth_take(idx,row,ra,rs,1,0); return 1; }
+    msgcat(n,"It has no effect."); sfx_play(5,0); return 0; }
+/* rule 30 (0x5f7ce): lamp oil into the oil lamp (255) or the lantern (180), unless it is nearly full already */
+static int md_h_oil(int n){
+    int idx=g_mdu.on_idx, row=g_mdu.on_row, ra=g_mdu.on_ra, rs=g_mdu.on_rs, on=mdth_on(idx,row,ra,rs), q=mdth_q(idx,row,ra,rs);
+    if(((on==117||on==118) && q>=126) || ((on==115||on==116) && q>=178)){ msgcat(n,"\nIt's already full."); sfx_play(5,0); return 0; }
+    mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,0,&row);                 /* one can of oil is used */
+    mdth_set(idx,row,ra,rs,on,(on==117||on==118)?180:255); return 1; }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
-    case 34: return md_h_container(idx,row,n);
+    case 19: return md_h_burn(n);
+    case 28: return md_h_light_self(n);
+    case 29: return md_light_with(idx,row,g_mdu.ra,g_mdu.rs,g_mdu.on_idx,g_mdu.on_row,g_mdu.on_ra,g_mdu.on_rs,n);
+    case 30: return md_h_oil(n);
+    case 63: return md_h_douse(n);
+    case 34: if(idx<0&&row<0) return 0; return md_h_container(idx,row,n);
     case 44: return md_h_door(idx,n);
     case 56: return idx>=0?md_h_autodoor(idx,n):0;
     case 70: return idx>=0?md_h_gate(idx,n):0;
@@ -17359,45 +17471,80 @@ static int md_use_go(int n){   /* §2 step 4: the most particular rule left */
     int best=-1, bs=-1;
     for(int i=0;i<g_mdu.nc;i++){ int r=g_mdu.c[i], sc=md_list_score(MD_RULES[r].on)+md_list_score(MD_RULES[r].to); if(sc>=bs){ bs=sc; best=r; } }
     g_verb_pts=5; return best<0?0:md_use_run(best,n); }
-static int md_use_begin(int idx,int row,int n){
-    int on=idx>=0?g_wobj[idx].obj_n:g_ow.inv[row].obj_n, ask=0; char nm[40];
-    g_mdu.idx=idx; g_mdu.row=row; g_mdu.nc=0; g_mdu.on_n=-1; g_mdu.on_idx=g_mdu.on_row=g_mdu.on_act=-1;
+static int md_use_begin(int idx,int row,int ra,int rs,int n){
+    int on=mdth_on(idx,row,ra,rs), ask=0; char nm[40];
+    g_mdu.idx=idx; g_mdu.row=row; g_mdu.ra=ra; g_mdu.rs=rs; g_mdu.nc=0; g_mdu.on_n=-1; g_mdu.on_idx=g_mdu.on_row=g_mdu.on_act=g_mdu.on_ra=g_mdu.on_rs=-1;
     for(int k=0;k<(int)(sizeof MD_USES/sizeof*MD_USES);k++) if(MD_USES[k].obj==on)
         for(int j=0;MD_USES[k].r[j]!=255&&g_mdu.nc<10;j++){ int d=0; for(int i=0;i<g_mdu.nc;i++) if(g_mdu.c[i]==MD_USES[k].r[j]) d=1; if(!d) g_mdu.c[g_mdu.nc++]=MD_USES[k].r[j]; }
-    if(!g_mdu.nc){ obj_name(idx>=0?g_wobj[idx].tile:g_ow.inv[row].tile,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," can't be used."); g_verb_pts=0; return 0; }
+    if(!g_mdu.nc){ obj_name(mdth_tile(idx,row,ra,rs,-1),nm,sizeof nm); n=msgcat(n,nm); msgcat(n," can't be used."); g_verb_pts=0; return 0; }
     for(int i=0;i<g_mdu.nc;i++) if(md_rule_asks(g_mdu.c[i],0)) ask=1;
     if(ask){ g_se_on=SEON_MD; g_next_verb='X'; return 0; }
     return md_use_go(n); }
-/* "On - " / "To -" answered: an actor, a thing on the map, or a pack row (idx, row, act; all -1 = nothing) */
-static int md_use_target(int idx,int row,int act){
-    int to=g_se_on==SEON_MDTO, tn=act>=0?actor_objn(act):idx>=0?g_wobj[idx].obj_n:row>=0?g_ow.inv[row].obj_n:-1, k=0, n=msg_end(), ask=0;
+/* "On - " / "To -" answered: an actor, a thing on the map, a pack row or a readied thing (idx, row, act, ra/rs; all -1 = nothing) */
+static int md_use_target_at(int idx,int row,int act,int ra,int rs){
+    int to=g_se_on==SEON_MDTO, tn=act>=0?actor_objn(act):mdth_on(idx,row,ra,rs), k=0, n=msg_end(), ask=0;
     g_se_on=0;
     if(tn<0){ msgcat(n,"nothing!"); return 0; }
     for(int i=0;i<g_mdu.nc;i++){ int r=g_mdu.c[i]; if(md_rule_takes(to?MD_RULES[r].to:MD_RULES[r].on,tn)) g_mdu.c[k++]=(uint8_t)r; }
     g_mdu.nc=k;
-    if(!k){ n=msgcat(n,"\n"); md_use_name(0,&n,g_mdu.idx,g_mdu.row,-1);
-        if(!to){ n=msgcat(n," has no effect on "); md_use_name(0,&n,idx,row,act); msgcat(n,"."); }
-        else { n=msgcat(n," on "); md_use_name(0,&n,g_mdu.on_idx,g_mdu.on_row,g_mdu.on_act); n=msgcat(n," to "); md_use_name(0,&n,idx,row,act); msgcat(n," has no effect."); }
+    if(!k){ n=msgcat(n,"\n"); md_use_name(0,&n,g_mdu.idx,g_mdu.row,-1,g_mdu.ra,g_mdu.rs);
+        if(!to){ n=msgcat(n," has no effect on "); md_use_name(0,&n,idx,row,act,ra,rs); msgcat(n,"."); }
+        else { n=msgcat(n," on "); md_use_name(0,&n,g_mdu.on_idx,g_mdu.on_row,g_mdu.on_act,g_mdu.on_ra,g_mdu.on_rs); n=msgcat(n," to "); md_use_name(0,&n,idx,row,act,ra,rs); msgcat(n," has no effect."); }
         g_verb_pts=5; return 0; }
-    if(!to){ g_mdu.on_n=tn; g_mdu.on_idx=idx; g_mdu.on_row=row; g_mdu.on_act=act;
+    if(!to){ g_mdu.on_n=tn; g_mdu.on_idx=idx; g_mdu.on_row=row; g_mdu.on_act=act; g_mdu.on_ra=ra; g_mdu.on_rs=rs;
         for(int i=0;i<g_mdu.nc;i++) if(md_rule_asks(g_mdu.c[i],1)) ask=1;
         if(ask){ g_se_on=SEON_MDTO; g_next_verb='X'; return 0; } }
     return md_use_go(msgcat(n,"\n")); }
-static int md_use_map(int idx){ return md_use_begin(idx,-1,msgcat(msg_end(),"\n")); }
+static int md_use_target(int idx,int row,int act){ return md_use_target_at(idx,row,act,-1,-1); }
+static int md_use_map(int idx){ return md_use_begin(idx,-1,-1,-1,msgcat(msg_end(),"\n")); }
 static int md_use_pack(world_t*w,int on){
     int row=-1, a=g_status_actor>=1?g_status_actor:1; (void)w;
-    if(g_use_readied){ for(int k=0;k<g_ow.ninv&&row<0;k++) if(g_ow.inv[k].obj_n==on && (g_ow.inv[k].owner?g_ow.inv[k].owner:1)==a) row=k; }   /* a readied thing: the engine keeps it off the rows; use its kind */
+    if(g_use_readied && g_use_slot>=0 && g_use_slot<EQ_NSLOTS && g_aready[a][g_use_slot]==on){   /* a readied thing: itself, in its slot */
+        char nm[40]; int n=msgcat(0,"Use-"); obj_name((uint16_t)basetile(on),nm,sizeof nm); n=msgcat(n,nm); n=msgcat(n,"\n");
+        return md_use_begin(-1,-1,a,g_use_slot,n); }
+    if(g_use_readied){ for(int k=0;k<g_ow.ninv&&row<0;k++) if(g_ow.inv[k].obj_n==on && (g_ow.inv[k].owner?g_ow.inv[k].owner:1)==a) row=k; }
     else { if(g_inv_sel>=0 && g_inv_sel<g_ow.ninv && g_ow.inv[g_inv_sel].obj_n==on) row=g_inv_sel;
         else for(int k=0;k<g_ow.ninv && row<0;k++) if(g_ow.inv[k].obj_n==on) row=k; }
     { char nm[40]; int n=msgcat(0,"Use-"); obj_name(row>=0?g_ow.inv[row].tile:(uint16_t)basetile(on),nm,sizeof nm); n=msgcat(n,nm); n=msgcat(n,"\n");
       if(row<0){ int ok=0; for(int k=0;k<(int)(sizeof MD_USES/sizeof*MD_USES);k++) if(MD_USES[k].obj==on) ok=1; if(!ok){ n=msgcat(n,nm); msgcat(n," can't be used."); return 0; } msgcat(n,"Nothing happens."); return 0; }
-      return md_use_begin(-1,row,n); } }
+      return md_use_begin(-1,row,-1,-1,n); } }
 /* MD: what readying does besides (md_combat.md §1.4): the red throw rug is worn as a red cape; the tongs speak */
 static void md_ready_on(int a,int on)
 {   if(on==161) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==161) g_aready[a][sl]=162;
     if(on==136){ int n=(int)strlen(g_msg); msgcat(n,"\nThe tongs will now protect your hands."); } }
+/* MD: taking a thing off (0x221e8, 0x2213d; md_use.md §3g): the winged shoes will not come off; a lit torch burns
+ * out; another burning light goes out, then comes off as anything does */
+static int md_take_off(int a,int sl){
+    int on=g_aready[a][sl], n; char nm[40]; obj_name((uint16_t)basetile(on),nm,sizeof nm);
+    if(on!=15 && !md_lit(on)) return 0;
+    n=msgcat(0,"Unready-"); n=msgcat(n,nm); n=msgcat(n,"\n");
+    if(on==15){ msgcat(n,"They won't come off!"); return 1; }
+    if(on==110){ msgcat(n,"\nA torch burns out."); (void)equip_unready(g_aready[a],sl); g_md_q[a][sl]=0; equip_refold(a); return 1; }
+    obj_name((uint16_t)basetile(on-1),nm,sizeof nm); n=msgcat(n,"The "); n=msgcat(n,nm); msgcat(n," is extinguished.");
+    (void)equip_unready(g_aready[a],sl); g_cg.player_objq[on-1]=g_md_q[a][sl]; g_add_to=a; inv_add_objn(on-1,1); g_add_to=1; g_cg.player_objq[on-1]=0;
+    g_md_q[a][sl]=0; equip_refold(a); return 1; }
+/* MD: each turn a burning light in a member's hand burns a minute, half the time; at its last minute the lamp and
+ * the lantern go dark (unlit, no fuel), a torch or candle is gone (the time routine 0x12b27, one minute; §3f) */
+static void md_burn_tick(const world_t*w){ (void)w;
+    for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a<1||a>=U6_MAX_ACTORS) continue;
+        for(int sl=0;sl<EQ_NSLOTS;sl++){ int on=g_aready[a][sl], n; char nm[40];
+            if(!md_lit(on) || !rng_range(&g_crng,2)) continue;
+            if(g_md_q[a][sl]>1){ g_md_q[a][sl]--; continue; }
+            if(on==116||on==118){ g_aready[a][sl]=(uint16_t)(on-1); g_md_q[a][sl]=0; obj_name((uint16_t)basetile(on-1),nm,sizeof nm);
+                n=msgcat(0,"The "); n=msgcat(n,nm); msgcat(n," is out of fuel."); }
+            else { obj_name((uint16_t)basetile(on),nm,sizeof nm); n=msgcat(0,nm); msgcat(n," went out."); (void)equip_unready(g_aready[a],sl); g_md_q[a][sl]=0; }
+            equip_refold(a); } } }
+/* MD's level of light (0x138f8; §3h): 7 by day from 7:20 to 17:20, a step each ten minutes from 6:40 and to 18:00,
+ * none at night or below the surface; under 4 a light in a member's hands sets it to the light's own reach */
+static int md_ambient(const world_t*w){
+    int di=clock_minutes(w), a=0, m=0;
+    if(w->level<=0 && di>=400 && di<=1080) a=di<440?(di-400)/10+2:di>1040?(1080-di)/10+2:7;
+    if(a<4){ for(int p=0;p<g_nparty;p++){ int x=g_party[p].actor; if(x<1||x>=U6_MAX_ACTORS) continue;
+            for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[x][sl]){ int e=light_of(basetile(g_aready[x][sl])); if(e>m) m=e; } }
+        if(m) a=m; }
+    return a; }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -20952,6 +21099,53 @@ int main(int argc, char **argv)
                 MDU(181,2,0); (void)md_use_map(g); dbg_num("MD use gate=", se_frame(g)==1 && g_wobj[g].x==(uint16_t)((ox+1)&1023));
                 MDU(69,0,0); (void)md_use_map(g); dbg_num("MD use can't be used=", strstr(g_msg,"pitchfork can't be used.")!=0);
                 MDU(267,0,0); (void)md_use_map(g); dbg_num("MD use shovel asks On=", g_next_verb=='X' && g_se_on==SEON_MD); g_next_verb=0; g_se_on=0;
+                { int a=use_actor(), r, mr;                                   /* the lights (md_use.md §3e-§3h) */
+                  #define MDLIVE() do{ g_wobj[g].alive=1; g_wobj[g].dirty=0; g_wobj[g].qty=1; }while(0)
+                  pack_take(a,107,999); pack_take(a,108,999); pack_take(a,124,999);
+                  MDU(109,0,0); MDLIVE(); (void)md_use_map(g); dbg_num("MD use nothing to light with=", strstr(g_msg,"Nothing to light the torch with.")!=0 && g_wobj[g].obj_n==109);
+                  pack_new(a,107,0,3); MDU(109,0,0); MDLIVE(); (void)md_use_map(g);
+                  dbg_num("MD use torch lit with a match=", strstr(g_msg,"(using a match)")!=0 && g_wobj[g].obj_n==110 && g_wobj[g].quality==180 && pack_count(a,107)==2);
+                  g_msg[0]=0; (void)md_use_map(g); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                  dbg_num("MD use torch burns out=", strstr(g_msg,"A torch burns out.")!=0 && !g_wobj[g].alive);
+                  MDU(117,0,0); MDLIVE(); (void)md_use_map(g); dbg_num("MD use lantern no fuel=", strstr(g_msg,"There is no fuel.")!=0 && g_wobj[g].obj_n==117 && pack_count(a,107)==2);
+                  pack_new(a,124,0,2); MDU(117,0,0); MDLIVE(); (void)md_use_map(g);
+                  dbg_num("MD use lantern burns oil=", g_wobj[g].obj_n==118 && g_wobj[g].quality==180 && pack_count(a,124)==1 && pack_count(a,107)==1);
+                  g_wobj[g].quality=50; g_msg[0]=0; g_inv_sel=md_pack_find(a,124); (void)md_use_pack(&w,124); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                  dbg_num("MD use oil fills the lantern=", g_wobj[g].quality==180 && pack_count(a,124)==0);
+                  pack_new(a,124,0,1); g_msg[0]=0; g_inv_sel=md_pack_find(a,124); (void)md_use_pack(&w,124); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                  dbg_num("MD use oil already full=", strstr(g_msg,"It's already full.")!=0 && pack_count(a,124)==1);
+                  g_msg[0]=0; (void)md_use_map(g); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                  dbg_num("MD use lantern put out=", strstr(g_msg,"The lantern is extinguished.")!=0 && g_wobj[g].obj_n==117 && g_wobj[g].quality==180);
+                  MDU(148,0,0); MDLIVE(); g_inv_sel=md_pack_find(a,107); g_msg[0]=0; (void)md_use_pack(&w,107); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                  dbg_num("MD use book incinerated=", strstr(g_msg,"You incinerated the book.")!=0 && !g_wobj[g].alive);
+                  MDU(69,0,0); MDLIVE(); g_inv_sel=md_pack_find(a,107); g_msg[0]=0; (void)md_use_pack(&w,107); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                  dbg_num("MD use flame no effect=", strstr(g_msg,"It has no effect.")!=0 && g_wobj[g].alive);
+                  { int g2=-1; for(int i=0;i<g_ow.nobjs;i++) if(i!=g && g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE){ g2=i; break; }
+                    if(g2>=0){ MDU(132,0,0); MDLIVE(); g_wobj[g2].obj_n=132; g_wobj[g2].tile=(uint16_t)basetile(132); g_wobj[g2].qty=5; g_wobj[g2].x=(uint16_t)((ox+1)&1023); g_wobj[g2].y=(uint16_t)oy; g_wobj[g2].dirty=0; build_blocked();
+                      g_inv_sel=md_pack_find(a,107); g_msg[0]=0; (void)md_use_pack(&w,107); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                      dbg_num("MD use rubles pyre=", strstr(g_msg,"The paper money flares into a great pyre!")!=0 && !g_wobj[g].alive && !g_wobj[g2].alive); } }
+                  for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[a][sl]=0;
+                  r=equip_ready(g_aready[a],112); if(r>=0) g_md_q[a][r]=1;
+                  { int k=0; while(k<64 && r>=0 && g_aready[a][r]) { g_msg[0]=0; md_burn_tick(&w); k++; }
+                    dbg_num("MD use candle went out=", r>=0 && !g_aready[a][r] && strstr(g_msg,"lit candle went out.")!=0); }
+                  r=equip_ready(g_aready[a],118); if(r>=0) g_md_q[a][r]=1;
+                  { int k=0; while(k<64 && r>=0 && g_aready[a][r]==118) { g_msg[0]=0; md_burn_tick(&w); k++; }
+                    dbg_num("MD use lantern out of fuel=", r>=0 && g_aready[a][r]==117 && g_md_q[a][r]==0 && strstr(g_msg,"The lantern is out of fuel.")!=0); }
+                  if(r>=0){ g_aready[a][r]=118; g_md_q[a][r]=77; }
+                  { uint32_t c0=w.clock; w.clock=(uint32_t)((24u*60u*2u-(uint32_t)g_start_min)%(24u*60u)); mr=md_ambient(&w); w.clock+=12u*60u; int day=md_ambient(&w); w.clock=c0;
+                    dbg_num("MD use light level=", mr==2 && day==7); }
+                  g_status_actor=a; g_use_readied=1; g_use_slot=r; g_msg[0]=0; (void)md_use_pack(&w,118); g_use_readied=0; g_use_slot=-1;
+                  if(g_se_on==SEON_MD) (void)md_use_target_at(-1,-1,-1,a,r);
+                  dbg_num("MD use readied lantern put out=", r>=0 && g_aready[a][r]==117 && g_md_q[a][r]==77 && strstr(g_msg,"The lantern is extinguished.")!=0);
+                  if(r>=0){ g_aready[a][r]=116; g_md_q[a][r]=40; } g_msg[0]=0; (void)equip_take_off(a,r);
+                  { int pr=md_pack_find(a,115); dbg_num("MD use lamp taken off goes out=", r>=0 && !g_aready[a][r] && pr>=0 && g_ow.inv[pr].quality==40 && strstr(g_msg,"The oil lamp is extinguished.")!=0); }
+                  r=equip_ready(g_aready[a],110); g_msg[0]=0; (void)equip_take_off(a,r);
+                  dbg_num("MD use lit torch taken off=", r>=0 && !g_aready[a][r] && md_pack_find(a,110)<0 && strstr(g_msg,"A torch burns out.")!=0);
+                  pack_new(a,111,0,1); g_inv_sel=md_pack_find(a,111); g_msg[0]=0; (void)md_use_pack(&w,111);
+                  { int hs=-1; for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==112) hs=sl;
+                    dbg_num("MD use candle into the hand=", hs>=0 && g_md_q[a][hs]==100 && md_pack_find(a,111)<0 && pack_count(a,107)==0); }
+                  #undef MDLIVE
+                  for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[a][sl]=0; equip_refold(a); }
                 #undef MDU
               } }
             dbg_num("MD move prompt=", g_gl->to_word && !strcmp(g_gl->to_word,"Where? "));
