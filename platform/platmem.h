@@ -28,6 +28,7 @@ typedef struct {
     void    *chip_base;   uint32_t chip_size,   chip_used;
     void    *fast_base;   uint32_t fast_size,   fast_used;
     void    *scratch_base; uint32_t scratch_size, scratch_used;
+    uint32_t chip_peak,   fast_peak;   /* the highest *_used since boot: the low-water mark of free memory */
     bool     have_altram; /* fast pool is genuine Alt/TT-RAM, not ST-RAM       */
     bool     used_mxalloc;/* false => old GEMDOS, Malloc fallback path         */
     uint32_t phystop;     /* top of ST-RAM; addr >= this is Alt-RAM            */

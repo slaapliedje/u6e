@@ -10673,6 +10673,12 @@ static void dbg_num(const char*label,int v){
     if(!v) b[i++]='0'; else { char t[10]; int j=0; while(v&&j<9){ t[j++]=(char)('0'+v%10); v/=10; } while(j) b[i++]=t[--j]; }
     b[i++]='\r'; b[i++]='\n'; b[i]=0; Cconws(b);
 }
+/* MEMINFO.BIN (test): the chip pool's LOW-WATER mark, the least free memory since boot (platmem's peak).
+ * Printed after the boot's loads and after the tests that load a level or a save, so the play workspace
+ * the boot check reserves (MEM_PLAY_WORK) can be measured, not guessed. */
+static int g_meminfo;
+static void mem_lowwater(const char*tag){ if(!g_meminfo) return; plat_mem_info_t mi; plat_mem_get_info(&mi);
+    dbg_num(tag, (int)(((long)mi.chip_size-(long)mi.chip_peak)/1024)); }
 
 /* ---- real-hardware video triage: VIDEO.LOG -------------------------------------------------
  * When a file DIAG.REQ exists in the game folder, write VIDEO.LOG there (and mirror it to the console)
@@ -15008,6 +15014,14 @@ static int load_game(world_t *w)
     g_se_dev_pic=0; g_se_dev_dir=-1;
     int32_t ive = sav_inv_end(d, n);
     if(ol < 0 || so < 0 || se <= so || ive < 0){ plat_chip_reset(mk); msgcat(0,"Save file is damaged."); return 0; }
+    /* the checked file becomes the SAVE TEMPLATE now, before the decoding below, and its copy is freed: a load
+     * then needs room for the file OR a level's decode, not both (212 -> 143 KB on U6; a stock 4 MB TT has
+     * 174 KB, memory_streaming.md "The boot check"). The next do_save patches this state, not the boot-time
+     * SAVE.000 (our own writer keeps the layout, so the sizes match). A file too big for the template's
+     * buffer is decoded from its copy, as before, and leaves the template as it was. */
+    int tmpl_now = g_savetmpl && n <= g_savetmpl_cap;
+    if(tmpl_now){ memcpy(g_savetmpl, d, (size_t)n); g_savetmpl_len = n; g_objlist_off = sav_objlist_off(g_savetmpl, n);
+        plat_chip_reset(mk); d = g_savetmpl; }
 
     if(g_talking) end_talk();
     g_show_inv = 0; g_show_status = 0; g_pending_verb = 0;
@@ -15098,11 +15112,7 @@ static int load_game(world_t *w)
     wind_from_save(d, ol); g_mp_acc = 0;
     if(g_gl->load_reset) g_gl->load_reset();                      /* the game's own after-load step (SE's 0xdedd) */
 
-    /* the loaded file is now the SAVE TEMPLATE too: the next do_save patches this state, not the
-     * boot-time SAVE.000 (our own writer keeps the layout, so the sizes match) */
-    if(g_savetmpl && n <= g_savetmpl_cap){ memcpy(g_savetmpl, d, (size_t)n); g_savetmpl_len = n;
-        g_objlist_off = sav_objlist_off(g_savetmpl, n); }
-    plat_chip_reset(mk);                                          /* free the file + temp arrays */
+    plat_chip_reset(mk);                                          /* free the temp arrays (and the file's copy if it is still here) */
     build_blocked();
     g_tmpdm_invalidate();
     g_hour = clock_hour(w); g_minutes = clock_minutes(w);
@@ -20724,7 +20734,7 @@ int main(int argc, char **argv)
     if (first_start()) return 0;   /* no pack yet: convert the DOS files first (CONVERT.TOS) */   /* resolve data relative to GAMEF.PRG (launchers that pass argv[0]) */
     platform_caps_t caps; platform_detect(&caps);
     Cconws("u6e loading (stage 1: memory)...\r\n");
-    if (!plat_mem_init(&caps)) { Cconws("*** memory init failed\r\n"); Crawcin(); return 1; }
+    if (!plat_mem_init(&caps)) { Cconws("*** Not enough free memory to start: the game needs a 4 MB machine.\r\n"); Crawcin(); return 1; }
     {   /* One console line of memory facts (also what a real-HW report photographs): the pools we
          * got. Drives the resident-vs-stream policy below (docs/design/memory_streaming.md). */
         plat_mem_info_t mi; plat_mem_get_info(&mi);
@@ -20838,6 +20848,34 @@ int main(int argc, char **argv)
     if (!rdr_init(&caps)) {
         Cconws("\r\n*** Renderer init failed (could not set the video mode / allocate buffers).\r\n");
         Crawcin(); return 1; }
+    /* ---- ENOUGH MEMORY TO PLAY? (memory_streaming.md "The boot check") -------------------------------
+     * With the renderer's buffers taken, what the game keeps after the front-end is known in size: the core
+     * pack, the save template (the save + SAVETMPL_HEADROOM), and the room a load works in (a copy of the
+     * save while it is read and checked, then, the copy freed, a level's decode). Short of that the game would start and then quietly
+     * lack pieces: no template (no saving, no levels' objects), no continuing a saved game, the roof drawn
+     * over a room (no room for the indoor map). A player's build says so here and stops. A test build goes
+     * on: its hooks take ~400 KB, so a 4 MB ST never had the template with it (measured 2026-12-10). */
+    {   enum { MEM_LEVEL_WORK = 80*1024, MEM_MISC = 8*1024 };    /* a level's decode (72 KB measured); indexes, indoor map (3 KB) */
+        plat_mem_info_t mi; plat_mem_get_info(&mi);
+        long chip_free = (long)mi.chip_size - (long)mi.chip_used;
+        long fast_free = mi.have_altram ? (long)mi.fast_size - (long)mi.fast_used : 0;
+        long core_chip = (mi.have_altram && fast_free >= sz_core) ? 0 : sz_core;
+        long tmpl = sz_save > 0 ? (long)sz_save + SAVETMPL_HEADROOM : 0;   /* the template; a load's copy of a save is as big */
+        long need = core_chip + tmpl + (tmpl > MEM_LEVEL_WORK ? tmpl : MEM_LEVEL_WORK) + MEM_MISC;   /* load_game: the copy, then the decode */
+        if (plat_fsize_path("MEMINFO.BIN") > 0){ dbg_num("MEM after video free KB=", (int)(chip_free/1024));
+            dbg_num("MEM play needs KB=", (int)(need/1024)); }
+#ifdef U6E_RELEASE
+        if (chip_free < need){
+            music_stop_all(); plat_acia_hook_shutdown(); rdr_shutdown();
+            char kb[12]; int k = 0; long v = (need - chip_free + 1023) / 1024; char t[12]; int j = 0;
+            do { t[j++] = (char)('0' + v % 10); v /= 10; } while (v && j < 10);
+            while (j) kb[k++] = t[--j]; kb[k] = 0;
+            Cconws("\r\n*** Not enough free memory to play: "); Cconws(kb); Cconws(" KB more are needed.\r\n");
+            Cconws("    Start the game without desk accessories or AUTO-folder programs\r\n");
+            Cconws("    (rename them to .ACX or .PRX and reboot), then run it again.\r\n");
+            Crawcin(); return 1; }
+#endif
+    }
     plat_input_init();                              /* fast key auto-repeat for smooth movement */
     plat_pad_init(caps.machine==MACHINE_STE || caps.machine==MACHINE_FALCON);   /* a Jaguar pad in the enhanced ports */
     g_bb=rdr_backbuffer(); g_W=rdr_width();
@@ -21212,7 +21250,7 @@ int main(int argc, char **argv)
     /* footprint diagnostic (MEMINFO.BIN): report the ST-RAM pool state at key load points so we can
      * see how much the pack, then the conv/portrait libs, leave for rdr_init's ~96 KB of buffers. */
     plat_mem_info_t _mi; int _meminfo=0;
-    {   int32_t mil=0; if(plat_load_file("MEMINFO.BIN",1,&mil)){ _meminfo=1;
+    {   int32_t mil=0; if(plat_load_file("MEMINFO.BIN",1,&mil)){ _meminfo=1; g_meminfo=1;
             plat_mem_get_info(&_mi);
             dbg_num("MEM pool_size KB=", (int)(_mi.chip_size/1024));
             dbg_num("MEM after_pack_used KB=", (int)(_mi.chip_used/1024));
@@ -21322,7 +21360,7 @@ int main(int argc, char **argv)
             if(g_savetmpl){ g_savetmpl_len=plat_load_into("SAVE.000", g_savetmpl, g_savetmpl_cap);
                 if(g_savetmpl_len<=0){ g_savetmpl=NULL; g_savetmpl_len=0; }
                 else { int32_t ol_=sav_objlist_off(g_savetmpl,g_savetmpl_len); if(ol_>=0) actor_bytes_load(g_savetmpl+ol_); } } } }
-    if(_meminfo){ plat_mem_info_t mi; plat_mem_get_info(&mi); dbg_num("MEM save template ok=", g_savetmpl!=0); dbg_num("MEM template size=", (int)plat_fsize_path("SAVE.000")); dbg_num("MEM free at template KB=", (int)((mi.chip_size-mi.chip_used)/1024)); }
+    if(_meminfo){ plat_mem_info_t mi; plat_mem_get_info(&mi); dbg_num("MEM save template ok=", g_savetmpl!=0); dbg_num("MEM template size=", (int)plat_fsize_path("SAVE.000")); dbg_num("MEM free at template KB=", (int)((mi.chip_size-mi.chip_used)/1024)); mem_lowwater("MEM low-water at boot KB="); }
     if(g_savetmpl){ g_objlist_off=sav_objlist_off(g_savetmpl,g_savetmpl_len);
         if(g_objlist_off<0) Cconws("SAVE.000: cannot locate objlist\r\n");
         else { if(!g_load_book_present) memset(g_known,0,sizeof g_known);
@@ -23306,6 +23344,7 @@ int main(int argc, char **argv)
                 do_save(&w);
                 dbg_num("PERSIST cycle=", cyc);
                 dbg_num("PERSIST load ok=", load_game(&w));
+                mem_lowwater("MEM low-water after save+load KB=");
                 dbg_num("PERSIST aboard=", g_veh_kind==414);
                 dbg_num("PERSIST avatar on boat=", w.px==px && w.py==py);
                 dbg_num("PERSIST boat at new pos=", si>=0 && wobj_boat_at(414,bx,by)>=0);
@@ -26165,7 +26204,7 @@ int main(int argc, char **argv)
               if(lvl>=1 && lvl<=5){ (void)objects_reconcile(&w); w.level=lvl; w.px=x&255; w.py=y&255;
                   if(g_savetmpl) (void)level_decode(g_savetmpl, g_savetmpl_len, lvl, 0);
                   g_cur_level=lvl; build_blocked(); teleport_party(&w, w.px, w.py);
-                  g_tmp_valid=0; g_dm_valid=0; dbg_num("DUNGEON level=",lvl); dbg_num("DUNGEON nobjs=",(int)g_ow.nobjs); }
+                  g_tmp_valid=0; g_dm_valid=0; dbg_num("DUNGEON level=",lvl); dbg_num("DUNGEON nobjs=",(int)g_ow.nobjs); mem_lowwater("MEM low-water after level KB="); }
               else if(lvl==0){                       /* "0 X Y" = ENTER from surface (X,Y) through the real transition */
                   w.level=0; w.px=x; w.py=y; (void)do_transition(&w, WL_DOWN, 0);
                   dbg_num("DUNGEON entered level=",w.level); dbg_num(" x=",w.px); dbg_num(" y=",w.py);

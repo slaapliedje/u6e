@@ -377,3 +377,63 @@ keeps the dev build. The smoke's U6 run plays the same as the baseline taken wit
 conversation texts end a character sooner, because the status line's free-pool field has three digits now
 (tools/bot/tcmp.py compares such texts up to the shorter one).
 
+
+## 2026-12-10: the boot check, and a load in less memory
+
+**What the MiSTer showed.** The MiSTer test package (a Mega STe core, 4 MB, mister-be's hard-disk image with its
+ACSI driver) ran the *dev* program. Under the UK TOS 2.06 the throne room came up under the castle's roof; under
+the US TOS 2.06 the dais steps were missing. Hatari did the same from a copy of the image. Nothing was corrupt:
+- the dev program has about 400 KB of test hooks, and with the disk driver (35 KB) the core pack took the whole
+  pool ("MEM after_pack_free KB=0"). The UK TOS leaves 22 KB less free than the US one on the same disk, which
+  decided between a few KB left and none;
+- with nothing left, the indoor map (2 KB, `g_indoor`) did not get its store. Its fallback is "all outdoors", and
+  outdoors the roofs are drawn (rules/lighting.md §4), so the castle's roof covered the room. The stacking order
+  (`objects_stack_order`, 35 KB of work) did not run, so a tile's objects were drawn in file order and the steps
+  went under the carpet. The save template (158 KB) did not load either;
+- even from a host folder the dev program never had the template on a 4 MB ST (55 KB after the pack). A 4 MB
+  machine must be tested with the player's program (or the bot's, `make bot-prg`), never the dev one.
+
+**The player's program was short too.** Measured with a release build that also reads `LOAD.REQ` and `DUNGEON.REQ`
+(a temporary local change, not committed) and the new low-water lines (below):
+
+| 4 MB, no Fast RAM, U6, release | free after the template | lowest during a save, then a load |
+|---|--:|--:|
+| Mega STe, host folder, before | 261 KB | 50 KB |
+| Mega STe, MiSTer disk + UK TOS, before | about 204 KB (estimated) | short: the load fails |
+| TT, before | 126 KB | the load fails ("PERSIST load ok=0") |
+| Mega STe, host folder, now | 405 KB | 265 KB |
+| Mega STe, MiSTer disk + UK TOS, now | 347 KB | 208 KB |
+| TT, now | 174 KB | 34 KB |
+| Falcon, now | 335 KB | (not measured; the check passes with 175 KB over) |
+
+A load kept the whole save file (143 KB) while it decoded a level from it (about 70 KB): 211 KB at once. Going
+down a dungeon level takes 72 KB. "Continue Game" uses the same loader, so on the TT a saved game could not be
+continued at all. The TT's code had grown from 786 KB (2026-12-08) to 929 KB, MD's front end, which every
+program links: watch this, the margin on the TT is tens of KB.
+
+**Changes.**
+- *ST-RAM left to the system* (platmem.c): 32 KB instead of 128 KB on plain TOS. GEMDOS takes its file and folder
+  records from its own fixed pool and its disk buffers at boot (EmuTOS bdos/osmem.c, the same design as Atari's
+  GEMDOS); the one taker while the game runs is mintlib's malloc behind atexit(), a few KB. With a MiNT, MagX,
+  NVDI, EdDI or fVDI cookie it stays 128 KB: a multitasking kernel, or a VDI the vcard backend opens, allocates as
+  it runs. +96 KB on plain TOS.
+- *Scratch* (platmem.c): 16 KB instead of 64 KB. Only the selftest uses it (8 KB), but without Alt-RAM it came out
+  of ST-RAM. +48 KB on every machine without Fast RAM.
+- *A load copies the file into the template as soon as it is checked* (gamedemo.c `load_game`), frees the copy,
+  and decodes from the template: the peak is the file *or* the decode, not both (143 KB instead of 211 KB). A
+  damaged file is still refused before the template is touched; a file too big for the template's buffer is
+  decoded from its copy as before.
+- *The boot check* (gamedemo.c, right after `rdr_init`, before the front-end): the pool must hold the core pack
+  (unless it goes to Fast RAM), the template (save + 16 KB), the larger of a load's copy (save + 16 KB) and a
+  level's decode (80 KB), and 8 KB for the indexes and the indoor map (3 KB measured). Short of it, a player's
+  program goes back to the desktop and says how many KB more it needs and to start without accessories or
+  AUTO-folder programs; a test program goes on (the hooks: a 4 MB ST never fits it). Checked with a 200 KB
+  resident AUTO program on a 4 MB Mega STe: "Not enough free memory to play: 151 KB more are needed."
+- *2 MB* now says "Not enough free memory to start: the game needs a 4 MB machine." (was "memory init failed").
+- *Measuring*: platmem keeps each pool's high-water mark (`chip_peak`, `fast_peak`). With `MEMINFO.BIN` the game
+  prints "MEM after video free", "MEM play needs", and "MEM low-water ..." at boot, after `DUNGEON.REQ`'s level
+  and after `LOAD.REQ`'s save and load: the least free memory since boot. (The bot's status line is not changed:
+  a new field would shift its conversation texts.)
+
+What the check asks for, release programs, 4 MB: U6 1383 KB (TT 1397 free, Falcon 1558, Mega STe 1628 from a
+folder and 1570 from the MiSTer's disk); SE 929 KB and MD 1031 KB on the Mega STe (1634 free).

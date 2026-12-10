@@ -16,7 +16,14 @@
 #include <osbind.h>
 #include <mint/ostruct.h>   /* MX_STRAM, MX_TTRAM */
 
-/* Leave headroom so GEMDOS still has ST-RAM for its internal file DMA buffers. */
+/* ST-RAM left OUT of the pool for the system while the game runs. Plain TOS needs little: GEMDOS takes
+ * its file and folder records from its own fixed pool and its disk buffers at boot (EmuTOS bdos/osmem.c,
+ * the same design as Atari's), so the only runtime taker is mintlib's malloc behind atexit(), a hunk of
+ * a few KB. A multitasking kernel (MiNT, MagiC) allocates from free memory as it runs, and a replacement
+ * VDI (NVDI, EdDI, fVDI) may when the vcard backend opens its workstation: they keep the old 128 KB.
+ * The 96 KB this frees on plain TOS is what lets a 4 MB ST with a hard-disk driver and an accessory
+ * load a saved game (docs/design/memory_streaming.md, 2026-12-10). */
+#define ST_HEADROOM_TOS (32u  * 1024u)
 #define ST_HEADROOM     (128u * 1024u)
 #define ALT_HEADROOM    (64u  * 1024u)
 /* Scratch is carved from the FAST pool at init, when it's still empty, so it
@@ -26,9 +33,10 @@
  * over-large carve here can starve rdr_init's 150 KB backbuffer of fast RAM and
  * push it into slow ST-RAM. Keep this small; grow it only alongside an actual
  * per-scene scratch consumer AND pool headroom to spare. */
-#define SCRATCH_SIZE    (64u  * 1024u)
+#define SCRATCH_SIZE    (16u  * 1024u)   /* 2026-12-10: was 64 KB; without Alt-RAM it came out of ST-RAM, and a
+                                          * stock 4 MB TT needed those 48 KB to load a saved game */
 
-typedef struct { uint8_t *base; uint32_t size; uint32_t off; } bump_t;
+typedef struct { uint8_t *base; uint32_t size; uint32_t off; uint32_t peak; } bump_t;   /* peak: the highest off since boot */
 
 static bump_t  g_chip;
 static bump_t  g_fast_alt;     /* used only when real Alt-RAM exists */
@@ -50,6 +58,7 @@ static void *bump_alloc(bump_t *b, uint32_t n, uint32_t align)
     uint32_t  off     = (uint32_t)(aligned - base);
     if (n == 0u || off + n > b->size) return (void *)0;   /* out of pool */
     b->off = off + n;
+    if (b->off > b->peak) b->peak = b->off;
     return b->base + off;
 }
 
@@ -79,7 +88,12 @@ bool plat_mem_init(const platform_caps_t *caps)
     g_phystop = (uint32_t)Supexec(read_phystop);
 
     /* Chip pool: ST-RAM. Fatal if we can't get it. */
-    g_chip.base = grab_pool(MX_STRAM, ST_HEADROOM, &g_chip.size, g_used_mxalloc);
+    static const uint32_t busy[] = { 0x4D694E54u /* MiNT */, 0x4D616758u /* MagX */,
+                                     0x4E564449u /* NVDI */, 0x45644449u /* EdDI */, 0x66564449u /* fVDI */ };
+    uint32_t headroom = ST_HEADROOM_TOS;
+    for (unsigned i = 0; i < sizeof busy / sizeof busy[0]; i++)
+        if (plat_cookie(busy[i], (uint32_t *)0)) headroom = ST_HEADROOM;
+    g_chip.base = grab_pool(MX_STRAM, headroom, &g_chip.size, g_used_mxalloc);
     g_chip.off  = 0;
     if (!g_chip.base) return false;
 
@@ -129,6 +143,7 @@ void plat_mem_get_info(plat_mem_info_t *out)
     out->chip_base    = g_chip.base;     out->chip_size    = g_chip.size;     out->chip_used    = g_chip.off;
     out->fast_base    = g_fast->base;    out->fast_size    = g_fast->size;    out->fast_used    = g_fast->off;
     out->scratch_base = g_scratch.base;  out->scratch_size = g_scratch.size;  out->scratch_used = g_scratch.off;
+    out->chip_peak    = g_chip.peak;     out->fast_peak    = g_fast->peak;
     out->have_altram  = g_have_alt;
     out->used_mxalloc = g_used_mxalloc;
     out->phystop      = g_phystop;
