@@ -15616,9 +15616,11 @@ static void psg_be_reset(void){ for(int v=0;v<3;v++){ plat_psg_voice_off(v); g_p
 static const music_backend_t g_psg_be = { psg_be_program, psg_be_note_on, psg_be_note_off, psg_be_reset };
 
 /* Timer-A ISR callback (~60 Hz, steady, frame-rate independent): advance the .M sequencer
- * one tick (which drives whichever backend is live), then — for MIDI only — push a bounded
- * burst of queued MIDI to the ACIA. Runs at interrupt level: everything it calls is integer
- * + ISR-safe (no TOS). 52 bytes/tick ~= the 31250-baud MIDI budget per 60 Hz tick. */
+ * one tick (which drives whichever backend is live), then — for MIDI only — start the MIDI
+ * ACIA's transmit interrupt for the queued bytes (platmidi.c: the bytes go out from the ACIA's
+ * own interrupt; nothing here waits for the port). Without the TOS hook (MagiC, MiNT) it sends
+ * up to 52 bytes itself, waiting, as before. Runs at interrupt level: everything it calls is
+ * integer + ISR-safe (no TOS). */
 static st_player_t g_st;        /* the ST release's tracker (docs/formats/st_music.md) */
 static int g_st_on, g_st_hz;
 static const uint8_t *g_st_song;   /* 0 = no U.PRG to take it from */
@@ -15767,7 +15769,7 @@ static void se_isr_tick(void)
     if(++g_se_isr_n>=4){ g_se_isr_n=0;
         if(g_smf_on && !g_se_shadow) smf_tick(&g_smf);
         sesfx_tick(); }
-    if(g_music_be_kind==3) plat_midi_drain(12); }   /* (12 bytes a tick, ~3.8 ms at 31250 baud: inside the 4.2 ms period, 92% of the line) */
+    if(g_music_be_kind==3) plat_midi_drain(12); }   /* (the transmit interrupt sends them; without the hook, 12 bytes a tick, waiting: ~3.8 ms of the 4.2) */
 static void se_spk_load(void)
 {   static uint8_t it2[1024]; if(g_spk_have>=0) return;
     int32_t l=sefe_read_into(8,2,it2,(int32_t)sizeof it2); g_spk_have=l>0 && sespk_load(it2,l); }
@@ -20604,7 +20606,7 @@ static void md_run_menu(void)
             else if(!a && (sc==0x50||sc==0x4d)){ sel=sel==3?0:sel+1; dirty=1; }
             else if(a==0x0d) act=sel;
             else if(a==0x08) act=4;
-            else if(a==0x05||a==0x11||(!a && sc==0x2d)){ music_stop_all(); rdr_shutdown(); Pterm0(); } }
+            else if(a==0x05||a==0x11||(!a && sc==0x2d)){ music_stop_all(); plat_acia_hook_shutdown(); rdr_shutdown(); Pterm0(); } }
         else if(plat_ticks_200hz()/200>drawn/200+120) act=4;      /* (time() > the drawing's second + 120, 0x5b11) */
         if(act==4){ plat_chip_reset(mk); md_run_intro(pal);
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
@@ -20892,7 +20894,7 @@ int main(int argc, char **argv)
         /* Readable failure instead of a cryptic near-blank screen: restore the desktop video mode
          * (rdr_shutdown), then print on the plain TOS console WHICH file and WHERE we looked so a bad
          * working dir / incomplete install is obvious (real-HW "white screen" root cause). */
-        music_stop_all(); rdr_shutdown();
+        music_stop_all(); plat_acia_hook_shutdown(); rdr_shutdown();
         char cwd[80]; cwd[0]='\0'; Dgetpath(cwd, 0);
         Cconws("\r\n*** Could not load the game data file  "); Cconws(PACK_NAME); Cconws("\r\n");
         if (!pak && sz_core > 0) {
@@ -22507,7 +22509,7 @@ int main(int argc, char **argv)
             { g_combat_mode=1; g_paralyze[1]=3; g_pts[1]=0; g_pts[2]=20; sched_run(&w); SC_NUM("paralysed: keys to (2)",g_solo_m);
               int hp=g_ahp[1]; g_ahp[1]=0; sched_run(&w); SC_NUM("the one at the keys falls, the Avatar still paralysed: the next able (3)",g_solo_m); g_ahp[2]=hp; g_paralyze[1]=0; solo_end(&w); g_combat_mode=0; }
             { uint32_t c0=w.clock; for(int i=2;i<U6_MAX_ACTORS;i++){ g_asleep[i]=0; g_paralyze[i]=0; } uint32_t t0=plat_ticks_200hz(); g_pts[1]=0; for(int k=0;k<30;k++){ g_pts[1]=0; sched_run(&w); g_msg[0]=0; } SC_NUM("ms per minute, castle",(plat_ticks_200hz()-t0)*5/30); SC_NUM("minutes",w.clock-c0); }
-            Cconws("SC done\r\n"); Pterm0(); } }
+            Cconws("SC done\r\n"); plat_acia_hook_shutdown(); Pterm0(); } }
     /* headless L)ook checks (usecode_use.md): LOOK.REQ */
     {   int32_t gl=0; const uint8_t*gq=(const uint8_t*)TEST_REQ("LOOK.REQ",&gl);
         if(gq && gl>0){ int M=U6_SURFACE_TILES-1, X=-1,Y=-1;
@@ -27051,6 +27053,7 @@ int main(int argc, char **argv)
 #endif
     }
     music_stop_all();   /* uninstall the Timer-A ISR + silence MIDI/DMA before returning to TOS */
+    plat_acia_hook_shutdown();   /* (the MIDI/keyboard hook, platmidi.h) */
     rdr_shutdown();
     return 0;
 }

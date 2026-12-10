@@ -29,6 +29,7 @@
 
 #include <osbind.h>
 #include "platinput.h"
+#include "platmidi.h"       /* the ACIA hook: Timer-B cuts into keyboard/MIDI interrupts (platmidi.h) */
 #include <mint/linea.h>     /* line-A: hide the AES mouse sprite */
 #include <string.h>
 
@@ -209,6 +210,8 @@ bool rdr_init(const platform_caps_t *caps)
     V_X_MAX = STW - 1;   /* 319: let the pointer range the full ST-low screen */
     V_Y_MAX = STH - 1;   /* 199 */
     plat_mouse_hook_init(STW, STH);   /* the IKBD mouse hook ranges the physical screen (platinput.h) */
+    plat_acia_hook_init();            /* the keyboard/MIDI interrupt drops to IPL 5 after its MIDI part, so the
+                                         Timer-B band switches cut into it (docs/design/midi_out.md) */
 
     for (int32_t i = 0; i < ST_SCREEN_BYTES; i++) g_screen[i] = 0;
     for (int32_t i = 0; i < ST_BACK_BYTES;  i++) g_back[i]   = 0;
@@ -220,6 +223,7 @@ void rdr_shutdown(void)
     g_pauto = 0;
     if (g_raster_on) { (void)Supexec(raster_remove); g_raster_on = 0; }   /* stop the raster first */
     plat_mouse_hook_shutdown();
+    plat_acia_hook_shutdown();
     linea9();                             /* line-A $A009: show mouse for the desktop */
     Setscreen(g_old_log, g_old_phys, g_old_rez);
     Setpalette(g_old_pal);                /* XBIOS 6: the desktop's colours back (loaded at the next VBL; static buffer) */

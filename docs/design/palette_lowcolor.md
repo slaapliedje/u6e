@@ -277,6 +277,22 @@ so it does not matter where along the row the reload lands.
   Same run: 0 wrong frames (and the same 0 with the music timer off altogether). The polls for the end of
   a row were also bounded at 64, under a row on a fast 68030 (each pass is little more than the MFP read);
   now 512, which the loop leaves at the row's end on any machine.
+- **MIDI music and the keyboard's interrupt (2026-12-10).** The same tester, on v0.9.4 with an MT-32 on
+  the Mega STe, still saw the portrait glitch, and afterwards glitches near the top and bottom of the
+  game screen. With MIDI music the tick also sent the queued bytes itself, waiting on the MIDI ACIA
+  before each (320 us a byte at 31250 baud; up to 52 a tick, 16 ms, at IPL 5). That held off the VBL
+  (IPL 4), whose routine loads band 0 and arms Timer-B. A VBL held past the top border (about 63 rows
+  at 50 Hz, 34 at 60 Hz) arms the chain late, and every band and portrait row comes that much lower
+  for the frame. Hatari's trace showed such waits running across the frame start (old build, 50 Hz).
+  Hatari's frames showed no wrong rows with either build, though, so this is not proven to be his glitch. Now the tick only starts the ACIA's
+  transmit interrupt and the bytes go out from TOS's keyboard/MIDI interrupt through the `midisys` hook
+  (docs/design/midi_out.md). That hook also drops the CPU to IPL 5 for the rest of the keyboard/MIDI
+  interrupt, so a mouse packet or a key no longer holds off a Timer-B row for its whole handler. Still
+  at IPL 6 for its whole length: TOS's 200 Hz Timer-C handler, which every fourth tick runs the sound
+  table, key repeat and the etv_timer chain (BIOS source, timercint). Desk accessories that hook
+  etv_timer lengthen it. The MiSTer's AtariST core (Mega STe, TOS 2.06 US, 60 Hz, Blitter option off)
+  showed no wrong rows with either build in 60 frames sampled a second apart: not a reproduction.
+  Open: the Blitter (the ST present runs it in HOG mode, bands of under a row) on a real Mega STe.
 - **The game's colours below the face (2026-11-20).** The 12 are a compromise and flatten the map
   (the castle's brick floor, the carpet's stripes) and the command bar's icons; an outside tester on a
   Mega STe took it for a glitch. So the portrait's 16 hold only down to its last row. From the next
