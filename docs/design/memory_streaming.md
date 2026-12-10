@@ -437,3 +437,25 @@ program links: watch this, the margin on the TT is tens of KB.
 
 What the check asks for, release programs, 4 MB: U6 1383 KB (TT 1397 free, Falcon 1558, Mega STe 1628 from a
 folder and 1570 from the MiSTer's disk); SE 929 KB and MD 1031 KB on the Mega STe (1634 free).
+
+## 2026-12-10: the diet, step 1 — the starting objects are read through
+
+The user's call after the boot check: cut RAM the original's way first, then measure (the original ST program
+was 396 KB in all and ran in 1 MB; ours was 1.87 MB of program before any data). Four steps, in order: the
+starting objects (this), the save on disk as the working store, one program per game, 4-bit tiles on the ST.
+
+The core pack carries the world's starting objects (the U6WT records, 14 bytes each after the tiles, palette and
+passability: 8,343 on U6, 114 KB). They are read once, to fill the object store (`g_wobj`), and never again; the
+save template holds the same objects anyway. The pack's file is unchanged; the engine now
+- loads the core in two reads with that span cut out (`load_core`; the span from the 26-byte header,
+  `pack_objs_span`; a header that makes no sense loads whole, and the magic check then refuses it);
+- fills the object store straight from the file, 512 records (7 KB) a read through a transient freed at once;
+- counts the core without them everywhere the boot plans (`sz_core`; the check's "play needs" fell 114 KB).
+
+| 4 MB, no Fast RAM, U6, release | free after the template, before | now |
+|---|--:|--:|
+| TT | 174 KB | 295 KB |
+| Mega STe, host folder | 405 KB | 525 KB |
+| Falcon | 335 KB | 449 KB |
+
+Checked: the throne room on the 4 MB TT and Mega STe draws every object (steps, throne, orbs, the party).

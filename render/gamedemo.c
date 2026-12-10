@@ -89,7 +89,7 @@ static int g_mo=MAP_INSET, g_mx0=0, g_mx1=160, g_my0=0, g_my1=160;
 
 enum { C_BLACK=0 };            /* U6PAL index 0 is pure black                 */
 
-static const uint8_t *g_tileset, *g_objs, *g_font, *g_paper, *g_portraits;
+static const uint8_t *g_tileset, *g_font, *g_paper, *g_portraits;
 static const char *g_gamename;   /* SE/MD: the game's name, shown in the panel; NULL for U6 */
 static const GameDef *g_gd = &gamedef_u6;   /* the loaded game's GameDef — authoritative game identity + per-game
                                              * data (id, geometry, wko, rules). Set at pack-load; drives the
@@ -266,7 +266,7 @@ static void se_actor_xy(int a,int*x,int*y); static int se_actor_z(int a);
 static void se_song_now(int n); static void se_song_then(int n,int next); static void se_song_queue(int n,int back); static int se_place_song(int level,int fixed1); static int g_se_cur; static int g_music_group;
 static int cmid_item(int f,int it,int *w,int *h,uint8_t *buf,int32_t cap); struct world; static int se_level_change(struct world*w,int idx); static void se_eggs_update(const struct world *w, int teleport);   /* SE's dream (rules/se_rest.md §6): its text, the dreamer awaiting an answer */
 static const uint8_t *se_face(int fi); static void se_bkg_draw(int i,int x,int y); static int se_backdrop(int a); static void clib_parse(const uint8_t *ap,const uint8_t *end); static void clib_find(int32_t sz);
-static void *load_prefix(const char *path,int32_t len,bool fast); static void *load_prefix_at(const char *path,int32_t off,int32_t len);
+static void *load_prefix_at(const char *path,int32_t off,int32_t len);
 static void clib_open(int resident);
 /* SE's name plate under a face: text cells from x 184, column (14 - length)/2 + 1 (GAME.EXE 0x1eaa4; se_screen.md §5) */
 static int se_plate_x(const char*nm){ int n=0; while(nm[n]) n++; if(n>14) n=14; return 184+8*((14-n)/2+1); }
@@ -20651,12 +20651,37 @@ static int cmid_item(int f,int it,int *w,int *h,uint8_t *buf,int32_t cap)
         data=p; }
     if(at<0 || !kind || len>cap || plat_read_at(pf,data+at,buf,len)!=len) kind=0;
     plat_fclose(pf); return kind; }
-/* the first len bytes of a file into a pool (fast = Alt-RAM preferred) */
-static void *load_prefix(const char *path,int32_t len,bool fast)
+/* The core pack's STARTING OBJECTS (the U6WT records, 14 bytes each, after the tiles, palette and passability:
+ * 114 KB on U6) are read once, straight from the file into the object store, and never again; so the core is
+ * loaded with that span cut out and they never take pool memory (memory_streaming.md "2026-12-10: the diet").
+ * pack_objs_span: their place in a core of len bytes, from its 26-byte header; 0 = no sane span (load whole). */
+static int32_t g_objs_foff, g_objs_flen;          /* the starting objects' place in the file (flen 0: not cut) */
+static int pack_objs_span(const uint8_t *h,int32_t len,int32_t *off,int32_t *ol)
+{   uint32_t ml=((uint32_t)h[4]<<24)|((uint32_t)h[5]<<16)|((uint32_t)h[6]<<8)|h[7];
+    uint32_t cl=((uint32_t)h[8]<<24)|((uint32_t)h[9]<<16)|((uint32_t)h[10]<<8)|h[11];
+    uint32_t nt=((uint32_t)h[12]<<24)|((uint32_t)h[13]<<16)|((uint32_t)h[14]<<8)|h[15];
+    uint32_t no=((uint32_t)h[16]<<24)|((uint32_t)h[17]<<16)|((uint32_t)h[18]<<8)|h[19];
+    if(len<26 || ml>(uint32_t)len || cl>(uint32_t)len || nt>4096u || no>65535u) return 0;
+    uint32_t o=26u+ml+cl+nt*256u+768u+256u, l=no*14u;
+    if(o+l>(uint32_t)len) return 0;
+    *off=(int32_t)o; *ol=(int32_t)l; return 1; }
+static int32_t pack_objs_len(const char *path,int32_t len)
+{   plat_file pf=plat_fopen(path,0); if(pf<0) return 0;
+    uint8_t h[26]; int32_t off=0, ol=0;
+    int ok=plat_read_at(pf,0,h,26)==26 && pack_objs_span(h,len,&off,&ol);
+    plat_fclose(pf); return ok?ol:0; }
+/* the first len bytes of the pack (its core) into a pool, the starting objects cut out (g_objs_foff/flen) */
+static void *load_core(const char *path,int32_t len,bool fast)
 {   plat_file pf=plat_fopen(path,0); if(pf<0) return NULL;
-    void *b=fast?plat_alloc_fast((uint32_t)len):plat_alloc_chip((uint32_t)len);
-    if(b && plat_read_at(pf,0,b,len)!=len) b=NULL;
-    plat_fclose(pf); return b; }
+    uint8_t h[26]; int32_t off=len, ol=0;
+    if(len<26 || plat_read_at(pf,0,h,26)!=26){ plat_fclose(pf); return NULL; }
+    if(!pack_objs_span(h,len,&off,&ol)){ off=len; ol=0; }
+    uint8_t *b=(uint8_t*)(fast?plat_alloc_fast((uint32_t)(len-ol)):plat_alloc_chip((uint32_t)(len-ol)));
+    int32_t tail=len-off-ol;
+    if(b && (plat_read_at(pf,0,b,off)!=off || (tail>0 && plat_read_at(pf,off+ol,b+off,tail)!=tail))) b=NULL;
+    plat_fclose(pf);
+    if(b){ g_objs_foff=off; g_objs_flen=ol; }
+    return b; }
 /* resident: the whole tail in RAM; else the names and the script index only, faces and scripts read when wanted */
 static void clib_open(int resident)
 {
@@ -20807,6 +20832,8 @@ int main(int argc, char **argv)
     int32_t sz_core = plat_fsize_path(PACK_NAME);   if(sz_core<0) sz_core=0;
     int32_t sz_libs = 0; for(int i=0;i<LIB_N;i++){ int32_t z=plat_fsize_path(g_lib[i].name); if(z>0) sz_libs+=z; }
     clib_find(sz_core); if(g_clib_off){ sz_core=g_clib_off; sz_libs+=g_clib_len; }   /* SE/MD: the library tail is not core */
+    int32_t sz_core_file = sz_core;                 /* the core's span in the file */
+    sz_core -= pack_objs_len(PACK_NAME, sz_core);   /* what stays resident: the starting objects are read through (load_core) */
     int32_t sz_save = plat_fsize_path("SAVE.000");  if(sz_save<0) sz_save=0;   /* optional dev template (chip) */
     int fe_resident=0, fe_prefer_fast=0;
     {   plat_mem_info_t mi; plat_mem_get_info(&mi);
@@ -20919,9 +20946,9 @@ int main(int argc, char **argv)
             if(g_fi_lc_on){ rdr_set_lowcolor(g_black16,NULL); g_fi_lc_on=0; }
             fe_leave_black(); } }
     /* (no console line here: the video mode is up — text would scribble on the game screen) */
-    uint8_t *pak=g_clib_off?(uint8_t*)load_prefix(PACK_NAME,g_clib_off,1):(uint8_t*)plat_load_file(PACK_NAME,1,&n);   /* 8.3 name (real-TOS safe); prefer FAST (TT/Falcon) RAM */
-    if(!pak) pak=g_clib_off?(uint8_t*)load_prefix(PACK_NAME,g_clib_off,0):(uint8_t*)plat_load_file(PACK_NAME,0,&n);
-    if(pak && g_clib_off) n=g_clib_off;   /* fast pool full (tight TT-RAM) -> load into CHIP (ST-RAM);
+    uint8_t *pak=(uint8_t*)load_core(PACK_NAME,sz_core_file,1);   /* 8.3 name (real-TOS safe); prefer FAST (TT/Falcon) RAM */
+    if(!pak) pak=(uint8_t*)load_core(PACK_NAME,sz_core_file,0);
+    if(pak) n=sz_core_file-g_objs_flen;   /* fast pool full (tight TT-RAM) -> load into CHIP (ST-RAM);
                                                               * the tileset then reads slower but the game FITS. A stock
                                                               * 4 MB TT can't hold the pack in its ~2.7 MB fast pool + the
                                                               * full engine, but has ST-RAM to spare. See fast-pool-tight-on-tt. */
@@ -20956,7 +20983,7 @@ int main(int argc, char **argv)
     const uint8_t *map=pak+26, *chunks=map+map_len;
     g_tileset=chunks+chunks_len;
     const uint8_t *palette=g_tileset+(int32_t)ntiles*256, *passable=palette+768;
-    g_objs=passable+256;
+    /* (the starting objects followed passable[256] in the file; load_core cut them out, the fill reads them) */
 
     /* M9: every game's pack has the same layout (tools/mkworld.c); the pack magic says which game
      * it is (docs/design/se_md_checklist.md item 1). */
@@ -20975,7 +21002,7 @@ int main(int argc, char **argv)
 
 
     {
-    g_font=g_objs+(int32_t)g_nobjs*14;                           /* 14 bytes/object (U6WT) */
+    g_font=passable+256+(g_objs_flen?0:(int32_t)g_nobjs*14);   /* the 14-byte object records (U6WT) are cut out */
     g_paper=g_font+2048;
     g_nport=(g_paper[64000]<<8)|g_paper[64001];
     g_portraits=g_paper+64000+2;
@@ -21030,7 +21057,13 @@ int main(int argc, char **argv)
 
     /* build the mutable world-object store from the packed records */
     {   int nw=g_nobjs<MAXWOBJ?(int)g_nobjs:MAXWOBJ;
-        for(int i=0;i<nw;i++){ const uint8_t*o=g_objs+(int32_t)i*14;   /* 14B records (U6WT) */
+        enum { OB = 512 };                                  /* records per read: a 7 KB transient, freed below */
+        plat_mark omk=plat_chip_mark(); uint8_t *obuf=(uint8_t*)plat_alloc_chip(OB*14);
+        plat_file opf=plat_fopen(PACK_NAME,0);
+        for(int i=0;i<nw;i++){
+            if(i%OB==0){ int k=nw-i<OB?nw-i:OB;              /* the next batch, straight from the file (load_core) */
+                if(!obuf || opf<0 || plat_read_at(opf,g_objs_foff+(int32_t)i*14,obuf,(int32_t)k*14)!=(int32_t)k*14){ nw=i; break; } }
+            const uint8_t*o=obuf+(i%OB)*14;                  /* 14B records (U6WT) */
             g_wobj[i].x=(uint16_t)((o[0]<<8)|o[1]); g_wobj[i].y=(uint16_t)((o[2]<<8)|o[3]);
             g_wobj[i].tile=(uint16_t)((o[4]<<8)|o[5]); g_wobj[i].obj_n=(uint16_t)((o[6]<<8)|o[7]);
             g_wobj[i].qty=(uint16_t)((o[8]<<8)|o[9]); g_wobj[i].quality=o[11];  /* key id on locks/keys */
@@ -21039,6 +21072,8 @@ int main(int argc, char **argv)
             g_wobj[i].origin=WOBJ_PARENT_NONE;                     /* set when SPILLED (save locator) */
             g_wobj[i].alive=(g_wobj[i].parent==WOBJ_PARENT_NONE);  /* contained: off-map until spilled */
         }
+        if(opf>=0) plat_fclose(opf);
+        plat_chip_reset(omk);
         objects_stack_order(nw); objworld_init(&g_ow,g_wobj,nw,gettable); g_ow.stackable=g_stackable; g_ow.add_owner=1; g_ow.away=g_away; }
     magic_init();                          /* seed spellbook + reagents (magic_skills.md §4) */
 
