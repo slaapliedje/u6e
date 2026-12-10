@@ -459,3 +459,53 @@ save template holds the same objects anyway. The pack's file is unchanged; the e
 | Falcon | 335 KB | 449 KB |
 
 Checked: the throne room on the 4 MB TT and Mega STe draws every object (steps, throne, orbs, the party).
+
+## 2026-12-10: the diet, step 2 — one program per game
+
+The plan's third step, done second: it is mechanical and gives the most. Every program carried all three
+games' code (the SE and MD front ends, rules, use handlers and sound); a player runs one game.
+
+- `make U6E_GAME=U6` (or `SE`, `MD`) defines `U6E_ONLY_U6`; `engine/ruleset.h` turns that into
+  `HAS_U6/HAS_SE/HAS_MD` and `GAMES_N`. In a one-game program
+  - the game tests `IS_U6/IS_SE/IS_MD` (gamedemo.c; were `g_gd==&gamedef_*`) are constants;
+  - `rules_game()` (engine/combat.h) is a constant;
+  - the game layer `g_gl` is a constant pointer to that game's const table, so every
+    `g_gl->hook ? g_gl->hook(...) : u6_default(...)` folds to one direct call;
+  - each SE or MD entry point starts with a one-line guard on what the PROGRAM carries
+    (`if(!HAS_SE && !HAS_MD) return;`, `if(!HAS_MD) return;`), so what lies below it is dropped wherever a
+    shared caller still names it. Not on the loaded game (`IS_*`): in the all-games program `g_gd` is U6
+    until the core pack loads, after the front end and the library lookup, so an `IS_U6` guard there took
+    SE for U6 and skipped its scenes (check-se-use caught it). Identifying the game earlier would change
+    the front ends (present_frame's SE strip), so the guards are build-time only and change nothing at all
+    in the all-games program;
+  - `gamedef_for_magic` knows only that game: another game's pack is refused at boot, naming the folder of
+    its programs, and another game's DOS files are refused before the conversion (first_start).
+- The dev and test programs (no `U6E_GAME`) are unchanged: the macros fold to the old run-time tests. The
+  all-games ST program's every function is identical to the build before the split (disassembly compared
+  per function, addresses masked); only the layer tables moved, now declared together.
+- `make release` builds each game's three programs into `build/rel/{u6,se,md}`; the zip has a folder per game
+  (ULTIMA6, SAVAGE, MARTIAN), each with GAME.PRG, GAMEST.PRG, GAMEVC.PRG and CONVERT.TOS, so every name
+  stays what it was. `make bot-prg` likewise builds the bot's U6 and SE programs apart.
+
+| player's program | code before -> now | fixed buffers before -> now |
+|---|--:|--:|
+| U6, TT/Falcon (GAME.PRG) | 908 -> 567 KB | 1,141 -> 1,047 KB |
+| U6, ST (GAMEST.PRG) | 689 -> 461 KB | 1,133 -> 1,039 KB |
+| SE, ST | 689 -> 517 KB | 1,133 -> 1,087 KB |
+| MD, ST | 689 -> 541 KB | 1,133 -> 1,088 KB |
+
+(SE's and MD's programs still carry U6's own code: its front end, magic and ending. Not yet trimmed.)
+
+Spare memory beyond what play needs (the boot check), 4 MB, U6's release program:
+
+| | before the diet | step 1 | step 2 |
+|---|--:|--:|--:|
+| TT | 14 KB | 135 KB | 420 KB |
+| Mega STe | 251 KB | 365 KB | 686 KB |
+| Falcon | 175 KB | 289 KB | 723 KB |
+
+On the Mega STe and Falcon the conversation libraries now fit the resident rule (sz_libs + 384 KB), so they
+are cached and "free at template" reads lower (263 / 299 KB); that is the cache, which nothing needs. The
+4 MB TT still streams them, with 580 KB free at the template. Checked: the throne room on the 4 MB TT and
+Mega STe; SE and MD programs boot on the Mega STe (template ok); U6's ST program given SE's pack names the
+SAVAGE folder.

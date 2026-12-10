@@ -94,6 +94,11 @@ static const char *g_gamename;   /* SE/MD: the game's name, shown in the panel; 
 static const GameDef *g_gd = &gamedef_u6;   /* the loaded game's GameDef — authoritative game identity + per-game
                                              * data (id, geometry, wko, rules). Set at pack-load; drives the
                                              * per-game game-layer seams (USE, ...). U6 until a pack loads. */
+/* the "which game?" tests: today's comparisons in a program that carries several games, constants in a player's
+ * one-game program (ruleset.h HAS_*), so the other games' branches and the functions only they call drop out */
+#define IS_U6 (GAMES_N==1 ? HAS_U6 : (HAS_U6 && g_gd==&gamedef_u6))
+#define IS_SE (GAMES_N==1 ? HAS_SE : (HAS_SE && g_gd==&gamedef_se))
+#define IS_MD (GAMES_N==1 ? HAS_MD : (HAS_MD && g_gd==&gamedef_md))
 static WellKnownObjs g_wko = { 410, 64, 63, 57, 65, 88 };   /* == g_gd->wko, cached for the hot compose path */
 /* ---- the game layer (docs/design/game_layer.md) -------------------------------------------------
  * Named objects: the obj_n shared code tests by identity; 0 = the game has none (never matches).
@@ -228,8 +233,12 @@ typedef struct GameLayer {
     /* the end */
     void (*ending)(world_t *w);                                 /* the game is won: its ending (design/ending.md); none = play stops */
 } GameLayer;
-static const GameLayer gl_u6;
+static const GameLayer gl_u6, gl_se, gl_md;
+#if GAMES_N==1   /* a one-game program: its layer is a constant, so every hook test folds (ruleset.h HAS_*) */
+#define g_gl (HAS_SE ? &gl_se : HAS_MD ? &gl_md : &gl_u6)
+#else
 static const GameLayer *g_gl = &gl_u6;
+#endif
 
 static const uint8_t *g_seface;  /* SE/MD portrait bank (CFAC): g_senface x g_sefw*g_sefh indices */
 static int g_senface, g_sefw, g_sefh;
@@ -271,7 +280,7 @@ static void clib_open(int resident);
 /* SE's name plate under a face: text cells from x 184, column (14 - length)/2 + 1 (GAME.EXE 0x1eaa4; se_screen.md §5) */
 static int se_plate_x(const char*nm){ int n=0; while(nm[n]) n++; if(n>14) n=14; return 184+8*((14-n)/2+1); }
 /* name/description for SE/MD actor `a`, or NULL if none. */
-static const char *se_npc_str(int a, int want_desc){
+static const char *se_npc_str(int a, int want_desc){ if(!HAS_SE && !HAS_MD) return 0;
     if(!g_setalk_off || a<0 || a>=g_setalk_nact) return 0;
     unsigned off=(g_setalk_off[a*2]<<8)|g_setalk_off[a*2+1];
     if(off==0xFFFF) return 0;
@@ -785,11 +794,11 @@ static int            g_cc_xfer, g_cc_xexp, g_cc_xlevel, g_cc_xhp;   /* ...and a
 #define CMDY 182
 #define MSGY 112               /* the scroll box: 9 rows of 17 in its frame */
 /* the scroll's box per game: U6 under the panel's top part; SE in SCREEN.LZC's bottom box (rules/se_screen.md §4) */
-#define MSG_X    (g_gd==&gamedef_se?185:g_gd==&gamedef_md?184:PANX)   /* MD's scroll from (184,128) (md_screen.md §4) */
-#define MSG_Y    (g_gd!=&gamedef_u6?128:MSGY)
-#define MSG_W    (g_gd!=&gamedef_u6?128:PANW)
-#define MSG_ROWS (g_gd!=&gamedef_u6?8:9)
-#define RST_Y    (g_gd!=&gamedef_u6?8:26)    /* the party list's first row */
+#define MSG_X    (IS_SE?185:IS_MD?184:PANX)   /* MD's scroll from (184,128) (md_screen.md §4) */
+#define MSG_Y    (!IS_U6?128:MSGY)
+#define MSG_W    (!IS_U6?128:PANW)
+#define MSG_ROWS (!IS_U6?8:9)
+#define RST_Y    (!IS_U6?8:26)    /* the party list's first row */
 #define TPITCH   8                         /* wrapped text's line pitch: DOS puts rows 8 px apart (U6 and SE) */
 #define NCMD 10
 /* mouse cursor (decoded from U6MCGA.PTR) + save-under */
@@ -3087,8 +3096,8 @@ static void apply_chargen(void)
      * gender variant — nuvie's U6Actor derives it from base_obj_n alone. Gender shows in the
      * portrait/status view + this honorific, not the map figure.) */
     g_avatar_title = g_cc_gender ? "milord" : "milady";
-    if(g_gd==&gamedef_se) se_cc_apply();
-    if(g_gd==&gamedef_md) md_cc_apply();
+    if(IS_SE) se_cc_apply();
+    if(IS_MD) md_cc_apply();
 }
 
 /* U6 MAIN MENU (docs/formats/shapes.md front-end). Shows the "Ultima VI" title +
@@ -3830,7 +3839,7 @@ static int g_instr;                                     /* U)se on an instrument
 static int instrument_effect(int on){ return on==157?2:on==156?3:on==158?18:on==153?19:on==296?20:0; }
 static void sfx_play(int id,int arg)
 {
-    if(!g_sfx_on||g_sound_off||g_bot||g_gd==&gamedef_se) return;   /* (SE's effects are se_sfx: no speaker beeps in its DOS) */
+    if(!g_sfx_on||g_sound_off||g_bot||IS_SE) return;   /* (SE's effects are se_sfx: no speaker beeps in its DOS) */
     sfx_begin();
     switch(id){
     case 1: sfx_tone(arg); sfx_wait(); sfx_wait(); break;
@@ -4433,7 +4442,7 @@ static inline int smooth_lp(int X,int Y,const uint8_t*light){
  * composite) presented with no per-frame c2p. draw_cell/roofs blit the same dynamic cells planar; the
  * incremental static layer is c2p'd per dirty cell. g_pd_valid gates the incremental path (0 => the
  * planar static must be fully rebuilt before shifting). All under HAVE_RDR_ST (ST backend linked). */
-static int se_window_taken(void){ return g_gd!=&gamedef_u6 && (g_talking||g_se_dream_a>0||g_md_dream_a>0||g_scene); }   /* SE's or MD's talk, dream or scene holds the map window (rules/se_screen.md §5) */
+static int se_window_taken(void){ return !IS_U6 && (g_talking||g_se_dream_a>0||g_md_dream_a>0||g_scene); }   /* SE's or MD's talk, dream or scene holds the map window (rules/se_screen.md §5) */
 #ifdef HAVE_RDR_ST
 static int g_planar_allow = 1;          /* master enable (the bench clears it for the chunky baseline) */
 static int g_native_planar = 0;         /* planar compose active THIS frame (recomputed in compose_map) */
@@ -5647,7 +5656,7 @@ static void compose_map(const world_t*w)
      * 16c-8..16c+7: half of a ring tile shows, over the map's edge. The planar map covers that half each frame
      * (3207605, July), so on the ST the fray goes into it; deb0de1 put it at 16c, 8 px in, which hid the right and
      * bottom ones (px 160+) and shifted the top and left. Gated by the cells its shown part covers. */
-    if(g_native_planar && g_gd==&gamedef_u6){ rdr_pframe_end();   /* (SE: SCREEN.LZC's frame, drawn in g_back, rules/se_screen.md §2) */
+    if(g_native_planar && IS_U6){ rdr_pframe_end();   /* (SE: SCREEN.LZC's frame, drawn in g_back, rules/se_screen.md §2) */
       for(int sy=0;sy<VT;sy++) for(int sx=0;sx<VT;sx++){
         int top_=sy==0, bot=sy==VT-1, lft=sx==0, rgt=sx==VT-1, t;
         if(!(top_||bot||lft||rgt)) continue;
@@ -5867,8 +5876,8 @@ static void border_strip(int r_,int save,int*same)
 static void draw_border_tiles(void)
 {
     KP(15);
-    if(g_gd!=&gamedef_u6){                          /* SE/MD: the frame covers the map's outer half-tiles; x 8..167, y 16..159 show (rules/se_screen.md §2) */
-        if(g_gd==&gamedef_md) for(int y=MAPY;y<MAPY+16;y++) memcpy(ROW(y)+MAPX,g_paper+(int32_t)y*LW+MAPX,VT*16);   /* MD: the top border is the frame's */
+    if(!IS_U6){                          /* SE/MD: the frame covers the map's outer half-tiles; x 8..167, y 16..159 show (rules/se_screen.md §2) */
+        if(IS_MD) for(int y=MAPY;y<MAPY+16;y++) memcpy(ROW(y)+MAPX,g_paper+(int32_t)y*LW+MAPX,VT*16);   /* MD: the top border is the frame's */
         else {   int t=g_minutes, i;                     /* the top strip from tiles: sky, sun or moon, border, eyes (GAME.EXE 0x28e06; §3) */
             for(i=0;i<VT;i++) blit_tile(MAPX+i*16,MAPY,0x189,0);
             if(g_cur_level!=0) for(i=0;i<VT;i++) blit_tile(MAPX+i*16,MAPY,0x17a,1);
@@ -5877,7 +5886,7 @@ static void draw_border_tiles(void)
             for(i=0;i<VT;i++) if(i!=4&&i!=5) blit_tile(MAPX+i*16,MAPY,(uint16_t)(0x160+i),1);
             int e=(g_talking||g_se_dream_a>0||g_scene)?0x175:g_combat_mode?0x177:actor_objn(1)==249?0x164:0x173;
             blit_tile(MAPX+64,MAPY,(uint16_t)e,1); blit_tile(MAPX+80,MAPY,(uint16_t)(e+1),1); }
-        if(g_gd==&gamedef_md) md_sky();               /* (md_screen.md §3) */
+        if(IS_MD) md_sky();               /* (md_screen.md §3) */
         for(int y=MAPY+16;y<MAPY+VT*16;y++){ const uint8_t*src=g_paper+(int32_t)y*LW+MAPX; uint8_t*row=ROW(y)+MAPX;
             if(y<SE_MAPY0||y>SE_MAPY1) memcpy(row,src,VT*16);
             else { memcpy(row,src,SE_MAPX0-MAPX); memcpy(row+SE_MAPX1+1-MAPX,src+SE_MAPX1+1-MAPX,(size_t)(MAPX+VT*16-1-SE_MAPX1)); } }
@@ -5897,7 +5906,7 @@ static void draw_border_tiles(void)
  * (EGA 4). Byte 2 starts SE's input line, drawn in the window's colour 1 (blue) to the row's end: `You say:` and the
  * word, the dream's `Your choice:` (GAME.EXE DS:0x24f0; rules/se_screen.md §5b). */
 static void ui_text_row(int x,int y,const char*s,int t,uint8_t col)
-{   int cx=x, red=0, blue=0, se=g_gd!=&gamedef_u6; char one[2]={0,0};
+{   int cx=x, red=0, blue=0, se=!IS_U6; char one[2]={0,0};
     for(int k=0;k<t;k++){ if(s[k]==1){ red=1; continue; } if(s[k]==2){ blue=1; continue; }
         if(red && !((s[k]>='a'&&s[k]<='z')||(s[k]>='A'&&s[k]<='Z'))) red=0;
         one[0]=s[k]; ui_text(cx,y,one,blue?1:red?(se?4:g_help_on?12:col):col); cx+=8; } }
@@ -5949,10 +5958,10 @@ static void ui_text_wrap(int x,int y,int w,const char*s,int lines,uint8_t col)
  * window since the last key; when the count runs out it waits (Space, Enter, Esc or a click) with the
  * arrow on the next row, then shows a window less one; a `*` in the text waits for any key where it
  * stands, and that key starts the count again. The panel shows the newest TROWS rows of what is out. */
-#define TROWS (g_gd!=&gamedef_u6?16:8)   /* the count's height; SE talks in the map window: 16 rows of 18 (rules/se_screen.md §5) */
+#define TROWS (!IS_U6?16:8)   /* the count's height; SE talks in the map window: 16 rows of 18 (rules/se_screen.md §5) */
 #define TALK_SCROLL (!g_gamename)        /* U6: the talk runs on in the message scroll, as DOS (message_scroll.md §2b) */
-#define TCOLS (g_gd!=&gamedef_u6?18:TALK_SCROLL?PANW/8:(PANW-12)/8)
-#define TVIS  (g_gd!=&gamedef_u6?16:TALK_SCROLL?10:8)   /* rows shown: U6 the message box's 10 */
+#define TCOLS (!IS_U6?18:TALK_SCROLL?PANW/8:(PANW-12)/8)
+#define TVIS  (!IS_U6?16:TALK_SCROLL?10:8)   /* rows shown: U6 the message box's 10 */
 static int g_thead;
 static void obj_name(int tile,char*out,int cap);
 static char g_mhist[1200]; static int g_mhist_n;          /* the message scroll's finished commands, prompts included */
@@ -6029,7 +6038,7 @@ static void talk_draw(int x,int y,uint8_t col)
     for(int r=first;r<=last;r++){
         int yy=y+(r-first)*TPITCH;
         if(r==inrow){                                              /* the input row: "you say:typed" (U6; SE "You say:typed" in blue) and the cursor */
-            char line[40]; int t=0, se=g_gd!=&gamedef_u6; const char*pf=g_se_dream_a>0?"Your choice:":TALK_SCROLL?"you say:":se?"You say:":"> ";   /* (SE's dream asks on its own line) */
+            char line[40]; int t=0, se=!IS_U6; const char*pf=g_se_dream_a>0?"Your choice:":TALK_SCROLL?"you say:":se?"You say:":"> ";   /* (SE's dream asks on its own line) */
             if(se) line[t++]=2;
             while(*pf) line[t++]=*pf++;
             for(int k=0;k<g_inlen && t<37;k++) line[t++]=g_inbuf[k];
@@ -6291,11 +6300,11 @@ static int  g_tcur_idle;                                  /* the prompt's cursor
 static uint32_t msg_sum(const char*t,int n){ uint32_t h=2166136261u; for(int i=0;i<n;i++) h=(h^(uint8_t)t[i])*16777619u; return h; }
 static int  mput(char*o,int n,int cap,const char*t){ while(*t && n<cap-1) o[n++]=*t++; o[n]=0; return n; }
 static int  msg_use_scroll(void){ return 1; }                  /* every game's messages are its scroll (MD's since md_screen.md) */
-#define MB_ROWS  (g_gd!=&gamedef_u6?8:10)              /* DOS: U6 10 rows from y 112, SE 8 from y 128, 8 px apart */
+#define MB_ROWS  (!IS_U6?8:10)              /* DOS: U6 10 rows from y 112, SE 8 from y 128, 8 px apart */
 #define MB_PITCH 8
 static int  msg_prompt_after(char*o,int n,int cap,int after)   /* after: text stands before it */
 {   char nm[24]; actor_name(g_nparty?g_party[0].actor:1,nm,sizeof nm);
-    if(g_gd!=&gamedef_u6){ n=mput(o,n,cap,nm); return mput(o,n,cap,">"); }
+    if(!IS_U6){ n=mput(o,n,cap,nm); return mput(o,n,cap,">"); }
     if(after) n=mput(o,n,cap,"\n");
     n=mput(o,n,cap,nm); return mput(o,n,cap,":\n>"); }
 static int  msg_prompt(char*o,int n,int cap){ return msg_prompt_after(o,n,cap,g_mhist_n!=0); }
@@ -6375,7 +6384,7 @@ static void draw_conversation(uint8_t col)
     KP(13);
     int pxx=PANX+(PANW-PW)/2;
     restore_panel();                               /* clean papyrus before text */
-    if(g_gd==&gamedef_md) md_scroll_box();         /* MD fills its scroll each time (md_screen.md §4) */
+    if(IS_MD) md_scroll_box();         /* MD fills its scroll each time (md_screen.md §4) */
     g_tcur_x=-1; g_tcur_idle=0;                    /* a wait's cursor is drawn again below if one is up */
     if(g_save_menu){                               /* the slot page (save_load.md §2b) */
         draw_save_page(col);
@@ -6395,7 +6404,7 @@ static void draw_conversation(uint8_t col)
         if(g_scene_pic) for(int y=0;y<g_scene_ph && SE_MAPY0+y<=SE_MAPY1;y++){ int w_=g_scene_pw; if(SE_MAPX0+w_>SE_MAPX1+1) w_=SE_MAPX1+1-SE_MAPX0;
             memcpy(ROW(SE_MAPY0+y)+SE_MAPX0, g_scene_pic+(int32_t)y*g_scene_pw, (size_t)w_); }
         ui_text_wrap(MSG_X, MSG_Y, MSG_W, g_scene_txt, MSG_ROWS, C_BLACK);
-    } else if((g_talking||g_se_dream_a>0) && g_gd==&gamedef_se){   /* SE: the face in its stone frame, the talk in the map window (rules/se_screen.md §5);
+    } else if((g_talking||g_se_dream_a>0) && IS_SE){   /* SE: the face in its stone frame, the talk in the map window (rules/se_screen.md §5);
                                                      * the dream the same way, the dreamer's face (GAME.EXE 0x29f78 opens the talk window 0xb656) */
         int fa=g_se_dream_a>0?g_se_dream_a:g_talk_face;
         const char*nm=g_se_dream_a>0?g_party[member_index(g_se_dream_a)].name:g_talk_name;
@@ -6406,7 +6415,7 @@ static void draw_conversation(uint8_t col)
         ui_text(se_plate_x(nm), 104, nm, col);
         for(int y=SE_MAPY0;y<=SE_MAPY1;y++) memcpy(ROW(y)+SE_MAPX0, g_paper+(int32_t)y*LW+SE_MAPX0, SE_MAPX1+1-SE_MAPX0);
         talk_draw(16, 24, col);
-    } else if((g_talking||g_md_dream_a>0) && g_gd==&gamedef_md){   /* MD: the face in its frame, the talk in the map window (md_screen.md §5);
+    } else if((g_talking||g_md_dream_a>0) && IS_MD){   /* MD: the face in its frame, the talk in the map window (md_screen.md §5);
                                                      * the obelisks' dream the same way, the dreamer's face (md_rest.md §8) */
         int fa=g_md_dream_a>0?g_md_dream_a:g_talk_face;
         md_talk_panel(fa,g_md_dream_a>0?g_party[member_index(g_md_dream_a)].name:g_talk_name);
@@ -6485,7 +6494,7 @@ static void status_text(const world_t*w,char*s)
 static void draw_status(const world_t*w,uint8_t col)
 {
     KP(12);
-    if(g_gd!=&gamedef_u6) return;                   /* SE and MD have no status line (rules/se_screen.md §2, md_screen.md) */
+    if(!IS_U6) return;                   /* SE and MD have no status line (rules/se_screen.md §2, md_screen.md) */
     char s[40]; status_text(w,s);
     /* the bottom border row is papyrus under transparent border tiles; the clock changes without a
      * scroll (a pass, a camp), so the old text must go first: papyrus, the row's tiles, then the text */
@@ -6504,13 +6513,13 @@ static void resolve_name(int id, char *out, int cap)
 {
     out[0]=0;
     int32_t got;
-    if(g_gd!=&gamedef_u6) got=se_script(id);        /* SE and MD: the pack's scripts (converse.md §6c) */
+    if(!IS_U6) got=se_script(id);        /* SE and MD: the pack's scripts (converse.md §6c) */
     else { lib_t *L=(id<g_countA)?&g_lib[LIB_CONVA]:&g_lib[LIB_CONVB]; int ci=(id<g_countA)?id:id-g_countA;
         int32_t elen; const uint8_t *e=lib_get(L,ci,&elen); if(!e) return;
         got=u6lzw_decompress(e,elen,g_script_buf,(int32_t)sizeof g_script_buf); }
     if(got<=0) return;
     cvm_game_t cg; cvm_game_init(&cg,1);
-    if(g_gd!=&gamedef_u6) cg.dialect=CVM_DIALECT_SE;
+    if(!IS_U6) cg.dialect=CVM_DIALECT_SE;
     cvm_init(&g_cv,g_script_buf,got,&cg,id,g_avatar_name,g_avatar_title);
     cvm_run(&g_cv);
     int o=0; while(g_cv.npcname[o]&&o<cap-1){ out[o]=g_cv.npcname[o]; o++; } out[o]=0;
@@ -6544,7 +6553,7 @@ static void sync_party_in(void)
 /* SE weighs these per ten (GAME.EXE DS:0x8df, read by 0xe6af) */
 static const uint16_t SE_TENTH[17]={41,54,55,56,71,64,73,74,123,129,130,134,191,69,120,72,48};
 static int per_ten(int on)
-{   if(g_gd==&gamedef_se){ for(int k=0;k<17;k++) if(SE_TENTH[k]==on) return 1; return 0; }
+{   if(IS_SE){ for(int k=0;k<17;k++) if(SE_TENTH[k]==on) return 1; return 0; }
     return on_in(g_on.tenth,2,on)||(g_on.tenth_n&&on>=g_on.tenth_first&&on<g_on.tenth_first+g_on.tenth_n); }
 static int obj_weight10(int on, int qty)
 {
@@ -6714,7 +6723,7 @@ static int vm_seen(int a)
 /* SE/MD JOIN's answer (converse.md §6e): already in = 0; five members besides the leader, SE not counting
  * Aiela, Yunapotli and Johann (0xf8d:0x290; MD 0x57ff5 counts everyone) -> 2 */
 static int vm_join(int id)
-{   int room=5, se=g_gd==&gamedef_se;
+{   int room=5, se=IS_SE;
     if(is_party_member(id)) return 0;
     for(int j=0;j<g_nparty;j++){ int a=g_party[j].actor; if(!se||(a!=2&&a!=11&&a!=5)) room--; }
     if(room<1 && !(se&&(id==2||id==11||id==5))) return 2;
@@ -6914,13 +6923,13 @@ static void md_event(int n)
 }
 /* the conversation itself, past who answers */
 static void se_talk_open(int id)
-{
+{ if(!HAS_SE && !HAS_MD) return;
     g_talk_actor=id; g_talk_face=id; g_have_pc=0;
     int32_t got=se_script(id);
     if(got<=0){
         if(!g_setsc_off){ se_talk_plain(id); g_talking=1; g_await_input=0; g_inlen=0; g_inbuf[0]=0; return; }
         msgcat(0,"No response."); return; }
-    g_cg.dialect=CVM_DIALECT_SE; g_cg.event=g_gd==&gamedef_md?md_event:se_event; g_cg.per_ten=per_ten; g_cg.portrait_npc=-1;
+    g_cg.dialect=CVM_DIALECT_SE; g_cg.event=IS_MD?md_event:se_event; g_cg.per_ten=per_ten; g_cg.portrait_npc=-1;
     cvm_status st=talk_vm(id,got,1);
     if(g_cg.portrait_npc>=0) g_talk_face=g_cg.portrait_npc;
     g_talking=1;
@@ -6939,7 +6948,7 @@ static void u6_talk(int id);
 static cvm_status talk_vm(int id,int32_t got,int look)
 {
     g_cg.kw_mark=1;
-    if(g_gd==&gamedef_u6 || g_gl!=&gl_u6){ g_cg.inv_count=vm_count; g_cg.inv_new=vm_new; g_cg.inv_del=vm_del; g_cg.inv_give=vm_give; g_cg.inv_room=vm_room; g_cg.inv_seen=vm_seen; g_cg.inv_resurrect=vm_resurrect; }
+    if(IS_U6 || g_gl!=&gl_u6){ g_cg.inv_count=vm_count; g_cg.inv_new=vm_new; g_cg.inv_del=vm_del; g_cg.inv_give=vm_give; g_cg.inv_room=vm_room; g_cg.inv_seen=vm_seen; g_cg.inv_resurrect=vm_resurrect; }
     g_cg.join = g_gl!=&gl_u6 ? vm_join : 0;
     sync_party_in(); if(!g_cg.inv_count) sync_inv_in(); sync_carry_in(); sync_worktype_in(); sync_nearby_in(id);   /* persistent g_cg + real party + inventory + live worktypes + who is near */
     g_cg.hour=(uint8_t)g_hour;                   /* $T greeting word tracks the game clock */
@@ -7020,7 +7029,7 @@ static void submit_input(void)
     cvm_status st=cvm_run(&g_cv);
     int tl=0;
     if(TALK_SCROLL){ talk_scroll_keep(); tl=tappend(tl,"you say:"); tl=tappend(tl,g_inbuf); tl=tappend(tl,"\n\n"); }   /* U6: DOS's words, the last exchange kept above */
-    else if(g_gd!=&gamedef_u6){ tl=tappend(tl,"\002You say:"); tl=tappend(tl,g_inbuf); tl=tappend(tl,"\n\n"); }   /* SE as DOS: the line in blue, a blank row, the answer */
+    else if(!IS_U6){ tl=tappend(tl,"\002You say:"); tl=tappend(tl,g_inbuf); tl=tappend(tl,"\n\n"); }   /* SE as DOS: the line in blue, a blank row, the answer */
     else { tl=tappend(tl,"> "); tl=tappend(tl,g_inbuf); tl=tappend(tl,"  "); }
     tappend(tl,cvm_text(&g_cv));
     g_inlen=0; g_inbuf[0]=0;
@@ -7680,7 +7689,7 @@ static int se_exting_tile(int tx,int ty,int n)
 /* SE's maximum HP (0x1810:0x62a): strength x 2 + level x 4, 1 to 255 */
 static int member(int i);
 static int se_max_hp(int a){ int m;
-    if(g_gd==&gamedef_md){ if(a==6) return 240; if(!member(a)) return g_amaxhp[a]?g_amaxhp[a]:1;   /* MD (7d1:64e, md_use.md §3s); others: the creature table's (item 13e) */
+    if(IS_MD){ if(a==6) return 240; if(!member(a)) return g_amaxhp[a]?g_amaxhp[a]:1;   /* MD (7d1:64e, md_use.md §3s); others: the creature table's (item 13e) */
         m=2*g_astr[a]+24*(g_alevel[a]>0?g_alevel[a]:0); return m<1?1:m>255?255:m; }
     m=se_eff_str(a)*2+(g_alevel[a]>0?g_alevel[a]:0)*4; return m<1?1:m>255?255:m; }   /* GAME.EXE 0x1872a: 2 x strength + 4 x level, 1-255 */
 /* after SE's objlist is read (GAME.EXE 0xdedd, called at 0x64ef): every max HP is SE's rule; and until actor 33's talk
@@ -7907,7 +7916,7 @@ static int iabs_(int v);
 static uint8_t g_se_lying[U6_MAX_ACTORS];                            /* SE: lying as its remains (se_combat.md §3i) */
 /* the bell's "On " (0x21293, se_use.md §5i): a sleeping tyrannosaurus (DOS: a lying beast, 280 at frame 13 or 17) gets it once */
 static int se_bell_on(int id,int idx,int row,int n)
-{   int a=g_se_on_actor, hx, hy, px=-1, py=-1; char nm[32]; se_actor_xy(a,&hx,&hy);
+{ if(!HAS_SE && !HAS_MD) return 0;   int a=g_se_on_actor, hx, hy, px=-1, py=-1; char nm[32]; se_actor_xy(a,&hx,&hy);
     if(g_se_on_idx>=0){ hx=g_wobj[g_se_on_idx].x; hy=g_wobj[g_se_on_idx].y; }      /* a bell on the ground measures from itself */
     if(id<0&&idx<0&&row<0){ msgcat(n,"nothing!"); return 0; }
     if(id<0&&idx>=0&&!g_dos_slips&&g_wobj[idx].obj_n==280&&g_wobj[idx].tile==basetile(280)+17){ int q=g_wobj[idx].quality;   /* slip 22: its second tile names it */
@@ -7926,7 +7935,7 @@ static int se_bell_on(int id,int idx,int row,int n)
 /* "On " answered: a tile (its top thing, in reach of the leader) or a pack row */
 static int se_offer_on(int idx,int row);
 static int se_on_target(int idx,int row)
-{
+{ if(!HAS_SE && !HAS_MD) return 0;
     if(g_se_on==SEON_OFFER) return se_offer_on(idx,row);
     int n=msgcat(msg_end(),"\nOn ");
     if(idx<0 && row<0){ if(g_se_on==SEON_EXTING && g_se_on_tx>=0){ g_se_on=0; g_verb_pts=5; return se_exting_tile(g_se_on_tx,g_se_on_ty,n); }
@@ -7955,7 +7964,7 @@ static int se_on_target(int idx,int row)
     return r;
 }
 static int se_on_map(world_t*w,int dx,int dy)
-{   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1));
+{ if(!HAS_SE && !HAS_MD) return 0;   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1));
     if(g_se_on==SEON_MDLOC){ g_se_on=0; return md_seed_at(tx,ty); }   /* MD's "Location: " (md_use.md §3am) */
     if(g_se_on==SEON_MD||g_se_on==SEON_MDTO){ int id=npc_at(w,tx,ty), r;   /* MD's targets (md_use.md §2a): out of reach past one tile */
         g_md_ctx=tx; g_md_cty=ty; g_md_far=combat_dist(dx,dy); if(g_md_far<2) g_md_far=0;
@@ -7964,11 +7973,11 @@ static int se_on_map(world_t*w,int dx,int dy)
     if(g_se_on==SEON_STRIPS||g_se_on==SEON_CRYSTAL){ int id=npc_at(w,tx,ty), n=msgcat(msg_end(),"\nOn "), k=g_se_on; g_se_on=0; g_verb_pts=5;   /* a person, or what lies there */
         return k==SEON_STRIPS?se_strips_on(id,id<0?objworld_at(&g_ow,tx,ty):-1,-1,n):se_crystal_on(id,id<0?objworld_at(&g_ow,tx,ty):-1,-1,n); }
     g_se_on_tx=tx; g_se_on_ty=ty; { int r=se_on_target(objworld_at(&g_ow,tx,ty),-1); g_se_on_tx=-1; return r; } }
-static int se_on_pack(world_t*w,int row){ (void)w; g_se_on_tx=-1; if(g_se_on==SEON_MDLOC){ g_se_on=0; msgcat(msg_end(),"Location: nowhere."); return 0; } if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) return md_use_target(-1,row,-1); if(g_se_on==SEON_BELL){ int n=msgcat(msg_end(),"\nOn "); g_se_on=0; g_verb_pts=5; return se_bell_on(-1,-1,row,n); } if(g_se_on==SEON_STRIPS||g_se_on==SEON_CRYSTAL){ int n=msgcat(msg_end(),"\nOn "), k=g_se_on; g_se_on=0; return k==SEON_STRIPS?se_strips_on(-1,-1,row,n):se_crystal_on(-1,-1,row,n); } return se_on_target(-1,row); }
+static int se_on_pack(world_t*w,int row){ if(!HAS_SE && !HAS_MD) return 0; (void)w; g_se_on_tx=-1; if(g_se_on==SEON_MDLOC){ g_se_on=0; msgcat(msg_end(),"Location: nowhere."); return 0; } if(g_se_on==SEON_MD||g_se_on==SEON_MDTO) return md_use_target(-1,row,-1); if(g_se_on==SEON_BELL){ int n=msgcat(msg_end(),"\nOn "); g_se_on=0; g_verb_pts=5; return se_bell_on(-1,-1,row,n); } if(g_se_on==SEON_STRIPS||g_se_on==SEON_CRYSTAL){ int n=msgcat(msg_end(),"\nOn "), k=g_se_on; g_se_on=0; return k==SEON_STRIPS?se_strips_on(-1,-1,row,n):se_crystal_on(-1,-1,row,n); } return se_on_target(-1,row); }
 /* ---- the giant gem (se_use.md §5d, 0x24302; M)ove onto the stand does the same) ---- */
 static void sched_pass(const world_t*w);
 /* time passes in one step of n minutes (0x359:0x11b6): the fuse runs down by n, the schedules catch up */
-static void se_time_pass(int n){
+static void se_time_pass(int n){ if(!HAS_SE && !HAS_MD) return;
     world_t*w=(world_t*)g_wp; if(!w) return;
     w->clock+=(uint32_t)n; g_hour=clock_hour(w); g_minutes=clock_minutes(w);
     if(g_se_fuse>0){ if(g_se_fuse>n) g_se_fuse-=n; else { g_se_fuse=0; se_detonate(); } }
@@ -7996,7 +8005,7 @@ static void se_scene_start(int f,const uint8_t *faces,int n,void (*done)(void))
     if(!se_scene_load()) se_scene_finish(); }
 /* a key or a click: the next page (the game's input routine, 0x5d0:0x22c8) */
 static void se_scene_key(void)
-{   if(!g_scene) return;
+{ if(!HAS_SE && !HAS_MD) return;   if(!g_scene) return;
     g_scene_pg++; if(!se_scene_load()) se_scene_finish(); }
 static int se_actor_z(int a){ return (a==1||is_party_member(a))?g_cur_level:(a>0&&a<U6_MAX_ACTORS?g_actz[a]:0); }
 /* after Aiela's play (0x1dbfe; rules/se_scenes.md §3): she joins, actor 23 stands at (115,168), the flags, an egg scan */
@@ -8826,7 +8835,7 @@ static int g_tscope_x, g_tscope_y;
 static void spell_damage(int caster,int id,int dmg);
 static int use_common(world_t*w,int on,int x,int y,int idx)
 {
-    if(g_gd!=&gamedef_u6) return -1;
+    if(!IS_U6) return -1;
     switch(on){
     case 97: msgcat(0,"You study the scroll!"); g_cg.knows_gargish=1; return 1;
     case 182: { int row=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==183){ row=k; break; }
@@ -9028,7 +9037,7 @@ static int player_step(world_t*w,int dx,int dy)
 {   int stepped;
     if(veh_aboard()){ int cost=vehicle_try_move(w,dx,dy); stepped=cost>0; if(stepped) vehicle_turns(w,cost); }
     else {
-        if(g_gd==&gamedef_md && g_md_dizzy && rng_range(&g_crng,2)){ static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1}; int d=(int)rng_range(&g_crng,8); dx=SX[d]; dy=SY[d]; msgcat(0,"you are dizzy!"); }   /* md_use.md §3af (0x181b1) */
+        if(IS_MD && g_md_dizzy && rng_range(&g_crng,2)){ static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1}; int d=(int)rng_range(&g_crng,8); dx=SX[d]; dy=SY[d]; msgcat(0,"you are dizzy!"); }   /* md_use.md §3af (0x181b1) */
         if(g_alcohol>3){ if(g_gl->stagger8){ if(rng_range(&g_crng,2)){ static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1}; int d=(int)rng_range(&g_crng,8); dx=SX[d]; dy=SY[d]; msgcat(0,"Hic!"); } }
             else if(rng_range(&g_crng,4)!=0){ dx=(int)rng_range(&g_crng,3)-1; dy=(int)rng_range(&g_crng,3)-1; msgcat(0,"Hic!"); } }   /* drunk (usecode_use.md Food) */
         if((dx||dy) && g_on.codex_way && !g_cg.on_quest && w->level==0 && obj_idx_at((w->px+dx)&(U6_SURFACE_TILES-1),(w->py+dy)&(U6_SURFACE_TILES-1),g_on.codex_way)>=0){   /* the way to the Codex (usecode_use.md) */
@@ -9097,7 +9106,7 @@ static uint8_t  g_se_dl[U6_MAX_ACTORS], g_se_dfr[U6_MAX_ACTORS];
 static uint16_t g_se_don[U6_MAX_ACTORS], g_se_was[U6_MAX_ACTORS];   /* the remains' obj_n; what it was (obj_n, 0 unknown) */
 /* the actor whose remains object j is, or -1 */
 static int se_dead_of(int j){ const wobj_t*o=&g_wobj[j]; int q=o->quality;
-    if(g_gd!=&gamedef_se||!o->alive||q<1||q>=U6_MAX_ACTORS||g_se_dl[q]!=1||o->obj_n!=g_se_don[q]||o->x!=g_actx[q]||o->y!=g_acty[q]) return -1;
+    if(!IS_SE||!o->alive||q<1||q>=U6_MAX_ACTORS||g_se_dl[q]!=1||o->obj_n!=g_se_don[q]||o->x!=g_actx[q]||o->y!=g_acty[q]) return -1;
     return q; }
 static int se_rem_obj(int i){ for(int j=0;j<g_ow.nobjs;j++) if(se_dead_of(j)==i) return j; return -1; }
 static uint16_t g_se_rtile[U6_MAX_ACTORS];   /* its own tile, to stand up as */
@@ -9705,7 +9714,7 @@ static void draw_sky(void)
 {
     static const signed char sy[15]={6,3,1,-1,-2,-3,-4,-4,-4,-3,-2,-1,1,3,6};
     int ax=PANX, ay=4, hh=g_minutes/60;
-    if(g_gd!=&gamedef_u6) return;                   /* SE's and MD's skies are in the top border (rules/se_screen.md §3, md_screen.md §3) */
+    if(!IS_U6) return;                   /* SE's and MD's skies are in the top border (rules/se_screen.md §3, md_screen.md §3) */
     if(g_cur_level!=0 && g_cur_level!=5){                          /* underground: the cave ribbon 372 / 373 x7 / 374 */
         blit_tile(ax+8, ay, 372, 1); for(int i=1;i<8;i++) blit_tile(ax+8+i*16, ay, 373, 1); blit_tile(ax+8+7*16+8, ay, 374, 1);
         return; }
@@ -9728,11 +9737,11 @@ static int se_list_frame(int on)
     return 0; }
 static void draw_party_roster(uint8_t col)
 {
-    if(g_gd==&gamedef_md){ md_party_list(); return; }    /* MD's list (md_screen.md §4) */
-    if(g_gd==&gamedef_se) g_roster_first=0;              /* SE: never scrolls, the first seven */
+    if(IS_MD){ md_party_list(); return; }    /* MD's list (md_screen.md §4) */
+    if(IS_SE) g_roster_first=0;              /* SE: never scrolls, the first seven */
     if(g_roster_first>g_nparty-5) g_roster_first=g_nparty>5?g_nparty-5:0;
     if(g_roster_first<0) g_roster_first=0;
-    int se=g_gd==&gamedef_se;                                           /* SE: rows from y 8, name below the HP (rules/se_screen.md §4) */
+    int se=IS_SE;                                           /* SE: rows from y 8, name below the HP (rules/se_screen.md §4) */
     if(!se && g_roster_first>0){ char c[2]={0x18,0}; ui_text(168,24,c,col); }
     if(!se && g_roster_first+5<g_nparty){ char c[2]={0x19,0}; ui_text(168,96,c,col); }
     int smi=0; if(g_solo_m) smi=member_index(g_solo_m);
@@ -9754,10 +9763,10 @@ static void draw_party_roster(uint8_t col)
 }
 /* The status display's parts as DOS lays them out (equipment.md §5), in screen pixels */
 static const uint8_t IV_SLOT[EQ_NSLOTS][2]={ /*HEAD*/{0xc8,0x10}, /*NECK*/{0xb0,0x18}, /*BODY*/{0xe0,0x28}, /*ARM*/{0xe0,0x18}, /*ARM2*/{0xb0,0x38}, /*HAND*/{0xb0,0x28}, /*HAND2*/{0xe0,0x38}, /*FOOT*/{0xc8,0x40} };
-#define IVG_ROWS (g_gd!=&gamedef_u6?4:3)                 /* SE's pack grid has four rows (rules/se_screen.md §4) */
-#define IVB_Y    (g_gd!=&gamedef_u6?0x66:IVB_Y_U6)
-#define IV_RING  (g_gd==&gamedef_se?0x188:0x19a)        /* an empty place */
-#define IV_DOLLX (g_gd==&gamedef_se?0xc8:0xc0)          /* SE's figure and places sit 8 px right of U6's */
+#define IVG_ROWS (!IS_U6?4:3)                 /* SE's pack grid has four rows (rules/se_screen.md §4) */
+#define IVB_Y    (!IS_U6?0x66:IVB_Y_U6)
+#define IV_RING  (IS_SE?0x188:0x19a)        /* an empty place */
+#define IV_DOLLX (IS_SE?0xc8:0xc0)          /* SE's figure and places sit 8 px right of U6's */
 /* MD's readied places (GAME.EXE 0x21137; md_screen.md §4), by the engine's slot (equip.h): head, neck, body, main hand,
  * off hand, gloves, legs, feet */
 static const uint8_t MD_IV_SLOT[EQ_NSLOTS][2]={ {208,16},{184,24},{232,24},{184,40},{232,40},{184,56},{232,56},{208,64} };
@@ -9808,11 +9817,11 @@ static int32_t row_weight(int r)
 static int32_t se_ready_weight(int on){ return (g_weights&&on>0&&on<1024)?g_weights[on]:0; }
 static int32_t actor_carried(int a)
 {   int32_t w=0;
-    if(g_gd!=&gamedef_u6){                                            /* MD's the same (GAME.EXE 0x20f99; md_screen.md §4) */
+    if(!IS_U6){                                            /* MD's the same (GAME.EXE 0x20f99; md_screen.md §4) */
         for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]) w+=se_ready_weight(g_aready[a][sl]);
         for(int i=0;i<g_ow.ninv;i++){ const invitem_t*it=&g_ow.inv[i]; if((it->owner?it->owner:1)!=a) continue;
             int top=!it->in, kid=0;
-            if(!top) for(int j=0;j<g_ow.ninv;j++) if(g_ow.inv[j].id==it->in){ kid=!g_ow.inv[j].in && !(g_gd==&gamedef_md && g_ow.inv[j].obj_n==331); break; }   /* MD: dreamstuff's contents weigh nothing (0x20f49) */
+            if(!top) for(int j=0;j<g_ow.ninv;j++) if(g_ow.inv[j].id==it->in){ kid=!g_ow.inv[j].in && !(IS_MD && g_ow.inv[j].obj_n==331); break; }   /* MD: dreamstuff's contents weigh nothing (0x20f49) */
             if(top||kid) w+=obj_weight10(it->obj_n,look_counted(it->obj_n)?it->qty:1); }
         if(actor_real(a)==1&&g_gl->gold_pool&&g_wko.gold) w+=obj_weight10(g_wko.gold,g_cg.gold>0?(int)(g_cg.gold>30000?30000:g_cg.gold):0);
         return w; }
@@ -9823,7 +9832,7 @@ static int32_t actor_carried(int a)
 /* the row of buttons: previous, the party, portrait or inventory, next; on the inventory the combat mode */
 static void draw_panel_buttons(int inv)
 {   int i=member_index(g_status_actor);
-    if(g_gd==&gamedef_se){                                           /* GAME.EXE 0xf0d7 / 0xe56f (rules/se_screen.md §4) */
+    if(IS_SE){                                           /* GAME.EXE 0xf0d7 / 0xe56f (rules/se_screen.md §4) */
         if(i>0) blit_tile(0xb8,IVB_Y,0x183,1);
         blit_tile(0xc8,IVB_Y,0x180,1); blit_tile(0xd8,IVB_Y,inv?0x181:0x182,1);
         if(i<g_nparty-1) blit_tile(0xe8,IVB_Y,0x184,1);
@@ -9844,19 +9853,19 @@ static void draw_panel_buttons(int inv)
         blit_tile(0xf0,IVB_Y,0x187,1);
         ui_text(0x100+(56-ui_textw(cm[m-2]))/2,PTXT_Y(11),cm[m-2],C_BLACK); } }
 static void iv_weight(int x,int y,int w10,int cap)
-{   char b[16]; int st=(w10+5)/10; if(g_gd!=&gamedef_u6 && w10>0 && w10<10) st=1;   /* SE: anything under a stone shows 1 (GAME.EXE 0xec93) */
+{   char b[16]; int st=(w10+5)/10; if(!IS_U6 && w10>0 && w10<10) st=1;   /* SE: anything under a stone shows 1 (GAME.EXE 0xec93) */
     char*e=u_num(b,st); *e++='/'; e=u_num(e,cap); *e++='s'; *e=0; ui_text(x,y,b,C_BLACK); }
 /* the figure and what is readied on it; the things keep their places relative to the figure */
 static void draw_doll(int a,int fx,int fy)
 {   int dt=0x170;
-    if(g_gd==&gamedef_se) dt=(a==1||a==4||a==7)?0x194:(a==6||a==37||a==48)?0x198:0x190;   /* GAME.EXE 0x29437 */
+    if(IS_SE) dt=(a==1||a==4||a==7)?0x194:(a==6||a==37||a==48)?0x198:0x190;   /* GAME.EXE 0x29437 */
     blit_tile(fx,fy,(uint16_t)dt,1); blit_tile(fx+16,fy,(uint16_t)(dt+1),1); blit_tile(fx,fy+16,(uint16_t)(dt+2),1); blit_tile(fx+16,fy+16,(uint16_t)(dt+3),1);
     for(int sl=0;sl<EQ_NSLOTS;sl++){ int x=IV_SLOT[sl][0]+fx-0xc0, y=IV_SLOT[sl][1]+fy-0x20; blit_tile(x,y,IV_RING,1);
         if(g_aready[a][sl]) blit_tile(x,y,basetile(g_aready[a][sl])+(g_gl->ready_fr?g_gl->ready_fr(a,g_aready[a][sl]):0),1); } }
 static void draw_inventory(uint8_t col)
 {
     (void)col;
-    if(g_gd==&gamedef_md){ md_inventory(); return; }     /* MD's (md_screen.md §4) */
+    if(IS_MD){ md_inventory(); return; }     /* MD's (md_screen.md §4) */
     int a=g_status_actor; if(a<1||a>=U6_MAX_ACTORS) a=g_nparty?g_party[0].actor:1;
     char nmb[24]; const char*nm; if(is_party_member(a)||a==1) nm=g_party[member_index(a)].name; else { actor_name(a,nmb,sizeof nmb); nm=nmb; } if(!nm[0]) nm="?";
     { int cr=iv_cont_row(); char cn[40];
@@ -9880,9 +9889,9 @@ static void draw_inventory(uint8_t col)
       if(g_inv_first+per<total) { char c[2]={0x19,0}; ui_text(PTXT_X(8)-8,PTXT_Y(8),c,C_BLACK); } }
     /* E: readied / what this one can have readied; I: all it carries / what it can carry */
     { int32_t eq=0, all=0;
-      for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]) eq+=g_gd==&gamedef_se?se_ready_weight(g_aready[a][sl]):obj_weight10(g_aready[a][sl],1);
+      for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]) eq+=IS_SE?se_ready_weight(g_aready[a][sl]):obj_weight10(g_aready[a][sl],1);
       all=actor_carried(a);
-      if(g_gd==&gamedef_se){ ui_text(185,80,"E:",C_BLACK); iv_weight(185+16,80,(int)eq,g_astr[a]);    /* SE: one above the other */
+      if(IS_SE){ ui_text(185,80,"E:",C_BLACK); iv_weight(185+16,80,(int)eq,g_astr[a]);    /* SE: one above the other */
           ui_text(185,88,"I:",C_BLACK); iv_weight(185+16,88,(int)all,(int)g_astr[a]*2); }
       else {
       ui_text(PTXT_X(0),PTXT_Y(9),"E:",C_BLACK); iv_weight(PTXT_X(2),PTXT_Y(9),(int)eq,g_astr[a]);
@@ -9936,8 +9945,8 @@ static void se_char_view(int a)
 static void draw_char_view(uint8_t col)
 {
     int a=g_status_actor; if(a<1||a>=U6_MAX_ACTORS) a=1;
-    if(g_gd==&gamedef_se){ se_char_view(a); return; }
-    if(g_gd==&gamedef_md){ md_status(a); return; }
+    if(IS_SE){ se_char_view(a); return; }
+    if(IS_MD){ md_status(a); return; }
     const uint8_t *face=0;                             /* Avatar: the created montage face; else PORTRAIT.A/.B */
     if(actor_real(a)==1 && g_cc_face_ok) face=g_cc_face;             /* the created face (copied at chargen; FE art may be freed) */
     else if(portrait_for_actor(actor_real(a),g_statface)) face=g_statface;
@@ -10000,7 +10009,7 @@ static int panel_select_slot(world_t*w,int sl);
 static int pack_move_into(world_t*w,int t);
 static int panel_action(world_t*w,int x,int y)
 {
-    int i=member_index(g_status_actor), inv=g_show_inv&&!g_show_status, se=g_gd!=&gamedef_u6, bx=se?0xb8:0xb0, sx=se?8:0;   /* SE and MD: 8 px right (rules/se_screen.md §4, md_screen.md §4) */
+    int i=member_index(g_status_actor), inv=g_show_inv&&!g_show_status, se=!IS_U6, bx=se?0xb8:0xb0, sx=se?8:0;   /* SE and MD: 8 px right (rules/se_screen.md §4, md_screen.md §4) */
     if(y>=IVB_Y && y<IVB_Y+16 && x>=bx && x<bx+0x40){ int b=(x-bx)/16;
         if(b==0 && i>0) g_status_actor=g_party[i-1].actor;
         else if(b==1){ g_inv_open=0; g_show_inv=0; g_show_status=0; g_pan_focus=0; }
@@ -10014,7 +10023,7 @@ static int panel_action(world_t*w,int x,int y)
         if(!g_pending_verb){ g_iv_cont=cr>=0?g_ow.inv[cr].in:0; g_inv_first=0; return 1; } }
     if(x>=IVG_X && x<IVG_X+IVG_COLS*16 && y>=IVG_Y && y<IVG_Y+IVG_ROWS*16){ int k=g_inv_first+(y-IVG_Y)/16*IVG_COLS+(x-IVG_X)/16, nr=iv_rows(g_status_actor); if(k<nr) return panel_select_pack(w,g_iv_row[k]);
         if(g_pending_verb=='A'){ attack_panel(w,0); return 1; } return 0; }
-    for(int sl=0;sl<EQ_NSLOTS;sl++){ int px_=g_gd==&gamedef_md?MD_IV_SLOT[sl][0]:IV_SLOT[sl][0]+sx, py_=g_gd==&gamedef_md?MD_IV_SLOT[sl][1]:IV_SLOT[sl][1];
+    for(int sl=0;sl<EQ_NSLOTS;sl++){ int px_=IS_MD?MD_IV_SLOT[sl][0]:IV_SLOT[sl][0]+sx, py_=IS_MD?MD_IV_SLOT[sl][1]:IV_SLOT[sl][1];
         if(x>=px_&&x<px_+16&&y>=py_&&y<py_+16) return panel_select_slot(w,sl); }
     if(x>=PTXT_X(8)-8 && x<PTXT_X(8)){ if(y>=PTXT_Y(3)&&y<PTXT_Y(3)+8) g_inv_first-=IVG_COLS; else if(y>=PTXT_Y(8)&&y<PTXT_Y(8)+8) g_inv_first+=IVG_COLS; }
     return 0;
@@ -10178,7 +10187,7 @@ static void md_levers(void)
 /* GAME.EXE's refusal with no character made (0x3c3e, md_front_end.md "Continue Game"): the frame over black, the
  * levers, the scroll filled with the words (a space after them) and the wait mark after that; nothing else drawn */
 static void md_halt_screen(uint8_t col)
-{   static const char T[]="You must first create a character. ";
+{ if(!HAS_MD) return;   static const char T[]="You must first create a character. ";
     for(int y=0;y<LH;y++) memcpy(ROW(y),g_paper+(int32_t)y*LW,LW);
     md_levers(); md_scroll_box();
     enum { MR=8 }; const char*st[MR]; int ln[MR]; int rc=msg_rows(T,MSG_W/8,st,ln,MR);
@@ -10195,10 +10204,10 @@ static int cmd_verb(int c){ switch(c){case 0:return 'A';case 1:return 'C';case 2
 /* the U6 icon number (0-9, as cmd_verb and the click code count them) under (x,y), or -1. SE's nine icons sit
  * in 18-px cells from x 8, y 178-195: move, get, drop, use, talk, look, attack, rest, combat (rules/se_screen.md §6) */
 static int cmd_hit(int x,int y)
-{   if(g_gd==&gamedef_se){ static const int8_t SE_ICON[9]={6,4,5,7,2,3,0,8,9};
+{   if(IS_SE){ static const int8_t SE_ICON[9]={6,4,5,7,2,3,0,8,9};
         if(y<178||y>=196||x<8||x>=8+9*18||(x-8)%18==17) return -1;
         return SE_ICON[(x-8)/18]; }
-    if(g_gd==&gamedef_md){ static const int8_t MD_ICON[8]={0,2,3,4,5,6,7,9};   /* attack talk look get drop move use combat (md_screen.md §6) */
+    if(IS_MD){ static const int8_t MD_ICON[8]={0,2,3,4,5,6,7,9};   /* attack talk look get drop move use combat (md_screen.md §6) */
         if(y<164||y>=196||x<16||x>=16+8*18) return -1;
         return MD_ICON[(x-16)/18]; }
     if(y>=CMDY && y<CMDY+16 && x>=CMDX && x<CMDX+NCMD*16) return (x-CMDX)/16;
@@ -10211,8 +10220,8 @@ static void restore_cmdbar(void)
 static void draw_command_bar(uint8_t hi)
 {
     KP(14);
-    if(g_gd==&gamedef_se) return;                   /* SE's icons are in SCREEN.LZC; DOS marks none (rules/se_screen.md §6) */
-    if(g_gd==&gamedef_md){ (void)hi; md_levers(); return; }   /* MD's levers (md_screen.md §6) */
+    if(IS_SE) return;                   /* SE's icons are in SCREEN.LZC; DOS marks none (rules/se_screen.md §6) */
+    if(IS_MD){ (void)hi; md_levers(); return; }   /* MD's levers (md_screen.md §6) */
     restore_cmdbar();
     for(int i=0;i<NCMD;i++) blit_tile(CMDX+i*16,CMDY,400+i,0);
     if(g_default_verb){ int c=verb_cmd(g_default_verb); if(c>=0) for(int k=0;k<16;k++) ui_px(CMDX+c*16+k,CMDY+16,9); }   /* the default's blue line */
@@ -10273,7 +10282,7 @@ static void present_frame(void)
       rdr_present_diff_pmap();                             /* c2p of what changed in g_back since the last present, not under the planar map, no Vsync
                                                               (the pointer comes off only where a write lands under it: rdr_st pcur_guard) */
       rdr_ppresent();                                      /* overlay the planar map over the stale g_back map */
-      if(g_gd==&gamedef_se) se_strip_take();               /* (the diff showed SE's strip) */
+      if(IS_SE) se_strip_take();               /* (the diff showed SE's strip) */
       else rdr_present_rect_doubled(MAPX,MAPY+MAPSZ-10,MAPSZ,2,LH);   /* the planar map ends 2 rows into the date line */
       if(g_cw){ int ox,oy; cursor_pos(g_mx,g_my,&ox,&oy); rdr_pcursor_place(g_curpix,g_cw,g_ch,ox,oy);
                 g_cur_onx=ox; g_cur_ony=oy; }
@@ -10294,7 +10303,7 @@ static void present_map(void)
 #ifdef HAVE_RDR_ST
   if(PLANAR_LIVE){                                        /* shifted planar copy of g_ptmp == c2p(map), 5.5x faster */
       rdr_ppresent();                                     /* redraw the map (the pointer comes off if it is over it) */
-      if(g_gd==&gamedef_se) se_strip_present();
+      if(IS_SE) se_strip_present();
       else rdr_present_rect_doubled(MAPX,MAPY+MAPSZ-10,MAPSZ,2,LH);   /* the planar map ends 2 rows into the date line */
       if(g_cw){ int ox,oy; cursor_pos(g_mx,g_my,&ox,&oy); rdr_pcursor_place(g_curpix,g_cw,g_ch,ox,oy);
                 g_cur_onx=ox; g_cur_ony=oy; }
@@ -10495,7 +10504,7 @@ static int md_far_lv(int a){ return (a>=0 && a<16 && (g_md_berry[a][0]&0x0f) && 
 static int use_actor(void);
 /* MD: with the power, G)et, U)se and M)ove get a crosshair that reaches level + 1 (DS:0x1b87, 0x13d4e); without
  * it a direction acts on the next tile at once, as U6's cursor range 0xFF */
-static int md_far_cross(void){ return g_gd==&gamedef_md && md_far_lv(use_actor()); }
+static int md_far_cross(void){ return IS_MD && md_far_lv(use_actor()); }
 static int md_rad_safe(int a){ return md_far_lv(a) || a==6 || g_aready[a][EQ_ARM]==136 || g_aready[a][EQ_ARM2]==136; }
 /* MD's strength and dexterity in a fight (0x8231, 0x8286; md_combat.md §3a): less 3 gasping for air, strength less 3
  * for one of actors 0-15 with a berry A count; an egg's creature's +3 (status 0x80) waits for MD's eggs */
@@ -10584,7 +10593,7 @@ static void grant_exp(int a,int exp);
 static int iabs_gl(int v){ return v<0?-v:v; }
 /* SE: a missile's sound by its weapon (0x19b5a's table), before the flight; a weapon not listed flies in silence */
 static void se_sfx_flight(int wobj)
-{   if(g_gd!=&gamedef_se) return;
+{   if(!IS_SE) return;
     switch(wobj){
     case 1: case 26: case 27: case 31: case 37: case 44: case 240: case 241: se_sfx(2); break;
     case 32: se_sfx(5); break;
@@ -10594,7 +10603,7 @@ static void se_sfx_flight(int wobj)
     case 21: se_sfx(18); se_sfx(30); break; } }
 /* SE: a blow swung, not shot, by one within 6 tiles of the party (0x1b47d, after the hit roll, hit or miss) */
 static void se_sfx_melee(int att)
-{   int x,y; if(g_gd!=&gamedef_se || !g_wp || !actor_where(att,&x,&y)) return;
+{   int x,y; if(!IS_SE || !g_wp || !actor_where(att,&x,&y)) return;
     if(iabs_gl(x-(int)g_wp->px)<6 && iabs_gl(y-(int)g_wp->py)<6) se_sfx(31); }
 static void fx_show(const world_t*w,int x,int y,int tile,int vbls);
 static void fx_clear(const world_t*w);
@@ -10604,8 +10613,8 @@ static void hit_flash(int a)
 {   int x,y; if(!g_wp||!actor_where(a,&x,&y)) return;
     { int vx=iabs_gl(x-(int)g_wp->px), vy=iabs_gl(y-(int)g_wp->py); if(vx>5||vy>5) return; }
     fx_show(g_wp,x,y,0x101,1); fx_clear(g_wp);
-    if(g_gd==&gamedef_se) se_sfx((a==1||is_party_member(a))?8:7);   /* SE 0x1a181: after the flash, 8 for one of the party */
-    if(g_gd==&gamedef_md) sfx_play((a==1||is_party_member(a))?1:2,0); }   /* MD 0x8f7d: 1 for one of the party, else 2 (md_combat.md §3f) */
+    if(IS_SE) se_sfx((a==1||is_party_member(a))?8:7);   /* SE 0x1a181: after the flash, 8 for one of the party */
+    if(IS_MD) sfx_play((a==1||is_party_member(a))?1:2,0); }   /* MD 0x8f7d: 1 for one of the party, else 2 (md_combat.md §3f) */
 /* a blow wakes the struck, but not a deep sleeper (se_combat.md §3c) */
 static void wake_struck(int a){ if(!(g_on.deep_sleeper && actor_objn(a)==g_on.deep_sleeper)) g_asleep[a]=0; }
 /* the wound, whatever gave it (combat.md §3): at 0 "killed!", the experience, the remains; else what the blow does besides and how bad it looks */
@@ -11274,7 +11283,7 @@ static int wt_now(int i)
     { int t=npc_worktype(i); return t>=0?t:g_wt0[i]; } }
 static void pay(int i,int p)
 {   if(g_on.horse&&((i==1&&g_veh_kind==g_on.horse)||actor_objn(i)==g_on.horse)) p>>=1;
-    if(g_gd==&gamedef_se && i<16 && !g_combat_mode) p-=2;          /* SE's spend (0x14ebc): actors 0-15 pay 2 less out of combat (DS:0x2860) */
+    if(IS_SE && i<16 && !g_combat_mode) p-=2;          /* SE's spend (0x14ebc): actors 0-15 pay 2 less out of combat (DS:0x2860) */
     if(p<1) p=1;
     { int v=g_pts[i]-p; g_pts[i]=(int8_t)(v<-128?-128:v); } }
 /* may i aim at j at all? */
@@ -11647,7 +11656,7 @@ static void sched_pass(const world_t*w)
 static void md_berry_cap(void); static void md_hour_air(void);
 static void minute_effects(const world_t*w)
 {   wind_tick(w->level);                               /* the wind (wind.md §1) */
-    if(g_gd==&gamedef_md) md_berry_cap();               /* the berry counts at most 10 (md_use.md §3af) */
+    if(IS_MD) md_berry_cap();               /* the berry counts at most 10 (md_use.md §3af) */
     dunguse_tick(w);                                   /* a lit torch burns, a keg fuse runs down (usecode_use.md) */
     ready_fx_tick();                                   /* rings, the storm cloak (equipment.md §8) */
     if(g_hour!=g_sched_hour){ g_sched_hour=g_hour; hour_tick();
@@ -11655,7 +11664,7 @@ static void minute_effects(const world_t*w)
         g_rest_hr=g_hour; g_fished=0;
         if(g_alcohol) g_alcohol--;
         if(g_md_dizzy) g_md_dizzy--;                   /* MD's dizziness (0x13899) */
-        if(g_gd==&gamedef_md) md_hour_air();           /* each member uses a blob of oxium (md_rest.md §11) */
+        if(IS_MD) md_hour_air();           /* each member uses a blob of oxium (md_rest.md §11) */
         for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a<1||a>=U6_MAX_ACTORS) continue;
             { int on=actor_objn(a); if(a!=1&&!on_in(g_on.mana_kin,4,on)) continue;
 
@@ -11883,7 +11892,7 @@ static void status_tick(void){
         if(g_paralyze[a] && rng_range(&g_crng,4)==0  && str_adj(a)>=d30()) g_paralyze[a]=0;
         if(g_asleep[a]   && rng_range(&g_crng,g_gl->wake_odds?g_gl->wake_odds:16)==0 && (a==1||npc_worktype(a)!=0x91)) g_asleep[a]=0;
         if(g_ainvis[a]   && !(g_on.invis_ring&&has_readied(a,g_on.invis_ring)) && rng_range(&g_crng,64)==0 && int_adj(a)<=d30()) g_ainvis[a]=0;
-        if(g_poison[a] && !g_protect[a] && g_gd!=&gamedef_md && rng_range(&g_crng,8)==0){ int hp=g_ahp[a];   /* poison: 1 HP now and then, never lifts by itself */
+        if(g_poison[a] && !g_protect[a] && !IS_MD && rng_range(&g_crng,8)==0){ int hp=g_ahp[a];   /* poison: 1 HP now and then, never lifts by itself */
             if(hp>0){ g_ahp[a]=(uint8_t)(hp-1); if(g_ahp[a]==0 && !member(a)) actor_die(a); } }   /* the Avatar and the party die their own way (combat.md §3d) */
     }
     if(g_gl->status_tick) g_gl->status_tick();
@@ -11928,7 +11937,7 @@ static void kit_add(int s,int on,int qty,int quality,int frame,int copies,int fl
 /* a person's things come into memory when it first needs them, and the save writes them from there */
 static void pool_absorb(const uint8_t *d, int32_t n, int32_t ol, int only);
 static void npc_pack(int a){ if(a>=1&&a<U6_MAX_ACTORS&&!g_pooled[a]&&g_savetmpl&&g_objlist_off>=0){ pool_absorb(g_savetmpl,g_savetmpl_len,g_objlist_off,a); g_away[a]=1; equip_refold(a); } }
-static int kit_actor(int a){ return g_gd==&gamedef_se ? (a>=192&&a<U6_MAX_ACTORS&&g_temp[a]) : a>=224; }   /* carries a hatchling's kit (eggs.md §3c, se_eggs.md §4) */
+static int kit_actor(int a){ return IS_SE ? (a>=192&&a<U6_MAX_ACTORS&&g_temp[a]) : a>=224; }   /* carries a hatchling's kit (eggs.md §3c, se_eggs.md §4) */
 static int item_count(int a,int on){
     if(a==1||is_party_member(a)) return pack_count(a,on);
     if(!kit_actor(a)){ npc_pack(a); return pack_count(a,on); }
@@ -12141,7 +12150,7 @@ static void u6_eggs_update(const world_t *w, int teleport)
                         if(on==365){ static const int8_t VX[4]={0,1,0,-1}, VY[4]={-1,0,1,0};   /* a tangle vine puts out four pods */
                             for(int d=0;d<4;d++){ int vs=hatch_creature(w,(g_actx[s]+VX[d])&(span-1),(g_acty[s]+VY[d])&(span-1),366,al); if(vs>=0) hatched_worktype(vs,13); } }
                         if(!heard && g_align_hostile[s]){ heard=1;                 /* Shamino's ears (usecode_use.md) */
-                            if(g_gd==&gamedef_u6 && rng_range(&g_egg_rng,4)!=0 && shamino_near(w)){ int ex=wrap_sub(eg->x,w->px,span), ey=wrap_sub(eg->y,w->py,span), ax=ex<0?-ex:ex, ay=ey<0?-ey:ey;
+                            if(IS_U6 && rng_range(&g_egg_rng,4)!=0 && shamino_near(w)){ int ex=wrap_sub(eg->x,w->px,span), ey=wrap_sub(eg->y,w->py,span), ax=ex<0?-ex:ex, ay=ey<0?-ey:ey;
                                 int sx=ax*2<ay?0:ex<0?-1:1, sy=ay*2<ax?0:ey<0?-1:1, n=msg_tail(); n=msgcat(n,"Shamino says, \"I hear something to the "); n=msgcat(n,dir_name(sx,sy)); msgcat(n,"!\""); } } } else g_egg_nofree++; }
                 else { hatch_object(eg->x,eg->y,on,em->quality); first_piece=0; } } }
         if(added) build_blocked(); }
@@ -12465,7 +12474,7 @@ static int se_die(int id,int temp,int*fr)
 /* the dead lying in the loaded window get their remains again (after a load, a level change, the window moving); a
  * temporary one whose remains were unloaded is gone, its slot free (se_eggs.md §2) */
 static void se_remains_sync(const world_t*w)
-{   if(g_gd!=&gamedef_se||!w) return;
+{   if(!IS_SE||!w) return;
     int span=(w->level==0)?U6_SURFACE_TILES:256, M=span-1, cx=((((int)w->px-16)&M&~7)+20)&M, cy=((((int)w->py-16)&M&~7)+20)&M;
     for(int i=1;i<U6_MAX_ACTORS;i++){ if(g_se_dl[i]!=1||(int)g_actz[i]!=w->level||se_rem_obj(i)>=0) continue;
         if(g_temp[i]||i>=192){ g_se_dl[i]=0; g_adead[i]=0; g_temp[i]=0; g_se_was[i]=0; continue; }
@@ -12479,7 +12488,7 @@ static void actor_die(int id){
     if(id<1 || id>=U6_MAX_ACTORS) return;
     if(!member(id)&&align_of(id)==0) g_cg.karma=(int16_t)(g_cg.karma>5?g_cg.karma-5:0);   /* killing the innocent (combat.md §3d) */
     int temp=(id>=160) || g_temp[id] || g_summon[id], sebody=-1, sefr=0;
-    if(g_gd==&gamedef_se){ if((sebody=se_die(id,temp,&sefr))<0) return; }   /* SE: lies as its remains in its slot, or 0xa5d:0x19bf below */
+    if(IS_SE){ if((sebody=se_die(id,temp,&sefr))<0) return; }   /* SE: lies as its remains in its slot, or 0xa5d:0x19bf below */
     else if(g_gl->dying && g_gl->dying(id,temp)){ g_atile[id]=0xffff; g_ahp[id]=0; g_charm[id]=0; g_ally[id]=0; if(!temp) g_adead[id]=1; build_blocked(); return; }   /* it leaves nothing: its things go with it */
     int md=rules_game()==RULES_MD, on=actor_objn(id), fr=0, body=sebody>=0?sebody:md?monster_remains_md(on,own_frame(id),&fr):monster_remains(on,&fr);
     int x=g_actx[id], y=g_acty[id], lv=g_wp?g_wp->level:0, blood=(body==338&&!md);   /* U6's blood; MD's 338 is a dead sextelleger */
@@ -12508,7 +12517,7 @@ static void actor_die(int id){
 
 static int msg_tail(void){ int n=0; while(g_msg[n]) n++; if(n) n=msgcat(n," "); return n; }
 static void md_words(int a);
-static void hit_msg(int id){ if(g_ahp[id]==0) return; if(g_gd==&gamedef_md){ md_words(id); return; } sfx_play(4,0); int mx=g_amaxhp[id]?g_amaxhp[id]:30, di=((int)g_ahp[id]*4)/mx; if(di>=4) return;
+static void hit_msg(int id){ if(g_ahp[id]==0) return; if(IS_MD){ md_words(id); return; } sfx_play(4,0); int mx=g_amaxhp[id]?g_amaxhp[id]:30, di=((int)g_ahp[id]*4)/mx; if(di>=4) return;
     char nm[24]; actor_name(id,nm,sizeof nm); int n=msg_tail();
     n=msgcat(n,nm); msgcat(n, di==0?" critical!":di==1?" heavily wounded.":di==2?" lightly wounded.":" barely wounded."); }
 /* the reference's actor_hit for a spell: damage, the kill (exp to the caster, a body), the state message;
@@ -14034,7 +14043,7 @@ static int se_dream(int a)
       t[n]=0; g_thead=0; tappend(0,t); }
     return 1; }
 static void se_dream_submit(world_t*w)
-{   int a=g_se_dream_a; char c=g_inbuf[0]; uint8_t *st;
+{ if(!HAS_SE) return;   int a=g_se_dream_a; char c=g_inbuf[0]; uint8_t *st;
     g_mantra=0; g_se_dream_a=-1; g_inlen=0; g_inbuf[0]=0; g_msg[0]=0; g_transcript[0]=0; g_tgen++;
     if(a<1||a>=U6_MAX_ACTORS) return;
     if(c=='B'||c=='b') st=&g_astr[a]; else if(c=='J'||c=='j') st=&g_adex[a]; else if(c=='M'||c=='m') st=&g_aint[a];
@@ -14317,15 +14326,15 @@ static int do_save(const world_t *w)
     }
     for(int i=1;i<U6_MAX_ACTORS;i++){ sav_set_actor_dead(d, off, i, g_adead[i]);   /* the dead flag; the slain parked at (0,0,0) with 0 HP */
         if(g_adead[i]){ sav_set_actor_stats(d, off, i, 0, g_astr[i], g_adex[i], g_aint[i]);
-            if(g_gd==&gamedef_se && g_se_dl[i]==1){ sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], g_actz[i]);   /* SE: in its slot as its remains (se_combat.md §3i) */
+            if(IS_SE && g_se_dl[i]==1){ sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], g_actz[i]);   /* SE: in its slot as its remains (se_combat.md §3i) */
                 d[off+0x400+i*2]=(uint8_t)(g_se_don[i]&0xff); d[off+0x401+i*2]=(uint8_t)(((g_se_don[i]>>8)&3)|(g_se_dfr[i]<<2)); }
-            else if(g_gd==&gamedef_se && g_se_dl[i]==2) sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], 6);   /* none: on level 6 (0xa5d:0x19bf) */
+            else if(IS_SE && g_se_dl[i]==2) sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], 6);   /* none: on level 6 (0xa5d:0x19bf) */
             else sav_set_actor_pos(d, off, i, 0, 0, 0); } }
-    if(g_gd==&gamedef_se)                                 /* SE: everyone else where they are now (a script's move, EVENT 175, lasts: save_load.md §5) */
+    if(IS_SE)                                 /* SE: everyone else where they are now (a script's move, EVENT 175, lasts: save_load.md §5) */
         for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && !g_adead[i] && !g_temp[i] && g_actz[i]!=0xff && !is_party_member(i))
             sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], g_actz[i]);
     sav_set_alcohol(d, off+OL_GLOB, g_alcohol);
-    if(g_gd==&gamedef_md){ d[off+0x1d05]=g_md_dizzy; d[off+0x1d27]=g_md_female; memcpy(d+off+0x1d2f, g_md_berry, sizeof g_md_berry); }   /* formats/objlist.md §4b */
+    if(IS_MD){ d[off+0x1d05]=g_md_dizzy; d[off+0x1d27]=g_md_female; memcpy(d+off+0x1d2f, g_md_berry, sizeof g_md_berry); }   /* formats/objlist.md §4b */
     sav_set_avatar_name(d, off, g_avatar_name[0] ? g_avatar_name : "Avatar");
     if(g_gl->ol_talk){ for(int i=0;i<256;i++){ d[off+g_gl->ol_talk+i]=g_cg.talk_flags[i]; d[off+g_gl->ol_talk_hi+i]=g_cg.talk_flags_hi[i]; } }   /* SE: its own places (converse.md §6c) */
     else sav_set_talk_state(d, off, g_cg.talk_flags, g_cg.on_quest, g_cg.knows_gargish);   /* conversation state */
@@ -14344,7 +14353,7 @@ static int do_save(const world_t *w)
             if(p>0){ int k=0; for(;k<13&&g_party[p].name[k];k++) d[off+0xf00+14*c+k]=(uint8_t)g_party[p].name[k]; for(;k<14;k++) d[off+0xf00+14*c+k]=0; }
             c++; }
         d[off+0xff0]=(uint8_t)c;
-      if(g_gd==&gamedef_se){                              /* SE: the raft as actor 0 */
+      if(IS_SE){                              /* SE: the raft as actor 0 */
         if(raft>=0){                                      /* actor 0 the raft (0x130f:0x21cb): 237 frame 3 where it is, its quantity as HP, in the party (worktype 2), after the members */
             sav_set_actor_pos(d,off,0,rx,ry,w->level);
             d[off+0x400]=237&0xff; d[off+0x401]=(uint8_t)((237>>8)|(3<<2));
@@ -14570,7 +14579,7 @@ static void gear_to_body(int id,int bi,int x,int y)
 /* a companion at 0 HP: its body (quality = the actor) where it stood, holding all it carried; off the map and off the
  * roster, but still marked in the party for when it rises (combat.md §3d) */
 static void companion_die(const world_t*w,int id){
-    if(g_gd==&gamedef_se){ int k=member_index(id), sf=0, sb;               /* SE: lies as its remains (or 0x19bf), its things with it */
+    if(IS_SE){ int k=member_index(id), sf=0, sb;               /* SE: lies as its remains (or 0x19bf), its things with it */
         if(k>=0) for(int e=sizeof g_party[0].name,n=0;n<e;n++) g_lost_name[id][n<16?n:15]=g_party[k].name[n<16?n:15];
         if(veh_aboard()){ g_actx[id]=(uint16_t)w->px; g_acty[id]=(uint16_t)w->py; g_actz[id]=(uint8_t)w->level; }
         sb=se_die(id,0,&sf);
@@ -14990,7 +14999,7 @@ static int step_triggers(world_t *w)
     int idx=objworld_at(&g_ow, w->px, w->py); if(idx<0) return 0;
     int on=g_wobj[idx].obj_n;
     if(on_in(g_on.moongate,2,on)) return enter_moongate(w,idx);   /* a moongate (moongates.md §2/§3) */
-    if(g_gd==&gamedef_se && (on==163||on==227||on==259||on==160||on==68)){ if(g_solo_on){ msgcat(msg_tail(),"\nYou must be in party mode to enter.\n"); return 0; } return on==68?se_plate(w,idx):se_level_change(w,idx); }   /* walked into (0x1553a); in solo its words (0x2f65:0x2eb) */
+    if(IS_SE && (on==163||on==227||on==259||on==160||on==68)){ if(g_solo_on){ msgcat(msg_tail(),"\nYou must be in party mode to enter.\n"); return 0; } return on==68?se_plate(w,idx):se_level_change(w,idx); }   /* walked into (0x1553a); in solo its words (0x2f65:0x2eb) */
     if((on==g_on.cave||on==g_on.hole)&&on){ int r, q=g_wobj[idx].quality;
         shamino_names(w,q); g_msg_append=g_msg[0]!=0;
         r=do_transition(w, on==g_on.cave?WL_DOWN:WL_HOLE, q); g_msg_append=0; return r; }
@@ -15040,13 +15049,13 @@ static int load_game(world_t *w)
         g_actx[i] = (uint16_t)x; g_acty[i] = (uint16_t)y; g_actz[i] = (uint8_t)z;
         g_atile[i] = on ? (uint16_t)(basetile(on) + fr) : 0xffff;
         g_adead[i] = (uint8_t)sav_get_actor_dead(d, ol, i); if(g_adead[i]) g_atile[i] = 0xffff;   /* slain: not placed (objlist 0x800 bit 0x10) */
-        if(g_gd==&gamedef_se){ g_se_dl[i]=0; g_se_was[i]=0;                   /* SE's dead lie in their slots as their remains (se_combat.md §3i) */
+        if(IS_SE){ g_se_dl[i]=0; g_se_was[i]=0;                   /* SE's dead lie in their slots as their remains (se_combat.md §3i) */
             if(g_adead[i]){ if(on==249||on==280){ g_se_dl[i]=1; g_se_don[i]=(uint16_t)on; g_se_dfr[i]=(uint8_t)fr; } else g_se_dl[i]=2; } }
         g_astr[i] = d[ol + 0x900 + i]; g_adex[i] = d[ol + 0xa00 + i]; g_aint[i] = d[ol + 0xb00 + i];
         g_aexp[i] = (uint16_t)(d[ol + 0xc00 + i*2] | (d[ol + 0xc00 + i*2 + 1] << 8));
         g_ahp[i]  = d[ol + 0xe00 + i]; g_amaxhp[i] = g_ahp[i];              /* boot semantics (pack load) */
         { int lv = d[ol + 0xff1 + i];                                        /* level array (Nuvie); derive if unset */
-          if(g_gl->ol_nomana){ g_alevel[i] = (int8_t)(g_gd==&gamedef_se && lv > 8 ? 8 : lv); }    /* SE/MD: the level as saved (SE's at most 8), the max HP its own rule (below) */
+          if(g_gl->ol_nomana){ g_alevel[i] = (int8_t)(IS_SE && lv > 8 ? 8 : lv); }    /* SE/MD: the level as saved (SE's at most 8), the max HP its own rule (below) */
           else {
           if(lv < 1 || lv > 8) lv = (g_amaxhp[i] >= 30) ? (g_amaxhp[i] / 30) : 1;
           if(lv > 8) lv = 8; g_alevel[i] = (int8_t)lv; }
@@ -15072,7 +15081,7 @@ static int load_game(world_t *w)
     { int v = sav_get_vanish(d, ol); g_vanish_obj = (uint16_t)(v & 1023); g_vanish_frame = (uint8_t)(v >> 10); } }   /* obj_n | frame<<10 (objlist.md) */
     g_rest_counter = (uint8_t)sav_get_rest_counter(d, ol + OL_GLOB); g_rest_hr = -1;   /* the rest counter (rest.md §4; SE's 0x1cf2, hourly at 0x4c51) */
     g_alcohol = (uint8_t)sav_get_alcohol(d, ol + OL_GLOB);                         /* drinks (usecode_use.md Food; SE's 0x1d17, hourly at 0x4c5c) */
-    if(g_gd==&gamedef_md){ g_md_dizzy = d[ol + 0x1d05]; g_md_female = d[ol + 0x1d27]; memcpy(g_md_berry, d + ol + 0x1d2f, sizeof g_md_berry); }   /* formats/objlist.md §4b */
+    if(IS_MD){ g_md_dizzy = d[ol + 0x1d05]; g_md_female = d[ol + 0x1d27]; memcpy(g_md_berry, d + ol + 0x1d2f, sizeof g_md_berry); }   /* formats/objlist.md §4b */
     g_armageddon = 0;
     for(int i = 0; i < U6_MAX_ACTORS; i++) g_torch_fuel[i] = 0;                 /* relit below from the readied records */
     if(!OL_GLOB){ g_cg.avatar_sex = d[ol + 0x1c71]; g_cg.karma = d[ol + 0x1bf9]; }
@@ -15127,7 +15136,7 @@ static int load_game(world_t *w)
     /* 5) VEHICLE state (vehicles.md §6): the party saved on a boat's tile is aboard it; saved on a
      * horse's tile (the absorbed mount travels with the rider) it is mounted */
     int se_raft_actor = 0;
-    if(g_gd==&gamedef_se && g_savetmpl && g_objlist_off>=0){ const uint8_t*q=g_savetmpl+g_objlist_off;   /* SE: actor 0 the raft carries the party (se_use.md §5w) */
+    if(IS_SE && g_savetmpl && g_objlist_off>=0){ const uint8_t*q=g_savetmpl+g_objlist_off;   /* SE: actor 0 the raft carries the party (se_use.md §5w) */
         if((q[0x400]|((q[0x401]&3)<<8))==237 && (q[0x800]&0x80)){ int x=q[0x100]|((q[0x101]&3)<<8), y=(q[0x101]>>2)|((q[0x102]&0xf)<<6);
             int r=persist_obj_new(233,3,x,y,0); if(r>=0){ g_wobj[r].qty=q[0xe00]?q[0xe00]:1; se_raft_board(w,r); se_raft_actor=1; } g_atile[0]=0xffff; } }   /* actor 0 is the raft object again, not drawn as an actor */
     if(se_raft_actor) ;
@@ -15735,7 +15744,7 @@ static void music_stop_all(void){
     plat_timer_stop();
     g_music_on = 0; g_smf_on = 0; g_se_shadow = 0; g_psg_env = 0;
     g_se_dmafx=0;
-    if(g_sefx_live){ g_sefx_live=0; sesfx_forget(); sespk_be.reset(); if(g_psg_fx){ g_psg_fx=0; plat_psg_silence(); } }
+    if((HAS_SE||HAS_MD) && g_sefx_live){ g_sefx_live=0; sesfx_forget(); sespk_be.reset(); if(g_psg_fx){ g_psg_fx=0; plat_psg_silence(); } }
     if(g_st_on){ g_st_on = 0; plat_psg_silence(); }
     if(g_music_be_kind == 1){          /* MIDI OUT was live */
         for(int i=0;i<9;i++) if(g_music.note[i]>=0){ mus_note_off(g_music.mch[i], g_music.note[i]); g_music.note[i]=-1; }
@@ -15781,7 +15790,7 @@ static void se_isr_tick(void)
         sesfx_tick(); }
     if(g_music_be_kind==3) plat_midi_drain(12); }   /* (the transmit interrupt sends them; without the hook, 12 bytes a tick, waiting: ~3.8 ms of the 4.2) */
 static void se_spk_load(void)
-{   static uint8_t it2[1024]; if(g_spk_have>=0) return;
+{ if(!HAS_SE && !HAS_MD) return;   static uint8_t it2[1024]; if(g_spk_have>=0) return;
     int32_t l=sefe_read_into(8,2,it2,(int32_t)sizeof it2); g_spk_have=l>0 && sespk_load(it2,l); }
 /* the MT-32's effect sounds (se_music.md §7.2, se_sound_effects.md §4.1): each SAVAGE.TIM item-0 record's timbre into
  * timbre memory k (DT1 08 2k 00), then patch p-1 (05 ...) to memory timbre k, no key shift or fine tune, bend range 24.
@@ -15808,7 +15817,7 @@ static void se_sfx(int id)
 {   if(!g_sfx_on || g_sound_off || g_bot || !g_sefx_live || id<0 || id>=SESFX_N) return;
     if(g_se_dmafx){ plat_dma_fx_play(id,0); return; }
     sesfx_play(&SESFX_GAME[id],127,63,0,2); }
-static void se_sfx_stop_all(void){ if(g_sefx_live){ if(g_se_dmafx) plat_dma_fx_stop(-1); else sesfx_stop_all(); } }
+static void se_sfx_stop_all(void){ if((HAS_SE||HAS_MD) && g_sefx_live){ if(g_se_dmafx) plat_dma_fx_stop(-1); else sesfx_stop_all(); } }
 /* the tremor (rules/se_sound_effects.md §5a, GAME.EXE 0x28cf7): n frames of the map view shaken by up to m pixels,
  * each frame with effect 1 sounding and a stop-all after it, so n short bursts; then the view is put back. DOS shows
  * the frames back to back (a period VGA copy of the view took about a display frame); each is held 20 ms here. */
@@ -15843,13 +15852,13 @@ static int g_tremors;                 /* (counted for the test hook) */
  * level 3 once the control panel is broken (talk flag 1 bit 0x04), 1 chance in d/4+2, d = the party's larger distance
  * in x or y from the trap door (157,137). The view refresh after a tremor rolls again, so tremors can follow on. */
 static void se_tremor_roll(const world_t*w)
-{   while(g_gd==&gamedef_se && w->level==3 && (g_cg.talk_flags[1]&0x04)){
+{   while(IS_SE && w->level==3 && (g_cg.talk_flags[1]&0x04)){
         int dx=(int)w->px-157, dy=137-(int)w->py; if(dx<0) dx=-dx; if(dy<0) dy=-dy; int d=dx>dy?dx:dy;
         if(se_rand(0,d/4+1)!=0) return;
         g_tremors++; se_tremor(1,4); } }
 /* SE's song n (MUSIC.LZC item n, carried in the pack's CSFE block as group (6, n)) through MIDI or the PSG */
 static int music_play_se(int n,int use)
-{   int32_t l=sefe_read_into(6,n,g_smf_buf,(int32_t)sizeof g_smf_buf); if(l<=0) return 0;
+{ if(!HAS_SE && !HAS_MD) return 0;   int32_t l=sefe_read_into(6,n,g_smf_buf,(int32_t)sizeof g_smf_buf); if(l<=0) return 0;
     const music_backend_t *be=use==1?&g_midi_be:&g_psg_se_be;
     se_spk_load();
     if(use==1){ plat_midi_init(); if(g_music_gm){ static const uint8_t GMRESET[6]={0xF0,0x7E,0x7F,0x09,0x01,0xF7}; plat_midi_write(GMRESET,6); }
@@ -15866,7 +15875,7 @@ static void nb_prog(int c,int p){ (void)c; (void)p; } static void nb_on(int c,in
 static void nb_off(int c,int n){ (void)c; (void)n; } static void nb_reset(void){ }
 static const music_backend_t g_null_be = { nb_prog, nb_on, nb_off, nb_reset, 0, 0 };
 static int music_play_se_dma(int n)
-{   char nm[16]; char b[5]={'S','E',(char)('0'+n/10),(char)('0'+n%10),0}; music_name(nm,b,".PCM");
+{ if(!HAS_SE && !HAS_MD) return 0;   char nm[16]; char b[5]={'S','E',(char)('0'+n/10),(char)('0'+n%10),0}; music_name(nm,b,".PCM");
     int32_t l=sefe_read_into(6,n,g_smf_buf,(int32_t)sizeof g_smf_buf); if(l<=0) return 0;
     if(!plat_dma_music_start(nm)) return 0;
     if(!smf_start(&g_smf,g_smf_buf,l,&g_null_be)){ plat_dma_music_stop(); return 0; }
@@ -15876,7 +15885,7 @@ static int music_play_se_dma(int n)
     se_spk_load(); sesfx_init(&g_null_be,&sespk_be);          /* else on the PSG, their sound the speaker's */
     g_se_isr_n=0; g_sefx_live=1; plat_timer_start(se_isr_tick, 240); return 1; }
 static void se_shadow_pump(void)
-{   if(!g_se_shadow || !g_smf_on) return;
+{ if(!HAS_SE && !HAS_MD) return;   if(!g_se_shadow || !g_smf_on) return;
     int32_t r=plat_dma_music_rate(); if(r<=0) return;
     uint32_t f=plat_dma_music_elapsed(), due=(uint32_t)(((uint64_t)f*60u)/(uint32_t)r);
     while(g_se_shadow_ticks<due && g_smf.playing){ smf_tick(&g_smf); g_se_shadow_ticks++; }
@@ -16034,7 +16043,7 @@ static const char *music_group_pick(int g){
 /* SE's song changes (formats/se_music.md §4.2, §5.3): now, then a follow-on at the current song's exit point or end, with
  * an interlude returning to the song it cut. (DOS fades over 15-120 ticks between them; we cut.) */
 static int g_se_cur=-1, g_se_next=-1, g_se_ret=-1, g_se_tide;
-static void se_song_now(int n){ char b[5]={'S','E',(char)('0'+n/10),(char)('0'+n%10),0}; g_se_next=g_se_ret=-1; g_se_cur=n; music_play_song(b); }
+static void se_song_now(int n){ if(!HAS_SE && !HAS_MD) return; char b[5]={'S','E',(char)('0'+n/10),(char)('0'+n%10),0}; g_se_next=g_se_ret=-1; g_se_cur=n; music_play_song(b); }
 static void se_song_then(int n,int next){ se_song_now(n); g_smf.ending=1; g_se_next=next; }
 static void se_song_queue(int n,int back){ if(!g_smf_on||!g_smf.playing){ se_song_now(n); return; } g_se_ret=back?g_se_cur:-1; g_se_next=n; g_smf.ending=1; }
 static void se_song_poll(void)
@@ -16046,7 +16055,7 @@ static int se_place_song(int level,int fixed1)
     g_music_rng = g_music_rng*1103515245u + 12345u; return (int)((g_music_rng>>24)&1); }
 static void music_update_area(int level){
     if(g_music_forced) return;             /* a forced song (test hook / event) owns the music */
-    if(g_gd==&gamedef_se){                 /* SE (GAME.EXE 0x27201): level 3 song 3, other levels below 2, combat 8, else 0 or 1 */
+    if(IS_SE){                 /* SE (GAME.EXE 0x27201): level 3 song 3, other levels below 2, combat 8, else 0 or 1 */
         int g = g_combat_mode ? 8 : level==3 ? 3 : level>0 ? 2 : 100;
         if(g != g_music_group){ int was=g_music_group; g_music_group = g;
             if(g==8 && was>=0){ g_se_tide=0; se_song_then(6,8); }            /* combat begun (0x1822a): 6, then 8 */
@@ -16520,6 +16529,15 @@ static void bot_dump_pass(const world_t*w)
  *   shel_write starts the program at once, beside us, so it frees nothing): Pexec (GEMDOS 0x4B) it as
  *   a child, if the RAM left beside us is enough, and boot on when it returns.
  * Returns 1 to quit now, 0 to boot (the pack is there). Console text: Cconws 0x09, Crawcin 0x07. */
+#if GAMES_N==1
+/* A one-game program (ruleset.h HAS_*) given another game's files or pack: the release zip has a folder of
+ * programs per game (scripts/make-release.sh), so name the folder to use instead. */
+static void other_game(const char *name, const char *folder)
+{   Cconws("\r\n These are "); Cconws(name); Cconws(" files, but this\r\n program plays ");
+    Cconws(HAS_U6?"Ultima VI":HAS_SE?"Savage Empire":"Martian Dreams");
+    Cconws(".\r\n Use the one in the "); Cconws(folder); Cconws(" folder\r\n of the u6e zip instead.\r\n\r\n Press a key.\r\n");
+    Crawcin(); }
+#endif
 static int first_start(void)
 {
     if (plat_fsize_path(PACK_NAME) > 0) return 0;
@@ -16529,6 +16547,10 @@ static int first_start(void)
         Cconws("\r\n No game data here.\r\n\r\n Copy the files of your DOS\r\n Ultima VI, Savage Empire or\r\n"
                " Martian Dreams to this folder, or\r\n your ST Ultima VI disks to a folder\r\n named ST here, then start the game\r\n again.\r\n\r\n Press a key.\r\n");
         Crawcin(); return 1; }
+#if GAMES_N==1
+    if ((g==FR_U6 && !HAS_U6) || (g==FR_SE && !HAS_SE) || (g==FR_MD && !HAS_MD)){   /* before the long conversion */
+        other_game(fr_game_name(g), g==FR_SE?"SAVAGE":g==FR_MD?"MARTIAN":"ULTIMA6"); return 1; }
+#endif
     if (!fr_exists("CONVERT.TOS")) {
         Cconws("\r\n CONVERT.TOS is missing from this\r\n folder: it turns your DOS files\r\n"
                " into the game's data. Copy it\r\n here from the game disk.\r\n\r\n Press a key.\r\n");
@@ -17878,12 +17900,12 @@ static void md_power_off(void){   /* §2b */
 static void md_surface_power(void){   /* §2c: at night the lamp posts light */
     if(g_hour<6||g_hour>17) for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==228) md_set_fr(j,228,7);
     build_blocked(); }
-static void md_canal_water(int all){   /* 3ce:a42 (md_power.md §2e): the water shows its next frame */
+static void md_canal_water(int all){ if(!HAS_MD) return;   /* 3ce:a42 (md_power.md §2e): the water shows its next frame */
     if(!(MD_CANALS&0x20)) return;
     if(MD_CANALS&0x40){ MD_CANALS|=0x80; for(int e=0;e<g_nanim;e++) if(md_canal_tile(g_anim_dest[e])) g_anim_add[e]++; }
     if(all) for(int e=0;e<g_nanim;e++) if(g_anim_dest[e]>=1 && g_anim_dest[e]<=4) g_anim_add[e]++;
     g_view_ct++; }
-static void md_power_load(void){   /* the power plant at load (md_power.md §2e) */
+static void md_power_load(void){ if(!HAS_MD) return;   /* the power plant at load (md_power.md §2e) */
     int on, pr, wk;
     if(rules_game()!=RULES_MD) return;
     on=MD_POWER&0x04; pr=MD_CANALS&0x20; wk=MD_CANALS&0x40;
@@ -17915,7 +17937,7 @@ static void md_belt(world_t*w,int j,int west,int wx){
         g_wobj[j].qty=(uint16_t)((g_wobj[j].qty-1)&0xff); }
     else if(fr==(west?0:2)){ int c=obj_idx_at(x,y,189); if(c>=0){ obj_destroy(c); build_blocked(); } }   /* the end: into the furnace */
     if(!west || md_wrap(x-wx)>0) md_belt_carry(w,x,y,west?-1:1); }
-static void md_conveyor(world_t*w,int turn){
+static void md_conveyor(world_t*w,int turn){ if(!HAS_MD) return;
     int wx, wy, nb=0, ne=0; static int16_t B[512], E[512];
     if(rules_game()!=RULES_MD || !(MD_POWER&0x04)) return;
     wx=((int)w->px-16)&0x3f8; wy=((int)w->py-16)&0x3f8;          /* the 40 x 40 area (DOS's eggs window) */
@@ -18484,7 +18506,7 @@ static int md_panel_lenses(int n){   /* 6, the ruby lenses (0x5dd73): the coordi
     if(MD_CANALS&0x20){ msgcat(n,"The ruby lenses are already aligned."); return 0; }
     if(!(g_cg.talk_flags[46]&0x80)||!(g_cg.talk_flags[57]&0x80)||!(g_cg.talk_flags[48]&0x80)){ msgcat(n,"Some of the lenses are not responding."); return 0; }
     g_mantra=7; g_inlen=0; g_inbuf[0]=0; msgcat(0,"Alignment coordinate:\n"); return 1; }
-static void md_align_submit(world_t*w){   /* the coordinate typed (47a:16f: a number) */
+static void md_align_submit(world_t*w){ if(!HAS_MD) return;   /* the coordinate typed (47a:16f: a number) */
     int v=0, neg=0, i=0, now=g_hour*100+g_minutes%60, n;
     while(g_inbuf[i]==' ') i++;
     if(g_inbuf[i]=='-'||g_inbuf[i]=='+'){ neg=g_inbuf[i]=='-'; i++; }
@@ -18725,7 +18747,7 @@ static void md_rest_start(world_t*w,int hours)
     g_rest_meal=g_nparty+2; g_rest_tick=plat_ticks_200hz(); }
 /* §9: poison, the tent opening, the party out, the tent down (night = 0: "How many hours? 0") */
 static void md_rest_finish(world_t*w,int night)
-{   int hrs=g_rest_hrs;
+{ if(!HAS_MD) return;   int hrs=g_rest_hrs;
     if(night) for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a<1||a>=U6_MAX_ACTORS||!g_poison[a]) continue;
         if(se_rand(1,8)+se_rand(1,8)>=15){ g_poison[a]=0;
             md_rest_say(g_dos_slips?(a<g_nparty?g_party[a].name:""):g_party[p].name," feels better.\n"); }   /* DOS: the slot numbered by the actor (md_deviations.md) */
@@ -18891,7 +18913,7 @@ static int md_use_begin(int idx,int row,int ra,int rs,int n){
     return md_use_go(n); }
 /* "On - " / "To -" answered (the picker 0x25972): an actor, a thing on the map, a pack row, a readied thing
  * (idx, row, act, ra/rs), or bare ground at the crosshair (g_md_ctx/cty, all the others -1); nothing = cancelled */
-static int md_use_target_at(int idx,int row,int act,int ra,int rs){
+static int md_use_target_at(int idx,int row,int act,int ra,int rs){ if(!HAS_MD) return 0;
     int to=g_se_on==SEON_MDTO, tx=-1, ty=-1, k=0, n=msgcat(msg_end(),to?"To -\n":"On - "), ask=0, tn;
     if(idx<0&&row<0&&act<0&&ra<0){ tx=g_md_ctx; ty=g_md_cty; }
     tn=act>=0?actor_objn(act):mdth_on(idx,row,ra,rs);
@@ -19306,7 +19328,7 @@ static const GameLayer gl_md = {
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
 static void clib_parse(const uint8_t *ap,const uint8_t *end)
-{
+{ if(!HAS_SE && !HAS_MD) return;
             while(ap+4<=end){
                 if(ap[0]=='C'&&ap[1]=='F'&&ap[2]=='A'&&ap[3]=='C'){        /* [u16 nface][u16 w][u16 h][n x w*h] */
                     if(ap+10>end) break;
@@ -19348,7 +19370,7 @@ static void clib_find(int32_t sz)
 {   plat_file pf=plat_fopen(PACK_NAME,0); uint8_t ft[8]; g_clib_off=g_clib_len=0;
     if(pf<0) return;
     if(plat_read_at(pf,0,ft,4)==4) memcpy(g_pack_magic,ft,4);
-    if(sz>8 && plat_read_at(pf,sz-8,ft,8)==8 && ft[4]=='C'&&ft[5]=='L'&&ft[6]=='I'&&ft[7]=='B'){
+    if((HAS_SE||HAS_MD) && sz>8 && plat_read_at(pf,sz-8,ft,8)==8 && ft[4]=='C'&&ft[5]=='L'&&ft[6]=='I'&&ft[7]=='B'){   /* (U6's pack has no tail) */
         int32_t o=(int32_t)(((uint32_t)ft[0]<<24)|((uint32_t)ft[1]<<16)|((uint32_t)ft[2]<<8)|ft[3]);
         if(o>0 && o<sz-8){ g_clib_off=o; g_clib_len=sz-8-o;
             uint8_t ct[8];                                       /* the scenes' block, last in the tail: [u32 length]["CMDE"] (rules/se_scenes.md §4) */
@@ -19378,7 +19400,7 @@ static uint8_t *sefe_item(int f,int it,int32_t *len)
     plat_fclose(pf); return b; }
 /* item (f,it) of the CSFE block read into buf (up to cap): its length, or 0 */
 static int sefe_read_into(int f,int it,uint8_t *buf,int32_t cap)
-{   if(!g_sefe_off) return 0;
+{ if(!HAS_SE && !HAS_MD) return 0;   if(!g_sefe_off) return 0;
     plat_file pf=plat_fopen(PACK_NAME,0); if(pf<0) return 0;
     uint8_t n; int32_t got=0, p=g_sefe_off+4+3*768;
     if(plat_read_at(pf,p,&n,1)==1){ int32_t data=p+1+FE_ROOM*6, at=0;
@@ -19389,7 +19411,7 @@ static int sefe_read_into(int f,int it,uint8_t *buf,int32_t cap)
     plat_fclose(pf); return got; }
 /* shape `idx` of a library item at (x,y) less its hot spot, 255 left alone; tmp holds the decoded shape */
 static void sefe_draw(const uint8_t *lib,int32_t len,int idx,int x,int y,uint8_t *tmp,int32_t cap)
-{   int w,h,hx=0,hy=0; if(!lib||!u6shape_size(lib,len,idx,&w,&h)||(int32_t)w*h>cap) return;
+{ if(!HAS_SE && !HAS_MD) return;   int w,h,hx=0,hy=0; if(!lib||!u6shape_size(lib,len,idx,&w,&h)||(int32_t)w*h>cap) return;
     if(!u6shape_decode(lib,len,idx,&w,&h,tmp,cap)) return;
     u6shape_hotspot(lib,len,idx,&hx,&hy);
     blit_indexed(tmp,w,h,x-hx,y-hy); }
@@ -19699,7 +19721,7 @@ static int ofx_sparks(int n)                                                 /* 
         k[0]=k[0]==7?-1:k[0]+1; } return fr; }
 static void ofx_spawn(int s){ int *k=g_ofx_slot[s]; k[0]=0; k[1]=(int)rng_range(&g_crng,320); k[2]=(int)rng_range(&g_crng,128); k[3]=(int)rng_range(&g_crng,3); }
 static void se_origin_fx(void)
-{   plat_mark mk=plat_chip_mark(); uint8_t pal[768]; int ok=1;
+{ if(!HAS_SE) return;   plat_mark mk=plat_chip_mark(); uint8_t pal[768]; int ok=1;
     g_ofx_tmp=(uint8_t*)plat_alloc_chip(64000); g_ofx_sky=(uint8_t*)plat_alloc_chip((uint32_t)LW*128);
     for(int i=0;i<13;i++){ g_ofx[i]=sefe_item(0,i,&g_ofxl[i]); if(!g_ofx[i]) ok=0; }
     if(!ok||!g_ofx_tmp||!g_ofx_sky||!sefe_palette(2,pal)){ plat_chip_reset(mk); return; }
@@ -19777,7 +19799,7 @@ end:
 /* the film (0x41de): Lord British presents, Worlds of Ultima, the title rising over the dusk jungle, the pan with the credits.
  * 1 = it ran to the end (the menu then dissolves in over its last frame), 0 = a key skipped it */
 static int se_film(void)
-{   plat_mark mk=plat_chip_mark(); uint8_t pal[768]; int32_t l0=0,l1=0,l2=0; int ok=0;
+{ if(!HAS_SE) return 0;   plat_mark mk=plat_chip_mark(); uint8_t pal[768]; int32_t l0=0,l1=0,l2=0; int ok=0;
     uint8_t *tmp=(uint8_t*)plat_alloc_chip(64000);
     const uint8_t *i0=sefe_item(1,0,&l0), *i1=sefe_item(1,1,&l1), *i2=sefe_item(1,2,&l2);
     if(!tmp||!i0||!i1||!i2||!sefe_palette(0,pal)){ plat_chip_reset(mk); return 0; }
@@ -19842,7 +19864,7 @@ out:
  * y 116 + 18k: The Story So Far (shape 5), Create New Character (1), About (9), Journey Onward (3, only with a save);
  * the highlighted plate is shape + 1, the chosen one (shape - 1)/2 + 11 for a moment. 1 = create, 3 = journey. */
 static int se_run_menu(int from_intro)
-{
+{ if(!HAS_SE) return 0;
     static const uint8_t FR[4]={5,1,9,3}; static const int Y[4]={116,134,152,170};
     plat_mark mk=plat_chip_mark(); int32_t len=0; uint8_t pal[768];
     uint8_t *lib=sefe_item(2,0,&len), *tmp=(uint8_t*)plat_alloc_chip(64000), *old=(uint8_t*)plat_alloc_chip(64000);
@@ -20595,7 +20617,7 @@ static int md_run_intro(const uint8_t pal[768])
  * last drawn (DOS: any key draws it again; its clock in whole seconds), plays the introduction again. The Origin
  * opening that comes first in DOS is not built yet (§9). */
 static void md_run_menu(void)
-{   static const int Y[4]={130,147,164,181};
+{ if(!HAS_MD) return;   static const int Y[4]={130,147,164,181};
     plat_mark mk=plat_chip_mark(); int32_t len=0; uint8_t pal[768];
     if(!sefe_palette(0,pal)) return;
     md_run_intro(pal);
@@ -20684,7 +20706,7 @@ static void *load_core(const char *path,int32_t len,bool fast)
     return b; }
 /* resident: the whole tail in RAM; else the names and the script index only, faces and scripts read when wanted */
 static void clib_open(int resident)
-{
+{ if(!HAS_SE && !HAS_MD) return;
     if(resident){ uint8_t *t=(uint8_t*)load_prefix_at(PACK_NAME,g_clib_off,g_clib_len); if(t){ clib_parse(t,t+g_clib_len); return; } }
     plat_file pf=plat_fopen(PACK_NAME,0); if(pf<0) return;
     int32_t p=g_clib_off, e=g_clib_off+g_clib_len; uint8_t h[10];
@@ -20716,7 +20738,7 @@ static void clib_open(int resident)
 /* face fi of the portrait bank, or NULL: in RAM, or read into one buffer when the tail is on demand */
 /* SE: BKGRND picture i at (x,y), its 255s left alone (rules/se_screen.md §5) */
 static void se_bkg_draw(int i,int x,int y)
-{   if(i<0||i>=g_sebk_n||!g_sebk_w[i]) return;
+{ if(!HAS_SE && !HAS_MD) return;   if(i<0||i>=g_sebk_n||!g_sebk_w[i]) return;
     int32_t L=(int32_t)g_sebk_w[i]*g_sebk_h[i]; const uint8_t *px=g_sebk_data?g_sebk_data+g_sebk_at[i]:NULL;
     if(!px && g_sebk_buf && g_sebk_foff){ plat_file pf=plat_fopen(PACK_NAME,0);
         if(pf>=0){ if(plat_read_at(pf,g_sebk_foff+g_sebk_at[i],g_sebk_buf,L)==L) px=g_sebk_buf; plat_fclose(pf); } }
@@ -20741,7 +20763,7 @@ static int se_backdrop(int a)
     if((t>=1081||t<=359) && k<5) k+=4;
     return k; }
 static const uint8_t *se_face(int fi)
-{   if(fi<0||fi>=g_senface) return NULL;
+{ if(!HAS_SE && !HAS_MD) return 0;   if(fi<0||fi>=g_senface) return NULL;
     if(g_seface) return g_seface+(long)fi*g_sefw*g_sefh;
     if(!g_seface_foff||!g_seface_buf) return NULL;
     if(fi!=g_seface_cur){ plat_file pf=plat_fopen(PACK_NAME,0); int32_t L=g_sefw*g_sefh; if(pf<0) return NULL;
@@ -20832,6 +20854,13 @@ int main(int argc, char **argv)
     int32_t sz_core = plat_fsize_path(PACK_NAME);   if(sz_core<0) sz_core=0;
     int32_t sz_libs = 0; for(int i=0;i<LIB_N;i++){ int32_t z=plat_fsize_path(g_lib[i].name); if(z>0) sz_libs+=z; }
     clib_find(sz_core); if(g_clib_off){ sz_core=g_clib_off; sz_libs+=g_clib_len; }   /* SE/MD: the library tail is not core */
+#if GAMES_N==1
+    if(sz_core>=26 && !gamedef_for_magic(g_pack_magic)){   /* a one-game program (ruleset.h HAS_*) given another game's pack */
+        int se_=!memcmp(g_pack_magic,"SEWT",4), md_=!memcmp(g_pack_magic,"MDWT",4), u6_=!memcmp(g_pack_magic,"U6WT",4);
+        if(se_||md_||u6_) other_game(se_?"Savage Empire":md_?"Martian Dreams":"Ultima VI", se_?"SAVAGE":md_?"MARTIAN":"ULTIMA6");
+        else { Cconws("\r\n*** "); Cconws(PACK_NAME); Cconws(" is not a game data file this program knows.\r\n"); Crawcin(); }
+        return 1; }
+#endif
     int32_t sz_core_file = sz_core;                 /* the core's span in the file */
     sz_core -= pack_objs_len(PACK_NAME, sz_core);   /* what stays resident: the starting objects are read through (load_core) */
     int32_t sz_save = plat_fsize_path("SAVE.000");  if(sz_save<0) sz_save=0;   /* optional dev template (chip) */
@@ -20990,12 +21019,14 @@ int main(int argc, char **argv)
     g_gamename = (gd != &gamedef_u6) ? gd->name : (const char *)0;   /* panel title for SE/MD */
     g_gd = gd ? gd : &gamedef_u6;                        /* authoritative loaded-game identity */
     g_wko = g_gd->wko;                                   /* per-game well-known obj_n (avatar/key/...) */
-    g_gl = g_gd==&gamedef_se ? &gl_se : g_gd==&gamedef_md ? &gl_md : &gl_u6;   /* the game layer (game_layer.md) */
-    if(g_gd!=&gamedef_u6){ g_mo=0; g_mx0=SE_MAPX0; g_mx1=SE_MAPX1+1; g_my0=SE_MAPY0; g_my1=SE_MAPY1+1; }   /* SE's and MD's map window (rules/se_screen.md §2, md_screen.md §2) */
+#if GAMES_N>1
+    g_gl = IS_SE ? &gl_se : IS_MD ? &gl_md : &gl_u6;   /* the game layer (game_layer.md) */
+#endif
+    if(!IS_U6){ g_mo=0; g_mx0=SE_MAPX0; g_mx1=SE_MAPX1+1; g_my0=SE_MAPY0; g_my1=SE_MAPY1+1; }   /* SE's and MD's map window (rules/se_screen.md §2, md_screen.md §2) */
 #ifdef HAVE_RDR_ST
     rdr_planar_geom(g_mo,g_mx0,g_mx1,g_my0,g_my1);       /* the ST's planar map shows there too (native-planar-st.md §9) */
 #endif
-    rules_select(g_gd==&gamedef_se ? RULES_SE : g_gd==&gamedef_md ? RULES_MD : RULES_U6);                    /* whose weapon, armour and creature tables (se_combat.md) */
+    rules_select(IS_SE ? RULES_SE : IS_MD ? RULES_MD : RULES_U6);                    /* whose weapon, armour and creature tables (se_combat.md) */
     g_on = *g_gl->on;
     const uint8_t *gettable;
     const uint8_t *after_actors = NULL;
@@ -21405,9 +21436,9 @@ int main(int argc, char **argv)
                date_from_save(g_savetmpl, g_objlist_off);                       /* the game date (moongates.md §1) */
                if(!OL_GLOB){ g_keg_timer=(uint8_t)(sav_get_keg_timer(g_savetmpl, g_objlist_off)&0xff); g_storm=(uint8_t)sav_get_timer(g_savetmpl, g_objlist_off, 13); }
                else { const uint8_t*ol_=g_savetmpl+g_objlist_off;                 /* SE: levels, rest counter and drinks from the starting objlist (the pack has none) */
-                   for(int i=1;i<U6_MAX_ACTORS;i++) g_alevel[i]=(int8_t)(g_gd==&gamedef_se&&ol_[0xff1+i]>8?8:ol_[0xff1+i]);
+                   for(int i=1;i<U6_MAX_ACTORS;i++) g_alevel[i]=(int8_t)(IS_SE&&ol_[0xff1+i]>8?8:ol_[0xff1+i]);
                    g_rest_counter=sav_get_rest_counter(g_savetmpl, g_objlist_off+OL_GLOB); g_alcohol=(uint8_t)sav_get_alcohol(g_savetmpl, g_objlist_off+OL_GLOB);
-                   if(g_gd==&gamedef_md){ g_md_dizzy=ol_[0x1d05]; g_md_female=ol_[0x1d27]; memcpy(g_md_berry, ol_+0x1d2f, sizeof g_md_berry); } }
+                   if(IS_MD){ g_md_dizzy=ol_[0x1d05]; g_md_female=ol_[0x1d27]; memcpy(g_md_berry, ol_+0x1d2f, sizeof g_md_berry); } }
                if(g_gl->load_reset) g_gl->load_reset();
                sched_settle();
                md_power_load();
@@ -21433,7 +21464,7 @@ int main(int argc, char **argv)
         long avail=(use_fast?fast_free:chip_free)-RESERVE;
         if(avail>=1024L*1024L){ if(avail>CAP) avail=CAP; plat_dma_music_cache_init((uint32_t)avail, use_fast); }
         if(_meminfo) dbg_num("MEM music_cache KB=", (int)(plat_dma_music_cache_size()/1024));
-        if(g_gd==&gamedef_se){ char nm_[20]; music_name(nm_,"SEFX",".PCM");   /* SE's effects for DMA music (rules/se_sound_effects.md §7a) */
+        if(IS_SE){ char nm_[20]; music_name(nm_,"SEFX",".PCM");   /* SE's effects for DMA music (rules/se_sound_effects.md §7a) */
             int ok_=plat_dma_fx_load(nm_); dbg_num("MEM SE effects bank=", ok_); } }
 
     /* FRONT-END: show the title + main menu on interactive boot (gated on MENU.REQ so
@@ -22187,15 +22218,15 @@ int main(int argc, char **argv)
         } }
     /* SEDREAM.REQ (SE, test builds): the Avatar dreams at once, to see the dream's screen (rules/se_rest.md §6) */
     {   int32_t el_=0; const uint8_t*eq_=(const uint8_t*)TEST_REQ("SEEND.REQ",&el_);   /* test: SE's ending at boot; 'A' Aiela, 'T' Tristia */
-        if(g_gd==&gamedef_se && eq_ && el_>0){ if(eq_[0]=='A') g_cg.talk_flags[2]|=0x20; if(eq_[0]=='T') g_cg.talk_flags[51]|=0x20; g_game_over=1; } }
+        if(IS_SE && eq_ && el_>0){ if(eq_[0]=='A') g_cg.talk_flags[2]|=0x20; if(eq_[0]=='T') g_cg.talk_flags[51]|=0x20; g_game_over=1; } }
     {   int32_t sl_=0; const uint8_t*sq_=(const uint8_t*)TEST_REQ("SCENE.REQ",&sl_);   /* test: play MIDGAME1-5 at boot (rules/se_scenes.md) */
-        if(g_gd==&gamedef_se && sq_ && sl_>0 && sq_[0]>='1' && sq_[0]<='5'){ static const uint8_t N[5]={3,3,4,3,3}, F1[3]={2,0,0}; int f=sq_[0]-'0';
+        if(IS_SE && sq_ && sl_>0 && sq_[0]>='1' && sq_[0]<='5'){ static const uint8_t N[5]={3,3,4,3,3}, F1[3]={2,0,0}; int f=sq_[0]-'0';
             se_scene_start(f,f==1?F1:0,N[f-1],0); } }
-    {   int32_t fl_=0; if(g_gd==&gamedef_se && TEST_REQ("SESFX.REQ",&fl_) && fl_>0){   /* test: song 0, then every effect a second and a half apart */
+    {   int32_t fl_=0; if(IS_SE && TEST_REQ("SESFX.REQ",&fl_) && fl_>0){   /* test: song 0, then every effect a second and a half apart */
             music_play_song("SE00"); dbg_num("SESFX live=", g_sefx_live);           /* (rules/se_sound_effects.md; to record the PSG or MIDI OUT) */
             for(int id_=0;id_<SESFX_N;id_++){ se_sfx(id_); uint32_t t_=plat_ticks_200hz(); while(plat_ticks_200hz()-t_<300){ plat_dma_music_pump(); se_shadow_pump(); } }
             dbg_num("SESFX done=", 1); } }
-    {   int32_t tl_=0; if(g_gd==&gamedef_se && TEST_REQ("TREMOR.REQ",&tl_) && tl_>0){   /* test: the tremor's frames and bursts, and its roll at the trap door */
+    {   int32_t tl_=0; if(IS_SE && TEST_REQ("TREMOR.REQ",&tl_) && tl_>0){   /* test: the tremor's frames and bursts, and its roll at the trap door */
 #ifdef HAVE_RDR_ST
             if(rdr_active_backend()==0){ g_light_style=LSTY_PREDIM; g_tmp_valid=0; }   /* (the ST's style, chosen later at boot: the planar map) */
 #endif
@@ -22211,7 +22242,7 @@ int main(int argc, char **argv)
             for(int k_=0;k_<200;k_++){ int b_=g_tremors; se_tremor_roll(&w); n_+=g_tremors!=b_; }
             dbg_num("TREMOR rolls with one there (of 200)=",n_);
             w.level=lv_; w.px=px_; w.py=py_; g_cg.talk_flags[1]&=(uint8_t)~0x04; } }
-    {   int32_t dl_=0; if(g_gd==&gamedef_se && TEST_REQ("SEDREAM.REQ",&dl_) && dl_>0){ g_alevel[1]=1; if(g_aexp[1]<100) g_aexp[1]=100; (void)se_dream(1); } }
+    {   int32_t dl_=0; if(IS_SE && TEST_REQ("SEDREAM.REQ",&dl_) && dl_>0){ g_alevel[1]=1; if(g_aexp[1]<100) g_aexp[1]=100; (void)se_dream(1); } }
     /* headless R)est checks (docs/rules/rest.md §6): REST.REQ byte = mode */
     {   int32_t rl2_=0; const uint8_t*rr=(const uint8_t*)TEST_REQ("REST.REQ",&rl2_);
         if(rr && rl2_>0){ int mode=rr[0], M=U6_SURFACE_TILES-1; rng_seed(&g_crng,0x7e57u);
@@ -23342,8 +23373,8 @@ int main(int argc, char **argv)
      * g_cc_done wins). Headless LOAD.REQ: save -> move away -> restore -> print the round-trip. */
     save_index_load(); g_save_slot=g_save_idx[0]; g_save_copy=0;   /* the slot last used (save_load.md §2b) */
     if(g_menu_journey && !g_cc_done && save_exists(g_save_slot,0)) (void)load_game(&w);
-    if(g_gd==&gamedef_md && g_menu_ran && g_cc_done && do_save(&w)){ g_msg[0]=0; g_msg_append=0; }   /* DOS writes the made character's save at once, silently (md_front_end.md "Creation") */
-    if(g_gd==&gamedef_md && g_menu_ran && g_savetmpl && g_objlist_off>=0 && !g_savetmpl[g_objlist_off+0x1d28]) g_md_halt=1;   /* no character made (md_front_end.md "Continue Game") */
+    if(IS_MD && g_menu_ran && g_cc_done && do_save(&w)){ g_msg[0]=0; g_msg_append=0; }   /* DOS writes the made character's save at once, silently (md_front_end.md "Creation") */
+    if(IS_MD && g_menu_ran && g_savetmpl && g_objlist_off>=0 && !g_savetmpl[g_objlist_off+0x1d28]) g_md_halt=1;   /* no character made (md_front_end.md "Continue Game") */
     eggs_update(&w,2);                                             /* the eggs around the start (like the original's load; 2 = a load, SE hatches nothing) */
     if(!g_savetmpl && plat_fsize_path("SAVE.000")>0)                 /* the template did not fit: no eggs, no saving (memory_streaming.md) */
         msgcat(0,"Not enough memory to save: free some RAM (no resident programs) and restart.");
@@ -23600,7 +23631,7 @@ int main(int argc, char **argv)
      * Kysstaa (6) through name / join / bye, then again: wait (LEAVE, and flag 15 = 8+7 in SE's second
      * flag byte), on the VM in SE's dialect. */
     {   int32_t sl=0; void*sb=TEST_REQ("SETALK.BIN",&sl);
-        if(sb && g_gd==&gamedef_se){
+        if(sb && IS_SE){
             dbg_num("SETALK scripts=", g_setsc_off!=0);
             g_actx[6]=(uint16_t)((w.px+1)&(U6_SURFACE_TILES-1)); g_acty[6]=(uint16_t)w.py; g_actz[6]=(uint8_t)w.level;   /* beside the Avatar, as a talk is */
             se_talk(6); Cconws("SETALK greet: "); Cconws(g_transcript); Cconws("\r\n");
@@ -23623,14 +23654,14 @@ int main(int argc, char **argv)
     /* headless view of an SE conversation (SETALKV.BIN, never staged in play): talk to the actor its first byte
      * names (default Triolo, 9) and leave it on screen, for a screenshot (rules/se_screen.md §5) */
     {   int32_t sl=0; uint8_t*sb=(uint8_t*)TEST_REQ("SETALKV.BIN",&sl);
-        if(sb && g_gd==&gamedef_se) se_talk(sl>0&&sb[0]>1&&sb[0]!='x'?sb[0]:9); }
+        if(sb && IS_SE) se_talk(sl>0&&sb[0]>1&&sb[0]!='x'?sb[0]:9); }
     {   int32_t sl=0; uint8_t*sb=(uint8_t*)TEST_REQ("SEINVV.BIN",&sl);           /* and an inventory (default Triolo's) */
-        if(sb && g_gd==&gamedef_se){ g_status_actor=sl>0&&sb[0]>0&&sb[0]!='x'?sb[0]:9; g_show_inv=1; } }
+        if(sb && IS_SE){ g_status_actor=sl>0&&sb[0]>0&&sb[0]!='x'?sb[0]:9; g_show_inv=1; } }
 
     /* headless validation of MARTIAN DREAMS (booted on MD.PAK, MDUSE.BIN staged; make check-md-use) */
     {   int32_t sl=0; void*sb=TEST_REQ("MDUSE.BIN",&sl);
         if(sb){
-            dbg_num("MD game==martian=", g_gd==&gamedef_md && rules_game()==RULES_MD);
+            dbg_num("MD game==martian=", IS_MD && rules_game()==RULES_MD);
             {   int ok=g_start_min==8*60 && g_day0==6 && g_month0==1 && g_year0==1895, hi=1;   /* MD's save offsets (formats/objlist.md §4b) */
                 if(g_savetmpl && g_objlist_off>=0) for(int i=0;i<256;i++) if(g_cg.talk_flags_hi[i]!=g_savetmpl[g_objlist_off+0x12f1+i]) hi=0;
                 dbg_num("MD load globals=", ok); dbg_num("MD load talk flags=", hi && g_savetmpl && g_cg.talk_flags_hi[2]==0x80);
@@ -24506,7 +24537,7 @@ int main(int argc, char **argv)
      * spill via the SE path). Absent in normal play (SEUSE.BIN never staged). */
     {   int32_t sl=0; void*sb=TEST_REQ("SEUSE.BIN",&sl);
         if(sb){
-            dbg_num("SE USE game==savage=", g_gd==&gamedef_se);
+            dbg_num("SE USE game==savage=", IS_SE);
             for(int i=0;i<g_ow.nobjs;i++){
                 if(!g_wobj[i].alive || !objworld_can_get(&g_ow,g_wobj[i].obj_n)) continue;
                 g_wobj[i].obj_n=103; g_wobj[i].tile=(uint16_t)basetile(103); g_wobj[i].qty=2;   /* -> SE meat, a stackable */
@@ -26740,7 +26771,7 @@ int main(int argc, char **argv)
         int rclick=(mbtn&2)&&!(prev_btn&2);          /* right: sets or runs the default command */
         prev_btn=mbtn; g_mx=mlx; g_my=mly;
         if (click && g_talking && talk_waiting()){ (void)talk_page_key(0x8f); click=0; draw_conversation(ink); present_frame(); }   /* a click is the wait's fourth key */
-        if (g_pend_talk && !g_talking && !g_scene && g_gd==&gamedef_se){ int id=g_pend_talk; g_pend_talk=0;   /* the leader is spoken to (0xf79:0xe0) */
+        if (g_pend_talk && !g_talking && !g_scene && IS_SE){ int id=g_pend_talk; g_pend_talk=0;   /* the leader is spoken to (0xf79:0xe0) */
             se_talk_open(id); draw_conversation(ink); present_frame(); if(g_bot) bot_report(&w); }
         if (click && g_scene){ se_scene_key(); click=0; if(!g_scene){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } draw_conversation(ink); present_frame(); }   /* a scene's page too */
         int anim_redraw=0;                           /* set when the animation tick fires */
@@ -26843,7 +26874,7 @@ int main(int argc, char **argv)
                   else if(a=='*' && !g_talking){ if(g_status_actor<1) g_status_actor=g_nparty?g_party[0].actor:1;
                       if(g_show_status){ g_show_status=0; g_inv_open=1; g_show_inv=1; } else { g_show_status=1; g_inv_open=0; g_show_inv=0; } redraw=1; a=0; in=IN_NONE; dx=dy=0; }
                   else if((a=='+'||a=='-') && !g_talking){ int d=a=='+'?1:-1;
-                      if(g_show_status||g_show_inv){ int i=member_index(g_status_actor)+d; if(i>=0&&i<g_nparty) g_status_actor=g_party[i].actor; } else if(g_gd!=&gamedef_se) g_roster_first+=d;
+                      if(g_show_status||g_show_inv){ int i=member_index(g_status_actor)+d; if(i>=0&&i<g_nparty) g_status_actor=g_party[i].actor; } else if(!IS_SE) g_roster_first+=d;
                       redraw=1; a=0; in=IN_NONE; dx=dy=0; }
                   else if(a==0x09 && !g_talking){ if(!g_show_status&&!g_show_inv){ if(g_status_actor<1||!is_party_member(g_status_actor)) g_status_actor=g_nparty?g_party[0].actor:1; g_inv_open=1; g_show_inv=1; }
                       g_pan_focus=!g_pan_focus; g_pan_x=IVG_X; g_pan_y=g_show_status?IVB_Y:IVG_Y; redraw=1; a=0; in=IN_NONE; dx=dy=0; }
@@ -27002,15 +27033,15 @@ int main(int argc, char **argv)
                 else if (v){ g_pending_verb=v; g_tcur_dx=g_tcur_dy=0; g_msg[0]=0; g_show_inv=0; if(VERB_CURSOR(v)){ compose_map(&w); draw_border_tiles(); } }
                 else  { msgcat(0,"Not yet implemented."); g_pending_verb=0; g_show_inv=0; }
                 redraw=1;
-            } else if ((g_show_status||g_show_inv) && !g_talking && !g_casting && !g_save_menu && g_mx>=0xa8 && g_my<(g_gd!=&gamedef_u6?0x76:MSGY)) {   /* in the status display */
+            } else if ((g_show_status||g_show_inv) && !g_talking && !g_casting && !g_save_menu && g_mx>=0xa8 && g_my<(!IS_U6?0x76:MSGY)) {   /* in the status display */
                 if(panel_action(&w,g_mx,g_my)){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); }
                 redraw=1;
-            } else if (g_gd==&gamedef_u6 && !g_talking && !g_casting && !g_save_menu && !g_show_inv && g_mx>=168 && g_mx<PANX && g_my<112) { g_roster_first+=g_my<60?-1:1; redraw=1;   /* the roster's arrows */
+            } else if (IS_U6 && !g_talking && !g_casting && !g_save_menu && !g_show_inv && g_mx>=168 && g_mx<PANX && g_my<112) { g_roster_first+=g_my<60?-1:1; redraw=1;   /* the roster's arrows */
             } else if (!g_talking && !g_casting && !g_save_menu && !g_show_inv &&
-                       g_mx>=(g_gd==&gamedef_se?183:g_gd==&gamedef_md?184:PANX) && g_my>=RST_Y && g_my<RST_Y+(g_gd==&gamedef_se?7*16:g_gd==&gamedef_md?5*24:5*16)) {   /* a roster member: the figure opens the inventory, the name the portrait and stats (MD: rows 24 apart, md_screen.md §4) */
-                int row=g_roster_first+(g_my-RST_Y)/(g_gd==&gamedef_md?24:16);
+                       g_mx>=(IS_SE?183:IS_MD?184:PANX) && g_my>=RST_Y && g_my<RST_Y+(IS_SE?7*16:IS_MD?5*24:5*16)) {   /* a roster member: the figure opens the inventory, the name the portrait and stats (MD: rows 24 apart, md_screen.md §4) */
+                int row=g_roster_first+(g_my-RST_Y)/(IS_MD?24:16);
                 if (row>=0 && row<g_nparty){ g_status_actor=g_party[row].actor;
-                    if(g_mx<(g_gd==&gamedef_se?203:g_gd==&gamedef_md?208:PANX+18)){ g_inv_open=1; g_show_inv=1; } else g_show_status=1;
+                    if(g_mx<(IS_SE?203:IS_MD?208:PANX+18)){ g_inv_open=1; g_show_inv=1; } else g_show_status=1;
                     g_pending_verb=0; g_msg[0]=0; redraw=1; }
             } else {
                 int dx,dy;

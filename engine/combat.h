@@ -9,7 +9,17 @@
 /* Whose tables these answer with (docs/rules/se_combat.md): the game is chosen at load. */
 enum { RULES_U6 = 0, RULES_SE = 1, RULES_MD = 2 };
 void rules_select(int game);
+/* a program that carries one game (engine/ruleset.h HAS_*, make U6E_GAME=...) knows the answer at build time,
+ * so the other games' branches fold away */
+#if defined(U6E_ONLY_U6)
+#define rules_game() RULES_U6
+#elif defined(U6E_ONLY_SE)
+#define rules_game() RULES_SE
+#elif defined(U6E_ONLY_MD)
+#define rules_game() RULES_MD
+#else
 int  rules_game(void);
+#endif
 
 /* §2 hit check: attack_role = attacker's str_adj or dex_adj; foe_dex = defender's
  * dex_adj. Returns 1 = hit, 0 = miss. (A single d30 roll.) */

@@ -5,7 +5,9 @@
 
 static int g_rules = RULES_U6;
 void rules_select(int game){ g_rules = game; }
+#ifndef rules_game   /* (a one-game program: a constant, combat.h) */
 int  rules_game(void){ return g_rules; }
+#endif
 
 /* Savage Empire's tables (se_combat.md §2): weapon damage and range, armour */
 static const struct { uint16_t obj_n; uint8_t dmg, range; } SE_WEAP[] = {

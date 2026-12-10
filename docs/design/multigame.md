@@ -141,6 +141,11 @@ unblocks (most foundational first):
   RuleSet; MD boots + walks + objects.
 - **P4 — Acceptance.** All three boot from ONE binary; a vertical slice of each runs; all per-game
   behaviour lives in RuleSet overrides / GameDef data, not engine branches.
+  **2026-12-10:** ONE SOURCE, but the player's programs carry ONE GAME each (memory_streaming.md "the diet,
+  step 2"): `make U6E_GAME=U6|SE|MD` defines `U6E_ONLY_*`, `engine/ruleset.h` turns it into `HAS_U6/SE/MD`,
+  and every "which game?" test (`IS_U6/IS_SE/IS_MD`, `rules_game()`, the game layer `g_gl`) becomes a
+  constant, so the other games' code is not linked. The dev and test programs still carry all three, so
+  the one-binary property above holds for them and is what make check exercises.
 
 ## Per-game deltas (known so far)
 - **Savage Empire:** Eodon (Amazon-valley) world; 4 of 6 levels, level 6 = gargoyle-world variant;

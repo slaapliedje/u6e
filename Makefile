@@ -841,7 +841,8 @@ GAME_SRC := platform/detect.c platform/platmem.c platform/platfile.c platform/pl
 HYBRID_INC := -Iplatform -Irender -Iengine -Idataformats
 # U6E_RELEASE=1 (make release): the player's programs, without the headless test hooks (gamedemo.c TEST_REQ)
 # U6E_BOT=1 with it (make bot-prg): the bot's program, a release build that still reads the bot's three files
-REL_DEF := $(if $(U6E_RELEASE),-DU6E_RELEASE) $(if $(U6E_BOT),-DU6E_BOT)
+# U6E_GAME=U6 (or SE, MD): a program that carries only that game (engine/ruleset.h HAS_*; the player's programs)
+REL_DEF := $(if $(U6E_RELEASE),-DU6E_RELEASE) $(if $(U6E_BOT),-DU6E_BOT) $(if $(U6E_GAME),-DU6E_ONLY_$(U6E_GAME))
 define HYBRID_BUILD
 	@mkdir -p $(BUILD)/$(3)
 	@for s in $(2); do o=$(BUILD)/$(3)/`echo $$s | tr / _`.o; \
@@ -1472,8 +1473,13 @@ st-disks-tt:
 .PHONY: release
 # The programs are built apart, in $(BUILD)/rel, with U6E_RELEASE: no test hooks (about 250 KB less
 # code; a 4 MB ST needs it). make check keeps using the ordinary builds; the bot uses bot-prg below.
+# Each game gets its own programs (U6E_GAME: only that game's code, memory_streaming.md "the diet, step 2"),
+# in $(BUILD)/rel/{u6,se,md}; the zip has a folder per game.
 release:
-	$(MAKE) BUILD=$(BUILD)/rel U6E_RELEASE=1 convert game game-st game-vcard
+	$(MAKE) BUILD=$(BUILD)/rel U6E_RELEASE=1 convert
+	$(MAKE) BUILD=$(BUILD)/rel/u6 U6E_RELEASE=1 U6E_GAME=U6 game game-st game-vcard
+	$(MAKE) BUILD=$(BUILD)/rel/se U6E_RELEASE=1 U6E_GAME=SE game game-st game-vcard
+	$(MAKE) BUILD=$(BUILD)/rel/md U6E_RELEASE=1 U6E_GAME=MD game game-st game-vcard
 	PRG_BUILD=$(BUILD)/rel BUILD=$(BUILD) scripts/make-release.sh $(RELEASE_VERSION)
 
 # The bot's program (tools/bot: smoke.sh, se.py), $(BUILD)/bot/gamef.prg: the release Falcon build plus the
@@ -1481,8 +1487,10 @@ release:
 # player's memory: the dev build's test scenarios (~280 KB) had left a 4 MB Falcon 16 KB in play
 # (memory_streaming.md, 2026-12-08).
 .PHONY: bot-prg
+# Like the player's, one program per game: $(BUILD)/bot/gamef.prg plays U6, $(BUILD)/bot-se/gamef.prg SE.
 bot-prg:
-	$(MAKE) BUILD=$(BUILD)/bot U6E_RELEASE=1 U6E_BOT=1 game-falcon
+	$(MAKE) BUILD=$(BUILD)/bot U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=U6 game-falcon
+	$(MAKE) BUILD=$(BUILD)/bot-se U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=SE game-falcon
 
 clean:
 	rm -rf $(BUILD)

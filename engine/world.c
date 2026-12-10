@@ -46,7 +46,17 @@ const GameDef gamedef_md = {
     { 0, 0, 0, 0, 0, 0 },
 };
 
-static const GameDef *const g_gamedefs[] = { &gamedef_u6, &gamedef_se, &gamedef_md };
+static const GameDef *const g_gamedefs[] = {   /* the games this program carries (ruleset.h HAS_*) */
+#if HAS_U6
+    &gamedef_u6,
+#endif
+#if HAS_SE
+    &gamedef_se,
+#endif
+#if HAS_MD
+    &gamedef_md,
+#endif
+};
 
 const GameDef *gamedef_for_magic(const char *magic)
 {

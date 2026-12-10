@@ -9,7 +9,7 @@
 > - Validated by  : the first milestone run (castle, drawbridge, Britain) on an emulated stock
 >                   4 MB Falcon, 2026-10-30: 3,600 keys, 22 NPCs talked through every keyword.
 > - Confidence   : confirmed (the harness works); the walkthrough itself is in progress.
-> - Last updated : 2026-12-08 (§5b: the bot's own program, make bot-prg; 2026-12-04 BOTEDGE.BIN's diagonal bits; 2026-12-01 §5b: SE's crafting through the display's containers; pass_unhurt)
+> - Last updated : 2026-12-10 (§5b: one bot program per game); 2026-12-08 (§5b: the bot's own program, make bot-prg; 2026-12-04 BOTEDGE.BIN's diagonal bits; 2026-12-01 §5b: SE's crafting through the display's containers; pass_unhurt)
 
 ## 1. Purpose
 
@@ -96,7 +96,8 @@ hard kill, and SIGTERM/SIGHUP run the run's cleanup. For a hand-run Hatari use `
 - **The program** is the bot's own build, `make bot-prg` (build/bot/gamef.prg): the release Falcon build
   plus the three files the bot stages (BOT.REQ, MAGIC.REQ, BOTTOUGH.TXT). Since 2026-12-08: the dev build's
   make-check scenarios (~280 KB of code) had left the 4 MB Falcon 16 KB in play, and the U6 run broke for
-  want of memory (memory_streaming.md). se.py uses the same program on the Falcon.
+  want of memory (memory_streaming.md). Since 2026-12-10 it is one program per game, as the player's are:
+  build/bot/gamef.prg carries only U6 (smoke.sh's U6 run), build/bot-se/gamef.prg only SE (se.py on the Falcon).
 
 - **U6**: castle + bridge on a fresh drive. The run is deterministic, so `run.log` (times cut)
   and `transcripts.json` must match a baseline taken at a known-good commit

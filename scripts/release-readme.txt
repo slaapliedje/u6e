@@ -9,11 +9,17 @@ INSTALL
   1. Make a folder on your hard drive or CF card, with about 13 MB free:
      10 MB for the DOS files and 3.5 MB for the conversion.
   2. Copy every file from your DOS ULTIMA6 folder into it.
-  3. Copy the program for your machine and CONVERT.TOS into it:
+  3. Copy the program for your machine and CONVERT.TOS into it, from
+     the ULTIMA6 folder of this package:
 
        ST, STE, Mega ST (4 MB)            GAMEST.PRG
        TT, Falcon, 68020+ graphics card   GAME.PRG
        Graphics card on a 68000           GAMEVC.PRG
+
+     Each game has its own programs, so that none carries the others'
+     code: the SAVAGE folder holds Savage Empire's, the MARTIAN folder
+     Martian Dreams'. Install those the same way, each game in its own
+     folder with its DOS files.
 
   4. Run the program from the desktop. The first time, it offers to
      convert your files and says how long that takes: about 8 minutes

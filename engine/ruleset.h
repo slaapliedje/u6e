@@ -61,6 +61,29 @@ extern const GameDef  gamedef_se;  /* The Savage Empire  (pack magic "SEWT")    
 extern const GameDef  gamedef_md;  /* Martian Dreams     (pack magic "MDWT")       */
 
 
+/* WHICH GAMES THIS PROGRAM CARRIES (docs/design/memory_streaming.md "the diet, step 2"). The dev and test
+ * programs carry all three; a player's program carries one (make U6E_GAME=U6 -> -DU6E_ONLY_U6), and then
+ * every "which game?" test (IS_U6/IS_SE/IS_MD in gamedemo.c) is a constant, so the other games' code is not
+ * compiled in and their packs are refused at boot. */
+#if defined(U6E_ONLY_U6)
+#define HAS_U6 1
+#define HAS_SE 0
+#define HAS_MD 0
+#elif defined(U6E_ONLY_SE)
+#define HAS_U6 0
+#define HAS_SE 1
+#define HAS_MD 0
+#elif defined(U6E_ONLY_MD)
+#define HAS_U6 0
+#define HAS_SE 0
+#define HAS_MD 1
+#else
+#define HAS_U6 1
+#define HAS_SE 1
+#define HAS_MD 1
+#endif
+#define GAMES_N (HAS_U6 + HAS_SE + HAS_MD)
+
 /* Select the GameDef whose pack_magic matches the first 4 bytes at `magic`, or NULL if none
  * is registered. This is the multi-game gate: the same binary accepts any registered game's pack. */
 const GameDef *gamedef_for_magic(const char *magic);
