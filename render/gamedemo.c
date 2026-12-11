@@ -14968,9 +14968,9 @@ static void se_gather(world_t*w,int mode)
     if(mode>0) for(int r=0;r<30;r++){ int done=1;
         for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor;
             g_asleep[i]=0;                                                   /* the sleepers wake */
-            if(i==1){ if(!g_avatar_hide){ se_lv_frame(w); g_avatar_hide=1; if(mode==1) se_lv_frame(w); } continue; }
+            if(i==1){ if(!g_avatar_hide){ se_lv_frame(w); g_avatar_hide=1; if(mode==1) view_dissolve(w,0); } continue; }   /* mode 1's draws dissolve (DS:0x24d6) */
             if((int)g_actz[i]!=g_cur_level||g_paralyze[i]||g_ahp[i]==0) continue;
-            if(g_actx[i]==lx&&g_acty[i]==ly){ se_lv_frame(w); g_actz[i]=6; if(mode==1) se_lv_frame(w); continue; }   /* there: gone (level 6); mode 1 draws again */
+            if(g_actx[i]==lx&&g_acty[i]==ly){ se_lv_frame(w); g_actz[i]=6; if(mode==1) view_dissolve(w,0); continue; }   /* there: gone (level 6); mode 1 dissolves */
             if(hatched_step_toward(w,i,lx,ly)){ done=0; continue; }
             { int dx=iabs_(g_actx[i]-lx), dy=iabs_(g_acty[i]-ly);
               if((dx>dy?dx:dy)<2){ g_actx[i]=(uint16_t)lx; g_acty[i]=(uint16_t)ly; continue; }   /* beside it: onto it */
@@ -14986,7 +14986,7 @@ static void se_arrive(world_t*w,int mode)
 {   g_avatar_hide=0;
     for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor; if(i>1){ g_actx[i]=w->px; g_acty[i]=w->py; g_actz[i]=(uint8_t)w->level; } }
     g_tmp_valid=0; eggs_update(w,1);
-    if(mode==1) se_lv_frame(w);
+    if(mode==1) view_dissolve(w,0);
     for(int k=0;k<5;k++){ followers_walk(w,1); if(mode>0) se_lv_frame(w); } }
 static int se_level_go(world_t*w,int x,int y,int z,int mode)   /* mode: DOS's for the gather and the arrival, -1 = neither */
 {   if(veh_aboard() || !g_savetmpl) return 0;
@@ -15047,10 +15047,105 @@ static int se_plate(world_t*w,int idx)
     se_arrive(w,1);
     music_resume_area(w->level);                                        /* (0x2701:0x1f1) */
     return 1; }
+/* ---- MD's level changes (rules/md_levels.md) ---------------------------------------------------------------------
+ * the list at DS:0x133e (q 1-24: x, y, level) and the chambers' at DS:0x13d0 (q 1-4, the surface) */
+static const int16_t MD_LINK[24][3]={ {67,81,1},{128,141,0},{118,242,3},{122,12,3},{154,64,4},{690,460,0},{115,64,4},
+    {669,462,0},{179,225,4},{635,497,0},{195,112,1},{203,465,0},{36,241,1},{794,562,0},{92,241,1},{844,602,0},{124,40,4},
+    {318,280,0},{10,96,5},{951,452,0},{92,176,5},{988,477,0},{94,41,4},{551,427,0} };
+static const int16_t MD_CHAMBER[4][2]={ {202,661},{845,661},{314,378},{717,506} };
+static void md_pause(int ms);
+/* the gather (0x158d9; md_levels.md §3): mode 0 or a dream skips the rounds; mode 1 dissolves after each member is
+ * taken off, mode 2 shows the flash (object 316, sound 34, about 0.25 s) */
+static void md_gather(world_t*w,int mode)
+{   int lx=(int)w->px, ly=(int)w->py, span=(w->level==0)?U6_SURFACE_TILES:256, M=span-1;
+    if(mode>0 && !md_in_dream()) for(int r=0;r<30;r++){ int done=1;
+        for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor; g_asleep[i]=0;   /* the sleepers wake */
+            int there;
+            if(i==1){ if(g_avatar_hide) continue; there=1; }
+            else { if((int)g_actz[i]!=g_cur_level||g_paralyze[i]||g_ahp[i]==0) continue;
+                there=g_actx[i]==lx&&g_acty[i]==ly; }
+            if(there){ se_lv_frame(w);
+                if(i==1) g_avatar_hide=1; else g_actz[i]=6;                 /* off the map (level 6) */
+                if(mode==2){ int f=temp_obj_new(316,0,lx,ly,0); se_lv_frame(w); sfx_play(34,0); md_pause(250);
+                    if(f>=0) obj_destroy(f); se_lv_frame(w); }
+                else view_dissolve(w,0);                                     /* DS:0x80e: the next draw dissolves */
+                continue; }
+            if(hatched_step_toward(w,i,lx,ly)){ done=0; continue; }
+            { int dx=iabs_(g_actx[i]-lx), dy=iabs_(g_acty[i]-ly);
+              if((dx>dy?dx:dy)<2){ g_actx[i]=(uint16_t)lx; g_acty[i]=(uint16_t)ly; continue; }
+              { int d=(int)rng_range(&g_crng,4)*2, nx=(g_actx[i]+D8X[d])&M, ny=(g_acty[i]+D8Y[d])&M; g_mover=i;
+                int ok=mover_can_enter(w,nx,ny)&&!npc_occupied(i,nx,ny); g_mover=-1; if(ok) step_to(i,nx,ny,d); } } }
+        se_lv_frame(w);
+        if(done) break; }
+    g_avatar_hide=1;
+    for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor; if(i>1){ g_actx[i]=(uint16_t)lx; g_acty[i]=(uint16_t)ly; g_actz[i]=6; } } }
+/* the arrival (0x15b56): everyone on the tile, mode 1 dissolves in, five rounds of the followers drawn unless mode 0 */
+static void md_arrive(world_t*w,int mode)
+{   g_avatar_hide=0;
+    for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor; if(i>1){ g_actx[i]=w->px; g_acty[i]=w->py; g_actz[i]=(uint8_t)w->level; } }
+    g_tmp_valid=0; eggs_update(w,1);
+    if(mode==1) view_dissolve(w,0);
+    if(!md_in_dream()) for(int k=0;k<5;k++){ followers_walk(w,1); if(mode>0) se_lv_frame(w); } }
+/* every temporary creature and object cleared (0x1caad with -1) */
+static void md_temps_clear(void)
+{   for(int i=192;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_atile[i]!=0xffff){ g_atile[i]=0xffff; g_temp[i]=0; }
+    for(int i=0;i<(int)g_ow.nobjs;i++) if(g_wobj[i].alive && (g_wtemp[i>>3]&(1u<<(i&7)))) obj_destroy(i); }
+/* the level change for object idx (0x15cac); 1 = handled (moved or refused with words) */
+static int md_level_change(world_t*w,int idx)
+{   const wobj_t*o=&g_wobj[idx]; int on=o->obj_n, q=o->quality, x, y, z, n=msg_tail();
+    if(on==197){
+        if(!(g_cg.talk_flags[115]&0x10)){ msgcat(n,"\nThe alien device doesn't seem to be functioning.\n"); return 1; }
+        if(q==0){ msgcat(n,"\nNothing appears to happen.\n"); return 1; }
+        if(q>4){ msgcat(n,"\nAargh!\n"); return 1; }
+        x=MD_CHAMBER[q-1][0]; y=MD_CHAMBER[q-1][1]; z=0; }
+    else { if(q<1||q>24){ msgcat(n,"\nAargh!\n"); return 1; }
+        x=MD_LINK[q-1][0]; y=MD_LINK[q-1][1]; z=MD_LINK[q-1][2]; }
+    if(veh_aboard() || !g_savetmpl) return 0;
+    int mode=on==163?0:on==197?2:1, bx=o->x, by=o->y, lv0=w->level, span=(lv0==0)?U6_SURFACE_TILES:256;
+    uint16_t px0=w->px, py0=w->py;
+    if(g_combat_mode) g_combat_mode=0;                                   /* (0x7fd4: combat ends) */
+    w->px=(uint16_t)bx; w->py=(uint16_t)by;                              /* the party's place: the object's own */
+    struct { uint16_t x,y; uint8_t z; } was[MAXPARTY];
+    for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor; was[p].x=g_actx[i]; was[p].y=g_acty[i]; was[p].z=g_actz[i]; }
+    md_gather(w,mode);
+    /* what stands beside the way goes too (§4): north of the ground and the ice, south of the mine exit */
+    enum{ NB=16 }; struct { uint16_t on; uint8_t fr,q; uint16_t qty; } bes[NB]; int nb=0;
+    if(on==175||on==210||on==163){ int sy=(on==163?by+1:by-1)&(span-1);
+        for(int i=0;i<(int)g_ow.nobjs && nb<NB;i++){ wobj_t*b=&g_wobj[i];
+            if(!b->alive || b->parent!=WOBJ_PARENT_NONE || b->x!=bx || b->y!=sy) continue;
+            bes[nb].on=b->obj_n; bes[nb].fr=(uint8_t)se_frame(i); bes[nb].q=b->quality; bes[nb].qty=b->qty; nb++; obj_destroy(i); } }
+    if(lv0==3 && q==3 && on!=197 && !(g_cg.talk_flags[102]&0x10)) md_temps_clear();   /* (DS:0x16a3, 0x13f0: md_levels.md §8) */
+    (void)objects_reconcile(w);
+    w->level=(uint8_t)z; w->px=(uint16_t)x; w->py=(uint16_t)y;
+    if(level_decode(g_savetmpl, g_savetmpl_len, w->level, 0) < 0){
+        w->level=(uint8_t)lv0; w->px=px0; w->py=py0; (void)level_decode(g_savetmpl, g_savetmpl_len, lv0, 0);
+        g_avatar_hide=0; for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor; g_actx[i]=was[p].x; g_acty[i]=was[p].y; g_actz[i]=was[p].z; }
+        msgcat(0,"Not enough memory to change level."); return 1; }
+    g_cur_level=w->level;
+    { int span2=(z==0)?U6_SURFACE_TILES:256, ty=(on==163?y+2:y-1)&(span2-1);
+      for(int k=0;k<nb;k++){ int fr=bes[k].fr+(bes[k].on==441?3:0), i=persist_obj_new(bes[k].on,fr,x,ty,bes[k].q); if(i>=0) g_wobj[i].qty=bes[k].qty; } }
+    build_blocked();
+    md_arrive(w,mode);
+    g_show_inv=0; (void)g_tmpdm_invalidate(); music_resume_area(w->level);
+    return 1; }
+/* after the leader's step (0x17ee6): the first object on the tile, larger objects' parts included, that leads away */
+static int md_step_levels(world_t*w)
+{   int span=(w->level==0)?U6_SURFACE_TILES:256, M=span-1, X=(int)w->px, Y=(int)w->py;
+    static const int8_t PX[4]={0,1,0,1}, PY[4]={0,0,1,1};
+    for(int p=0;p<4;p++){ int ax=(X+PX[p])&M, ay=(Y+PY[p])&M, b=((ay>>4)&(OBKT-1))*OBKT+((ax>>4)&(OBKT-1));
+        for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int i=g_obkt_idx[k]; const wobj_t*o=&g_wobj[i];
+            if(!o->alive || o->parent!=WOBJ_PARENT_NONE || o->x!=ax || o->y!=ay) continue;
+            if(p){ int f=g_tflags[o->tile&2047]; if(((p&1)&&!(f&0x80)) || ((p&2)&&!(f&0x40))) continue; }   /* the part covers this tile */
+            int on=o->obj_n, fp=se_frame(i)-p;
+            if(!(on==175||on==163||on==210||((on==178||on==180)&&(unsigned)fp<2u)||(on==197&&fp==3))) continue;
+            if(g_solo_on){ msgcat(msg_tail(),(on==163||on==178)?"\nYou must be in party mode to leave.\n":"\nYou must be in party mode to enter.\n"); return 0; }
+            return md_level_change(w,i); } }
+    return -1; }
 static int step_triggers(world_t *w)
 {
     eggs_update(w,0);                                              /* a new 8x8 block? (eggs.md §2) */
     if(g_veh_kind) return 0;
+    if(IS_MD){ int r=md_step_levels(w); if(r>=0) return r; }       /* MD: md_levels.md §1 */
     int idx=objworld_at(&g_ow, w->px, w->py); if(idx<0) return 0;
     int on=g_wobj[idx].obj_n;
     if(on_in(g_on.moongate,2,on)) return enter_moongate(w,idx);   /* a moongate (moongates.md §2/§3) */
@@ -24679,6 +24774,29 @@ int main(int argc, char **argv)
                 dbg_num("MD save round trip=", sv && ld && g_cmode[2]==7 && g_alevel[2]==5 && g_rest_counter==9 && g_cg.talk_flags_hi[5]==0x40 && g_cg.talk_flags[118]==t118 && clock_minutes(&w)==mod0);
                 dbg_num("MD save keeps the unknown block=", same);
                 dbg_num("MD save berries and dizziness=", g_md_berry[2][0]==0x35 && g_md_berry[15][1]==0x07 && g_md_dizzy==3); }
+            if(g_savetmpl && w.level==0){ int x0=w.px, y0=w.py, all, pw=g_cg.talk_flags[115];   /* the level changes (rules/md_levels.md §7) */
+                #define MDAT(X,Y) do{ g_msg[0]=0; g_msg_append=0; teleport_party(&w,(X),(Y)); }while(0)
+                MDAT(128,140); { int c=persist_obj_new(86,0,128,140,0); (void)c; } build_blocked();
+                MDAT(128,141); g_solo_on=1; (void)md_step_levels(&w); g_solo_on=0;
+                dbg_num("MD level solo refused=", strstr(g_msg,"You must be in party mode to enter.")!=0 && w.level==0);
+                MDAT(128,141); (void)md_step_levels(&w);
+                dbg_num("MD level ground down=", w.level==1 && w.px==67 && w.py==81);
+                all=1; for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor; if(i>1 && (g_actz[i]!=1 || wrap_dist(g_actx[i],67,256)>3 || wrap_dist(g_acty[i],81,256)>3)) all=0; }
+                dbg_num("MD level party came along=", all);
+                dbg_num("MD level beside the hole=", obj_idx_at(67,80,86)>=0);
+                MDAT(67,82); (void)md_step_levels(&w);
+                dbg_num("MD level exit up=", w.level==0 && w.px==128 && w.py==141);
+                MDAT(691,460); { int r=md_step_levels(&w); dbg_num("MD level stairs lower half=", r<0 && w.level==0); }
+                MDAT(690,459); (void)md_step_levels(&w);
+                dbg_num("MD level stairs upper half=", w.level==4 && w.px==154 && w.py==64);
+                (void)se_level_go(&w,x0,y0,0,-1);
+                g_cg.talk_flags[115]=(uint8_t)(pw&~0x10); MDAT(317,378); (void)md_step_levels(&w);
+                dbg_num("MD level chamber needs power=", strstr(g_msg,"The alien device doesn't seem to be functioning.")!=0 && w.px==317);
+                g_cg.talk_flags[115]=(uint8_t)(pw|0x10); MDAT(317,378); (void)md_step_levels(&w);
+                dbg_num("MD level chamber=", w.level==0 && w.px==717 && w.py==506);
+                g_cg.talk_flags[115]=(uint8_t)pw; MDAT(x0,y0);
+                #undef MDAT
+            }
         } }
     /* headless validation of SAVAGE-EMPIRE USE (only meaningful when booted on SE.PAK; g_gd==savage).
      * FOOD: force a gettable world obj to SE fruit (obj_n 197), USE twice -> qty 2->1 then alive->0 +

@@ -90,6 +90,10 @@ list once SE's seams exist.
     - 13i. **Saves.** MD's objlist layout and slots. 2026-12-09: the layout read (formats/objlist.md §4b: SE's, array for array); the engine now loads and saves MD's talk flags, combat modes, levels and globals (clock, date) at MD's places, not U6's (it had read the clock and talk flags from U6's offsets and written U6's fields into an MD table). The slots are still to do.
     - 13j. **Levels and travel.** The underground, caves and level changes, the dream world, and MD's
       vehicles (rail cars, barges, the airship), the eggs.
+      2026-12-11: the level changes built (rules/md_levels.md: the mine entrances and exits, the stairs' upper
+      row, the ice, the four alien chambers with the surface power; MD's gather and arrival with the dissolve and
+      the chamber's flash; what stands beside the way goes along). Found for SE: the floor plates' draws dissolve
+      (se_levels.md §3). Next: the eggs, the dream world, the vehicles.
     - 13k. **Register.** MD's own deviations list, worked to zero (rules/md_deviations.md).
 
 ## Status

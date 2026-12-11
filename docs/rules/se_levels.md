@@ -9,7 +9,7 @@
 > - Validated by  : the qualities of each pair of caves (163 on the surface, 227 on level 2) lead to each other;
 >                  `make check-se-use` (`SE level ...`); NOT YET compared with DOS on screen
 > - Confidence   : probable
-> - Last updated : 2026-11-27 (the gather and the arrival; the floor plates; the black staff)
+> - Last updated : 2026-12-11 (mode 1's draws dissolve); 2026-11-27 (the gather and the arrival; the floor plates; the black staff)
 
 Implemented by: render/gamedemo.c (se_level_change, se_level_go, step_triggers, se_use_object). SE only.
 
@@ -86,7 +86,9 @@ draws the staff's tile as 267 or 268 instead, and forgets it on a load. The staf
   followers' routine (0x14fb7, movement_turns.md) five times with its flag set, so a follower beside the others
   still moves in the second pass unless it stands on its own place; drawn after each unless the mode is 0 (both
   caves 163 and 227), 2 for the rest. Mode 1 is the floor plate's: it draws again after each member vanishes in the
-  gather, and once in the arrival before the five rounds, with the party stacked on the tile (mode 2 does neither).
+  gather, and once in the arrival before the five rounds, with the party stacked on the tile (mode 2 does neither);
+  those draws dissolve (DS:0x24d6 picks the driver's entry 0x48, as U6's moongate draws do: moongates.md §6;
+  read 2026-11-27 as plain draws, corrected 2026-12-11).
 - The engine: as DOS, a drawn step every 73 ms (DOS draws as fast as the machine allows; slip 30's pace). Checked on
   screen 2026-11-27 (Falcon, Hatari): walking into the cave at (272,68) the Avatar vanishes, the party arrives on
   level 2 together. `SE level party came along` checks the arrival.
