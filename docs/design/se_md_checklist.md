@@ -97,6 +97,11 @@ list once SE's seams exist.
       2026-12-11: the eggs built (rules/md_eggs.md: SE's window, unload and toss; U6's periods and alignment
       digit; the gated eggs of quality 100+ hatch once actor 70's flag is set, DOS's slip 14; heaps, single
       things, creatures with the embryo's worktype and frame, the air bottles). Next: the dream world, the vehicles.
+      2026-12-11: the creatures' turns built (rules/md_ai.md: MD's worktype switch; the foe finder with chaotic
+      kin; the two-tile distance; the weapon choice with the sprayers and the careful setting; CLOSE, RANGE, WILD,
+      FLEE with corner walks; the airsquid's turn, the hidden maw and its tentacles, the dust devil, the oxy leech,
+      0x15, the talker 0x95; DOS's slips 16 and 17, and SE's slip 32 found in its twin). Still unread: the rockworm,
+      0x16-0x18, 0x1a, 0x98, 0x9a-0x9e (they pay 5).
     - 13k. **Register.** MD's own deviations list, worked to zero (rules/md_deviations.md).
 
 ## Status

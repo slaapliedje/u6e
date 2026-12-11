@@ -145,8 +145,8 @@ For each party member not dead, in turn, unless the dream world is on (DS:0x16aa
   each chunk of ice (256), 1 time in 10: `Some ice has melted.` and it is gone; then, not already poisoned and
   not actor 6, a block or chip of radium (448, 449) not inside a lead box (139) anywhere above it: a new line,
   `<Name> is poisoned!`, and it is poisoned.
-- Not built (read only): the helper turning chaotic (DS:-0x13b6, worktype 0x1b) out of combat; DS:0x3266 bit
-  0x80 cleared out of combat; paralysis (status 0x02) lifting (actor 6 at once, else 1 in 4 when 1-30 is not above
+- DS:0x3266 bit 0x80 (wild) is cleared out of combat (built 2026-12-11, md_ai.md §1).
+- Not built (read only): the helper turning chaotic (DS:-0x13b6, worktype 0x1b) out of combat; paralysis (status 0x02) lifting (actor 6 at once, else 1 in 4 when 1-30 is not above
   the effective strength; U6's roll stands); sleep lifting (1 in 21, not for worktype 0x91, a member not while
   resting, only on screen: U6's roll with MD's odds).
 

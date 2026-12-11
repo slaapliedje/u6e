@@ -62,7 +62,8 @@ again); the engine walks once, as RANGE's sidestep does.
 
 1. Its foe; its ranged weapon (0x1ca68): among its readied items of range 3 or more, while none found yet
    reaches the foe the longer range wins; once one reaches, the one of more damage wins. None: no ranged weapon.
-2. A foe within 2 tiles on both axes: it steps directly away (one walk to the tile opposite the foe).
+2. A foe within 2 tiles on both axes: it steps directly away (one walk to the tile opposite the foe). DOS walks to the
+   tile whose coordinates are the difference of the two positions (slip 32, se_deviations.md).
 3. No ranged weapon: `<name> has no ranged weapons!` on its own line, and nothing else.
 4. More than 5 east-west or 4 north-south from the leader: it walks to the leader.
 5. Otherwise as CLOSE from step 2 with that weapon (the area targets, wander with no target, strike, sidestep once,

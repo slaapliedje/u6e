@@ -32,6 +32,8 @@ back at each slip's site.
 | 13 | The Origin opening runs at a steady pace: a step every 73 ms | design/md_front_end.md §5f | Draws a step a frame with one retrace's wait, so its pace is the machine's. The same code as SE's opening, whose slip 30 the user confirmed (2026-11-27); MD's speed step k (§5e) only lets a slow machine skip steps |
 | 14 | An egg of quality 100 or more hatches once actor 70's talk flag 0x08 is set, in the period its tens digit names | md_eggs.md §3 | Tests the flag, then reads the period as quality / 10 (10 or more), which no period matches: the 23 such eggs of the new game never hatch |
 | 15 | No `monster <n> (0x<n>) unplaced.` | md_eggs.md §3 | Prints that programmer's line for each creature that finds no tile while the counter set by level 3's way q 3 runs (up to 6) |
+| 16 | A creature fighting at range steps directly away from a foe within 2 | md_ai.md §4 | Walks to the tile whose coordinates are the difference of the two positions (`(x - fx, y - fy)`), not the tile opposite the foe; SE's code is the same (se_deviations.md slip 32) |
+| 17 | A roaming creature (worktypes 0xa, 0xb) walks 10 tiles one way along an axis | md_ai.md §7 | Sets that coordinate to 10 (or 1014) instead of adding 10 to it: the sum and its test read as one expression. SE adds 10 |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 

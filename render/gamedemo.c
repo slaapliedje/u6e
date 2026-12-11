@@ -11610,7 +11610,7 @@ static void wt_meet(const world_t*w,int i,int wt)
     else g_meet_talk=i; }
 /* at the post: under the sleep worktype it lies down, and stays down till its schedule moves on */
 static void sched_arrived(int i){ int wt=npc_worktype(i); if(wt==0x91) g_asleep[i]=255;
-    if(wt==0x95&&g_atpd[i]){ int oi=objworld_at(&g_ow,g_actx[i],g_acty[i]); g_facing[i]=2; if(oi>=0){ g_wobj[oi].tile=(uint16_t)(g_wobj[oi].tile+2); g_play_obj[i]=(int16_t)(oi+1); } } }   /* at its instrument: the object shows it played */
+    if(wt==0x95&&g_atpd[i]&&!IS_MD){ int oi=objworld_at(&g_ow,g_actx[i],g_acty[i]); g_facing[i]=2; if(oi>=0){ g_wobj[oi].tile=(uint16_t)(g_wobj[oi].tile+2); g_play_obj[i]=(int16_t)(oi+1); } } }   /* at its instrument: the object shows it played */
 static void sched_left(int i){ if(g_play_obj[i]){ int oi=g_play_obj[i]-1; g_wobj[oi].tile=(uint16_t)(g_wobj[oi].tile-2); g_play_obj[i]=0; } }
 /* a scheduled walker: its route, or settled at the post */
 static void sched_walk(const world_t*w,int i)
@@ -11946,7 +11946,7 @@ static void status_tick(void){
         if(g_charm[a]    && rng_range(&g_crng,8)==0  && int_adj(a)>=d30()) charm_end(a); }
         if(g_paralyze[a] && rng_range(&g_crng,4)==0  && str_adj(a)>=d30()) g_paralyze[a]=0;
         if(g_asleep[a]   && rng_range(&g_crng,g_gl->wake_odds?g_gl->wake_odds:16)==0 && (a==1||npc_worktype(a)!=0x91)) g_asleep[a]=0;
-        if(g_ainvis[a]   && !(g_on.invis_ring&&has_readied(a,g_on.invis_ring)) && rng_range(&g_crng,64)==0 && int_adj(a)<=d30()) g_ainvis[a]=0;
+        if(g_ainvis[a]   && !IS_MD && !(g_on.invis_ring&&has_readied(a,g_on.invis_ring)) && rng_range(&g_crng,64)==0 && int_adj(a)<=d30()) g_ainvis[a]=0;   /* MD's unseen stays (md_rest.md §11) */
         if(g_poison[a] && !g_protect[a] && !IS_MD && rng_range(&g_crng,8)==0){ int hp=g_ahp[a];   /* poison: 1 HP now and then, never lifts by itself */
             if(hp>0){ g_ahp[a]=(uint8_t)(hp-1); if(g_ahp[a]==0 && !member(a)) actor_die(a); } }   /* the Avatar and the party die their own way (combat.md §3d) */
     }
@@ -11992,7 +11992,7 @@ static void kit_add(int s,int on,int qty,int quality,int frame,int copies,int fl
 /* a person's things come into memory when it first needs them, and the save writes them from there */
 static void pool_absorb(const uint8_t *d, int32_t n, int32_t ol, int only);
 static void npc_pack(int a){ if(a>=1&&a<U6_MAX_ACTORS&&!g_pooled[a]&&g_savetmpl&&g_objlist_off>=0){ pool_absorb(g_savetmpl,g_savetmpl_len,g_objlist_off,a); g_away[a]=1; equip_refold(a); } }
-static int kit_actor(int a){ return IS_SE ? (a>=192&&a<U6_MAX_ACTORS&&g_temp[a]) : a>=224; }   /* carries a hatchling's kit (eggs.md §3c, se_eggs.md §4) */
+static int kit_actor(int a){ return (IS_SE||IS_MD) ? (a>=192&&a<U6_MAX_ACTORS&&g_temp[a]) : a>=224; }   /* carries a hatchling's kit (eggs.md §3c, se_eggs.md §4) */
 static int item_count(int a,int on){
     if(a==1||is_party_member(a)) return pack_count(a,on);
     if(!kit_actor(a)){ npc_pack(a); return pack_count(a,on); }
@@ -12328,6 +12328,7 @@ static void se_eggs_update(const world_t *w, int teleport)
     build_blocked(); }
 /* ---- MD's eggs (rules/md_eggs.md): SE's window, unload, scan and toss with U6's periods and alignment digit ---- */
 static int md_counted(int on);
+static uint8_t g_md_maw[U6_MAX_ACTORS];                /* a tentacle's giant maw (its quality; md_ai.md §9a) */
 static int g_md_eggs_tele;                       /* DS:0x13f0: the scan hatches at any distance, the toss goes anywhere */
 static int g_md_st;                              /* the alignment bits last given (0x00, 0x20, 0x40, 0x60) */
 static void md_set_align(int s,int st)
@@ -12348,6 +12349,7 @@ static int md_hatch_creature(const world_t*w,int x,int y,int on)
     g_aweapon[s]=0; g_aac[s]=0; g_aflee[s]=0; g_asleep[s]=g_paralyze[s]=0; g_ainvis[s]=0;
     g_summon[s]=0; g_summon_life[s]=0; g_temp[s]=1; g_charm[s]=0;
     md_set_align(s,st); g_wt_force[s]=0; g_sched_st[s]=0; g_pts[s]=(int8_t)(g_adex[s]?g_adex[s]:1);
+    g_md_maw[s]=0; g_se_wild[s]=0;
     return s; }
 /* may a hatched object go on (x,y)? (0x5b65 and the terrain flags 0x02/0x04); not where one of its kind lies */
 static int md_egg_tile_ok(const world_t*w,int x,int y,int on,int single)
@@ -12392,7 +12394,9 @@ static int md_egg_hatch(const world_t*w,egg_t*eg,int*heard)
               int al=q%10; if(al>=1 && al<=4) md_set_align(s,(al-1)<<5);
               if(g_md_st&0x20) loud=1;                                     /* evil or chaotic: heard */
               if(fr) g_atile[s]=(uint16_t)(g_atile[s]+fr);                 /* the embryo's frame */
-              hatched_worktype(s,em->quality);
+              hatched_worktype(s,em->quality); g_wt_keep[s]=em->quality;
+              if(em->quality==0x12||(em->status&0x02)) g_ainvis[s]=1;          /* hidden (status 0x02) */
+              if(em->status&0x80) g_se_wild[s]=1;                             /* wild (status 0x80) */
               g_se_egg_made++;
               { int ok=0;
                 if(first){ g_mover=s; ok=mover_can_enter(w,eg->x,eg->y)&&!npc_occupied(s,eg->x,eg->y); g_mover=-1; if(ok) first=0; }   /* (0x104e7): the first that can stand there stays */
@@ -17272,7 +17276,7 @@ static void se_range(const world_t*w,int i)
 {   int x=g_actx[i], y=g_acty[i], t=se_nearest_foe(i), tx=x, ty=y, wp, gx, gy;
     if(t>=0) (void)actor_where(t,&tx,&ty);
     wp=se_pick_ranged(i,se_dist(i,tx,ty));
-    if(t>=0 && iabs_(tx-x)<3 && iabs_(ty-y)<3){ (void)walk_to(w,i,x-(tx-x),y-(ty-y)); return; }
+    if(t>=0 && iabs_(tx-x)<3 && iabs_(ty-y)<3){ if(g_dos_slips) (void)walk_to(w,i,(x-tx)&0x3ff,(y-ty)&0x3ff); else (void)walk_to(w,i,x-(tx-x),y-(ty-y)); return; }   /* slip 32 */
     if(!wp){ char nm[32]; int n=msg_tail(); actor_name(i,nm,sizeof nm); n=msgcat(n,"\n"); n=msgcat(n,nm); msgcat(n," has no ranged weapons!\n"); return; }
     if(iabs_(x-(int)w->px)>5||iabs_(y-(int)w->py)>4){ (void)walk_to(w,i,(int)w->px,(int)w->py); return; }
     t=se_retarget(w,i,wp,t);
@@ -19553,6 +19557,7 @@ static void md_status_tick(void)
         if(g_poison[a] && !se_rand(0,25)) g_poison[a]=0;
         if(g_charm[a] && !se_rand(0,25)) charm_end(a);
         if(a==6) g_paralyze[a]=0;
+        if(g_se_wild[a] && !g_combat_mode) g_se_wild[a]=0;                          /* the wild bit (status 0x80) out of combat */
         if(g_poison[a] && a!=6 && !se_rand(0,7) && g_ahp[a]) md_wound(0,1,a,-1); }
     for(int a=1;a<=7;a++){ uint8_t*b=g_md_berry[a]; int in=g_aint[a]?g_aint[a]:10;   /* the powers wear off (0x13251; md_combat.md §5d) */
         if(g_md_gasp[a] && (in-=3)<1) in=1;
@@ -19575,8 +19580,250 @@ static void md_hour_air(void)
         pack_take(a,131,1);
         if(!pack_count(a,131)){ if(!g_md_gasp[a]){ g_md_gasp[a]=1; md_say(a," gasps for air!"); } }
         else if(g_md_gasp[a]){ g_md_gasp[a]=0; md_say(a," breathes easier!"); } } }
+/* ---- MD's turns (rules/md_ai.md) ---- */
+static int md_kin(int a,int b)                                           /* a chaotic one spares its own (md_ai.md §2) */
+{   int x=actor_objn(a), y=actor_objn(b);
+    if(x==y) return 1;
+    if(x==372) return y==370||y==371;
+    if(x==254||x==362||x==373) return y==254||y==362||y==373;
+    return 0; }
+static int md_mspan(void){ return (g_wp&&g_wp->level==0)?U6_SURFACE_TILES:256; }
+/* the nearest foe (0xb69d) */
+static int md_nearest_foe(int v)
+{   int vx, vy, me, best=-1, span=md_mspan(); long bd=0x7fff;
+    if(!g_wp||(int)g_actz[v]!=(int)g_wp->level||!actor_where(v,&vx,&vy)) return -1;
+    me=align_of(v);
+    for(int s=0;s<U6_MAX_ACTORS;s++){ int sx,sy,a,dx,dy; long d;
+        if(s==v||g_atile[s]==0xffff||!g_ahp[s]||(int)g_actz[s]!=(int)g_actz[v]||g_ainvis[s]||!actor_where(s,&sx,&sy)) continue;
+        if(actor_objn(s)==381) continue;                                 /* never the dust devil */
+        a=align_of(s);
+        if(me==0 && !a) continue;
+        if(me==0x60 && md_kin(v,s)) continue;
+        if(me==0x40 && !(a&0x20)) continue;
+        if(me==0x20 && !(a&0x40)) continue;
+        dx=wrap_sub(sx,vx,span); dy=wrap_sub(sy,vy,span);
+        if(iabs_(dx)>11||iabs_(dy)>11) continue;
+        if(wt_now(s)==7 && (wrap_dist(sx,(int)g_wp->px,span)>5||wrap_dist(sy,(int)g_wp->py,span)>5)) continue;
+        d=(long)dx*dx+(long)dy*dy;
+        { mon_base_t m1,m2;
+          if(d<bd || (d==bd && best>=0 && (monster_base(actor_objn(s),&m1),monster_base(actor_objn(best),&m2),m1.dmg>m2.dmg))){ bd=d; best=s; } } }
+    return best; }
+/* the distance from attacker i to (tx,ty) (0xb305): measured from the far part of a two-tile creature */
+static int md_dist(int i,int tx,int ty)
+{   int x, y, span=md_mspan(), t=g_atile[i], f=(t>0&&t<2048)?(g_tflags[t]&0xc0):0;
+    if(!actor_where(i,&x,&y)) return 9;
+    if(f==0xc0){ int dx=wrap_sub(tx,x,span), dy=wrap_sub(ty,y,span); if(dx>=-2&&dx<=1&&dy>=-2&&dy<=1) return 1; }
+    else if(f){ if(g_facing[i]==0) y--; else if(g_facing[i]==1) x--; }
+    return combat_dist(wrap_sub(tx,x,span),wrap_sub(ty,y,span)); }
+/* would a spread from i at t take in a party member? (0xb432) */
+static int md_spread_hits_member(const world_t*w,int i,int t)
+{   int ax, ay, tx, ty, M=(w->level==0?U6_SURFACE_TILES:256)-1, ex[12], ey[12], ids[12], objs[12], ni, no;
+    if(!actor_where(i,&ax,&ay)||!actor_where(t,&tx,&ty)) return 0;
+    { int dx=wrap_sub(tx,ax,M+1), dy=wrap_sub(ty,ay,M+1), d;
+      dx=dx<-4?-4:dx>4?4:dx; dy=dy<-4?-4:dy>4?4:dy; d=MD_CONE_DIR[(dy+4)*9+dx+4];
+      for(int b=0;b<12;b++){ ex[b]=(ax+MD_CONE[d][b][0])&M; ey[b]=(ay+MD_CONE[d][b][1])&M; } }
+    md_bolts(w,ax,ay,ex,ey,0,ids,&ni,objs,&no);
+    for(int k=0;k<ni;k++) if(ids[k]!=i && member(ids[k])) return 1;
+    return 0; }
+/* the weapon (0xb4bf): the most damage among the readied things that reach; the sprayers only where they work; a careful
+ * one keeps its spreads off the party (md_ai.md §2). 0 = its hands */
+static int md_pick_weapon(const world_t*w,int i,int t)
+{   int careful=!(align_of(i)&0x20) && se_rand(1,30)<=md_int(i), best=0, bd=0, tx=0, ty=0, d, safe=-1;
+    if(t<0||!actor_where(t,&tx,&ty)) return 0;
+    d=md_dist(i,tx,ty);
+    for(int sl=0;sl<EQ_NSLOTS;sl++){ int on=g_aready[i][sl], stun, dm;
+        if(!on||weapon_range(on)<d) continue;
+        if(on==129||on==261){
+            if(g_md_q[i][sl]){ if(!g_ainvis[t]) continue; }                 /* paint: only at the unseen */
+            else { int fo=actor_objn(t), fl=monster_type_flags(fo); if(!on_list(MD_PLANTS,8,fo) && !((fl&0x80)&&!(fl&0x4000))) continue; } }
+        stun=(on==240||on==241||on==45);
+        if(careful && (stun||on==43)){ if(safe<0) safe=!md_spread_hits_member(w,i,t);
+            if(!safe){ if(!stun) continue; g_md_q[i][sl]=1; goto weigh; } }
+        if(stun) g_md_q[i][sl]=0;
+    weigh:
+        dm=weapon_dmg(on); if(dm>bd){ bd=dm; best=on; } }
+    return best; }
+/* §2's strike: 1 = struck (paid 10); 0 = blocked (*gx,*gy the corner) or out of reach (the foe's tile); beside: CLOSE's shortcut */
+static int md_strike_or_aim(const world_t*w,int i,int t,int wp,int beside,int*gx,int*gy)
+{   int x=0, y=0, tx=0, ty=0, d, r=wp?weapon_range(wp):bare_range(i);
+    (void)actor_where(i,&x,&y); (void)actor_where(t,&tx,&ty); d=md_dist(i,tx,ty);
+    if(d<=r){ if((beside&&d<=1)||missile_reaches(w,x,y,tx,ty)){ wt_strike(w,i,t,wp,x,y,tx,ty); return 1; }
+        if(se_rand(0,1)){ *gx=x; *gy=ty; } else { *gx=tx; *gy=y; }
+        return 0; }
+    *gx=tx; *gy=ty; return 0; }
+/* CLOSE (8, 0xa0; 0xb936) */
+static void md_close(const world_t*w,int i)
+{   int t=md_nearest_foe(i), wp, gx, gy;
+    if(t<0){ wander(w,i); return; }
+    wp=md_pick_weapon(w,i,t);
+    if(md_strike_or_aim(w,i,t,wp,1,&gx,&gy)) return;
+    (void)walk_to(w,i,gx,gy); }
+/* RANGE (4; 0xbb87) */
+static void md_range(const world_t*w,int i)
+{   int x=0, y=0, t=md_nearest_foe(i), tx, ty, wp, gx, gy, span=md_mspan(), M=span-1;
+    (void)actor_where(i,&x,&y); tx=x; ty=y;
+    if(t>=0) (void)actor_where(t,&tx,&ty);
+    wp=se_pick_ranged(i,md_dist(i,tx,ty));
+    if(t>=0 && wrap_dist(tx,x,span)<3 && wrap_dist(ty,y,span)<3){
+        if(g_dos_slips) (void)walk_to(w,i,(x-tx)&M,(y-ty)&M);           /* slip 16: DOS aims at the difference */
+        else (void)walk_to(w,i,(x-wrap_sub(tx,x,span))&M,(y-wrap_sub(ty,y,span))&M);
+        return; }
+    if(!wp){ char nm[32]; int n=msg_tail(); actor_name(i,nm,sizeof nm); n=msgcat(n,"\n"); n=msgcat(n,nm); msgcat(n," has no ranged weapons!\n"); return; }
+    if(wrap_dist(x,(int)w->px,span)>5||wrap_dist(y,(int)w->py,span)>4){ (void)walk_to(w,i,(int)w->px,(int)w->py); return; }
+    if(t<0){ wander(w,i); return; }
+    if(!md_strike_or_aim(w,i,t,wp,0,&gx,&gy)) (void)walk_to(w,i,gx,gy); }
+/* WILD (6, and the wild; 0xbdb5) */
+static void md_wild(const world_t*w,int i)
+{   int a=align_of(i), x=0, y=0, best=-1, bs=0, wp, gx, gy, span=md_mspan();
+    (void)actor_where(i,&x,&y);
+    for(int j=0;j<U6_MAX_ACTORS;j++){ int ax,ay,b,sc; if(j==i||g_atile[j]==0xffff||!g_ahp[j]||(int)g_actz[j]!=(int)g_actz[i]||!actor_where(j,&ax,&ay)) continue;
+        if(wrap_dist(ax,x,span)>8||wrap_dist(ay,y,span)>8||!can_target(i,j)) continue;
+        b=align_of(j);
+        if(a==0x40&&b!=0x20) continue; if(a==0x20&&b!=0x40) continue; if(a==0x60&&md_kin(i,j)) continue;
+        sc=md_str(j)+md_dex(j)+md_int(j); if(sc>bs){ bs=sc; best=j; } }
+    if(best<0){ md_close(w,i); pay(i,5); return; }
+    wp=md_pick_weapon(w,i,best);
+    if(md_strike_or_aim(w,i,best,wp,1,&gx,&gy)) return;                 /* the strike pays 10, and that is all */
+    { int p0=g_pts[i]; if(!walk_to(w,i,gx,gy)){ g_pts[i]=(int8_t)p0; md_close(w,i); } }
+    pay(i,5); }
+/* a party member within 2 on both axes */
+static int md_member_near(int i)
+{   int x=0, y=0, span=md_mspan(); (void)actor_where(i,&x,&y);
+    for(int p=0;p<g_nparty;p++){ int m=g_party[p].actor, mx, my; if(!actor_where(m,&mx,&my)) continue;
+        if(wrap_dist(mx,x,span)<3&&wrap_dist(my,y,span)<3) return 1; }
+    return 0; }
+/* 0xa's and 0xb's roam: 1 in 2 it pays 5, else 10 tiles one way along an axis (slip 17: DOS sets the coordinate to 10) */
+static void md_roam(const world_t*w,int i)
+{   int x=g_actx[i], y=g_acty[i], r;
+    if(!se_rand(0,1)){ pay(i,5); return; }
+    if(se_rand(0,1)){ r=se_rand(0,1); x=g_dos_slips?(((x+r)?10:-10)&0x3ff):x+(r?10:-10); }
+    else { r=se_rand(0,1); y=g_dos_slips?(((y+r)?10:-10)&0x3ff):y+(r?10:-10); }
+    (void)walk_to(w,i,x,y); }
+static void md_set_wt(int i,int wt){ wt_apply(i,wt); g_wt_keep[i]=(uint8_t)wt; }   /* worktype and original worktype */
+static void md_actor_frame(int i,int f){ int on=actor_objn(i); if(on>0) g_atile[i]=(uint16_t)(basetile(on)+f); }
+static void md_become(int i,int on)                                     /* another creature, the frame kept */
+{   int fr=(int)g_atile[i]-basetile(actor_objn(i)), base; if(fr<0) fr=0;
+    g_atpd[i]=(uint8_t)npc_base_fc(basetile(on),&base); g_abase[i]=(uint16_t)base; g_atile[i]=(uint16_t)(basetile(on)+fr); }
+/* 0xb (0xc322) */
+static void md_wt_b(const world_t*w,int i)
+{   if(md_member_near(i) && !se_rand(0,5)){
+        md_set_wt(i,8); md_set_align(i,align_of(i)|0x20);
+        if(actor_objn(i)==378){ md_become(i,380);
+            g_astr[i]=(uint8_t)(g_astr[i]+5); g_adex[i]=(uint8_t)(g_adex[i]-5); g_pts[i]=(int8_t)(g_pts[i]-5);
+            g_aint[i]=(uint8_t)(g_aint[i]-7); g_ahp[i]=(uint8_t)(g_ahp[i]+20); }
+        md_close(w,i); return; }
+    md_roam(w,i); }
+/* 0xe (0xc4e8) */
+static void md_wt_e(const world_t*w,int i)
+{   int on=actor_objn(i), t, wp, x=0, y=0, tx=0, ty=0, d;
+    if(on==373||on==362||on==386) md_actor_frame(i,se_rand(0,1)?3:7);
+    if(!align_of(i)||(t=md_nearest_foe(i))<0){ pay(i,5); return; }
+    wp=md_pick_weapon(w,i,t); (void)actor_where(i,&x,&y); (void)actor_where(t,&tx,&ty); d=md_dist(i,tx,ty);
+    if(d<=(wp?weapon_range(wp):bare_range(i))){ if(d<=1||missile_reaches(w,x,y,tx,ty)){ wt_strike(w,i,t,wp,x,y,tx,ty); return; } pay(i,5); return; }
+    if((on==373||on==386)&&d>=8){ g_ainvis[i]=1; md_set_wt(i,0x12); }   /* it sinks */
+    pay(i,5); }
+/* 0x12: the hidden giant maw and sand trapper (0xc91a) */
+static void md_wt_hidden(const world_t*w,int i)
+{   int t=md_nearest_foe(i), x=0, y=0, tx=0, ty=0, M=(w->level==0?U6_SURFACE_TILES:256)-1;
+    if(t<0){ pay(i,2); return; }
+    (void)actor_where(i,&x,&y); (void)actor_where(t,&tx,&ty);
+    if(md_dist(i,tx,ty)>1 && md_dist(t,x,y)>1){ pay(i,2); return; }
+    { int n=msg_tail(); msgcat(n,"Suddenly, something bursts up through the sand!\n"); }
+    sfx_play(33,0); if(!g_combat_mode){ g_combat_mode=1; g_show_inv=0; }   /* combat begins (0xd9bf) */
+    md_set_wt(i,0xe); g_ainvis[i]=0;
+    if(actor_objn(i)==373){ int k=se_rand(0,10)+se_rand(0,10)+10;
+        while(k-->0){ int s=md_hatch_creature(w,(int)w->px,(int)w->py,362), tries; if(s<0) break;
+            md_actor_frame(s,3); md_set_wt(s,0x19); g_md_maw[s]=(uint8_t)i;                /* its row's alignment */
+            for(tries=0;tries<8;tries++){ int nx=(x+se_rand(0,12)-6)&M, ny=(y+se_rand(0,12)-6)&M, ok;
+                g_mover=s; ok=mover_can_enter(w,nx,ny)&&npc_at(w,nx,ny)<0&&objworld_at(&g_ow,nx,ny)<0; g_mover=-1;
+                if(ok){ g_actx[s]=(uint16_t)nx; g_acty[s]=(uint16_t)ny; break; } }
+            if(tries>=8){ g_atile[s]=0xffff; g_temp[s]=0; } }
+        build_blocked(); }
+    md_wt_e(w,i); }
+/* 0x13: the dust devil (0xc622): a step anywhere, a wound to all on its new tile */
+static void md_wt_dust(const world_t*w,int i)
+{   pay(i,5);
+    (void)try_dir(w,i,se_rand(0,7));
+    for(int j=0;j<U6_MAX_ACTORS;j++){ int jx,jy; if(j==i||g_atile[j]==0xffff||!g_ahp[j]||!actor_where(j,&jx,&jy)) continue;
+        if(jx!=g_actx[i]||jy!=g_acty[i]||(int)g_actz[j]!=(int)g_actz[i]||md_unharmed(j)) continue;
+        md_wound(0,se_rand(1,10)+se_rand(1,10),j,i); }
+    for(int oi=0;oi<(int)g_ow.nobjs;oi++){ const wobj_t*o=&g_wobj[oi]; if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=g_actx[i]||o->y!=g_acty[i]) continue;
+        md_obj_wound(0,se_rand(1,10)+se_rand(1,10),oi); } }
+/* the oxium a party member carries: its pack row, or -1 */
+static int md_oxium_row(int a)
+{   if(!member(a)) return -1;
+    for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].obj_n==131&&(g_ow.inv[r].owner?g_ow.inv[r].owner:1)==a) return r;
+    return -1; }
+/* 0x14: the oxy leech (0xcdc2) */
+static void md_wt_leech(const world_t*w,int i)
+{   int t=md_nearest_foe(i), x=0, y=0, tx=0, ty=0, r, q, n;
+    if(t<0){ pay(i,5); return; }
+    (void)actor_where(i,&x,&y); (void)actor_where(t,&tx,&ty);
+    if(md_dist(i,tx,ty)>1 && md_dist(t,x,y)>1){ (void)walk_to(w,i,tx,ty); pay(i,5); return; }
+    r=md_oxium_row(t);
+    if(r<0) for(int p=0;p<g_nparty&&r<0;p++){ int m=g_party[p].actor, mx, my; if(m==t||!actor_where(m,&mx,&my)) continue;
+        if(md_dist(i,mx,my)>1 && md_dist(m,x,y)>1) continue;
+        if((r=md_oxium_row(m))>=0) t=m; }
+    if(r<0){ wt_strike(w,i,t,0,x,y,tx,ty); return; }
+    md_flash(t,0);
+    q=g_ow.inv[r].qty; for(int k=r;k<g_ow.ninv-1;k++) g_ow.inv[k]=g_ow.inv[k+1]; g_ow.ninv--;
+    { int keep=se_rand(0,q); if(keep>0) kit_add(i,131,keep,0,0,1,0); }
+    n=msg_tail(); msgcat(n,"Oxium stolen!\n"); sfx_play(36,0); pay(i,10);
+    if(se_rand(0,50)<=q) md_set_wt(i,0x1b); }
+/* 0x15 (0xd819): a step south; blocked, a foe within 1 is hurt by 6 */
+static void md_wt_south(const world_t*w,int i)
+{   if(!try_dir(w,i,4)){ int t=md_nearest_foe(i), tx, ty;
+        if(t>=0 && actor_where(t,&tx,&ty) && md_dist(i,tx,ty)<2) md_hurt(0,6,t,-1,i,0); }
+    pay(i,3); }
+/* a tentacle rises (0xcb44): seen, a moment, object 362 at frame 3 (7 one time in 3) */
+static void md_tentacle_rise(const world_t*w,int i)
+{   g_ainvis[i]=0; md_pause(400); md_become(i,362); md_actor_frame(i,se_rand(0,2)?3:7); (void)w; }
+/* 0x19: the tentacle (0xcb44) */
+static void md_wt_tentacle(const world_t*w,int i)
+{   int t=md_nearest_foe(i), wp=md_pick_weapon(w,i,t), x=0, y=0, tx=0, ty=0, d=9, M=(w->level==0?U6_SURFACE_TILES:256)-1;
+    (void)actor_where(i,&x,&y); if(t>=0){ (void)actor_where(t,&tx,&ty); d=md_dist(i,tx,ty); }
+    if(t>=0 && d<=(wp?weapon_range(wp):bare_range(i))){
+        if(d>1 && !missile_reaches(w,x,y,tx,ty)) return;                 /* blocked: nothing */
+        if(g_ainvis[i]) md_tentacle_rise(w,i);
+        wt_strike(w,i,t,wp,x,y,tx,ty); return; }
+    if(!g_ainvis[i]){ int mx=g_amaxhp[i]?g_amaxhp[i]:1, hurt=mx/4>(int)g_ahp[i];
+        pay(i,5);
+        if(!hurt && se_rand(1,100)>50) return;
+        md_become(i,254); md_actor_frame(i,0); md_pause(400);
+        if(hurt){ g_atile[i]=0xffff; g_temp[i]=0; build_blocked(); } else g_ainvis[i]=1;
+        return; }
+    { int m=g_md_maw[i];
+      if(m>0 && (g_atile[m]==0xffff || combat_dist(wrap_sub(g_actx[m],x,M+1),wrap_sub(g_acty[m],y,M+1))>8)){ g_atile[i]=0xffff; g_temp[i]=0; build_blocked(); return; } }
+    if(t>=0) (void)walk_to(w,i,tx,ty);
+    if(se_rand(0,2*d)<=1) md_tentacle_rise(w,i); }
+/* 0x95 (0x1b00e): within 2 of the Avatar, it talks to the Avatar */
+static void md_wt_greet(const world_t*w,int i)
+{   int x=0, y=0, span=md_mspan();
+    if(!actor_where(i,&x,&y)||(int)g_actz[i]!=(int)w->level||combat_dist(wrap_sub(x,(int)w->px,span),wrap_sub(y,(int)w->py,span))>2){ pay(i,5); return; }
+    g_meet_talk=i; }
+/* MD's worktypes (md_ai.md §1) */
+static int md_wt_act(const world_t*w,int i,int wt)
+{   if(g_se_wild[i] && i!=1) wt=6;                                       /* a wild one (object status 0x80) */
+    switch(wt){
+    case 4: md_range(w,i); return 1;
+    case 6: md_wild(w,i); return 1;
+    case 7: case 9: case 0x1b: case 0x9f: se_flee(w,i); return 1;
+    case 8: case 0xa0: md_close(w,i); return 1;
+    case 0xa: if(md_member_near(i)&&!se_rand(0,1)) (void)walk_to(w,i,(int)w->px,(int)w->py); else md_roam(w,i); return 1;
+    case 0xb: md_wt_b(w,i); return 1;
+    case 0xc: case 0x8f: wander(w,i); return 1;
+    case 0xe: md_wt_e(w,i); return 1;
+    case 0xf: case 0x10: case 0x8b: case 0x8c: case 0x8d: case 0x8e: return 1;   /* nothing: MD has no dance */
+    case 0x12: md_wt_hidden(w,i); return 1;
+    case 0x13: md_wt_dust(w,i); return 1;
+    case 0x14: md_wt_leech(w,i); return 1;
+    case 0x15: md_wt_south(w,i); return 1;
+    case 0x19: md_wt_tentacle(w,i); return 1;
+    case 0x95: md_wt_greet(w,i); return 1;
+    case 0x82: case 0x83: case 0x84: case 0x85: case 0x90: case 0x94: case 0x96: case 0x99: return 0;   /* as U6 */
+    default: pay(i,5); return 1; } }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -24926,6 +25173,44 @@ int main(int argc, char **argv)
                 #undef MDEGG
                 #undef MDCOUNT
                 #undef MDLAST
+            }
+            if(w.level==0){ int px=(int)w.px, py=(int)w.py, sp=1024, M=1023, ex=-1, ey=py;   /* the turns (rules/md_ai.md §12) */
+                #define MDSPOT(DX,DY) ({ int f_=-1; for(int d_=0;d_<12&&f_<0;d_++){ int tx_=(px+(DX)+d_)&M, ty_=(py+(DY))&M; if(world_is_passable(&w,tx_,ty_)&&npc_at(&w,tx_,ty_)<0) f_=tx_; } f_; })
+                #define MDKILL(S) do{ if((S)>=0){ g_atile[S]=0xffff; g_temp[S]=0; } }while(0)
+                int sx=MDSPOT(4,0), a=-1, b=-1, c=-1;
+                if(sx>=0){ a=md_hatch_creature(&w,sx,py,359); md_set_align(a,0x60); }
+                { int tx=MDSPOT(sx-px+1,0); if(tx>=0){ b=md_hatch_creature(&w,tx,py,363); md_set_align(b,0x60); } }
+                { int tx=MDSPOT(sx-px+1,1); if(tx>=0){ c=md_hatch_creature(&w,tx,(py+1)&M,359); md_set_align(c,0x60); } }
+                { int f=a>=0?md_nearest_foe(a):-2; dbg_num("MD ai foe chaotic=", a>=0&&b>=0&&c>=0&&f!=c&&f>=0&&actor_objn(f)!=359); }
+                MDKILL(b); MDKILL(c); build_blocked();
+                /* RANGE steps away from a foe beside it */
+                if(a>=0){ int foe=md_hatch_creature(&w,(g_actx[a]+1)&M,g_acty[a],363), d0, d1; md_set_align(foe,0x40); build_blocked();
+                    d0=wrap_dist(g_actx[a],g_actx[foe],sp); g_pts[a]=20; md_range(&w,a); d1=wrap_dist(g_actx[a],g_actx[foe],sp);
+                    dbg_num("MD ai range away=", foe>=0 && d1>d0); MDKILL(foe); build_blocked(); }
+                MDKILL(a); build_blocked();
+                /* 0xb: the airsquid turns */
+                ex=(px+1)&M; ey=(py+1)&M;                                  /* beside the party: it turns only within 2 */
+                { int q=md_hatch_creature(&w,ex,ey,378), k; md_set_align(q,0); md_set_wt(q,0xb); g_actx[q]=(uint16_t)ex; g_acty[q]=(uint16_t)ey; build_blocked();
+                    for(k=0;k<400&&actor_objn(q)==378;k++){ g_actx[q]=(uint16_t)ex; g_acty[q]=(uint16_t)ey; g_pts[q]=20; md_wt_b(&w,q); }
+                    dbg_num("MD ai 0xb airsquid=", actor_objn(q)==380 && (align_of(q)&0x20) && g_wt_force[q]==8); MDKILL(q); build_blocked(); }
+                /* the hidden giant maw bursts up beside the party */
+                ex=MDSPOT(1,0);
+                if(ex>=0){ int mw=md_hatch_creature(&w,ex,py,373), n0=0, n1=0; md_set_align(mw,0x60); g_ainvis[mw]=1; md_set_wt(mw,0x12); build_blocked();
+                    for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&actor_objn(j)==362) n0++;
+                    g_msg[0]=0; g_msg_append=0; { int cm=g_combat_mode; g_pts[mw]=20; md_wt_hidden(&w,mw); g_combat_mode=cm; }
+                    for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&actor_objn(j)==362){ n1++; if(g_md_maw[j]!=mw) n1=-999; }
+                    dbg_num("MD ai maw surfaces=", !g_ainvis[mw] && g_wt_force[mw]==0xe && n1-n0>=1 && strstr(g_msg,"bursts up through the sand")!=0);
+                    for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&actor_objn(j)==362&&g_md_maw[j]==mw) MDKILL(j);
+                    MDKILL(mw); build_blocked(); g_msg[0]=0; }
+                /* the oxy leech drains the Avatar's oxium */
+                ex=(px+1)&M;                                               /* beside the Avatar */
+                { int lc=md_hatch_creature(&w,ex,py,363), r0, r1; md_set_align(lc,0x20); md_set_wt(lc,0x14); g_actx[lc]=(uint16_t)ex; g_acty[lc]=(uint16_t)py; build_blocked();
+                  for(int p_=0;p_<g_nparty;p_++){ int m_=g_party[p_].actor; if(m_!=1){ int r_; while((r_=md_oxium_row(m_))>=0){ for(int k_=r_;k_<g_ow.ninv-1;k_++) g_ow.inv[k_]=g_ow.inv[k_+1]; g_ow.ninv--; } } }
+                    (void)pack_new(1,131,0,20); r0=md_oxium_row(1); g_msg[0]=0; g_msg_append=0; g_pts[lc]=20; md_wt_leech(&w,lc); r1=md_oxium_row(1);
+                    dbg_num("MD ai leech drains=", r0>=0 && r1<0 && strstr(g_msg,"Oxium stolen!")!=0);
+                    MDKILL(lc); build_blocked(); g_msg[0]=0; }
+                #undef MDSPOT
+                #undef MDKILL
             }
         } }
     /* headless validation of SAVAGE-EMPIRE USE (only meaningful when booted on SE.PAK; g_gd==savage).
