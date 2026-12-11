@@ -99,6 +99,11 @@ list once SE's seams exist.
       the slippers' Grand Finale question), the talk events 1, 2, 4, 5 and 9; the place's song by the hour, combat
       begun and forced, the tide, combat over, the morning tune, sound on. Waiting for the dream (13j): routines 4,
       5, 9, B, C. Next: SUPERTM's turn rule, the ending, the front end on the ST.
+      2026-12-11: the ending (md_front_end.md §5h): MARTIAN.EXE's six scenes from ENDGAME.LZC (now the pack's group 25)
+      and MOONGATE, SCENETXT item 3's lines, the ending's song, then About and back to the desktop; run when the game
+      is won (the slippers' Y, the talk's action 9). Recorded against DOS in DOSBox-X: the same scenes, words and
+      order, the stills identical; on a stock 4 MB TT (player's build) every picture loads. `MD finale wins` test.
+      Next: SUPERTM's turn rule, the front end on the ST.
     - 13i. **Saves.** MD's objlist layout and slots. 2026-12-09: the layout read (formats/objlist.md §4b: SE's, array for array); the engine now loads and saves MD's talk flags, combat modes, levels and globals (clock, date) at MD's places, not U6's (it had read the clock and talk flags from U6's offsets and written U6's fields into an MD table). The slots are still to do.
       2026-12-11: the slots are ours, as U6's and SE's: DOS MD keeps one save (`savegame\\`; S)ave says `Saving...`,
       Ctrl-R asks `Restore game?`), and the engine's slot page with 8 slots and two older copies each serves all three

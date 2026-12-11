@@ -83,7 +83,7 @@ Every routine ends by drawing the view and the panel again; those marked "song" 
 - **B (the second dream):** the view; the dream's own work follows.
 - **C (the metal woman):** song.
 - **D (staying):** song. (The question's Y and the talk's deferred action 9 go to the ending instead, 0x56548: song
-  12, the temporary files deleted, and MARTIAN.EXE runs with `!`, md_front_end.md.)
+  12, the temporary files deleted, and MARTIAN.EXE runs with `!`: the ending, md_front_end.md §5h; built.)
 
 ## 4. The map (rule 43; 0x551cd with the map's quality)
 The box is cleared; `MDMAP.LZC` item (the quality: 0 or 1) is drawn at the picture's place (x 8, y 16),

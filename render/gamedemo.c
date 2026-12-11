@@ -18196,7 +18196,7 @@ static int md_h_spit(int n){ msgcat(n,g_md_gasp[use_actor()]?"Your mouth is too 
 /* the Grand Finale's question (0x5ea93): a key after each paragraph, then Y or N. N: MIDGAMED and play goes on (0x564f7);
  * Y: the ending (0x56548) */
 static int g_md_fin;
-static void md_finale(void){ se_song_now(12); g_game_over=1; }   /* 0x56548: song 12, then MARTIAN.EXE "!" (the ending, md_front_end.md) */
+static int g_md_won; static void md_ending(world_t*w); static void md_finale(void){ se_song_now(12); g_md_won=1; g_game_over=1; }   /* 0x56548: song 12, then MARTIAN.EXE "!" (the ending, md_front_end.md §5h) */
 static void md_finale_key(int a)
 {   if(g_md_fin==1){ msgcat(msg_end(),"Afterwards, you will exit to DOS. You will be able to resume play from your last saved game.\n\n"); g_md_fin=2; return; }
     if(g_md_fin==2){ msgcat(msg_end(),"Would you like to see the Grand Finale now? If so, press Y. To resume play now, hit N: (Y N)\n"); g_md_fin=3; return; }
@@ -21018,7 +21018,7 @@ static int md_wt_act(const world_t*w,int i,int wt)
     case 0x82: case 0x83: case 0x84: case 0x85: case 0x90: case 0x94: case 0x96: return 0;   /* as U6 */
     default: pay(i,5); return 1; } }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -22224,6 +22224,65 @@ static void md_run_about(const uint8_t pal[768])
         mds_drop(); }
     plat_chip_reset(mk); g_sef=0; g_mds_tmp=0; g_mds_n=0;
     rdr_set_palette(pal,256); }
+/* ---- MD's ending (MARTIAN.EXE 0x5c84-0x675d; md_front_end.md §5h): six scenes from ENDGAME (the pack's group 25) and
+ * MOONGATE item 1 with SCENETXT item 3's lines in colour 4; A = the Avatar's picture. 0 = played, -1 = ended by Esc ---- */
+enum { MDE_E=25 };
+#define MDE_W(ms) do{ int r_=mds_wait(ms); if(r_<0) return -1; }while(0)
+static int md_end_film(int A)
+{   int r;
+    g_mds_txt=3;
+    for(int i=0;i<2;i++){ mds_clear(); mds_put(MDE_E,0,0,0,24); mds_put(MDE_E,0,A,155,151); mds_line(i,4);       /* 1, the phlogistonite */
+        if(i){ vsync_pump(); mds_show(); } else mds_fade_in();
+        MDE_W(6000); }
+    mds_drop();
+    r=0; for(int i=-1;i<40 && !r;i++){ mds_clear(); mds_put(MDE_E,1,0,(i+2)%5-2,(i+3)%4+23);                   /* 2, the launch: the ground shakes */
+        if(i>=0 && i<=12){ mds_turn(MDE_E,1,1,105+2*i*i/3,112-i*i,0,16+2*i*i); mds_put(MDE_E,1,i/2+2,105,112); }
+        mds_line(2,4);
+        if(i>=0){ vsync_pump(); mds_show(); } else mds_fade_in();
+        r=mds_wait(100); if(r<0) return -1; }
+    if(!r) MDE_W(2000);
+    mds_drop();
+    r=0; for(int k=0;k<10 && !r;k++) for(int i=0;i<4 && !r;i++){ int d=2-i;                                    /* 3, the splash-down */
+        mds_clear(); mds_put(MDE_E,2,0,0,24); mds_put(MDE_E,2,(d<0?-d:d)+1,170,150); mds_line(k<=4?3:4,4);
+        if(k||i){ vsync_pump(); mds_show(); } else mds_fade_in();
+        r=mds_wait(300); if(r<0) return -1; }
+    mds_drop();
+    mds_clear(); mds_put(MDE_E,3,0,0,24); mds_put(MDE_E,3,A,190,151); mds_line(5,4); mds_fade_in();              /* 4, the heroes */
+    MDE_W(6000); mds_fade_out(); mds_drop();
+    r=0; for(int i=0;i<80 && !r;i++){ mds_clear();                                                            /* 5, the photograph */
+        if(i==40){ mds_put(MDE_E,4,5,0,24); mds_show(); mds_fade_out(); r=mds_wait(10); if(r<0) return -1; continue; }
+        mds_put(MDE_E,4,0,0,24); mds_put(MDS_G,1,i%8,35,135); mds_put(MDE_E,4,A,195,151);
+        mds_put(MDE_E,4,(i>=38&&i<=42)?4:3,75,151); mds_line(i<=39?6:7,4);
+        vsync_pump(); if(i>0 && i!=41){ vsync_pump(); mds_show(); } else mds_fade_in();
+        r=mds_wait(100); if(r<0) return -1; }
+    mds_fade_out(); mds_drop();
+    r=0; for(int i=0;i<63 && !r;i++){ static const int16_t X0[5]={340,420,500,580,660}; static const int8_t V[5]={10,20,30,30,20};   /* 6, the dust */
+        mds_clear(); mds_put(MDE_E,5,0,0,24); mds_put(MDE_E,7,i/8<4?i/8:4,240,140);
+        if(i<56) mds_put(MDE_E,8,i>50?i-50:0,0,140);
+        for(int k=0;k<5;k++){ int q=tv_rand(0,9), rr=tv_rand(0,19); mds_put(MDE_E,6,0,X0[k]-V[k]*i-rr,24-q); }   /* (0xe59f: both ends included) */
+        mds_line(i<=61?8:9,4);
+        if(i){ vsync_pump(); mds_show(); } else mds_fade_in();
+        r=mds_wait(50); if(r<0) return -1; }
+    if(!r) MDE_W(6000);
+    md_song_fade(); mds_fade_out(); return 0; }
+#undef MDE_W
+/* MARTIAN.EXE with `!` (0x597c): MD_TITLE's palette, the ending, the music stopped, About, back to DOS */
+static void md_ending(world_t*w)
+{   rdr_caps rc; uint8_t pal[768]; int32_t fl=0; (void)w;
+    if(!g_md_won) return;
+    rdr_get_caps(&rc); if(rc.colors<256 || !sefe_palette(0,pal)) return;   /* (the front end on the ST: md_front_end.md §9) */
+    int A=actor_objn(1)==0x157?1:2;                          /* (DOS reads it from the saved objlist, 0x402) */
+    clear_bb(0); rdr_set_palette(pal,256); rdr_present_doubled(LH);
+    plat_mark mk=plat_chip_mark();
+    memcpy(g_mds_pal,pal,768); g_mds_tl=0; g_mds_qn=0; g_mds_full=1; g_mds_need=0; g_mds_dn=g_mds_dpn=0; g_mds_ln=-1;
+    g_mds_tmp=(uint8_t*)plat_alloc_chip(64000); g_sef=sefe_item(4,0,&fl); g_sef_len=fl;
+    if(g_mds_tmp && g_sef){ g_mds_mark=plat_chip_mark(); g_mds_n=0;
+        music_stop_all(); md_fe_song(11);                      /* (0x5d0d: the song playing stopped, MDD_MUS item 11) */
+        int r=md_end_film(A); dbg_num("MDEND film=", r);
+        mds_drop(); }
+    plat_chip_reset(mk); g_sef=0; g_mds_tmp=0; g_mds_n=0;
+    music_stop_all();                                         /* (0x5995) */
+    md_run_about(pal); music_stop_all(); }
 /* ---- MD's introduction (MARTIAN.EXE 0x675e-0x7e79; md_front_end.md §5e): the cannon's story ---- */
 enum { MDI_M=14, MDI_L, MDI_F, MDI_C, MDI_W, MDI_U, MDI_H, MDI_T, MDI_B };   /* the pack's groups: MARS, LOGOS, FAIR, CREDITS, LOWELL, FUSE, FLASH, FLIGHT, CABIN */
 /* a frame of a run: the picture rows cleared (the rows outside 24-151 are left 0 when the part begins) */
@@ -24022,6 +24081,8 @@ int main(int argc, char **argv)
     /* SEDREAM.REQ (SE, test builds): the Avatar dreams at once, to see the dream's screen (rules/se_rest.md §6) */
     {   int32_t el_=0; const uint8_t*eq_=(const uint8_t*)TEST_REQ("SEEND.REQ",&el_);   /* test: SE's ending at boot; 'A' Aiela, 'T' Tristia */
         if(IS_SE && eq_ && el_>0){ if(eq_[0]=='A') g_cg.talk_flags[2]|=0x20; if(eq_[0]=='T') g_cg.talk_flags[51]|=0x20; g_game_over=1; } }
+    {   int32_t el_=0; const uint8_t*eq_=(const uint8_t*)TEST_REQ("MDEND.REQ",&el_);   /* test: MD's ending at boot (md_front_end.md §5h) */
+        if(IS_MD && eq_ && el_>0){ g_md_won=1; g_game_over=1; } }
     {   int32_t sl_=0; const uint8_t*sq_=(const uint8_t*)TEST_REQ("SCENE.REQ",&sl_);   /* test: play MIDGAME1-5 at boot (rules/se_scenes.md) */
         if(IS_SE && sq_ && sl_>0 && sq_[0]>='1' && sq_[0]<='5'){ static const uint8_t N[5]={3,3,4,3,3}, F1[3]={2,0,0}; int f=sq_[0]-'0';
             se_scene_start(f,f==1?F1:0,N[f-1],0); }
@@ -26647,6 +26708,7 @@ int main(int argc, char **argv)
                 ok=!g_game_over && w.level==4 && w.px==164 && w.py==195 && g_talking && g_talk_actor==18 && strstr(g_msg,"You awaken back at the Olympus mine, feeling restored.")!=0;
                 if(g_talking) end_talk();
                 dbg_num("MD death wakes at the mine=", ok);
+                { int go=g_game_over; g_md_won=0; md_finale(); dbg_num("MD finale wins=", g_md_won && g_game_over); g_md_won=0; g_game_over=go; music_stop_all(); }   /* (md_front_end.md §5h) */
                 (void)travel_to(&w,px0,py0,0); teleport_party(&w,px0,py0);
                 g_cg.talk_flags[16]=(uint8_t)f16; g_cg.talk_flags[18]=(uint8_t)f18; g_cg.talk_flags[70]=(uint8_t)f70; g_look_test=lt; g_msg[0]=0; build_blocked();
             }

@@ -75,8 +75,9 @@ static inline int fr_missing(int g, const char **out, int cap)
 
 /* free disk space the outputs need, in KB: the packs + SAVE.000 + the temporary object files, measured
  * 2026-12-10 with the ST's 4-bit tiles in the pack (U6 3.8 MB, SE 3.6 MB), MD 2026-12-11 with its scenes
- * (5.1 MB), rounded up; from the ST floppies U6 also needs its DOS-shaped files */
-static inline long fr_need_kb(int g) { return g == FR_U6 ? (fr_is_st() ? 7000 : 4000) : g == FR_SE ? 3700 : 5200; }
+ * (5.1 MB) and then its ending's pictures (ENDGAME.LZC, 263 KB more: 5.4 MB), rounded up; from the ST floppies U6
+ * also needs its DOS-shaped files */
+static inline long fr_need_kb(int g) { return g == FR_U6 ? (fr_is_st() ? 7000 : 4000) : g == FR_SE ? 3700 : 5600; }
 
 static long fr_read_hz200(void) { return *(volatile long *)0x4BAL; }
 static inline long fr_ticks(void) { return Supexec(fr_read_hz200); }

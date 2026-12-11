@@ -52,7 +52,7 @@ back at each slip's site.
 
 | What DOS does | Where | Ours meanwhile |
 |---|---|---|
-| A front-end song ends with a fade over 120 ticks (2 s; 0x118fc with 120): Create Character's, the story's scenes 2-4, About's | design/md_front_end.md §5g | Cut at once (SE's songs are cut the same way where DOS fades them: se_deviations.md) |
+| A front-end song ends with a fade over 120 ticks (2 s; 0x118fc with 120): Create Character's, the story's scenes 2-4, About's, the ending's | design/md_front_end.md §5g | Cut at once (SE's songs are cut the same way where DOS fades them: se_deviations.md) |
 | In play a song changes by a crossfade over 60 ticks, and song -1 fades out over 60 (0x1fc44) | md_music.md §2 | Cut at once |
 | Stepping on the belt (terrain 0x6f) speeds the belt tile's animation (speed 4 - count) | md_dream.md §4a | The count and `...faster!` only; the animation keeps its pace |
 | The bull (and the dreamed minotaur as a dust devil) shakes the screen for 0.25 s | md_dream.md §9, md_ai.md §9b | A pause of the same length |
@@ -65,3 +65,5 @@ back at each slip's site.
 | The leader's fall fades the song over 90 ticks | md_combat.md §3m | Cut at once |
 | Falling before the capsule's door is open, DOS quits to the DOS prompt and leaves its two lines on the text screen | md_combat.md §3m | The lines in the message area; a key ends the game and returns to the desktop (which would cover DOS's text at once) |
 | Waking also clears a table of 64 words (DS:-0x462a), opens a window (2238:0, 2238:49) and runs the time routine with no minutes (120e:a47) | md_combat.md §3m | Not read; not done |
+| The ending draws the Avatar's face as the saved objlist gives actor 1's shape, and skips the film (straight to About) when the objlist cannot be read | design/md_front_end.md §5h | Actor 1's shape as it is in play (the same once a game is saved); the film always plays |
+| The front end, the ending included, on a 16-colour machine | design/md_front_end.md §9 | The ST skips the ending's film and About; the game returns to the desktop |

@@ -8,7 +8,7 @@ GAME.EXE) and About. It is run again for the ending, and by GAME.EXE when no cha
 Implemented by: /tools mkworld.c (`convert_mdfe`: the pack's front-end block), render/gamedemo.c (`md_run_menu`,
 `md_run_create`, `mdc_show`, `mdc_tree`, `md_cc_apply`, `md_halt_screen`; the story: `md_run_story`, `mds_scene1`-`4`, `md_run_about`
 and the `mds_*` helpers; the introduction: `md_run_intro`, `mdi_parts`, `mdi_card`, `mdi_song`; the opening:
-`origin_fx`, shared with SE; the songs: `md_fe_song`, `md_song_end_wait`), dataformats/u6shape.c
+`origin_fx`, shared with SE; the songs: `md_fe_song`, `md_song_end_wait`; the ending: `md_ending`, `md_end_film`), dataformats/u6shape.c
 (`u6shape_draw`, a shape's blocks drawn straight onto a surface).
 
 > Provenance
@@ -27,8 +27,9 @@ and the `mds_*` helpers; the introduction: `md_run_intro`, `mdi_parts`, `mdi_car
 > - Confidence   : confirmed for the menu, creation, Continue Game, the story's, About's and the introduction's
 >   frames, and for where each song starts, fades, waits and stops (§5g); the Origin opening is SE's code
 >   (design/se_origin_fx.md, probable there); probable for the turned shape's exact pixels and the files table
->   entries not yet used; the ending is not yet read in detail
-> - Last updated : 2026-12-10
+>   entries not yet used; the ending (§5h) confirmed for its stills, order and words, probable for its animated
+>   frames (seen, not compared pixel by pixel)
+> - Last updated : 2026-12-11
 
 ## Files it reads
 | File | What (decoded with our LZC + shape readers) |
@@ -56,7 +57,7 @@ a 160x144 picture, an optional second picture), and MUSIC.LZC (16 standard MIDI 
 - 0x5777: main: CONFIG.MD, FONTS.LZC, MD.TIM, the palettes, the Origin opening (0xd9fe, TITLE.LZC with STRAX.PAL),
   the introduction (0x675e), then the menu (0x5a0c-0x5c5a, §2).
 - 0x5c1a: Continue Game runs GAME.EXE (0x12c4); MARTIAN.EXE ends there.
-- 0x5c85-0x6700: the ending; it reads SAVEGAME\OBJLIST first (SCENETXT, ENDGAME.LZC, MOONGATE.LZC).
+- 0x5c84-0x675d: the ending (§5h); it reads SAVEGAME\OBJLIST first (SCENETXT, ENDGAME.LZC, MOONGATE.LZC).
 - 0x675e: the introduction: LOGOS, FAIR, CREDITS, LOWELL, CREDITS, FUSE, CREDITS, FAIR, FLASH, CREDITS, FLIGHT,
   CABIN, CREDITS, MARS, CREDITS.
 - 0x7e7a: the interview's pages (§4b); 0x8557: Create Character (§4); 0x9266: Run Introduction, the story
@@ -320,7 +321,7 @@ The menu's fourth item: the credits scrolling up over Mars.
 - After the last line has gone: About's song is faded (120) and the screen faded out (5a). The menu is then drawn
   again at once, its bar where it was.
 - Started with the argument `!`, MARTIAN.EXE shows About and stops (0x597c), with MD_TITLE's palette: the ending's
-  credits (the ending is not built yet, §9).
+  credits (the ending: §5h).
 
 ### 5e. The introduction (0x675e-0x7e79)
 The cannon's story, played at start-up (after the Origin opening, unless MARTIAN.EXE is started with `X`) and from
@@ -416,13 +417,57 @@ the new one started), **fade out** over n ticks (0x118fc; it returns at once; 0 
 | 8 | Run Introduction: after scene 1's first fade (5a); About: before its first drawing (5d), faded (120) at its end |
 | 9 | scene 3, with its first fade |
 | 10 | scene 4, with its first frame |
-| 11 | the ending (not built, §9) |
+| 11 | the ending (§5h) |
 
 - The menu starts no song. The music is stopped (0x118fc with 0) after the introduction at start-up (0x5a05) and
   after every action of the menu, the introduction replayed by Backspace or the idle clock included (0x5c3e).
 - STRX_MUS item 0 is the opening's (§5f). MUSIC.LZC holds the game's songs (GAME.EXE's; §9).
 - MD.TIM has SAVAGE.TIM's layout: item 0 the MT-32's timbres and patches (50 of each), sent to the MT-32 when the
   program starts; item 2 the PC speaker's records.
+
+### 5h. The ending (0x5c84-0x675d)
+GAME.EXE ends the game (md_scenes.md: the ruby slippers' Y, or the talk's deferred action 9: song 12, the temporary
+files deleted) by running MARTIAN.EXE with the argument `!`. MARTIAN.EXE then (0x597c) loads MD_TITLE.PAL's palette,
+runs the ending, stops the music (0x118fc with 0), shows About (§5d, its own song) and ends (0x53cf): back to DOS.
+
+The ending reads the first 0x1cf1 bytes of `savegame\objlist`; if that fails it does nothing more (About still
+follows). The Avatar's shape word (objlist 0x402, actor 1's) picks the Avatar's picture in scenes 1, 4 and 5: shape
+1 when its object number is 0x157, shape 2 otherwise (below, `A` = that shape). SCENETXT item 3's lines 0-9 are the
+words (line 0 is the item's first line here); each frame's line is centred from (0,160) in colour 4, as the story's
+(§5a). The pieces, frames, fades and waits are the story's (§5a): `E.k#s` = ENDGAME item k, shape s; `G.1#s` =
+MOONGATE item 1. ENDGAME's items are read as each scene needs them and dropped after it. With music on, the song
+playing is stopped and MDD_MUS item 11 started before the first frame (§5g).
+
+A wait answering -1 (Esc, Ctrl-E, Ctrl-Q, Alt-X) ends the ending at once, no fade (About follows); a wait answering
+1 (another key) ends the run it is in, and the pause after the run when there is one.
+
+1. **The phlogistonite** (E.0): i = 0-1: F(E.0#0 (0,24), E.0#A (155,151), L i): faded in at i = 0, else shown after
+   the retrace; 6000.
+2. **The launch** (E.1): i = -1 .. 39: F(E.1#0 at ((i + 2) mod 5 - 2, (i + 3) mod 4 + 23) (the ground shaking);
+   when 0 <= i <= 12 also E.1#1 turned (§5a's turned shape) at (105 + 2i²/3, 112 - i²), angle 0, scale 16 + 2i²
+   (256 = as stored), and E.1#(i/2 + 2) at (105,112); L 2): faded in at i = -1, else shown after the retrace; 100.
+   Then, unless a key ended it, 2000. (Divisions truncate.)
+3. **The splash-down** (E.2): k = 0-9, i = 0-3: F(E.2#0 (0,24), E.2#(|2 - i| + 1) (170,150), L (k <= 4 ? 3 : 4)):
+   faded in at the first, else shown after the retrace; 300. A key ends both loops; no pause after.
+4. **The heroes** (E.3): F(E.3#0 (0,24), E.3#A (190,151), L 5) faded in; 6000; fade out.
+5. **The photograph** (E.4, G.1): i = 0-79: at i = 40, E.4#5 at (0,24) alone, shown at once (no retrace), a fade
+   out, a wait of 10 (a key ends the run there). Otherwise F(E.4#0 (0,24), G.1#(i mod 8) (35,135), E.4#A (195,151),
+   E.4#(38 <= i <= 42 ? 4 : 3) (75,151), L (i <= 39 ? 6 : 7)), then a retrace; at i = 0 and i = 41 faded in, else
+   a second retrace and shown; 100. After the run a fade out.
+6. **The dust** (E.5-E.8): i = 0-62: F(E.5#0 (0,24), E.7#min(i/8, 4) (240,140), when i < 56 E.8#max(i - 50, 0)
+   (0,140), five copies of E.6#0 at (x - r, 24 - q) with x = 340 - 10i, 420 - 20i, 500 - 30i, 580 - 30i, 660 - 20i,
+   r a random number 0-19 and q one 0-9, drawn for each copy (0xe59f, both ends included), L (i <= 61 ? 8 : 9)):
+   faded in at i = 0, else shown after the retrace; 50. Then, unless a key ended it, 6000. With music on the song
+   fades over 120 ticks; a fade out.
+
+**Ours** (md_ending, md_end_film): run from the game layer's ending when the game is won (md_finale), with VGA's
+256 colours (the ST: §9); the Avatar's picture from actor 1 as it is (DOS reads the saved objlist, the same shape
+once a game is saved; a missing objlist, which skips DOS's film, cannot happen in ours); then About and the desktop.
+The song's fade is a cut (§9). Checked 2026-12-11 against DOS recorded in DOSBox-X (`MARTIAN.EXE !` on a saved
+game): the same six scenes, pictures, lines and order; the stills of scenes 1 and 4 identical pixel for pixel but
+for DOS's mouse pointer (palettes compared to 4 bits a component); each scene's length close to DOSBox's slow 386
+(DOS 14, 8, 16, 7.5, 18, 15 s; ours on a 4 MB TT 13, 10, 14, 7, 15, 15 s; a 4 MB Falcon slower in scenes 3 and 5).
+The player's build on a stock 4 MB TT: 526 KB free at the save template, every picture loaded.
 
 ## 6. Continue Game
 MARTIAN.EXE runs GAME.EXE. GAME.EXE (0x3c3e), with objlist 0x1d28 = 0, prints
@@ -435,7 +480,7 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening and the introduc
 - The pack: the front-end block (`CSFE`, as SE's, up to 255 items) in MD's numbering: palette 0 MD_TITLE, 1 STRAX;
   groups (0,0) MDMENU, (1,0-2) CREATE, (2,0-5) SCENETXT, (4,0) FONTS item 0; the songs in group 6 (0-15 MUSIC.LZC,
   19 STRX_MUS item 0, 20-31 MDD_MUS items 0-11); TITLE items 0-12 as group 23; MD.TIM items 0 and 2 as (24,0) and
-  (24,2) (SE's timbres are group 8, which is SCENE1 in MD's pack). Groups are read from the pack one by one when
+  (24,2) (SE's timbres are group 8, which is SCENE1 in MD's pack); ENDGAME items 0-8 as group 25 (§5h). Groups are read from the pack one by one when
   used, so the songs cost disk, not memory. A `CMID` block (empty for now, the
   scenes in play to come) follows it; an empty one costs no memory (the 23 KB picture buffer is taken only for a
   block with scenes: without that, a 4 MB Falcon lost room for the save template).
@@ -525,11 +570,12 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening and the introduc
 1. The coils' crackle and the blast's sound; a song's fade (a cut in ours, for SE too); SUPERTM's exact rule for a
    turned shape's pixels (5a), which the introduction, the opening and the ending also use.
 2. GAME.EXE's scenes in play (MIDGAME1-D) and the game's songs (MUSIC.LZC on MIDI out and the PSG, as SE's); the
-   morning tune after a rest (md_rest.md).
-3. The ending.
-4. The front end on the ST (16 colours): today it runs only with 256 colours.
+   morning tune after a rest (md_rest.md). (Built 2026-12-11, md_scenes.md.)
+3. The ending: built 2026-12-11 (§5h).
+4. The front end on the ST (16 colours): today it runs only with 256 colours (the ending too).
 5. The save written at creation rather than at play start (§7).
 
 ## Status
 IN PROGRESS: the menu, Create Character, Continue Game, Run Introduction (the story), About and the introduction
-DONE and checked (2026-12-09); the Origin opening and the front end's songs DONE (2026-12-10); the rest in §9.
+DONE and checked (2026-12-09); the Origin opening and the front end's songs DONE (2026-12-10); the ending DONE and
+checked (2026-12-11, §5h); the rest in §9.
