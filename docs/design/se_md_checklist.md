@@ -65,6 +65,10 @@ list once SE's seams exist.
       2026-12-09: the far-reaching power and the powers wearing off (§5a, §5d); the hazards (§6: porcupods,
       steam leaks, power cables, dust devils, traps; slip 9); the M60 (§3l; slip 10, open question 3). Waiting: §5b/§5c (they need the view's grids),
       the dream powers (13j), §3k's list.
+      2026-12-11: the leader's fall in the waking world (md_combat.md §3m): before the capsule's door is open the
+      game ends (DOS quits to DOS); after, a week later you awaken at the space capsule (or the Olympus mine once
+      Raxachk is beaten), the dead members raised from their bodies, everyone healed with three quarters of its
+      experience (DOS's slip 21), and actor 18 talks; 4 `MD death` tests.
     - 13f. **Rest and food.** MD's rest rules, food and drink.  2026-12-09: DONE (md_rest.md): the folded tent and the rest (refusals, the poison question, the berries, the camp and its gather, sunrise/sunset or 1-9 hours, healing with the rest counter, the night in 20-minute steps, the obelisks' dream raising a level and one of three attributes, poison after the night, waking); the time routine's member checks (air and oxium hourly, warmth and cold, carried ice melting, radium poisoning outside a lead box, MD's poison). Food and drink are U)se rules (md_use.md, 13d). Open: the morning tune (13h); the per-minute block during a long wait.
     - 13g. **Panel and screens.** MDSCREEN, MDBACK, MDINV, MDFACES, FONTS, MDCURSOR as DOS draws them.  2026-12-09: DONE (md_screen.md): MD's frame and map window, the sky, the party list (5 rows, berries, HP colours), the status page with face and backdrop, the inventory (doll, readied places, pack, weights, combat mode box), the conversation's face, backdrop and name in the frame with the talk in the map window, the eight levers (pulled down while a command waits, clicks); pixel-compared with DOS's party list, status page, inventory, conversation and talk prompt. Open question 4 (paralysed HP colour). Not built: status-2 flags 0x01/0x80, the dream world's top box (13j). MDCURSOR: the pack ships its first shape (the arrow) as SE's does; DOS's per-command pointers (the magnifier for Look, seen in the DOS screens) are not read for either game.
     - 13h. **Front end and scenes.** TITLE, the intro, character creation with the Lowell interview
@@ -96,6 +100,12 @@ list once SE's seams exist.
       begun and forced, the tide, combat over, the morning tune, sound on. Waiting for the dream (13j): routines 4,
       5, 9, B, C. Next: SUPERTM's turn rule, the ending, the front end on the ST.
     - 13i. **Saves.** MD's objlist layout and slots. 2026-12-09: the layout read (formats/objlist.md §4b: SE's, array for array); the engine now loads and saves MD's talk flags, combat modes, levels and globals (clock, date) at MD's places, not U6's (it had read the clock and talk flags from U6's offsets and written U6's fields into an MD table). The slots are still to do.
+      2026-12-11: the slots are ours, as U6's and SE's: DOS MD keeps one save (`savegame\\`; S)ave says `Saving...`,
+      Ctrl-R asks `Restore game?`), and the engine's slot page with 8 slots and two older copies each serves all three
+      games (deviations.md row 27). `MD save round trip` covers MD's places; a save made in a dream loads back into it
+      (`MD dream save`). The slot page itself was drawn at U6's spellbook places in SE and MD, over the frame and
+      across the scroll's edge; it now sits in their top box with the prompt in their scroll (save_load.md §2b),
+      checked on screen in both games with a save made from it. Item 13i done.
     - 13j. **Levels and travel.** The underground, caves and level changes, the dream world, and MD's
       vehicles (rail cars, barges, the airship), the eggs.
       2026-12-11: the level changes built (rules/md_levels.md: the mine entrances and exits, the stairs' upper
@@ -125,7 +135,8 @@ list once SE's seams exist.
       wheelbarrow and object 441 refusing diagonals, 441's facing), the leader walking into one pushes it ahead, a
       rail car landing in a canal sinks or crashes (DOS's slip 20: in DOS it never does), the barges moving by
       their levers in the time routine with their load and the party; DOS's slips 19 and 20; 11 `MD vehicle`
-      tests. MD has no airship or balloon (no such object or text). Next: the Avatar's death in the waking world.
+      tests. MD has no airship or balloon (no such object or text). Next: the Avatar's death in the waking world
+      (built the same day, 13e).
     - 13k. **Register.** MD's own deviations list, worked to zero (rules/md_deviations.md).
 
 ## Status

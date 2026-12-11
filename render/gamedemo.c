@@ -6347,16 +6347,22 @@ static void save_detail(void){                           /* the cursor's slot, i
     if(!save_exists(g_save_slot,g_save_copy)){ msgcat(n,g_save_copy?"No older copy.":"Empty."); return; }
     if(g_save_copy){ n=msgcat(n,g_save_copy==1?"Older copy 1\n":"Older copy 2\n"); }
     char*l=save_label(g_save_slot,g_save_copy); msgcat(n,l[0]?l:"Saved game"); }
+/* the slot page's rows: U6 on the spellbook page; SE and MD in the top box where the party is listed, the
+ * prompt in their scroll below (rules/se_screen.md §4, md_screen.md §4) */
+#define SV_X     (IS_U6?SPELL_X+8:MSG_X)                /* the cursor's column; the row's text 8 to the right */
+#define SV_Y0    (IS_U6?SPELL_Y+8:24)
+#define SV_PITCH (IS_U6?8:10)
 static void draw_save_page(uint8_t col)
 {
-    spell_page_blit(SPELL_W);
-    for(int s=0;s<SAVE_SLOTS;s++){ int y=SPELL_Y+8+s*8, on=save_exists(s,0); char r[14]; int t=0;
-        if(s==g_save_slot) ui_text(SPELL_X+8,y,"\x1a",col);
+    if(IS_U6) spell_page_blit(SPELL_W); else if(IS_MD) md_top_box();
+    for(int s=0;s<SAVE_SLOTS;s++){ int y=SV_Y0+s*SV_PITCH, on=save_exists(s,0); char r[14]; int t=0;
+        if(s==g_save_slot) ui_text(SV_X,y,"\x1a",col);
         r[t++]=(char)('1'+s); r[t++]=' ';
         const char*l=on?save_label(s,0):"-"; if(on && !l[0]) l="Saved game";
         for(int k=0;l[k] && l[k]!='\n' && t<13;k++) r[t++]=l[k];
-        r[t]=0; ui_text(SPELL_X+16,y,r,col); }
-    ui_text(SPELL_X+16,SPELL_Y+SPELL_H+4,g_save_menu==1?"Save game":"Restore game",col);
+        r[t]=0; ui_text(SV_X+8,y,r,col); }
+    if(IS_U6) ui_text(SPELL_X+16,SPELL_Y+SPELL_H+4,g_save_menu==1?"Save game":"Restore game",col);
+    else ui_text(SV_X+8,8,g_save_menu==1?"Save game":"Restore game",col);
 }
 
 /* ---- the message scroll and its prompt (rules/message_scroll.md) --------------------------------
@@ -6465,7 +6471,8 @@ static void draw_conversation(uint8_t col)
     g_tcur_x=-1; g_tcur_idle=0;                    /* a wait's cursor is drawn again below if one is up */
     if(g_save_menu){                               /* the slot page (save_load.md §2b) */
         draw_save_page(col);
-        if(g_msg[0]) ui_text_wrap(PANX+6, 116, PANW-12, g_msg, 5, col);
+        if(!IS_U6) msg_box(col);                   /* SE, MD: the prompt in their scroll */
+        else if(g_msg[0]) ui_text_wrap(PANX+6, 116, PANW-12, g_msg, 5, col);
     } else if(g_casting){                          /* C)ast: the spellbook page (magic_skills.md §6) */
         draw_spell_page(col);
         if(g_msg[0]) ui_text_wrap(PANX+6, 116, PANW-12, g_msg, 5, col);
@@ -18238,6 +18245,43 @@ static int md_h_air(int n){
         g_ahp[ta]=g_amaxhp[ta]; sync_party_hp(); }
     else { n=msgcat(n,"The "); md_use_name(0,&n,ti,g_mdu.on_row,ta,g_mdu.on_ra,g_mdu.on_rs,-1,-1); msgcat(n," doesn't need oxygenated air."); sfx_play(5,0); return 0; }
     mdth_take(idx,row,g_mdu.ra,g_mdu.rs,0,0); return 1; }
+/* the leader falls in the waking world (0x20093 from 0x1a851) and wakes a week later (1534:c51; md_combat.md §3m) */
+static int md_avatar_max(void); static void md_song_fade(void);
+static void md_wake(world_t*w,int mine)
+{   int tx=mine?164:413, ty=mine?195:632, tz=mine?4:0;
+    if(g_solo_m) solo_end(w);                                           /* the party mode (2077:9d, 120e:19da) */
+    g_combat_mode=0; g_pending_verb=0; g_show_inv=0; if(g_talking) end_talk();
+    for(int i=2;i<0xc0;i++){
+        if(g_lost[i] && g_adead[i]) for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j];   /* a dead member: its body raises it (2f55:20) */
+            if(o->alive && o->parent==WOBJ_PARENT_NONE && o->obj_n==341 && o->quality==(uint8_t)i){ (void)md_revive(j); break; } }
+        if(g_wt_force[i]==0x9b){ g_wt_force[i]=0; g_sched_st[i]=1; g_sched_pending=1; } }   /* fighting back (0xa0): its schedule (0x81) */
+    for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; uint16_t e; if(a<1||a>=U6_MAX_ACTORS) continue;
+        g_asleep[a]=g_paralyze[a]=0; g_ainvis[a]=0; g_charm[a]=0; g_md_gasp[a]=0;            /* poison and freezing stay (status & 0xb9) */
+        g_agood[a]=1; g_achaos[a]=0; g_align_hostile[a]=0; g_hostile[a]=0;
+        g_ahp[a]=(uint8_t)(a==1?md_avatar_max():g_amaxhp[a]); g_adead[a]=0;
+        e=g_aexp[a]; g_aexp[a]=g_dos_slips?(uint16_t)((uint16_t)(e*3u)>>2):(uint16_t)(((uint32_t)e*3u)/4u);   /* slip 21: DOS reckons it in 16 bits */
+        g_pts[a]=(int8_t)md_dex(a); }
+    (void)travel_to(w,tx,ty,tz); teleport_party(w,tx,ty);              /* the Olympus mine, else the space capsule (0x15c46) */
+    w->clock+=7u*1440u;                                                 /* a week on, 07:00 and a minute of 0-59 */
+    { int r=(int)rng_range(&g_crng,60), m=clock_minutes(w); w->clock=w->clock-(uint32_t)m+(uint32_t)(7*60+r); }
+    g_hour=clock_hour(w); g_minutes=clock_minutes(w);
+    g_cg.talk_flags[18]|=0x20;
+    sync_party_hp(); build_blocked(); view_dissolve(w,0);
+    se_talk_open(18); }                                                 /* actor 18 talks (2f83:34) */
+static void md_avatar_death(world_t*w)
+{   int mine=(g_cg.talk_flags[70]&0x08)!=0, n;
+    md_song_fade();                                                     /* (DOS fades it over 90 ticks) */
+    msgcat(0,"\nOvercome by your wounds, you fall unconscious..... "); draw_status(w,C_BLACK); present_frame();
+    view_dissolve(w,1);
+    md_song(md_place_song(w->level));
+    if(!(g_cg.talk_flags[16]&0x10)){                                    /* the capsule's door not yet open: DOS quits to DOS */
+        music_stop_all();
+        n=msg_end(); msgcat(n,"\nYour character cannot be resurrected before the capsule door is open.\nPlease try again!");
+        draw_status(w,C_BLACK); present_frame();
+        if(!g_bot && !g_look_test){ int d; while((d=plat_input_raw())) (void)d; for(;;){ if(plat_input_raw()||fe_click_edge()) break; vsync_pump(); } }
+        g_game_over=1; return; }
+    n=msg_tail(); n=msgcat(n,"\n....You awaken back at "); n=msgcat(n,mine?"the Olympus mine":"the space capsule"); msgcat(n,", feeling restored.");
+    md_wake(w,mine); }
 /* rules 3 and 57 (0x60ff6): an instrument played; with the gong hammer the gong is what is played */
 static int md_h_play(int n){
     int idx=g_mdu.idx, row=g_mdu.row, ra=g_mdu.ra, rs=g_mdu.rs, on=mdth_on(idx,row,ra,rs);
@@ -20974,7 +21018,7 @@ static int md_wt_act(const world_t*w,int i,int wt)
     case 0x82: case 0x83: case 0x84: case 0x85: case 0x90: case 0x94: case 0x96: return 0;   /* as U6 */
     default: pay(i,5); return 1; } }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -26583,6 +26627,29 @@ int main(int argc, char **argv)
                         md_set_fr(c,418,4); } }
                 g_cg.talk_flags[118]=(uint8_t)f118; g_nparty=np0; w.px=(uint16_t)px0; w.py=(uint16_t)py0; g_msg[0]=0; build_blocked();
             }
+            if(w.level==0 && !g_mdd.on){   /* the leader falls (rules/md_combat.md §3m) */
+                int px0=(int)w.px, py0=(int)w.py, f16=g_cg.talk_flags[16], f18=g_cg.talk_flags[18], f70=g_cg.talk_flags[70], lt=g_look_test, ok, m=-1, d0, mo0, y0, d1, mo1, y1;
+                uint16_t e0;
+                g_look_test=1; g_cg.talk_flags[16]=(uint8_t)(f16&~0x10); g_ahp[1]=0; g_msg[0]=0; g_game_over=0; (void)party_deaths(&w);
+                dbg_num("MD death capsule shut=", g_game_over && strstr(g_msg,"Your character cannot be resurrected before the capsule door is open.")!=0 && strstr(g_msg,"Please try again!")!=0);
+                g_game_over=0; g_ahp[1]=(uint8_t)md_avatar_max(); sync_party_hp();
+                g_cg.talk_flags[16]=(uint8_t)(f16|0x10); g_cg.talk_flags[70]=(uint8_t)(f70&~0x08);
+                if(g_nparty>1) m=g_party[1].actor;
+                if(m>1){ g_ahp[m]=0; (void)party_deaths(&w); dbg_num("MD death member lies dead=", !is_party_member(m) && g_lost[m]); }   /* a member dies first: its body lies there */
+                e0=g_aexp[1]=4000; cur_date(&w,&d0,&mo0,&y0); g_ahp[1]=0; g_msg[0]=0; (void)party_deaths(&w);
+                cur_date(&w,&d1,&mo1,&y1);
+                ok=!g_game_over && w.level==0 && w.px==413 && w.py==632 && g_ahp[1]==md_avatar_max() && g_aexp[1]==e0*3/4 && g_hour==7
+                   && ((d1-d0+28)%28)==7 && g_talking && g_talk_actor==18 && strstr(g_msg,"Overcome by your wounds, you fall unconscious.....")!=0
+                   && strstr(g_msg,"You awaken back at the space capsule, feeling restored.")!=0 && (m<=1 || (is_party_member(m) && g_ahp[m]>0));
+                if(g_talking) end_talk();
+                dbg_num("MD death wakes at the capsule=", ok);
+                g_cg.talk_flags[70]=(uint8_t)(f70|0x08); g_ahp[1]=0; g_msg[0]=0; (void)party_deaths(&w);
+                ok=!g_game_over && w.level==4 && w.px==164 && w.py==195 && g_talking && g_talk_actor==18 && strstr(g_msg,"You awaken back at the Olympus mine, feeling restored.")!=0;
+                if(g_talking) end_talk();
+                dbg_num("MD death wakes at the mine=", ok);
+                (void)travel_to(&w,px0,py0,0); teleport_party(&w,px0,py0);
+                g_cg.talk_flags[16]=(uint8_t)f16; g_cg.talk_flags[18]=(uint8_t)f18; g_cg.talk_flags[70]=(uint8_t)f70; g_look_test=lt; g_msg[0]=0; build_blocked();
+            }
         } }
     /* headless validation of SAVAGE-EMPIRE USE (only meaningful when booted on SE.PAK; g_gd==savage).
      * FOOD: force a gettable world obj to SE fruit (obj_n 197), USE twice -> qty 2->1 then alive->0 +
@@ -29053,9 +29120,9 @@ int main(int argc, char **argv)
             }
         }
         if (click && g_save_menu) {                  /* the slot page: a row acts, elsewhere cancels */
-            int rx=g_mx-SPELL_X, ry=g_my-SPELL_Y, row=(ry-8)>>3, m=g_save_menu;
+            int rx=g_mx-SV_X, ry=g_my-SV_Y0, row=ry/SV_PITCH, m=g_save_menu;
             g_save_menu=0; g_cast_undraw=1; g_msg[0]=0;
-            if(rx>=8 && rx<136 && ry>=8 && row<SAVE_SLOTS){ g_save_slot=row; g_save_copy=0;
+            if(rx>=0 && rx<128 && ry>=0 && row<SAVE_SLOTS){ g_save_slot=row; g_save_copy=0;
                 if(m==1) (void)do_save(&w);
                 else if(load_game(&w)){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } }
             redraw=1;

@@ -1099,7 +1099,8 @@ check-md-use: world-md $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	             'ai foe chaotic=1' 'ai range away=1' 'ai 0xb airsquid=1' 'ai maw surfaces=1' 'ai leech drains=1' \
 	             'ai rockworm grows=1' 'ai rockworm pulls back=1' 'ai rockworm dies=1' 'ai maw takes tentacles=1' 'ai settles=1' 'ai stoker stokes=1' 'scene items=1' 'scene canals=1' 'scene lenses=1' 'scene other level=1' 'scene map=1' 'song day night=1' 'song combat below=1' 'song tide=1' 'dream enter=1' 'dream turn=1' 'dream teleporter area=1' 'dream death respawn=1' 'dream save=1' 'dream death wakes=1' 'dream wake=1' 'dream hoard=1' 'dream dreamstuff=1' 'dream pod=1' 'dream crystal wakes=1' \
 	             'vehicle rail along=1' 'vehicle rail across=1' 'vehicle rail no track=1' 'vehicle barrow diagonal=1' 'vehicle walk push=1' 'vehicle walk refused=1' \
-	             'vehicle car splash=1' 'vehicle car crash=1' 'vehicle barge moves=1' 'vehicle barge blocked=1' 'vehicle barge stays off=1'; do \
+	             'vehicle car splash=1' 'vehicle car crash=1' 'vehicle barge moves=1' 'vehicle barge blocked=1' 'vehicle barge stays off=1' \
+	             'death capsule shut=1' 'death member lies dead=1' 'death wakes at the capsule=1' 'death wakes at the mine=1'; do \
 	  grep -aq "MD $$want" $(BUILD)/md-use/console.txt || { echo "FAIL: MD $$want"; exit 1; }; done; echo "MD USE: ALL PASS"
 check-se-use: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	rm -rf $(BUILD)/se-use && mkdir -p $(BUILD)/se-use

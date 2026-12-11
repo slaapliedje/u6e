@@ -37,6 +37,7 @@ back at each slip's site.
 | 18 | Stoking without the repaired belt leaves the furnace lit | md_ai.md §11d | After the coal lever's routine, sets the furnace's frame to the frame of the thing four places on in the object list (its index ORed with 4; the event 0x552cd ORs the frame) |
 | 19 | A diagonal push to the north-west may go when the tile west or the tile north of the thing is free | md_vehicles.md §1b | Reads the second tile from past the end of its x table: (x - 1, y - 23) instead of the tile north |
 | 20 | A rail car pushed into an empty canal sinks (`Splash!!`, the canals full) or crashes into the drained canal bed (`Crash!!`, a smashed rail car) | md_vehicles.md §3 | Asks what lies on the tile after putting the car there, finds the car itself, and does nothing: the car stands in the water |
+| 21 | Waking after the leader's fall, each member keeps three quarters of its experience | md_combat.md §3m | Reckons experience × 3 in 16 bits: from 21 846 on most of it is lost (30 000 leaves 6 116) |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 
@@ -61,3 +62,6 @@ back at each slip's site.
 | While dreaming, the members stay in the party list after actor 0 (DOS makes actor 0 the acting slot) | md_dream.md §1 | The party is actor 0 alone; the members wait aside (a talk script sees a party of one) |
 | A creature imagined from dreamstuff copies the held one's status bit 0x80 | md_use.md §3an | Not copied |
 | A rail car sinking or crashing in a canal plays MD's own splash (1fa9:be4) and crash (1fa9:a8a) effects | md_vehicles.md §3 | Silent: MD's own effects are not read |
+| The leader's fall fades the song over 90 ticks | md_combat.md §3m | Cut at once |
+| Falling before the capsule's door is open, DOS quits to the DOS prompt and leaves its two lines on the text screen | md_combat.md §3m | The lines in the message area; a key ends the game and returns to the desktop (which would cover DOS's text at once) |
+| Waking also clears a table of 64 words (DS:-0x462a), opens a window (2238:0, 2238:49) and runs the time routine with no minutes (120e:a47) | md_combat.md §3m | Not read; not done |

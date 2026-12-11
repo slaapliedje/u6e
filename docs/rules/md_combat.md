@@ -7,9 +7,10 @@
 >                  where a routine is SE's but for data addresses, se_combat.md applies and is cited.
 > - References   : none (DOS GAME.EXE only); se_combat.md for the shared routines
 > - Tools        : objdump (8086), the RE workspace's md_overlays.py, u6fnmatch.py, fndiff.py, mdread.py; tools/objsurvey (names)
-> - Validated by : `make combattest` "MD ready classes", "MD places", "MD weapons", "MD armour" (equip.c and combat.c against the tables below).
+> - Validated by : `make combattest` "MD ready classes", "MD places", "MD weapons", "MD armour" (equip.c and combat.c against the tables below);
+>                  `make check-md-use` `MD death ...` (§3m).
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-09 (§3 a blow, §4 the creature table); 2026-12-07 (§1 readying, §2 weapons and armour)
+> - Last updated : 2026-12-11 (§3m the leader falls); 2026-12-09 (§3 a blow, §4 the creature table); 2026-12-07 (§1 readying, §2 weapons and armour)
 
 ## 1. Readying (0x21e9c)
 
@@ -250,8 +251,7 @@ temporary thing (status 0x20) at frame 0-2.
   rockworm (159) at half its frame; 408 tree a tree stump (253); 370 a rockworm casing (340). A creature with flag
   0x800 or 0x1000 leaves nothing, and with 0x800 7d1:5f2b plays where it was. Others lie as themselves. Blood
   (§3i) where it fell, and for the giant maw on its three other tiles too.
-- The leader's death: SE's (§3e of se_combat.md; `Overcome by your wounds, you fall unconscious.....`, not yet
-  read).
+- The leader's death: §3m.
 
 ### 3k. What the engine builds, and what waits
 
@@ -295,6 +295,63 @@ The player's A)ttack with the M60 does not take the blow (3c) but this, which re
    scene (2f75:66: md_scenes.md routine 9), you wake (2f5f:2a; md_dream.md §8) and actor 70's talk flag 0x08; anyone else is
    hurt (3e) by harm 0 and 254, with no roll to hit.
 Other actors' M60 takes the plain blow.
+
+### 3m. The leader falls (0x1a851, 0x20093; the waking 1534:c51 = 0x15f91)
+
+The party's death check (0x1a851, SE's 0x17a33) runs the fall (0x20093) when actor 1 has the dead flag (actor
+flag 0x10), or actor 0 has it while the party dreams. In a dream it is the dream self's death (md_dream.md §7).
+When the acting slot (DS:0x167a) is 16 (a value only set outside play; not read further) nothing happens. Else:
+1. With the music on (DS:0xd6), the song fades over 90 ticks (2710:14a6 with 0x5a).
+2. `\nOvercome by your wounds, you fall unconscious..... \n` (the overlay strings' 0x6e). The screen goes dark
+   (120e:18b4, e1a:11d2; probable: SE's fade).
+3. With the music on, the place's song (0x1fd00, md_music.md §2a) for where the party fell.
+4. **Too early to wake:** while actor 16's talk flag 0x10 is clear (it is set in actor 16's conversation and opens
+   the way to prying the capsule's hatch, md_use.md rule 18), DOS stops the music, its timer and sound, goes back
+   to text mode, prints `Your character cannot be resurrected before the capsule door is open.` and `Please try
+   again!` (DS:0x19a8) and quits to DOS (exit code 4).
+5. Else `\n....You awaken back at %s, feeling restored.\n` (0xa4): `the Olympus mine` when actor 70's talk flag
+   0x08 is set (the crystal on Raxachk, md_dream.md §8), else `the space capsule` (DS:0x1a67, 0x1a78). Then the
+   waking (1534:c51):
+   1. The acting slot is none (0xff); the party mode (2077:9d); DS:0x1bac 0x91.
+   2. Each actor 0-191 with the party flag (0x80) and the dead flag: the first body (341) on the map whose
+      quality is that actor. Actor 1: it stands up there with what the body held (1b09:1df5), the dead flag and
+      0x08 go, its hit points are its most (7d1:64e), its picture its own again (the original object table),
+      and its low five flag bits clear. Another: the body revive (2f55:20 = 0x50500, the air bottle's; md_use.md
+      §3s), with DS:0x1580 0 (its words not shown).
+   3. Every actor 0-191 working at 0xa0 (fighting back, §3h) works at 0x81 (its schedule) again.
+   4. Each living member (actor 1 too): asleep (flag 0x04), it wakes and shows its own picture again;
+      alignment good (flags & 0x9f | 0x40); status & 0xb9 (invisibility 0x02, the charm 0x04 and gasping 0x40
+      end; poison 0x08 and freezing 0x01 stay); flags & 0xe1 (paralysis 0x02 and sleep 0x04 end); hit points to
+      its most; experience × 3 / 4 (see the slip below); its combat points its effective dexterity (7d1:576).
+   5. A table of 64 words (DS:-0x462a) is cleared to -1 (not read).
+   6. The party mode (120e:19da); combat mode ends (7d1:2c4) when on. In party mode each living member works
+      at 1 (following) in its party slot, a dead one at 0; the leader (the solo member's slot, else 0) works at 2,
+      its old worktype kept (DS:0x16a6).
+   7. A window is opened (2238:0, 2238:49: probable, the message area).
+   8. The party moves (0x15c46, mode 0) to (164, 195) on level 4 (the Olympus mine) when actor 70's flag 0x08
+      is set, else to (413, 632) on the surface (the space capsule).
+   9. **A week passes:** the day + 7 (over 28: - 28 and the next month; over 12: month 1 and the next year);
+      the hour 7; the minute a roll of 0-59 (26ce:27).
+   10. The time routine with no minutes (120e:a47 with 0).
+   11. Actor 18's talk flags gain 0x20, and actor 18 talks (2f83:34 with actor 18, the acting member 1).
+   12. The view and the doors are worked out again (1b09:3e18, 120e:221).
+
+**DOS's slip (experience):** the three quarters are reckoned in 16 bits: (experience × 3) keeps its low 16 bits
+before the division by 4, so from 21 846 experience on most of it is lost (30 000 leaves 6 116). The engine keeps
+three quarters (md_deviations.md 21).
+
+**The engine:** the fall is `md_avatar_death`, MD's avatar-death hook (avatar_death). Fading a song is cut
+(md_deviations.md, the front end's row); the dark screen is SE's dissolve. Step 4 shows the two lines in the
+message area and waits for a key, then the game ends and the program returns to the desktop (DOS's text stays
+on its screen after it quits; the desktop would cover it at once). Actor 1 leaves no body in the engine (it keeps
+its things), so step 5.2 for actor 1 is its hit points, the dead flag and its picture; the dead members are those
+the engine holds as lost party members (their bodies raise them, `md_revive`, and they join again). Steps 5.5,
+5.7 and 5.10 have no engine counterpart yet (md_deviations.md).
+
+**Test hook:** `make check-md-use`: `MD death capsule shut` (the flag clear: the two lines, the game ends),
+`MD death member lies dead` (a member's death leaves it lost), `MD death wakes at the capsule` (a week on, 07:00, at
+(413, 632), the Avatar healed with three quarters of 4000 experience, the dead member raised and back in the party,
+actor 18 talking), `MD death wakes at the mine` (actor 70's flag 0x08: (164, 195) on level 4).
 
 ## 4. The creature table (segment 0x2de5)
 

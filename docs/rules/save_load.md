@@ -101,6 +101,11 @@ cursor on the slot last used. Up, Down or a digit 1-8 picks; Enter acts; Esc can
 the copy: the save, or older copy 1 or 2. Mouse: a row picks and acts; elsewhere cancels. Saving over a
 slot asks nothing: the older copy is there. Journey Onward resumes the slot last used.
 
+Savage Empire and Martian Dreams have no spellbook: their page is drawn in the top box where the party
+is listed (`Save game` or `Restore game` at y 8, the rows from y 24, 10 pixels apart, from the scroll's
+left edge), and the prompt and the slot's label go in their message scroll like any other words
+(2026-12-11; before, both drew at U6's places, over the frame and across the scroll's top edge).
+
 ## 3. Known limits (v1, symmetric with do_save)
 
 - Every level persists (2026-09-30, map_levels.md §4b): the writer addresses records by level
