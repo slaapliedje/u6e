@@ -82,6 +82,11 @@ list once SE's seams exist.
       (MIDGAME), the ending, the front end on the ST. Corrected: the 4 MB figures first written here (a 4 MB TT 29 KB
       short of the save template, a 4 MB Falcon 4 KB to spare) were the dev build's, with its test hooks; the
       player's build (make release) keeps 405 KB free at the template on a 4 MB Falcon and 322 KB on a 4 MB TT.
+      2026-12-10: the Origin opening (SE's own code and pictures, Mars for the globe) and the front end's songs
+      (MDD_MUS: the introduction's seven with DOS's waits for a song's end, Create Character's, the story's and
+      About's; MD.TIM's MT-32 timbres sent at start-up) built; MUSIC.LZC (the game's songs) is in the pack for
+      GAME.EXE's rules (md_front_end.md §9 item 2). Next: SUPERTM's turn rule, the scenes in play (MIDGAME), the
+      game's songs, the ending, the front end on the ST.
     - 13i. **Saves.** MD's objlist layout and slots. 2026-12-09: the layout read (formats/objlist.md §4b: SE's, array for array); the engine now loads and saves MD's talk flags, combat modes, levels and globals (clock, date) at MD's places, not U6's (it had read the clock and talk flags from U6's offsets and written U6's fields into an MD table). The slots are still to do.
     - 13j. **Levels and travel.** The underground, caves and level changes, the dream world, and MD's
       vehicles (rail cars, barges, the airship), the eggs.

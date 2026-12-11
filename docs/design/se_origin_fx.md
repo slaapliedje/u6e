@@ -8,7 +8,7 @@
 > - References   : none outside the original files (no reference engine has this sequence).
 > - Tools        : objdump (i8086), own python scripts (hot spots, table decode, cue dump).
 > - Validated by  : layout cross-checked against a DOS capture (DOSBox, window rows 24-151, globe/logo
->   placement); the engine's build (render/gamedemo.c se_origin_fx) recorded in Hatari (Falcon, 4 MB TT)
+>   placement); the engine's build (render/gamedemo.c origin_fx) recorded in Hatari (Falcon, 4 MB TT)
 >   and compared by eye with the DOS captures. Frame timing NOT validated against a capture.
 > - Confidence   : probable (control flow read exactly; meanings of driver arguments partly guessed,
 >   marked below)
@@ -378,7 +378,10 @@ reimplementation should:
 - Whether rotozoom scales the hot spot (assumed; check with a capture of scene 4/5).
 - Frame-accurate timing not yet compared with a DOS capture (the existing captures are ~1 s apart).
 
-## 13. In u6e (render/gamedemo.c `se_origin_fx`, 2026-11-23)
+## 13. In u6e (render/gamedemo.c `origin_fx`, 2026-11-23)
+- Martian Dreams plays the same opening (MARTIAN.EXE 0xd9fe: the same code, TITLE items 0-11 and song; item 12 is
+  Mars; design/md_front_end.md §5f): `origin_fx(group, palette)` takes the pack's TITLE group and palette (SE 0
+  and 2, MD 23 and 1); the song is SE19 for both (2026-12-10).
 - Built as above, from the pack's CSFE block (TITLE items 0-12, palette 2), song 19 through our sequencer; the cue
   is the sequencer's last FE type-3 number. "Music synced" = a song we can follow is playing (MIDI or the PSG).
 - Pace: a step every 73 ms, not a retrace (slip 30 in rules/se_deviations.md); steps we fall behind on are not drawn.

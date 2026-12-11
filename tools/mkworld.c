@@ -1940,14 +1940,20 @@ static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
  * 0 MD_TITLE.PAL, 1 STRAX.PAL (each the 768 bytes at file offset 0x30, the IFF CMAP's data, halved twice to 6 bits as
  * MARTIAN.EXE does), 2 unused. Groups: (0, k) MDMENU.LZC, (1, k) CREATE.LZC, (2, k) SCENETXT.LZC, as stored; (4, 0)
  * FONTS.LZC unpacked (the WOU font, fonts.md); the story's (8-13, k) SCENE1, SCENE2, SCENE3, SCENE4A, SCENE4B, MOONGATE;
- * About's (14, 0) MARS; the introduction's (15-22, k) LOGOS, FAIR, CREDITS, LOWELL, FUSE, FLASH, FLIGHT, CABIN.
- * Written where SE's goes, with the same trailer [u32 length]["CFEE"]. */
+ * About's (14, 0) MARS; the introduction's (15-22, k) LOGOS, FAIR, CREDITS, LOWELL, FUSE, FLASH, FLIGHT, CABIN; the
+ * Origin opening's (23, 0-12) TITLE. The songs, unpacked MIDI files, as SE's in group 6 (formats/se_music.md): (6, 0-15)
+ * MUSIC.LZC's (the game's), (6, 19) STRX_MUS.LZC item 0 (the opening's: the same file as SE's song 19), (6, 20-31)
+ * MDD_MUS.LZC's items 0-11 (the front end's). MD.TIM items 0 (the MT-32's timbres and patches) and 2 (the PC speaker's
+ * records) as stored, as (24, 0) and (24, 2) (SE's are group 8, which is SCENE1 here): SAVAGE.TIM's layout. Written
+ * where SE's goes, with the same trailer [u32 length]["CFEE"]. */
 static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
 {
-    static const struct { const char *fn; uint8_t f; } FL[19]={{"MDMENU.LZC",0},{"CREATE.LZC",1},{"SCENETXT.LZC",2},{"FONTS.LZC",4},
+    static const struct { const char *fn; uint8_t f; } FL[20]={{"MDMENU.LZC",0},{"CREATE.LZC",1},{"SCENETXT.LZC",2},{"FONTS.LZC",4},
         {"SCENE1.LZC",8},{"SCENE2.LZC",9},{"SCENE3.LZC",10},{"SCENE4A.LZC",11},{"SCENE4B.LZC",12},{"MOONGATE.LZC",13},
         {"MARS.LZC",14},{"LOGOS.LZC",15},{"FAIR.LZC",16},{"CREDITS.LZC",17},{"LOWELL.LZC",18},{"FUSE.LZC",19},
-        {"FLASH.LZC",20},{"FLIGHT.LZC",21},{"CABIN.LZC",22}};
+        {"FLASH.LZC",20},{"FLIGHT.LZC",21},{"CABIN.LZC",22},{"TITLE.LZC",23}};
+    static const struct { const char *fn; int first, n, at; uint8_t f; } SL[4]={{"MUSIC.LZC",0,16,0,6},{"STRX_MUS.LZC",0,1,19,6},
+        {"MDD_MUS.LZC",0,12,20,6},{"MD.TIM",0,3,0,24}};      /* (MD.TIM: items 0 and 2 only, below) */
     static uint8_t item[300000]; uint8_t pal[3*768]; long start=ftell(out);
     memset(pal,0,sizeof pal);
     for(int k=0;k<2;k++){ long fl; uint8_t *b=slurp(dir,k?"STRAX.PAL":"MD_TITLE.PAL",&fl);
@@ -1957,18 +1963,24 @@ static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
     fwrite("CSFE",1,4,out); fwrite(pal,1,sizeof pal,out);
     int ng=0; uint8_t gf[FE_ROOM], gi[FE_ROOM]; int32_t gl[FE_ROOM]; long cnt=ftell(out); fputc(0,out);
     for(int k=0;k<FE_ROOM*6;k++) fputc(0,out);                          /* room for the list; filled in below */
-    for(int f=0;f<19;f++){ long fl; uint8_t *b=slurp(dir,FL[f].fn,&fl); u6lzc_t lc;
+    for(int f=0;f<20;f++){ long fl; uint8_t *b=slurp(dir,FL[f].fn,&fl); u6lzc_t lc;
         if(!b || !u6lzc_open(&lc,b,(int32_t)fl,marker)){ printf("%s: missing\n",FL[f].fn); free(b); continue; }
         int ni=u6lzc_count(&lc);
         for(int it=0;it<ni && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item); if(n<=0) continue;
             fwrite(item,1,(size_t)n,out); gf[ng]=FL[f].f; gi[ng]=(uint8_t)it; gl[ng]=n; ng++; }
+        free(b); }
+    for(int f=0;f<4;f++){ long fl; uint8_t *b=slurp(dir,SL[f].fn,&fl); u6lzc_t lc;   /* the songs and MD.TIM */
+        if(!b || !u6lzc_open(&lc,b,(int32_t)fl,marker)){ printf("%s: missing\n",SL[f].fn); free(b); continue; }
+        for(int k=0;k<SL[f].n && ng<FE_ROOM;k++){ int it=SL[f].first+k; if(SL[f].f==24 && it==1) continue;
+            int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item); if(n<=0) continue;
+            fwrite(item,1,(size_t)n,out); gf[ng]=SL[f].f; gi[ng]=(uint8_t)(SL[f].at+k); gl[ng]=n; ng++; }
         free(b); }
     long end=ftell(out);
     fseek(out,cnt,SEEK_SET); fputc(ng,out);
     for(int k=0;k<ng;k++){ fputc(gf[k],out); fputc(gi[k],out); be32(out,(unsigned long)gl[k]); }
     fseek(out,end,SEEK_SET);
     long L=end-start; be32(out,(unsigned long)L); fwrite("CFEE",1,4,out);
-    printf("  +CSFE: MD_TITLE/STRAX.PAL + MDMENU/CREATE/SCENETXT/FONTS/SCENE1-4B/MOONGATE/MARS + the introduction's 8 LZCs -> %d items (%ld B)\n",ng,L);
+    printf("  +CSFE: MD_TITLE/STRAX.PAL + MDMENU/CREATE/SCENETXT/FONTS/SCENE1-4B/MOONGATE/MARS + the introduction's 8 LZCs + TITLE + the songs + MD.TIM -> %d items (%ld B)\n",ng,L);
     return L;
 }
 /* MD's scenes block: none carried yet (its MIDGAME files come with the scenes, md_front_end.md "Order of work"); an

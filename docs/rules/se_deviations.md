@@ -85,6 +85,11 @@ DOS's effects go to whichever one driver CONFIG.SE names (rules/se_sound_effects
 | The fireworks of the opening (program 127) sound on the MT-32 and with DMA music (the AdLib's, mono), not on the YM2149 | se_origin_fx.md §9 | The speaker has no record for 127, as in DOS |
 | The tremor is rolled once per turn the party spends, and each of its frames is held 20 ms | se_sound_effects.md §5a | DOS rolls at each refresh of the view (about 50 call sites, no match in our engine) and shows the frames as fast as the view copies, about a frame on a period PC |
 
+## Not yet as DOS (to build)
+| What DOS does | Where | Ours meanwhile |
+|---|---|---|
+| A song gives way to the next with a fade (15-120 ticks: the place's songs, combat's, the front end's) | formats/se_music.md §4.2-4.3 | Cut at once, the next started (MD's front end does the same: md_deviations.md) |
+
 ## Waiting on other items
 Read in DOS, not yet built, listed in the rule specs: SE's levels (item 11: the rope, the hole in the
 ceiling, the trap doors, the drum's scene), combat (item 6: the totems, the bell, fire's harm, a

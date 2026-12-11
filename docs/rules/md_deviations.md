@@ -7,7 +7,7 @@ user's choices.
 > Provenance
 > - Derived from: reading MD's GAME.EXE. The rule specs named in each row cite the routines read.
 > - Validated by: `make check-md-use` checks each fix below.
-> - Last updated: 2026-12-09
+> - Last updated: 2026-12-10
 
 ## Fixed by the user's rule (dos-slips-intent, 2026-11-12): DOS's own slips we don't copy
 
@@ -29,6 +29,7 @@ back at each slip's site.
 | 10 | The M60's broken crystal lands one tile beyond the wall it broke | md_combat.md §3l | Takes its y from the crosshair, not from the wall: shooting along a column at something behind a wall, the crystal lands beyond the aim |
 | 11 | `<name> feels better.` after the rest names the member who was cured | md_rest.md §9 | Indexes the party's name table by the member's actor number, not its place in the party: another member's name, or a blank, or whatever lies past the table |
 | 12 | A member at level 8 dreams no more | md_rest.md §8 | With 32 767 experience or more it levels again, comparing with the word past its table (whatever the stack holds), up to level 9 and beyond |
+| 13 | The Origin opening runs at a steady pace: a step every 73 ms | design/md_front_end.md §5f | Draws a step a frame with one retrace's wait, so its pace is the machine's. The same code as SE's opening, whose slip 30 the user confirmed (2026-11-27); MD's speed step k (§5e) only lets a slow machine skip steps |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 
@@ -38,3 +39,9 @@ back at each slip's site.
 | 2 | After the cable shocks the Avatar and actor 2 speaks, actor 2 keeps only its talk flag 0x04 (`and 4`), losing every other | md_use.md §3z | Clear 0x04 again (`and ~4`), as the member's talk two lines before puts its 0x10 back |
 | 3 | The M60 fires only when something stands between it and the aim: at an open target nothing happens (a wall at the aim still breaks) | md_combat.md §3l | Perhaps meant: the gun always fires (the test `got there` is inverted). Perhaps not: the gun swaps the dream self's picture and its one scripted target (Raxachk) is in a dream, so it may be a dream-only tool meant to shoot only through crystal walls. |
 | 4 | A paralysed member's HP is never coloured: the colour routine sets palette 13 for paralysis first, then every later branch (poisoned, freezing, under 10 HP, gasping, flag 0x80, otherwise black) overwrites it | md_screen.md §4 | Perhaps meant: paralysis shows in 13 (the test may have meant to return at once, as each other branch's colour is final). Perhaps not: paralysis already shows on the map, and DOS shows it nowhere else on the panel. |
+
+## Not yet as DOS (to build)
+
+| What DOS does | Where | Ours meanwhile |
+|---|---|---|
+| A front-end song ends with a fade over 120 ticks (2 s; 0x118fc with 120): Create Character's, the story's scenes 2-4, About's | design/md_front_end.md §5g | Cut at once (SE's songs are cut the same way where DOS fades them: se_deviations.md) |

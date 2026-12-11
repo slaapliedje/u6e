@@ -15827,6 +15827,10 @@ static void psg_se_on(int ch,int n,int v){ if(ch!=9) psg_be_note_on(ch,n,v); }
 static void psg_se_off(int ch,int n){ if(ch!=9) psg_be_note_off(ch,n); }
 static const music_backend_t g_psg_se_be = { psg_be_program, psg_se_on, psg_se_off, psg_be_reset, 0, 0 };
 static int sefe_read_into(int f,int it,uint8_t *buf,int32_t cap);
+static char g_pack_magic[4];                                     /* the pack's magic (set by clib_find at boot) */
+/* the timbre file's group in the pack's front-end block: SAVAGE.TIM's (8, k), MD.TIM's (24, k) (8 is MD's SCENE1); by the
+ * pack, known at boot (g_gd is set only when the core loads, after the front end has played songs) */
+static int tim_grp(void){ return HAS_MD && !memcmp(g_pack_magic,"MDWT",4) ? 24 : 8; }
 /* ---- SE's sound effects (rules/se_sound_effects.md): engine/sesfx.c sits between the song and its output; the timer runs
  * at 240 Hz, the speaker model and MIDI OUT every tick (32 of its 1/7680 s), the song and the effects every 4th (59.94 Hz) ---- */
 static int g_spk_have = -1;      /* SAVAGE.TIM item 2 read (-1 not tried) */
@@ -15846,7 +15850,7 @@ static void se_isr_tick(void)
     if(g_music_be_kind==3) plat_midi_drain(12); }   /* (the transmit interrupt sends them; without the hook, 12 bytes a tick, waiting: ~3.8 ms of the 4.2) */
 static void se_spk_load(void)
 { if(!HAS_SE && !HAS_MD) return;   static uint8_t it2[1024]; if(g_spk_have>=0) return;
-    int32_t l=sefe_read_into(8,2,it2,(int32_t)sizeof it2); g_spk_have=l>0 && sespk_load(it2,l); }
+    int32_t l=sefe_read_into(tim_grp(),2,it2,(int32_t)sizeof it2); g_spk_have=l>0 && sespk_load(it2,l); }
 /* the MT-32's effect sounds (se_music.md §7.2, se_sound_effects.md §4.1): each SAVAGE.TIM item-0 record's timbre into
  * timbre memory k (DT1 08 2k 00), then patch p-1 (05 ...) to memory timbre k, no key shift or fine tune, bend range 24.
  * Sent once, before the song starts (the timer is off), blocking, with a pause after each message for the MT-32 */
@@ -15860,7 +15864,7 @@ static void mt32_dt1(uint8_t a0,uint8_t a1,uint8_t a2,const uint8_t *d,int n)
 static void se_mt32_upload(void)
 {   if(g_mt32_up) return;
     g_mt32_up=1;
-    int32_t l=sefe_read_into(8,0,g_smf_buf,(int32_t)sizeof g_smf_buf); if(l<1) return;
+    int32_t l=sefe_read_into(tim_grp(),0,g_smf_buf,(int32_t)sizeof g_smf_buf); if(l<1) return;
     int n=g_smf_buf[0];
     for(int k=0;k<n && k<64 && 1+247L*(k+1)<=l;k++){ const uint8_t *r=g_smf_buf+1+247*k;
         mt32_dt1(0x08,(uint8_t)(k*2),0x00,r,246);
@@ -19420,7 +19424,6 @@ static void clib_parse(const uint8_t *ap,const uint8_t *end)
 /* the tail's place, from the footer [u32 offset]["CLIB"] mkworld writes after it (memory_streaming.md); and the pack's
  * magic, so the boot runs the right game's front end before the pack is read */
 #define FE_ROOM 255                                              /* the front end block's list room (mkworld's FE_ROOM) */
-static char g_pack_magic[4];
 static void clib_find(int32_t sz)
 {   plat_file pf=plat_fopen(PACK_NAME,0); uint8_t ft[8]; g_clib_off=g_clib_len=0;
     if(pf<0) return;
@@ -19775,18 +19778,21 @@ static int ofx_sparks(int n)                                                 /* 
             else if(k[0]==0) sesfx_play(&SESFX_SPARK,127,127-127*k[1]/319,s,1); else if(k[0]==7) sesfx_stop_handle(s); }
         k[0]=k[0]==7?-1:k[0]+1; } return fr; }
 static void ofx_spawn(int s){ int *k=g_ofx_slot[s]; k[0]=0; k[1]=(int)rng_range(&g_crng,320); k[2]=(int)rng_range(&g_crng,128); k[3]=(int)rng_range(&g_crng,3); }
-static void se_origin_fx(void)
-{ if(!HAS_SE) return;   plat_mark mk=plat_chip_mark(); uint8_t pal[768]; int ok=1;
+/* SE's (grp 0, palette 2) and MD's (MARTIAN.EXE 0xd9fe, md_front_end.md §5f: grp 23, STRAX.PAL = palette 1): the same
+ * code, the same pictures but the planet (Mars for the globe), the same song (MD's STRX_MUS item 0 is SE's song 19) */
+static void origin_fx(int grp,int palk)
+{ if(!HAS_SE && !HAS_MD) return;   plat_mark mk=plat_chip_mark(); uint8_t pal[768]; int ok=1;
     g_ofx_tmp=(uint8_t*)plat_alloc_chip(64000); g_ofx_sky=(uint8_t*)plat_alloc_chip((uint32_t)LW*128);
-    for(int i=0;i<13;i++){ g_ofx[i]=sefe_item(0,i,&g_ofxl[i]); if(!g_ofx[i]) ok=0; }
-    if(!ok||!g_ofx_tmp||!g_ofx_sky||!sefe_palette(2,pal)){ plat_chip_reset(mk); return; }
+    for(int i=0;i<13;i++){ g_ofx[i]=sefe_item(grp,i,&g_ofxl[i]); if(!g_ofx[i]) ok=0; }
+    if(!ok||!g_ofx_tmp||!g_ofx_sky||!sefe_palette(palk,pal)){ plat_chip_reset(mk); return; }
     { int w,h; if(!u6shape_decode(g_ofx[0],g_ofxl[0],0,&w,&h,g_ofx_sky,(int32_t)LW*128)||w!=LW) memset(g_ofx_sky,0,(size_t)LW*128); }
     { int w,h,hy; if(u6shape_size(g_ofx[12],g_ofxl[12],0,&w,&h) && (g_ofx_globe=(uint8_t*)plat_alloc_chip((uint32_t)w*h))
           && u6shape_decode(g_ofx[12],g_ofxl[12],0,&w,&h,g_ofx_globe,(int32_t)w*h)){ g_ofx_gw=w; g_ofx_gh=h; u6shape_hotspot(g_ofx[12],g_ofxl[12],0,&g_ofx_ghx,&hy); }
       else g_ofx_globe=0; }
     rng_seed(&g_crng, plat_ticks_200hz());
     { int d; while((d=plat_input_raw())){ (void)d; } }
-    se_lc(0,1); clear_bb(0); rdr_set_palette(g_black768,256); rdr_present_doubled(LH);
+    if(grp==0) se_lc(0,1);
+    clear_bb(0); rdr_set_palette(g_black768,256); rdr_present_doubled(LH);
     music_play_song("SE19");                                                 /* song 19, before the fade (0x705f) */
     rdr_flip_begin(); g_fi_flip=1;
     int synced=se_song_cue()>=0;                                             /* (DOS: music on, Roland or AdLib) */
@@ -20128,6 +20134,14 @@ static int md_save_has_char(void)
 /* Create Character (0x8557): refused while the save holds a character (the screen cleared, DOS's words centred at y 20
  * in colour 15 until a key); the rolls high 24-26, middle 22-24, low 18-22; the interview; g_cc_* for md_cc_apply.
  * 1 = made */
+/* MARTIAN.EXE's songs (md_front_end.md §5g): MDD_MUS item n, the pack's (6, 20 + n); played as DOS's "play now" (the
+ * last one stopped first). DOS fades a song out over 120 ticks where md_song_fade is called; ours cuts it (open row in
+ * rules/md_deviations.md) */
+static void md_fe_song(int n){ int k=20+n; char b[5]={'S','E',(char)('0'+k/10),(char)('0'+k%10),0}; music_play_song(b); }
+static void md_song_fade(void){ music_stop_all(); }
+/* 0x11f74: until the song playing has passed its end or its loop jump (the player's mark); no keys read meanwhile */
+static void md_song_end_wait(void)
+{   while(g_smf_on && g_smf.playing && !g_smf.jumped){ plat_dma_music_pump(); se_shadow_pump(); vsync_pump(); } }
 static int md_run_create(void)
 {   if(md_save_has_char()){ plat_mark m0=plat_chip_mark(); g_sef=sefe_item(4,0,&g_sef_len);
         if(g_sef){ clear_bb(0); mdfe_text(0,20,"Run INSTALL to remove your existing character before creating another.",2,15);
@@ -20144,7 +20158,8 @@ static int md_run_create(void)
     for(int k=0;k<7 && ok;k++) ok=mdfe_cut(i2,l2,k,&g_mdc_hand[k],tmp);
     if(ok){ rng_seed(&g_crng, plat_ticks_200hz());
         int hi=mdfe_rand(24,26), mid=mdfe_rand(22,24), lo=mdfe_rand(18,22), st[3]={lo,lo,lo};
-        g_cc_name[0]=0; mdc_tree(st,hi,mid);
+        md_fe_song(7);                                          /* (0x867e) */
+        g_cc_name[0]=0; mdc_tree(st,hi,mid); md_song_fade();     /* (0x9252) */
         g_cc_str=st[0]; g_cc_dex=st[1]; g_cc_int=st[2]; g_cc_done=1; }
     plat_chip_reset(mk); g_sef=0; g_mdc_txt=0; return ok; }
 /* a made character for play (0x91c0-0x9208): level 4, 600 experience, hit points 24 x level + 2 x strength; a woman's
@@ -20165,6 +20180,7 @@ static mds_item g_mds_it[28]; static int g_mds_n;             /* the libraries r
 static uint8_t *g_mds_tmp; static uint8_t g_mds_pal[768]; static int g_mds_txt;
 static plat_mark g_mds_mark;
 static uint16_t g_mds_q[32]; static int g_mds_qn;            /* the keys a wait has gathered */
+static int g_mds_keyed;                                       /* a wait ended by a key since the introduction's last song began */
 static uint8_t g_mds_tl;                                      /* the screen's top-left pixel, as last shown */
 static int g_mds_vb=152;                                      /* the view's bottom (the introduction's Mars: 153, §5e) */
 static int g_mds_ln=-1, g_mds_lc, g_mds_shown_ln=-2, g_mds_shown_lc, g_mds_full=1;   /* the line drawn / last shown; 1 = show it all */
@@ -20396,6 +20412,7 @@ static int mds_wait(int ms)
     int r=0;
     for(int i=0;i<g_mds_qn;i++){ int k=g_mds_q[i], a=k&0xFF, sc=(k>>8)&0xFF; r=1;
         if(a==0x1b||a==0x05||a==0x11||(!a && sc==0x2d)){ g_mds_qn=0; return -1; } }
+    if(r) g_mds_keyed=1;
     g_mds_qn=0; return r; }
 /* scene 1, Spector's office (SCENETXT 0; md_front_end.md §5c): 0 = played to its end, -1 = the story is over */
 #define MDS_W(ms) do{ int r_=mds_wait(ms); if(r_<0) return -1; }while(0)
@@ -20404,6 +20421,7 @@ static int mds_scene1(void)
     g_mds_txt=0;
     mds_clear(); mds_put(MDS_1,0,0,0,24); mds_put(MDS_1,0,1,0,24); mds_put(MDS_1,1,0,240,151); mds_line(1,COL[1]);
     mds_fade_in(); mds_poll(); g_mds_qn=0;                     /* (the keys that came meanwhile are dropped, 0x9361) */
+    md_fe_song(8);                                              /* (0x938a) */
     MDS_W(3000);
     static const struct { uint8_t a,b8,b2; int16_t x2; int16_t w; } S[4]={{1,0,0,60,4000},{3,0,1,80,4000},{3,1,1,80,4000},{3,2,2,100,3000}};
     for(int k=0;k<4;k++){ mds_clear(); mds_put(MDS_1,0,0,0,24); mds_put(MDS_1,1,S[k].a,240,151); mds_put(MDS_1,8,S[k].b8,0,151);
@@ -20438,7 +20456,7 @@ static int mds_scene2(void)
         mds_put(MDS_2,4,(i+4)%12,4*i-45,149); mds_put(MDS_2,2,0,0,24);
         if(i) mds_show(); else mds_fade_in();
         r=mds_wait(50); if(r<0) return -1; }
-    mds_fade_out(); return 0; }
+    md_song_fade(); mds_fade_out(); return 0; }                 /* (0xa499) */
 /* scene 3, Tesla's lab today (SCENETXT 1): the steps' table DS:0x149 {line, colour, a, b, wait} */
 static void mds_room3(int a,int b,int gi,int gs,int k)
 {   mds_put(MDS_3,0,0,0,24); if(gi>=0) mds_put(MDS_G,gi,gs,125,130);
@@ -20450,7 +20468,7 @@ static int mds_scene3(void)
     for(int s=0;s<7;s++){ mds_clear();
         if(T[s][2]<0) mds_put(MDS_3,4,-T[s][2]-1,0,24); else mds_room3(T[s][2],T[s][3],-1,0,0);
         mds_line(T[s][0],T[s][1]);
-        if(s) mds_show(); else mds_fade_in();
+        if(s) mds_show(); else { mds_fade_in(); md_fe_song(9); }   /* (0xa6a3) */
         MDS_W(T[s][4]); }
     int r=0;
     for(int i=0;i<9 && !r;i++){ mds_clear(); mds_room3(1,3,0,i,1); mds_show(); r=mds_wait(50); if(r<0) return -1; }
@@ -20461,7 +20479,7 @@ static int mds_scene3(void)
         mds_put(MDS_G,2,i/2,65,150); mds_put(MDS_3,1,1,151,82); mds_show(); r=mds_wait(50); if(r<0) return -1; }
     r=0; for(int i=0;i<40 && !r;i++){ mds_clear(); mds_put(MDS_3,0,0,0,24); mds_put(MDS_G,1,i%8,125,130);
         if(i<39) mds_put(MDS_G,4,i/2,165,137); mds_put(MDS_3,1,1,151,82); mds_show(); r=mds_wait(50); if(r<0) return -1; }
-    mds_fade_out(); return 0; }
+    md_song_fade(); mds_fade_out(); return 0; }                 /* (0xacdd) */
 /* scene 4, Tesla's lab in 1895 (SCENETXT 2); line n's colour DS:0x1ad + 2n */
 static const uint8_t MDS_C4[27]={4,6,7,7,14,2,2,7,4,4,7,9,7,4,7,4,7,2,7,7,7,7,7,11,2,7,7};
 static int mds_scene4(void)
@@ -20470,7 +20488,7 @@ static int mds_scene4(void)
         for(int i=0;i<21 && !r;i++){ int f=10-(i>10?i-10:10-i); mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,f>5?5:f,187,125);
             if(i>4 && i<16) mds_put(MDS_4B,2,i%10,32,24);      /* (DOS crackles here, 0x10951: MD's sounds are not built) */
             mds_put(MDS_4A,5,0,240,40); mds_put(MDS_4A,4,0,0,74); mds_put(MDS_4A,4,2,23,100); mds_line(L,MDS_C4[L]);
-            if(L>1||i) mds_show(); else mds_fade_in();
+            if(L>1||i) mds_show(); else { mds_fade_in(); md_fe_song(10); }   /* (0xaf35) */
             r=mds_wait(100); if(r<0) return -1; }
         if(!r) MDS_W(2000); }
     int r=0;
@@ -20514,10 +20532,10 @@ static int mds_scene4(void)
         mds_put(MDS_4B,1,5+2*(n==24)+(n==23),227,135); mds_put(MDS_4A,1,0,242,24); mds_put(MDS_4A,5,2,240,40);
         mds_put(MDS_4A,3,3*(n==24),165,140); mds_put(MDS_4A,2,4,80,150); mds_put(MDS_4B,0,18,270,45); mds_put(MDS_4A,4,0,0,74);
         mds_put(MDS_4A,4,2,23,100); mds_line(n,MDS_C4[n]); mds_show(); MDS_W(4000); }
-    mds_fade_out(); return 0; }
+    md_song_fade(); mds_fade_out(); return 0; }                 /* (0xc86b) */
 #undef MDS_W
 /* Run Introduction: the four scenes, each from fresh pictures; Esc, Ctrl-E, Ctrl-Q or Alt-X ends it at once (no fade).
- * The palette is the menu's (DS has not changed it). DOS's songs and the coils' crackle are not built (§9). */
+ * The palette is the menu's (DS has not changed it). Songs 8-10 (§5g); the coils' crackle is not built (§9). */
 static void md_run_story(const uint8_t pal[768])
 {   plat_mark mk=plat_chip_mark(); int32_t fl=0;
     memcpy(g_mds_pal,pal,768); g_mds_tl=ROW(0)[0]; g_mds_qn=0; g_mds_full=1; g_mds_need=0; g_mds_dn=g_mds_dpn=0; g_mds_ln=-1;
@@ -20536,7 +20554,7 @@ static void md_run_story(const uint8_t pal[768])
  * (129 rows: row 152 too), the ten lines k = d + i - 9 (i = 0-9) that exist, each at (11, 14i - a + 26) in colour 6
  * and at (12, 14i - a + 25) in colour 14, left aligned; rows 12-23 and 152-162 of x 11-240 filled with 0 (TM entry
  * 18, inclusive); the retrace; shown; a wait of 10 ms. a = 0-13 for each d = 0 .. count + 8. A key moves d 4 on; Esc,
- * Ctrl-E, Ctrl-Q or Alt-X goes straight back to the menu; at the end a fade out. Its song is not built (§9). */
+ * Ctrl-E, Ctrl-Q or Alt-X goes straight back to the menu; at the end the song faded and a fade out. */
 static void md_run_about(const uint8_t pal[768])
 {   plat_mark mk=plat_chip_mark(); int32_t fl=0, tl=0;
     memcpy(g_mds_pal,pal,768); g_mds_tl=ROW(0)[0]; g_mds_qn=0; g_mds_full=1; g_mds_need=0; g_mds_dn=g_mds_dpn=0; g_mds_ln=-1;
@@ -20548,6 +20566,7 @@ static void md_run_about(const uint8_t pal[768])
         for(int k=0;k<n;k++){ mdfe_line(txt,tl,k,b,(int)sizeof b); int w=12+sef_textw(b,(int)strlen(b)); if(w>wmax) wmax=w; }
         int xr=(wmax+16)&~15; if(xr>LW) xr=LW;                     /* (ours: only the lines' columns are shown again) */
         mds_pic t0,t1; const mds_pic *m0, *m1;
+        md_fe_song(8);                                              /* (0xc979, MARS read: before the drawing) */
         clear_bb(0);
         if((m0=mds_pic_get(14,0,0,&t0))) blit_indexed_clip(m0->px,m0->w,m0->h,m0->x,24+m0->y,0,0,LW,LH);
         if((m1=mds_pic_get(14,0,1,&t1))) blit_indexed_clip(m1->px,m1->w,m1->h,m1->x,24+m1->y,0,0,LW,LH);
@@ -20565,7 +20584,7 @@ static void md_run_about(const uint8_t pal[768])
                 vsync_pump(); rdr_present_rect_doubled(0,24,xr,129,LH);
                 int r=mds_wait(10);
                 if(r<0) end=1; else if(r>0) d+=4; }
-        if(!end) mds_fade_out();
+        if(!end){ md_song_fade(); mds_fade_out(); }              /* (0xcb41) */
         mds_drop(); }
     plat_chip_reset(mk); g_sef=0; g_mds_tmp=0; g_mds_n=0;
     rdr_set_palette(pal,256); }
@@ -20575,16 +20594,22 @@ enum { MDI_M=14, MDI_L, MDI_F, MDI_C, MDI_W, MDI_U, MDI_H, MDI_T, MDI_B };   /* 
 static void mdi_frame(void){ g_mds_ln=-1; g_mds_need=1; g_mds_dn=0; }
 /* a run's frame to the screen: the first faded in, the others shown at the next retrace */
 static void mdi_out(int first){ if(first) mds_fade_in(); else { vsync_pump(); mds_show(); } }
-/* a logo or a card: the whole buffer cleared, shape 0 of (f,it) at (x,y), faded in */
-static void mdi_whole(int f,int it,int x,int y)
+/* the introduction's song n (DS:0x23c4 + 4n, MDD_MUS item n), started between a picture's drawing and its showing: first,
+ * unless a wait was ended by a key since the last song began, the wait for that song's end (0x11f74) */
+static void mdi_song(int n)
+{   if(n>0 && !g_mds_keyed) md_song_end_wait();
+    md_fe_song(n); g_mds_keyed=0; }
+/* a logo or a card: the whole buffer cleared, shape 0 of (f,it) at (x,y), faded in; song (-1: none) before the fade */
+static void mdi_whole(int f,int it,int x,int y,int song)
 {   int32_t len; const uint8_t *lib=mds_lib(f,it,&len);
     clear_bb(0); g_mds_need=0; g_mds_dn=0; g_mds_ln=-1;
     if(lib) u6shape_draw(lib,len,0,ROW(0),g_W,x,y,0,0,LW,LH);
+    if(song>=0) mdi_song(song);
     mds_fade_in(); }
 /* card n: the screen white (colour 15), then the card faded in from it; 3000 */
 static int mdi_card(int n)
 {   mds_drop(); vsync_pump(); clear_bb(15); rdr_present_doubled(LH); g_mds_tl=15;
-    mdi_whole(MDI_C,n,0,0); return mds_wait(3000); }
+    mdi_whole(MDI_C,n,0,0,-1); return mds_wait(3000); }
 /* a run's clock (ours, md_front_end.md §7): frame j of a run is due at its first frame's showing + j (w + 1000/70) ms,
  * w the run's wait (a fast PC's frame: the wait and a 70 Hz retrace). A frame whose next is already due is skipped
  * (the first and the last always drawn), and the wait after a frame lasts only until the next is due (DOS on a slow
@@ -20599,13 +20624,13 @@ static int mdi_next(int j,int n,int ms)
 #define MDI_W(ms) do{ int r_=mds_wait(ms); if(r_<0) return -1; }while(0)
 #define MDI_RUN(ms) do{ r=mds_wait(ms); if(r<0) return -1; }while(0)
 #define MDI_RUN2(j,n,ms) do{ r=mdi_next(j,n,ms); if(r<0) return -1; }while(0)
-/* the parts; 0 = played to the end, -1 = ended by Esc, Ctrl-E, Ctrl-Q or Alt-X. Songs and the blast's sound are not
- * built (§9); every frame is drawn (DOS's step k is 1 on any machine that keeps up, §5e) */
+/* the parts; 0 = played to the end, -1 = ended by Esc, Ctrl-E, Ctrl-Q or Alt-X. The blast's sound is not built (§9);
+ * every frame is drawn (DOS's step k is 1 on any machine that keeps up, §5e) */
 static int mdi_parts(void)
 {   int r;
-    mdi_whole(MDI_L,0,0,0); mds_poll(); g_mds_qn=0; MDI_W(4000);   /* (the waiting keys dropped) */
-    mdi_whole(MDI_L,1,0,0); MDI_W(4000);
-    mdi_whole(MDI_L,2,15,0); MDI_W(3000);
+    mdi_whole(MDI_L,0,0,0,0); mds_poll(); g_mds_qn=0; MDI_W(4000);   /* (the waiting keys dropped) */
+    mdi_whole(MDI_L,1,0,0,-1); MDI_W(4000);
+    mdi_whole(MDI_L,2,15,0,1); MDI_W(3000);
     mds_drop(); clear_bb(0); r=0;                                /* the fair */
     for(int i=0;i<10 && !r;i++){ if(!mdi_due(i,10)) continue;
         mdi_frame(); mds_put(MDI_F,0,0,0,24); mds_put(MDI_F,1,0,0,24); mds_put(MDI_F,2,i%5,0,24);
@@ -20622,27 +20647,27 @@ static int mdi_parts(void)
     if(mdi_card(1)<0) return -1;
     mds_drop(); clear_bb(0); r=0;                                /* the fuse */
     for(int i=1;i<=28 && !r;i++){ if(!mdi_due(i-1,28)) continue;
-        mdi_frame(); mds_put(MDI_U,0,0,0,24); mds_put(MDI_U,0,i,0,24); mdi_out(i==1); MDI_RUN2(i-1,28,50); }
+        mdi_frame(); mds_put(MDI_U,0,0,0,24); mds_put(MDI_U,0,i,0,24); if(i==1) mdi_song(2); mdi_out(i==1); MDI_RUN2(i-1,28,50); }
     if(mdi_card(2)<0) return -1;
     mds_drop(); clear_bb(0); r=0;                                /* the blast (DOS's boom at i = 1: MD's sounds are not built) */
     for(int i=0;i<20 && !r;i++){ if(!mdi_due(i,20)) continue;
         mdi_frame(); mds_put(MDI_F,0,0,0,24); mds_put(MDI_F,1,0,-80,24); mds_put(MDI_F,1,1,240,24);
         mds_put(MDI_F,3,0,30,24); mds_put(MDI_F,4,0,80,24);
         if(i>0 && i<11) mds_put(MDI_H,0,i-1,80,24); else if(i>10) mds_put(MDI_H,1,i-11,80,24);
-        mdi_out(!i); MDI_RUN2(i,20,75); }
+        if(!i) mdi_song(3); mdi_out(!i); MDI_RUN2(i,20,75); }
     if(mdi_card(3)<0) return -1;
     mds_drop(); clear_bb(0); r=0;                                /* the flight */
     for(int i=0;i<12 && !r;i++){ int q=i*i; if(!mdi_due(i,12)) continue;
-        mdi_frame(); mds_put(MDI_T,0,0,0,24); mds_turn(MDI_T,1,0,270-4*q,140-2*q,0,4*q); mdi_out(!i); MDI_RUN2(i,12,5); }
+        mdi_frame(); mds_put(MDI_T,0,0,0,24); mds_turn(MDI_T,1,0,270-4*q,140-2*q,0,4*q); if(!i) mdi_song(4); mdi_out(!i); MDI_RUN2(i,12,5); }
     mds_drop(); clear_bb(0); r=0;                                /* the cabin */
     for(int i=0;i<30 && !r;i++){ if(!mdi_due(i,30)) continue;
         mdi_frame(); mds_put(MDI_B,0,0,0,24); mds_put(MDI_B,1,(i+2)%15,116,28); mds_put(MDI_B,1,i%15,222,53);
         mds_turn(MDI_B,3,0,64*i-900,16*i-150,(32*i)%360,256); mds_turn(MDI_B,4,0,32*i+62,(i<=6?8*i:4*i)+15,(16*i)%360,256);
         mds_turn(MDI_B,5,0,32*i-150,8*i,(32*i)%360,256); mds_turn(MDI_B,6,0,32*i-500,4*i,(16*i)%360,256);
-        mds_turn(MDI_B,2,0,-4*i,2*i*i+50,0,256+64*i); mdi_out(!i); MDI_RUN2(i,30,5); }
+        mds_turn(MDI_B,2,0,-4*i,2*i*i+50,0,256+64*i); if(!i) mdi_song(5); mdi_out(!i); MDI_RUN2(i,30,5); }
     if(mdi_card(4)<0) return -1;
     mds_drop(); clear_bb(0); g_mds_vb=153;                       /* Mars (its 129th row on row 152) and the glint */
-    mdi_frame(); mds_put(MDI_M,0,0,0,24); mds_put(MDI_M,0,1,0,24); mdi_out(1); MDI_W(80);
+    mdi_frame(); mds_put(MDI_M,0,0,0,24); mds_put(MDI_M,0,1,0,24); mdi_song(6); mdi_out(1); MDI_W(80);
     r=0;
     for(int a=-1;a<2 && !r;a++){
         for(int b=0;b<3 && !r;b++){
@@ -20652,7 +20677,8 @@ static int mdi_parts(void)
         if(!r) MDI_RUN(1000); }
     g_mds_vb=152;
     if(mdi_card(5)<0) return -1;
-    mds_fade_out(); return 0; }
+    if(!g_mds_keyed) md_song_end_wait();                       /* (0x7e45: Mars's song to its end, then stopped) */
+    music_stop_all(); mds_fade_out(); return 0; }
 #undef MDI_W
 #undef MDI_RUN
 #undef MDI_RUN2
@@ -20668,14 +20694,15 @@ static int md_run_intro(const uint8_t pal[768])
     rdr_set_palette(pal,256); return r; }
 /* the menu (0x5a0c-0x5c5a): MDMENU's picture, the lit bar (shape 2) on the chosen item at (26, 130 + 17k) (DS:0xe5);
  * up/left and down/right go round, Enter acts; Ctrl-E, Ctrl-Q or Alt-X ends the program. Returns at Continue Game.
- * Before it, at start-up (as DOS without its `X`), the introduction (§5e); Backspace, or 120 seconds after the menu was
- * last drawn (DOS: any key draws it again; its clock in whole seconds), plays the introduction again. The Origin
- * opening that comes first in DOS is not built yet (§9). */
+ * Before it, at start-up (as DOS without its `X`), the Origin opening (§5f) and the introduction (§5e); Backspace, or
+ * 120 seconds after the menu was last drawn (DOS: any key draws it again; its clock in whole seconds), plays the
+ * introduction again. The music stops after the introduction and after each action (0x5a05, 0x5c3b). */
 static void md_run_menu(void)
 { if(!HAS_MD) return;   static const int Y[4]={130,147,164,181};
     plat_mark mk=plat_chip_mark(); int32_t len=0; uint8_t pal[768];
     if(!sefe_palette(0,pal)) return;
-    md_run_intro(pal);
+    origin_fx(23,1);                                             /* (0x59da, STRAX.PAL; nothing shown with an older pack) */
+    md_run_intro(pal); music_stop_all();
     uint8_t tl0=ROW(0)[0];                                       /* (the screen's top-left as the introduction left it) */
     uint8_t *lib=sefe_item(0,0,&len), *tmp=(uint8_t*)plat_alloc_chip(64000);
     if(!lib||!tmp){ plat_chip_reset(mk); return; }
@@ -20695,20 +20722,20 @@ static void md_run_menu(void)
             else if(a==0x08) act=4;
             else if(a==0x05||a==0x11||(!a && sc==0x2d)){ music_stop_all(); plat_acia_hook_shutdown(); rdr_shutdown(); Pterm0(); } }
         else if(plat_ticks_200hz()/200>drawn/200+120) act=4;      /* (time() > the drawing's second + 120, 0x5b11) */
-        if(act==4){ plat_chip_reset(mk); md_run_intro(pal);
+        if(act==4){ plat_chip_reset(mk); md_run_intro(pal); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
             rdr_set_palette(pal,256); dirty=1; }
-        else if(act==0){ plat_chip_reset(mk); md_run_story(pal);
+        else if(act==0){ plat_chip_reset(mk); md_run_story(pal); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
             rdr_set_palette(pal,256); dirty=1; }
-        else if(act==1){ plat_chip_reset(mk); md_run_create();
+        else if(act==1){ plat_chip_reset(mk); md_run_create(); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
             rdr_set_palette(pal,256); dirty=1; }
         else if(act==2){ plat_chip_reset(mk); return; }
-        else if(act==3){ plat_chip_reset(mk); md_run_about(pal);
+        else if(act==3){ plat_chip_reset(mk); md_run_about(pal); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
             rdr_set_palette(pal,256); dirty=1; }
@@ -21070,7 +21097,7 @@ int main(int argc, char **argv)
         if(rc.colors>=256 && plat_load_file("MENU.REQ",1,&ml)){ g_menu_ran=1; md_run_menu(); g_menu_journey=1; fe_leave_black(); } }
     else if (g_sefe_off){ int32_t ml=0; rdr_caps rc; rdr_get_caps(&rc);        /* SE: its own front end from the pack (se_front_end.md) */
         if((rc.colors>=256 || se_lc_have()) && plat_load_file("MENU.REQ",1,&ml)){ g_menu_ran=1;
-            se_origin_fx();                                                    /* the intro first (0x4161): Origin FX, then the film */
+            origin_fx(0,2);                                                    /* the intro first (0x4161): Origin FX, then the film */
             int full=se_film();
             if(se_run_menu(full)==3) g_menu_journey=1;
             if(g_fi_lc_on){ rdr_set_lowcolor(g_black16,NULL); g_fi_lc_on=0; }
@@ -26878,7 +26905,7 @@ int main(int argc, char **argv)
         {   uint32_t t0=plat_ticks_200hz();
             while(!plat_input_raw()){ if(plat_ticks_200hz()-t0>=33){ t0+=33; g_tcur_frame++; tcur_glyph(); present_frame(); } vsync_pump(); } }
         g_tcur_x=-1; g_cw=cw0;
-        md_run_menu(); fe_leave_black(); rdr_set_palette(g_basepal,256); g_msg[0]=0; g_msg_append=0;   /* (its opening not built yet) */
+        md_run_menu(); fe_leave_black(); rdr_set_palette(g_basepal,256); g_msg[0]=0; g_msg_append=0;   /* (a fresh MARTIAN.EXE: its opening too) */
         if(g_cc_done){ apply_chargen(); if(do_save(&w)){ g_msg[0]=0; g_msg_append=0; } } else if(save_exists(g_save_slot,0)) (void)load_game(&w);
         g_md_halt=g_savetmpl && !g_savetmpl[g_objlist_off+0x1d28]; }
     for (;;) {                                       /* interactive; holds frame for capture */
