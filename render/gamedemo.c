@@ -484,6 +484,26 @@ static void md_status(int a); static void md_inventory(void); static void md_top
 static int md_in_dream(void); static int md_str(int a); static int md_dex(int a);
 static uint8_t        g_md_dizzy;              /* MD: dizziness in hours (objlist 0x1d05, DS:0x1686; md_use.md §3af) */
 static uint8_t        g_md_berry[16][2];       /* MD: the berry counts of actors 0-15 (objlist 0x1d2f, DS:0x16b0; md_use.md §3af) */
+/* MD's dream world (rules/md_dream.md §1): dreaming (objlist 0x1d29 bit 0x10), the area (0x1d53), the respawn (0x1d03),
+ * the foe count (0x1d22), the kept worktype (0x1d25), the wake date (0x1d4f); the belt count and the panel's colour are DOS's own */
+static struct { uint8_t on, panel_normal, rx, ry, foes, kept_wt, belt, wake_d, wake_m; uint16_t wake_y, area; } g_mdd;
+static uint8_t md_pan(void){ return (g_mdd.on && !g_mdd.panel_normal)?7:220; }   /* the panels' colour (DS:0x81c), 7 in a dream (§3) */
+static int md_dt(int t)                                                            /* the panel's tiles in a dream (§3) */
+{   if(!g_mdd.on || g_mdd.panel_normal) return t;
+    switch(t){ case 0x110: return 0x126; case 0x111: return 0x127; case 0x112: return 0x128; case 0x124: return 0x12d; case 0x125: return 0x12e; }
+    return t; }
+#define MD_DOWN 255                      /* the dream self's pack rows while a save is written (DOS's owner 0) */
+static int g_md_turn;                    /* DS:0x16ae: the walking directions turned by eighths (md_dream.md §4c) */
+static int g_absorb_from=-1;
+static int g_mdd_after;                  /* after a talk in a dream: 1 wake; 0x100|n rescue n and wake (md_dream.md §8) */                   /* a pack read for one actor from another's records (the dream self's, owner 0) */
+static int md_dream_step(world_t*w); static void md_dream_count(int id,int on); static int md_dream_pending(world_t*w);
+static void md_dream_self_dies(world_t*w); static void md_dream_talk_then(int who,int after); static void md_tiffany_freed(void);
+static void md_dream_event(int n); static void md_dream_deferred(int d); static void md_dream_after_talk(void);
+static void md_dream_enter(world_t*w,int q,int sitter,int second); static void md_dream_wake(world_t*w);
+static void md_dream_unpack(const world_t*w); static void md_dream_pack(int ax,int ay,int az); static void md_dream_resume(world_t*w);
+static void md_turned(int*dx,int*dy,int click);
+static int md_give(int a,int on,int fr,int qty,int q,int in); static int md_first_in(int h); static int md_scatter(const world_t*w,int s,int mode);
+static void md_set_wt(int i,int wt); static void md_crystal_end(void);
 static uint8_t        g_md_gasp[U6_MAX_ACTORS]; /* MD: gasping for air (status bit 0x40, set and cleared by the time routine's air check, item 13f) */
 static uint8_t        g_md_freeze[U6_MAX_ACTORS]; /* MD: freezing (status bit 0x01, the time routine's cold; md_rest.md §10) */
 static int            g_turn_minutes=1;         /* the minutes a world turn passes: 1, the rest's step 20 (md_rest.md §7, §13) */
@@ -5014,6 +5034,7 @@ static void mark_dyn_anim(const world_t*w,int32_t left,int32_t top){
     { int at;                                             /* avatar (or its vehicle stand-in) at view centre */
       if(g_avatar_hide) at=0;
       else if(g_avatar_ovr) at=g_avatar_ovr;
+      else if(HAS_MD && !g_wko.avatar) at=g_atile[1]!=0xffff?npc_tile(1):0;   /* MD: actor 1's own picture (the dream self's in a dream) */
       else { int aon=g_wko.avatar; at=(aon&&g_basetile)?(g_basetile[aon*2]|(g_basetile[aon*2+1]<<8)):0; }
       if(at>0&&at<2048&&g_anim_idx[at]>=0){                    /* anchor drawn RAW, but extras cycle -> over-mark safely */
         int f=g_tflags[at];
@@ -5644,6 +5665,7 @@ static void compose_map(const world_t*w)
     { int at;                                             /* avatar at centre — unless a vehicle IS the visual */
       if(g_avatar_hide) at=0;                              /* aboard a boat: the boat objects draw themselves */
       else if(g_avatar_ovr) at=g_avatar_ovr;               /* mounted: horse-with-rider sprite (vehicles.md §4) */
+      else if(HAS_MD && !g_wko.avatar) at=g_atile[1]!=0xffff?npc_tile(1):0;   /* MD: actor 1's own picture, its facing and gait (the dream self's in a dream) */
       else { int aon=g_wko.avatar; at=(aon&&g_basetile)?(g_basetile[aon*2]|(g_basetile[aon*2+1]<<8)):0;
              if(at>0){ int b, tpd=npc_base_fc(at,&b);       /* his facing and gait, as npc_tile gives the others (it was always frame 0: north) */
                  if(tpd>=4) at=b+g_facing[1]*tpd+(g_amoved[1]?1+(g_walkf[1]&1):0); else if(tpd>=2) at=b+g_facing[1]*tpd+(g_walkf[1]&1); } }
@@ -6983,7 +7005,7 @@ static void md_event(int n)
     case 8: for(int i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i];                         /* Carnegie: a loaded rail car in the yard */
                 if(o->alive && o->parent==WOBJ_PARENT_NONE && o->obj_n==410 && o->x>=154&&o->x<=170 && o->y>=187&&o->y<=203
                    && (int)o->tile-basetile(410)>3 && o->quality==3){ g_cg.talk_flags[58]|=0x04; break; } } break;
-    default: break;                                                                          /* not yet built (converse.md §6e) */
+    default: if((n>=52&&n<=57)||(n>=101&&n<=111)||n==254) md_dream_event(n); break;           /* the dream's (md_dream.md §11) */
     }
 }
 /* the conversation itself, past who answers */
@@ -10120,10 +10142,10 @@ static int panel_action(world_t*w,int x,int y)
 }
 
 /* ---- Martian Dreams' screen (rules/md_screen.md) ------------------------------------------------- */
-#define MD_PAN 220                                        /* the panels' colour (DS:0x81c) */
+#define MD_PAN md_pan()                                   /* the panels' colour (DS:0x81c; 7 in a dream) */
 static void md_rect(int x0,int y0,int x1,int y1,uint8_t c){ for(int y=y0;y<=y1;y++) memset(ROW(y)+x0,c,(size_t)(x1-x0+1)); }
 /* §4: the top box filled and its two corner tiles, as each view draws them; the scroll */
-static void md_top_box(void){ md_rect(184,2,311,119,MD_PAN); blit_tile(184,0,0x124,1); blit_tile(296,0,0x125,1); }
+static void md_top_box(void){ md_rect(184,2,311,119,MD_PAN); blit_tile(184,0,md_dt(0x124),1); blit_tile(296,0,md_dt(0x125),1); }
 static void md_scroll_box(void){ md_rect(184,128,311,195,MD_PAN); }
 /* §3: the sky window, x 32-143, y 2-12 */
 static void md_sky(void)
@@ -10194,9 +10216,10 @@ static void md_num(char*b,const char*pre,int v,int w)
 #define MDCELL(c,r) (184+8*(c)),(8+8*(r))
 /* the party list (GAME.EXE 0x2080d): at most 5, rows 24 px apart */
 static void md_party_list(void)
-{   md_top_box();
+{   if(md_in_dream()){ md_inventory(); return; }   /* a dream: the only view is the dream self's inventory (md_dream.md §3) */
+    md_top_box();
     for(int k=0;k<g_nparty&&k<5;k++){ int a=g_party[k].actor, y=8+24*k; if(a<0||a>=U6_MAX_ACTORS) continue;
-        int on=actor_objn(a); blit_tile(192,y,0x110,1); if(on>0) blit_tile(192,y,md_fig(on),1);
+        int on=actor_objn(a); blit_tile(192,y,md_dt(0x110),1); if(on>0) blit_tile(192,y,md_fig(on),1);
         if(a<16){ const uint8_t*b=g_md_berry[a];
             if(b[0]&0x0f){ blit_tile(208,y,0x110,1); blit_tile(208,y,0x120,1); }
             if(b[0]>>4){ blit_tile(224,y,0x110,1); blit_tile(224,y,0x121,1); if(b[1]&0x0f) blit_tile(224,y,0x122,1); }
@@ -10222,7 +10245,8 @@ static void md_buttons(int inv)
 static int md_int(int a){ int v=g_aint[a]?g_aint[a]:10; if(g_md_gasp[a] && (v-=3)<1) v=1; return v; }   /* 0x82d0 */
 /* the status page (GAME.EXE 0x20b61) */
 static void md_status(int a)
-{   char b[24]; md_top_box();
+{   char b[24]; if(md_in_dream()){ md_inventory(); return; }
+    md_top_box();
     const char*nm=g_party[member_index(a)].name; if(!nm[0]) nm="?"; int n=0; while(nm[n]) n++;
     ui_text(MDCELL((17-n)/2,0),nm,C_BLACK);
     md_face(a,185,16);
@@ -10240,6 +10264,7 @@ static void md_status(int a)
 static int md_doll_item(int on){ return on==0x126?1:on==0x127?2:(on>=0x156&&on<=0x166)?on-0x156:17; }
 static void md_inventory(void)
 {   int a=g_status_actor; if(a<1||a>=U6_MAX_ACTORS) a=g_nparty?g_party[0].actor:1;
+    if(md_in_dream()){ a=1; g_status_actor=1; }
     md_top_box();
     const char*nm=g_party[member_index(a)].name; if(!is_party_member(a)&&a!=1) nm="?"; if(!nm[0]) nm="?";
     int cr=iv_cont_row(); if(cr<0||(g_ow.inv[cr].owner?g_ow.inv[cr].owner:1)!=a) g_iv_cont=0;
@@ -10247,21 +10272,27 @@ static void md_inventory(void)
     blit_tile(200,32,0x113,1); blit_tile(216,32,0x114,1); blit_tile(200,48,0x115,1); blit_tile(216,48,0x116,1);
     { int on=actor_objn(a); if(on>0) se_bkg_draw(9+md_doll_item(on),213-9,34); }   /* DOS: at (213,34) by the picture's hot spot, (9,0) in every MDINV doll */
     for(int sl=0;sl<EQ_NSLOTS;sl++){ int x=MD_IV_SLOT[sl][0], y=MD_IV_SLOT[sl][1], on=g_aready[a][sl];
-        if(on){ blit_tile(x,y,0x110,1); blit_tile(x,y,md_ptile(basetile(on)+(g_gl->ready_fr?g_gl->ready_fr(a,on):0)),1); }
-        else if(sl==EQ_ARM2 && g_aready[a][EQ_ARM] && equip_class(g_aready[a][EQ_ARM])==EQ_ARM2) blit_tile(x,y,0x112,1);
-        else blit_tile(x,y,0x111,1); }
-    { int on=actor_objn(a); blit_tile(272,16,0x110,1);
+        if(on){ blit_tile(x,y,md_dt(0x110),1); blit_tile(x,y,md_ptile(basetile(on)+(g_gl->ready_fr?g_gl->ready_fr(a,on):0)),1); }
+        else if(sl==EQ_ARM2 && g_aready[a][EQ_ARM] && equip_class(g_aready[a][EQ_ARM])==EQ_ARM2) blit_tile(x,y,md_dt(0x112),1);
+        else blit_tile(x,y,md_dt(0x111),1); }
+    { int on=actor_objn(a); blit_tile(272,16,md_dt(0x110),1);
       if(g_iv_cont&&cr>=0) blit_tile(272,16,md_ptile(g_ow.inv[cr].tile),1); else if(on>0) blit_tile(272,16,md_fig(on),1); }
     { int per=16, nr=iv_rows(a);
       if(g_inv_first>nr-per) g_inv_first=((nr-per+3)/4)*4;
       if(g_inv_first<0) g_inv_first=0;
       for(int k=0;k<per;k++){ int x=IVG_X+(k%4)*16, y=IVG_Y+(k/4)*16, idx=g_inv_first+k;
-          if(idx<nr){ const invitem_t*it=&g_ow.inv[g_iv_row[idx]]; blit_tile(x,y,0x110,1); blit_tile(x,y,md_ptile(it->tile),1);
+          if(idx<nr){ const invitem_t*it=&g_ow.inv[g_iv_row[idx]]; blit_tile(x,y,md_dt(0x110),1); blit_tile(x,y,md_ptile(it->tile),1);
               if(look_counted(it->obj_n) && it->qty>0) iv_count(x,y,it->qty); }
-          else blit_tile(x,y,0x111,1); } }
+          else blit_tile(x,y,md_dt(0x111),1); } }
     { int32_t eq=0; for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]) eq+=se_ready_weight(g_aready[a][sl]);
       ui_text(MDCELL(0,9),"E:",C_BLACK); iv_weight(184+16,80,(int)eq,md_str(a));
       ui_text(MDCELL(0,10),"I:",C_BLACK); iv_weight(184+16,88,(int)actor_carried(a),md_str(a)*2); }
+    if(md_in_dream()){ const uint8_t*b=g_md_berry[1]; char hb[8];   /* no buttons: the berries and the hit points (md_dream.md §3) */
+        if(b[0]&0x0f) blit_tile(184,96,0x120,1);
+        if(b[0]>>4){ blit_tile(200,96,0x121,1); if(b[1]&0x0f) blit_tile(200,96,0x122,1); }
+        else if(b[1]&0x0f) blit_tile(200,96,0x122,1);
+        ui_text(MDCELL(0,11),"HP:",C_BLACK); md_num(hb,"",g_ahp[1],3); ui_text(MDCELL(3,11),hb,md_hp_col(1));
+        if(g_pan_focus) blit_tile(g_pan_x,g_pan_y,TILE_TARGET_CURSOR,1); return; }
     md_buttons(1);
     if(g_pan_focus) blit_tile(g_pan_x,g_pan_y,TILE_TARGET_CURSOR,1); }
 #undef MDCELL
@@ -14400,6 +14431,7 @@ static void pool_absorb(const uint8_t *d, int32_t n, int32_t ol, int only)
             cur = rec + pl*8; loc = cur[0] & 0x18; }
         if(loc != 0x10 && loc != 0x18) continue;
         int owner = cur[1] | ((cur[2] & 3) << 8);
+        if(g_absorb_from >= 0){ if(owner != g_absorb_from) continue; owner = only; }   /* another's records as this one's (the dream self, md_dream.md §1) */
         if(owner < 1 || owner >= U6_MAX_ACTORS || !g_pooled[owner]) continue;   /* party only */
         int holder = -1;                                       /* the record it lies directly in */
         if(cur != b) holder = ((((b[2] >> 2) | ((b[3] & 0xf) << 6)) & 0x3f) << 10) | (b[1] | ((b[2] & 3) << 8));
@@ -14421,7 +14453,7 @@ static void pool_absorb(const uint8_t *d, int32_t n, int32_t ol, int only)
             if(ON_IS(hb[4] | ((hb[5] & 3) << 8), g_wko.spellbook)){
                 for(int bi=0;bi<nbr;bi++) if(bookrec[bi]==hl) book_add(bookrs[bi],b[7]);
                 continue; } }
-        { invitem_t it; it.seq=1; it.in=(uint16_t)(holder>=0?id_base+holder+1:0); it.id=(uint16_t)((is_holder(on)||ON_IS(on,g_on.staff))?id_base+o+1:0); it.owner = (uint8_t)owner; it.obj_n = (uint16_t)on; it.tile = (uint16_t)(basetile(on) + ((b[5] & 0xfc) >> 2));
+        { invitem_t it; it.seq=1; it.in=(uint16_t)(holder>=0?id_base+holder+1:0); it.id=(uint16_t)((is_holder(on)||ON_IS(on,g_on.staff)||(HAS_MD&&on==331))?id_base+o+1:0); it.owner = (uint8_t)owner; it.obj_n = (uint16_t)on; it.tile = (uint16_t)(basetile(on) + ((b[5] & 0xfc) >> 2));
           if(is_stackable(on)){ int q = (b[7] << 8) | b[6]; it.qty = (uint16_t)(q ? q : 1); it.quality = 0; }
           else { it.qty = b[6] ? b[6] : 1; it.quality = b[7]; }
           if(ON_IS(on,g_wko.spellbook)){ it.qty = 1; it.quality = 0; for(int bi=0;bi<nbr;bi++) if(bookrec[bi]==o) it.quality=bookrs[bi]; }
@@ -14445,7 +14477,7 @@ static int book_children(uint8_t *out,int nr,int set,int book)   /* contents of 
     return nr; }
 /* one row's records, and those of what it holds under it (holder = the record it lies in, -1: carried) */
 static int party_row_records(uint8_t *out,int nr,int k,int holder)
-{   const invitem_t *it = &g_ow.inv[k]; int own = it->owner ? it->owner : 1;
+{   const invitem_t *it = &g_ow.inv[k]; int own = it->owner ? (HAS_MD && it->owner==MD_DOWN ? 0 : it->owner) : 1;
     int on = it->obj_n, fr = (int)it->tile - basetile(on), st = holder<0?0x11:0x09, lx = holder<0?own:holder&0x3ff, ly = holder<0?0:(holder>>10)&0x3f;
     if(fr < 0 || fr > 63) fr = 0;
     if(g_wko.spellbook && on == g_wko.spellbook){ int book = nr;
@@ -14460,7 +14492,7 @@ static int party_row_records(uint8_t *out,int nr,int k,int holder)
 static int build_party_records(uint8_t *out)
 {
     int nr = 0, book = -1;
-    for(int a = 1; a < U6_MAX_ACTORS && nr < PARTY_REC_MAX; a++){      /* members, and those who left with their gear */
+    for(int a = HAS_MD && g_pooled[0] ? 0 : 1; a < U6_MAX_ACTORS && nr < PARTY_REC_MAX; a++){      /* members, and those who left with their gear (MD: the dream self, actor 0) */
         if(!g_pooled[a]) continue;
         for(int sl = 0; sl < EQ_NSLOTS && nr < PARTY_REC_MAX; sl++) if(g_aready[a][sl]){
             int fr = 0, q = 0; if(ON_IS(g_aready[a][sl],g_on.torch) && g_torch_fuel[a]){ fr = 1; q = g_torch_fuel[a]; }   /* a lit torch: frame 1 + fuel (usecode_use.md) */
@@ -14513,14 +14545,15 @@ static int do_save(const world_t *w)
     (void)objects_reconcile(w);
     if(raft>=0){ wobj_t*o=&g_wobj[raft]; o->alive=1; o->dirty=WOBJ_DIRTY_NEW; }   /* it sails on; landed, the next save writes it */
     uint8_t *d=g_savetmpl; int32_t off=g_objlist_off, n=g_savetmpl_len;
-    int aboard=veh_aboard();
+    int aboard=veh_aboard(), dream=md_in_dream();
+    if(dream) md_dream_unpack(w);                                /* DOS's layout: actor 0 the dream self (md_dream.md §1) */
     /* FULL objlist state: every party member's position (+ map level) + HP/Str/Dex/Int + experience.
      * The avatar (actor 1) uses the world position; companions use their live actor positions —
      * aboard a boat they are hidden inside it, so they travel with it (save_load.md §1). */
     for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor;
         if(a<1||a>=U6_MAX_ACTORS) continue;
         int ax,ay,az;
-        if(a==1||aboard){ ax=(int)w->px; ay=(int)w->py; az=w->level; }
+        if((a==1&&!dream)||aboard){ ax=(int)w->px; ay=(int)w->py; az=w->level; }
         else { ax=g_actx[a]; ay=g_acty[a]; az=(g_actz[a]==0xff)?w->level:g_actz[a]; }
         sav_set_actor_pos  (d, off, a, ax, ay, az);
         sav_set_actor_stats(d, off, a, g_ahp[a], g_astr[a], g_adex[a], g_aint[a]);
@@ -14538,7 +14571,16 @@ static int do_save(const world_t *w)
         for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && !g_adead[i] && !g_temp[i] && g_actz[i]!=0xff && !is_party_member(i))
             sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], g_actz[i]);
     sav_set_alcohol(d, off+OL_GLOB, g_alcohol);
-    if(IS_MD){ d[off+0x1d05]=g_md_dizzy; d[off+0x1d27]=g_md_female; memcpy(d+off+0x1d2f, g_md_berry, sizeof g_md_berry); }   /* formats/objlist.md §4b */
+    if(IS_MD){ d[off+0x1d05]=g_md_dizzy; d[off+0x1d27]=g_md_female; memcpy(d+off+0x1d2f, g_md_berry, sizeof g_md_berry);   /* formats/objlist.md §4b */
+        d[off+0x1d29]=(uint8_t)(dream?d[off+0x1d29]|0x10:d[off+0x1d29]&~0x10); d[off+0x1d2d]=(uint8_t)g_md_turn; d[off+0x1d2e]=0;   /* the dream (md_dream.md §1) */
+        d[off+0x1d53]=(uint8_t)g_mdd.area; d[off+0x1d54]=(uint8_t)(g_mdd.area>>8); d[off+0x1d03]=g_mdd.rx; d[off+0x1d04]=g_mdd.ry;
+        d[off+0x1d22]=g_mdd.foes; d[off+0x1d25]=g_mdd.kept_wt; d[off+0x1d4f]=g_mdd.wake_d; d[off+0x1d50]=g_mdd.wake_m;
+        d[off+0x1d51]=(uint8_t)g_mdd.wake_y; d[off+0x1d52]=(uint8_t)(g_mdd.wake_y>>8);
+        if(dream){ int on=actor_objn(0), fr=on>0?(int)g_atile[0]-basetile(on):0; if(fr<0||fr>63) fr=0;   /* actor 0, the dream self */
+            sav_set_actor_pos(d,off,0,(int)w->px,(int)w->py,w->level); sav_set_actor_stats(d,off,0,g_ahp[0],g_astr[0],g_adex[0],g_aint[0]);
+            sav_set_actor_exp(d,off,0,g_aexp[0]); d[off+0xff1]=(uint8_t)g_alevel[0];
+            if(on>0){ d[off+0x400]=(uint8_t)(on&0xff); d[off+0x401]=(uint8_t)(((on>>8)&3)|(fr<<2)); }
+            d[off+0x800]=(uint8_t)(d[off+0x800]|0x80); sav_set_actor_worktype(d,off,0,2); g_pooled[0]=1; } }
     sav_set_avatar_name(d, off, g_avatar_name[0] ? g_avatar_name : "Avatar");
     if(g_gl->ol_talk){ for(int i=0;i<256;i++){ d[off+g_gl->ol_talk+i]=g_cg.talk_flags[i]; d[off+g_gl->ol_talk_hi+i]=g_cg.talk_flags_hi[i]; } }   /* SE: its own places (converse.md §6c) */
     else sav_set_talk_state(d, off, g_cg.talk_flags, g_cg.on_quest, g_cg.knows_gargish);   /* conversation state */
@@ -14557,6 +14599,7 @@ static int do_save(const world_t *w)
             if(p>0){ int k=0; for(;k<13&&g_party[p].name[k];k++) d[off+0xf00+14*c+k]=(uint8_t)g_party[p].name[k]; for(;k<14;k++) d[off+0xf00+14*c+k]=0; }
             c++; }
         d[off+0xff0]=(uint8_t)c;
+      if(dream && c<16){ d[off+0xfe0+c]=0; for(int k=0;k<14;k++) d[off+0xf00+14*c+k]=d[off+0xf00+k]; }   /* MD: actor 0 after the members, not counted (md_dream.md §1) */
       if(IS_SE){                              /* SE: the raft as actor 0 */
         if(raft>=0){                                      /* actor 0 the raft (0x130f:0x21cb): 237 frame 3 where it is, its quantity as HP, in the party (worktype 2), after the members */
             sav_set_actor_pos(d,off,0,rx,ry,w->level);
@@ -14578,8 +14621,9 @@ static int do_save(const world_t *w)
       sav_set_trailer_date(d, n, yy, mo, dd, hh, mi); }         /* ScummVM's load menu shows when */
     /* the FILE: every chunk minus the pooled actors' records + the party's inventory rebuilt from
      * the live model (§6) — consumption, spent gold and received items persist */
-    {   static uint8_t party[PARTY_REC_MAX * 8]; int np = build_party_records(party);
-        return save_commit(w, d, n, party, np); }
+    {   static uint8_t party[PARTY_REC_MAX * 8]; int np = build_party_records(party), r = save_commit(w, d, n, party, np);
+        if(dream){ g_pooled[0]=0; md_dream_pack(g_actx[1],g_acty[1],g_actz[1]); g_actx[1]=w->px; g_acty[1]=w->py; g_actz[1]=(uint8_t)w->level; }
+        return r; }
 }
 
 /* ---- per-level object working set (map_levels.md §4b) -----------------------------------
@@ -14934,7 +14978,7 @@ static void party_recall(world_t*w,int forget,int tx,int ty,int se){
     sync_party_hp(); build_blocked(); moongates_update(w); if(!forget) view_dissolve(w,0); }
 /* the Avatar at 0 HP (combat.md §3d): Lord British's resurrection in the throne room */
 static void u6_avatar_death(world_t*w);
-static void avatar_death(world_t*w){ if(g_gl->avatar_death) g_gl->avatar_death(w); else g_game_over=1; }
+static void avatar_death(world_t*w){ if(md_in_dream()){ md_dream_self_dies(w); return; } if(g_gl->avatar_death) g_gl->avatar_death(w); else g_game_over=1; }
 static void u6_avatar_death(world_t*w)
 {
     music_stop_all();
@@ -14962,6 +15006,7 @@ static int party_deaths(world_t*w){
             changed=1; } }
     if(g_solo_m && (g_ahp[1]==0 || g_ahp[g_solo_m]==0)) solo_end(w);   /* whoever fell is back in its own slot first */
     if(g_ahp[1]==0 && !g_game_over){ avatar_death(w); changed=1; }
+    if(IS_MD && md_dream_pending(w)) changed=1;                    /* what a death in a dream set going (md_dream.md §7) */
     return changed; }
 /* ---- runes, potions, the gem (docs/rules/usecode_use.md) --------------------------------- */
 static const char *const MANTRA[8]={"AHM","MU","RA","BEH","CAH","SUMM","OM","LUM"};
@@ -15296,7 +15341,7 @@ static int step_triggers(world_t *w)
 {
     eggs_update(w,0);                                              /* a new 8x8 block? (eggs.md §2) */
     if(g_veh_kind) return 0;
-    if(IS_MD){ int r=md_step_levels(w); if(r>=0) return r; }       /* MD: md_levels.md §1 */
+    if(IS_MD){ int r=md_step_levels(w); if(r>=0) return r; r=md_dream_step(w); if(r>=0) return r; }   /* MD: md_levels.md §1, md_dream.md §4a */
     int idx=objworld_at(&g_ow, w->px, w->py); if(idx<0) return 0;
     int on=g_wobj[idx].obj_n;
     if(on_in(g_on.moongate,2,on)) return enter_moongate(w,idx);   /* a moongate (moongates.md §2/§3) */
@@ -15450,6 +15495,7 @@ static int load_game(world_t *w)
     sched_settle();
     se_remains_sync(w);                                           /* SE's dead lie as their remains again */
     md_power_load();                                              /* MD's machines, canals and lamps as the flags say (md_power.md §2e) */
+    if(IS_MD) md_dream_resume(w);                                 /* saved in a dream (md_dream.md §1) */
     msgcat(0, "Game restored.");
     return 1;
 }
@@ -18111,7 +18157,7 @@ static int md_h_ready(int n){
 static const uint16_t MD_RUSTDOORS[6]={179,227,421,152,219,222};
 /* a dream's puzzle solved (§3j, §3n): the dreamer's talk flag 0x40 and their talk; then DOS rescues them from the
  * dream and the party wakes (0x2f5f:0x25, 0x2a: md_events §3, §2), built with the dream (item 13h) */
-static int md_dream_free(int a){ g_cg.talk_flags[a]|=0x40; se_talk_open(a); return 1; }   /* the talk entry (0x576d7) opens it without the player's checks */
+static int md_dream_free(int a){ g_cg.talk_flags[a]|=0x40; md_dream_talk_then(a,0x100|a); return 1; }   /* the talk entry (0x576d7) opens it without the player's checks */
 static int md_h_pour(int n){
     int idx=g_mdu.idx, row=g_mdu.row, ra=g_mdu.ra, rs=g_mdu.rs, on=mdth_on(idx,row,ra,rs);
     int fr=idx>=0?se_frame(idx):row>=0?(int)g_ow.inv[row].tile-basetile(on):0;
@@ -18204,7 +18250,6 @@ static int md_h_play(int n){
 #define MD_POWER  g_cg.talk_flags[115]   /* 0x04 the underground power, 0x10 the surface power (md_power.md §1) */
 #define MD_COAL   g_cg.talk_flags[113]   /* 0x08 the underground power runs on the coal only */
 #define MD_CANALS g_cg.talk_flags[118]   /* 0x20 water pressure, 0x40 the canals working, 0x80 their water moved on */
-static int g_md_turn;                     /* DS:0x16ae: the walking directions turned by eighths (the dream lever; its effect is 13j's) */
 static int md_machine_tile(int t){ static const int16_t B[4]={188,191,432,435}; for(int k=0;k<4;k++) if(t>=basetile(B[k])&&t<basetile(B[k]+1)) return 1; return 0; }
 static int md_canal_tile(int t){ return (t>=16&&t<=23)||(t>=192&&t<=195); }   /* 222c:8 */
 static void md_keep(int j){ if(g_wobj[j].dirty!=WOBJ_DIRTY_DROPPED && g_wobj[j].dirty!=WOBJ_DIRTY_NEW) g_wobj[j].dirty=WOBJ_DIRTY_STATE; g_view_ct++; }
@@ -18369,7 +18414,10 @@ static int md_lever_doors(int li,int n){   /* kinds 1 and 2 (0x54496) */
         if((t==227&&!(MD_POWER&0x04))||(t==179&&!(MD_POWER&0x10))){ msgcat(n,"the lever seems stuck."); return 0; }
         md_set_fr(door,on,(f&2)+5); md_show_step(); sfx_play(49,0);    /* moving, the door's sound */
         if(f<4){ md_set_fr(door,on,(f&2)+9); v=1; }
-        else { md_set_fr(door,on,(f&2)+1); v=0; }                       /* (shut on the dreamed minotaur: item 13j) */
+        else { md_set_fr(door,on,(f&2)+1); v=0;
+            if(md_in_dream() && g_mdd.area==0x44 && !(g_cg.talk_flags[84]&0x40))     /* shut on the dreamed minotaur: Tiffany is freed (md_use.md §3u) */
+                for(int a=192;a<U6_MAX_ACTORS;a++){ int ax,ay; if(g_atile[a]==0xffff||actor_objn(a)!=398||(int)g_actz[a]!=(int)g_wp->level||!actor_where(a,&ax,&ay)) continue;
+                    if(ax>=55&&ay<=55){ sfx_play(49,0); for(int k=0;k<nl;k++) md_set_fr(lv[k],g_wobj[lv[k]].obj_n,v); build_blocked(); md_tiffany_freed(); return 1; } } }
         sfx_play(49,0); }
     for(int k=0;k<nl;k++) md_set_fr(lv[k],g_wobj[lv[k]].obj_n,v);
     build_blocked(); sfx_play(17,0); return 1; }
@@ -18432,7 +18480,8 @@ static int md_lever_dream(int li,int n){   /* kind 21 (0x54976) */
     switch(g_wobj[li].qty&0xff){
     case 1: if(g_md_turn){ msgcat(n,"The world returns to normal."); g_md_turn=0; } else { msgcat(n,"You feel a strange disorientation."); g_md_turn=4; }
             md_set_fr(li,g_wobj[li].obj_n,g_md_turn?1:0); build_blocked(); sfx_play(17,0); return 1;
-    case 2: case 3: msgcat(n,"Nothing happens."); return 0;               /* a dream (2f5f:20, 2f5f:34): item 13j */
+    case 2: (void)n; md_dream_enter((world_t*)g_wp,0,use_actor(),0); return 1;   /* the acting member dreams (2f5f:20) */
+    case 3: md_dream_enter((world_t*)g_wp,0,1,1); return 1;                    /* the second dream (2f5f:34) */
     default: msgcat(n,"Strangely, the lever does nothing at all!"); return 0; } }
 static int md_h_lever(int n){   /* rule 24 (md_use.md §3u): the lever's quality is its kind, its quantity its number */
     int li=g_mdu.idx; if(li<0){ msgcat(n,"Nothing happens."); return 0; }
@@ -18446,7 +18495,8 @@ static int md_h_lever(int n){   /* rule 24 (md_use.md §3u): the lever's quality
 static int g_md_tf_a=-1, g_md_tf_and=0xff;   /* a talk flag DOS sets for one conversation and puts back after (§3z) */
 static int md_talk_flagged(int who,int a,int set,int keep){ g_cg.talk_flags[a]|=(uint8_t)set; g_md_tf_a=a; g_md_tf_and=keep; se_talk_open(who); return 0; }
 static void md_talk_done(void){ if(g_md_tf_a>=0){ g_cg.talk_flags[g_md_tf_a]&=(uint8_t)g_md_tf_and; g_md_tf_a=-1; }
-    if(g_md_defer){ int d=g_md_defer; g_md_defer=0; if(d==10) md_scene(10,0); else if(d==9) md_finale(); } }   /* the deferred actions 9, 10 */
+    if(g_md_defer){ int d=g_md_defer; g_md_defer=0; if(d==10) md_scene(10,0); else if(d==9) md_finale(); else if(HAS_MD) md_dream_deferred(d); }   /* the deferred actions (converse.md §6e) */
+    if(HAS_MD && g_mdd_after) md_dream_after_talk(); }
 static int md_h_switchbar(int n){   /* rule 4 (§3v) */
     int s=g_mdu.on_idx, r=g_mdu.on_row, q=s>=0?g_wobj[s].quality:r>=0?g_ow.inv[r].quality:0, t=-1;
     if(q==1){ if(s>=0) t=obj_idx_at((g_wobj[s].x-1)&1023,(g_wobj[s].y-1)&1023,413);
@@ -18613,9 +18663,11 @@ static int md_h_pod(int n){   /* rule 20 (0x5b99d) */
     fr=(int)g_wobj[s].tile-basetile(251);
     if(fr!=3){ msgcat(n,fr<3?"It is not fully grown.":"The pod is already open."); return 0; }
     x=g_wobj[s].x; y=g_wobj[s].y; q=g_wobj[s].quality;
+    if(md_in_dream()){ md_set_fr(s,251,4); g_actx[86]=(uint16_t)x; g_acty[86]=(uint16_t)y; g_actz[86]=(uint8_t)g_wp->level; g_amoved[86]=1;   /* Carver's garden (md_dream.md §11) */
+        g_cg.talk_flags[86]|=0x88; build_blocked(); se_talk_open(86); return 1; }
     obj_destroy(s); (void)temp_obj_new(251,4,x,y,q);                       /* opened, and temporary: not saved */
     (void)persist_obj_new(291,0,x,y,0); msgcat(n,"An unconscious Martian falls out of the pod.");
-    g_cg.talk_flags[97]|=0x08; build_blocked(); return 1; }                /* (in a dream: actor 86 and its talk, 13j) */
+    g_cg.talk_flags[97]|=0x08; build_blocked(); return 1; }
 static int md_h_pile(int n){ if(g_mdu.on_idx<0){ msgcat(n,"It has no effect."); return 0; } return md_pile_move(g_mdu.on_idx,n); }
 static int md_h_load(int n){ if(g_mdu.on_idx<0||g_mdu.to_idx<0){ msgcat(n,"It has no effect."); return 0; } return md_load(g_mdu.on_idx,g_mdu.to_idx,n); }
 static int md_h_bury(int n){ if(g_mdu.on_idx<0){ msgcat(n,"It has no effect."); return 0; } return md_bury(g_mdu.on_idx,n); }
@@ -18707,7 +18759,7 @@ static int md_h_turn(int n){   /* rule 31 (0x5f8a2) */
     build_blocked(); return 1; }
 static int g_md_bk_idx=-1, g_md_bk_row=-1;                                /* the bucket asking `Dump out the ice?` */
 static void md_bucket_dump(void){ if(g_md_bk_idx>=0||g_md_bk_row>=0) mdth_set_frame(g_md_bk_idx,g_md_bk_row,0); g_md_bk_idx=g_md_bk_row=-1; }
-static int md_in_dream(void){ return 0; }                                 /* DS:0x16aa bit 0x10 (the dreams, item 13j) */
+static int md_in_dream(void){ return HAS_MD && g_mdd.on; }                /* DS:0x16aa bit 0x10 (rules/md_dream.md) */
 static int md_h_bucket(int n){   /* rule 42 (0x5ff82) */
     int bi=g_mdu.idx, br=g_mdu.row, fr=mdth_frame(bi,br), s=g_mdu.on_idx, a=g_mdu.on_act, on=s>=0?g_wobj[s].obj_n:-1, ok=1;
     int ground=s<0&&a<0&&g_mdu.on_row<0&&g_mdu.on_ra<0, x=ground?g_mdu.on_tx:s>=0?g_wobj[s].x:-1, y=ground?g_mdu.on_ty:s>=0?g_wobj[s].y:-1;
@@ -18882,14 +18934,28 @@ static int md_box_find(int cx,int cy,int on,int frame){   /* the last object of 
         if(frame>=0 && se_frame(j)!=frame) continue;
         dx=md_wrap(g_wobj[j].x-cx); dy=md_wrap(g_wobj[j].y-cy); if(dx>=-5&&dx<=5&&dy>=-5&&dy<=5) r=j; }
     return r; }
+static int g_mdd_mx, g_mdd_my;                 /* the dream machine's seat (289) while its scene plays */
+static void md_panel_martian(void)             /* after the scene 2f75:52: actor 33's talk, then the Martian is out of the machine */
+{   g_md_defer=200; se_talk_open(33); if(!g_talking) md_dream_deferred(200); }
+static void md_panel_metal(void){ g_md_defer=201; se_talk_open(6); if(!g_talking) md_dream_deferred(201); }
 static int md_panel_dream(int cab,int n){   /* 4, the dream machines (0x5d843): the checks; what follows is the dreams' (item 13j) */
     int cx=g_wobj[cab].x, cy=g_wobj[cab].y, pu, m, d100, d288;
     if(g_cg.talk_flags[70]&0x08){ msgcat(n,"The dream machines seem to have ceased functioning."); return 0; }
     pu=md_box_find(cx,cy,290,1); m=md_box_find(cx,cy,289,-1); d100=md_box_find(cx,cy,100,-1); d288=md_box_find(cx,cy,288,-1);
     if(pu<0||d288<0||d100<0){ msgcat(n,"The machine does not work."); return 0; }
-    if(m>=0 && (obj_idx_at(g_wobj[m].x,g_wobj[m].y,291)>=0 || obj_idx_at(g_wobj[m].x,g_wobj[m].y,287)>=0)){ msgcat(n,"Nothing happens."); return 0; }   /* the Martian, the metal woman: 13j */
+    if(m>=0 && obj_idx_at(g_wobj[m].x,g_wobj[m].y,291)>=0){                  /* an unconscious Martian */
+        if((g_cg.talk_flags[33]&0x04) || !(g_cg.talk_flags[97]&0x10)){ msgcat(n,"It has no effect."); return 0; }
+        g_mdd_mx=g_wobj[m].x; g_mdd_my=g_wobj[m].y; md_scene(5,md_panel_martian); return 1; }
+    if(m>=0 && obj_idx_at(g_wobj[m].x,g_wobj[m].y,287)>=0){                  /* the metal woman */
+        if(!g_wobj[obj_idx_at(g_wobj[m].x,g_wobj[m].y,287)].quality){ msgcat(n,"It has no effect."); return 0; }
+        g_mdd_mx=g_wobj[m].x; g_mdd_my=g_wobj[m].y; md_scene(12,md_panel_metal); return 1; }
     if(m<0 || md_live_at(g_wobj[m].x,g_wobj[m].y)<0){ msgcat(n,"There is nobody sitting in the machine."); return 0; }
-    msgcat(n,"Nothing happens."); return 0; }                            /* a dream: 13j */
+    { world_t*w=(world_t*)g_wp; int sitter=md_live_at(g_wobj[m].x,g_wobj[m].y), q=g_wobj[d288].quality;
+      if(w->level!=0){ md_dream_wake(w); return 1; }                       /* (2f5f:2a) */
+      if(q<2) g_cg.talk_flags[96]|=0x08;
+      if(q!=3){ md_dream_enter(w,q,sitter,0); return 1; }
+      if(g_cg.talk_flags[70]&0x01){ md_dream_enter(w,q,sitter,1); return 1; }
+      msgcat(n,"The machine does not work."); return 0; } }
 static void md_chsheket_talk(void){ (void)md_talk_flagged(6,6,0x22,0xdf); }   /* its flag 0x20 cleared after */
 static int md_panel_sprayer(int cab,int n){   /* 5, the sprayer (0x5dbaf) */
     int sp=md_box_find(g_wobj[cab].x,g_wobj[cab].y,276,-1), q, who;
@@ -18981,6 +19047,46 @@ static int md_h_spray(int n){   /* rule 49 (0x5e108) */
         build_blocked(); return 1; }
     #undef MDGUN_SET
     msgcat(n,"It has no effect."); return 1; }
+static int md_h_hoard(int n){   /* rule 54 (0x5eaf5; md_use.md §3an) */
+    int a=use_actor(), bi=g_mdu.idx, ax=g_wp->px, ay=g_wp->py, bx, by, dx, dy, d, it;
+    if(bi<0){ msgcat(n,"Nothing happens."); return 0; }
+    if(a<0||a>=16||!(g_md_berry[a][0]>>4)){ msgcat(n,"You lack the mental power to affect the dreamstuff hoard."); return 0; }
+    if(a!=1) (void)actor_pos(a,&ax,&ay);
+    bx=g_wobj[bi].x; by=g_wobj[bi].y; dx=md_wrap(bx-ax); dy=md_wrap(by-ay); if(dx<0) dx=-dx; if(dy<0) dy=-dy;
+    if((dx>1||dy>1) && !missile_reaches(g_wp,ax,ay,bx,by)){ msgcat(n,"Blocked!"); return 0; }
+    if(carry_over(a,obj_weight10(331,1))){ msgcat(n,"You are carrying too much already."); return 0; }
+    d=md_give(a,331,0,1,0,0); if(d<0) return 0;
+    if((dx>1||dy>1) && !g_look_test && !g_bot){ int lx,ly; missile_fly(g_wp,bx,by,ax,ay,basetile(331),&lx,&ly); fx_clear(g_wp); }
+    n=msgcat(n,"You pull some of the dreamstuff from the hoard.");
+    it=g_wobj[bi].quality?313:se_rand(49,56);
+    if(md_give(a,it,0,1,0,d)>=0 || g_ow.ninv<=OBJ_INV_MAX){ g_wobj[bi].quality=0; md_keep(bi); }
+    return 1; }
+static int md_h_dreamstuff(int n){   /* rule 53 (0x5ec36; md_use.md §3an) */
+    int idx=g_mdu.idx, row=g_mdu.row, hi=-1, hr=-1, on, fr, q; char nm[32];
+    sfx_play(50,0); n=msgcat(n,"You imagine ");
+    if(idx>=0) hi=md_first_in(idx);
+    else if(row>=0 && g_ow.inv[row].id) for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].in==g_ow.inv[row].id){ hr=r; break; }
+    if(hi<0 && hr<0){ msgcat(n,"nothing!"); return 1; }
+    on=hi>=0?g_wobj[hi].obj_n:g_ow.inv[hr].obj_n; fr=hi>=0?se_frame(hi):(int)g_ow.inv[hr].tile-basetile(on); q=hi>=0?g_wobj[hi].quality:g_ow.inv[hr].quality;
+    if(on<342){                                                           /* a thing: it takes the dreamstuff's place */
+        obj_name(hi>=0?g_wobj[hi].tile:g_ow.inv[hr].tile,nm,sizeof nm); n=msgcat(n,nm); msgcat(n,"\n");
+        if(hi>=0){ wobj_t*o=&g_wobj[hi]; o->parent=WOBJ_PARENT_NONE; o->alive=1; o->x=g_wobj[idx].x; o->y=g_wobj[idx].y;
+            if(o->dirty!=WOBJ_DIRTY_NEW && !is_temp_obj(hi)) o->dirty=WOBJ_DIRTY_STATE;
+            obj_destroy(idx); }
+        else { g_ow.inv[hr].in=g_ow.inv[row].in; g_ow.inv[hr].owner=g_ow.inv[row].owner; pack_row_take(row,1); }
+        build_blocked(); return 1; }
+    {   world_t*w=(world_t*)g_wp; int s=md_hatch_creature(w,(int)w->px,(int)w->py,on), M=(w->level==0?U6_SURFACE_TILES:256)-1, placed=0;   /* a creature */
+        if(s>=0){ md_actor_frame(s,fr);
+            for(int d=0;d<8&&!placed;d++){ int nx=((int)w->px+D8X[d])&M, ny=((int)w->py+D8Y[d])&M;
+                g_mover=s; placed=mover_can_enter(w,nx,ny)&&!npc_occupied(s,nx,ny); g_mover=-1;
+                if(placed){ g_actx[s]=(uint16_t)nx; g_acty[s]=(uint16_t)ny; } }
+            if(!placed) placed=md_scatter(w,s,0); }
+        if(s<0||!placed){ if(s>=0){ g_atile[s]=0xffff; g_temp[s]=0; } msgcat(n,"nothing!"); }
+        else { if(hi>=0?!is_temp_obj(hi):1) g_temp[s]=0;
+            if(q>=1&&q<=4){ md_set_align(s,(q-1)<<5); md_set_wt(s,q); g_cmode[s]=(uint8_t)q; }
+            actor_name(s,nm,sizeof nm); n=msgcat(n,nm); msgcat(n,"\n"); }
+        if(hi>=0){ obj_destroy(hi); obj_destroy(idx); } else { pack_row_take(hr,1); { int r2=row>hr?row-1:row; pack_row_take(r2,1); } }
+        build_blocked(); return 1; } }
 static int md_h_oxium(int n){   /* rule 50 (0x5e5e8) */
     int a=use_actor(), bi=g_mdu.idx, ax=g_wp->px, ay=g_wp->py, bx, by, dx, dy;
     if(bi<0){ msgcat(n,"Nothing happens."); return 0; }
@@ -19291,6 +19397,8 @@ static int md_use_run(int r,int n){
     case 58: return md_h_harvest(n);
     case 59: return md_h_plant_seed(n);
     case 52: return md_h_headgear(n);
+    case 53: return md_h_dreamstuff(n);
+    case 54: return md_h_hoard(n);
     case 65: return md_h_heartstone(n);
     case 73: return md_h_mechman(n);
     case 25: return md_h_cannon(n);
@@ -19455,6 +19563,7 @@ static int md_dying(int id,int temp)
     if(id==54||id==59){ g_cg.talk_flags[59]|=0x02; for(int a=51;a<=62;a++) if(a!=id && g_atile[a]!=0xffff && !g_adead[a]){ g_align_hostile[a]=1; g_achaos[a]=0; g_agood[a]=0; g_wt_force[a]=8; } }
     if(id==18||id==26){ int n=msg_tail(); msgcat(n,"You have killed someone whose help you need to win the game!"); }
     if(id==91) g_cg.talk_flags[91]|=0x10;
+    md_dream_count(id,on);                                                    /* a dream's fight (md_dream.md §7) */
     if(actor_where(id,&x,&y)) md_blood(x,y,md_rowf(id));
     return monster_remains_md(actor_objn(id),own_frame(id),&fr)==0; }
 static int md_wound_to(int def){ if(md_unharmed(def)){ g_ahp[def]=255; return -1; } return def; }
@@ -19631,9 +19740,10 @@ static int md_m60(const world_t*w,int att,int tx,int ty)
     id=actor_on(w,lx,ly);
     if(id<0 || id==att) return 1;
     sfx_play(11,0);
-    if(id==102){ md_flash(id,0); g_cg.talk_flags[70]|=0x08; return 1; }          /* Raxachk: a scene and you wake (item 13j) */
+    if(id==102){ md_flash(id,0); md_pause(500); md_scene(9,md_crystal_end); return 1; }   /* Raxachk: the scene 2f75:66, you wake, actor 70's flag 0x08 (md_dream.md §11) */
     md_hurt(0,254,id,-1,att,1);
     return 1; }
+static void md_crystal_end(void){ if(g_wp && md_in_dream()) md_dream_wake((world_t*)g_wp); g_cg.talk_flags[70]|=0x08; }
 static int md_blow(const world_t*w,int att,int wobj,int tx,int ty,int dist,int pl)
 {   int wk=wobj?wobj:actor_objn(att), one, many, ax, ay, M=(w->level==0?U6_SURFACE_TILES:256)-1;
     if(dist>weapon_range(wk)){ if(pl){ msgcat(msg_tail(),"Out of range!"); } return 0; }
@@ -19898,6 +20008,7 @@ static void md_wt_hidden(const world_t*w,int i)
 /* 0x13: the dust devil (0xc622): a step anywhere, a wound to all on its new tile */
 static void md_wt_dust(const world_t*w,int i)
 {   pay(i,5);
+    if(md_in_dream() && g_mdd.area==0x44 && actor_objn(i)==398){ if(!se_rand(0,1)) return; md_pause(250); }   /* the dreamed minotaur: a coin, the shake (a pause here) or it stops (§9b) */
     (void)try_dir(w,i,se_rand(0,7));
     for(int j=0;j<U6_MAX_ACTORS;j++){ int jx,jy; if(j==i||g_atile[j]==0xffff||!g_ahp[j]||!actor_where(j,&jx,&jy)) continue;
         if(jx!=g_actx[i]||jy!=g_acty[i]||(int)g_actz[j]!=(int)g_actz[i]||md_unharmed(j)) continue;
@@ -20088,6 +20199,619 @@ static void md_wt_coal(const world_t*w,int i,int wt)
 static int md_actor_tile(int i)
 {   int on=actor_objn(i);
     return (on==370||on==372||on==373||on==362||on==254||on==386||on==424) ? (int)g_atile[i] : -1; }
+/* ==== Martian Dreams' dream world (rules/md_dream.md; item 13j) ==========================================
+ * DOS's dream self is actor 0. While dreaming the engine keeps it in slot 1, which the whole engine reads as the
+ * one it plays (as Solo does with a member), and the Avatar in slot 0; the party list and the Avatar's things wait
+ * aside (DOS keeps the members where they stand and makes actor 0 the acting member, §1). A save made in a dream is
+ * written in DOS's layout: md_dream_unpack before, md_dream_pack after. */
+static struct { int actor, hp; char name[16]; } g_mdd_party[MAXPARTY]; static int g_mdd_np;
+static invitem_t g_mdd_rows[OBJ_INV_MAX]; static int g_mdd_nrows;          /* the Avatar's things while it dreams */
+static struct { int16_t i; uint8_t st; } g_mdd_tst[8]; static int g_mdd_nt; /* the status of the teleporters made here */
+static void md_dream_swap01(void)
+{
+#define DS01(x) do{ char t_[sizeof x[0]]; memcpy(t_,&x[0],sizeof t_); memcpy(&x[0],&x[1],sizeof t_); memcpy(&x[1],t_,sizeof t_); }while(0)
+    DS01(g_atile); DS01(g_abase); DS01(g_atpd); DS01(g_facing); DS01(g_walkf); DS01(g_amoved); DS01(g_ahp); DS01(g_astr); DS01(g_adex);
+    DS01(g_aint); DS01(g_aweapon); DS01(g_aready); DS01(g_aac); DS01(g_torch_fuel); DS01(g_amaxhp); DS01(g_aflee); DS01(g_cmode);
+    DS01(g_aexp); DS01(g_alevel); DS01(g_poison); DS01(g_paralyze); DS01(g_protect); DS01(g_curse); DS01(g_charm); DS01(g_ally);
+    DS01(g_abook); DS01(g_amana); DS01(g_amaxmana); DS01(g_ainvis); DS01(g_adead); DS01(g_asleep); DS01(g_md_q); DS01(g_md_n);
+    DS01(g_aready_id); DS01(g_aseq); DS01(g_md_freeze); DS01(g_md_gasp); DS01(g_md_berry); DS01(g_align_hostile);
+    DS01(g_hostile); DS01(g_alert); DS01(g_agood); DS01(g_achaos); DS01(g_pts); DS01(g_temp); DS01(g_wt_keep); DS01(g_wt_force); DS01(g_sched_st);
+#undef DS01
+}
+/* the dream's engine state -> DOS's: slot 0 the dream self (at the camera's place), slot 1 the Avatar at its own */
+static void md_dream_unpack(const world_t*w)
+{   uint16_t ax=g_actx[0], ay=g_acty[0]; uint8_t az=g_actz[0];
+    md_dream_swap01();
+    g_actx[1]=ax; g_acty[1]=ay; g_actz[1]=az; g_actx[0]=w->px; g_acty[0]=w->py; g_actz[0]=(uint8_t)w->level;
+    for(int r=0;r<g_ow.ninv;r++) if((g_ow.inv[r].owner?g_ow.inv[r].owner:1)==1) g_ow.inv[r].owner=MD_DOWN;
+    for(int r=0;r<g_mdd_nrows && g_ow.ninv<OBJ_INV_MAX;r++) g_ow.inv[g_ow.ninv++]=g_mdd_rows[r];
+    g_mdd_nrows=0;
+    g_nparty=g_mdd_np; memcpy(g_party,g_mdd_party,sizeof g_party); }
+/* DOS's layout -> the dream's engine state; (ax,ay,az) the Avatar's place */
+static void md_dream_pack(int ax,int ay,int az)
+{   memcpy(g_mdd_party,g_party,sizeof g_party); g_mdd_np=g_nparty; g_mdd_nrows=0;
+    { int k=0; for(int r=0;r<g_ow.ninv;r++){ invitem_t it=g_ow.inv[r]; int o=it.owner?it.owner:1;
+          if(o==1){ if(g_mdd_nrows<OBJ_INV_MAX) g_mdd_rows[g_mdd_nrows++]=it; continue; }
+          if(o==MD_DOWN) it.owner=1;
+          g_ow.inv[k++]=it; }
+      g_ow.ninv=k; }
+    md_dream_swap01();
+    g_actx[0]=(uint16_t)ax; g_acty[0]=(uint16_t)ay; g_actz[0]=(uint8_t)az;
+    g_nparty=1; g_party[0].actor=1; g_party[0].hp=g_ahp[1]; memcpy(g_party[0].name,g_mdd_party[0].name,16);   /* DOS copies slot 0's name */
+    g_status_actor=1; g_show_inv=1; g_iv_cont=0; g_inv_first=0; }
+/* the Avatar's maximum hit points (7d1:64e with 1), wherever its data is now */
+static int md_avatar_max(void){ int a=g_mdd.on?0:1, m=2*g_astr[a]+24*(g_alevel[a]>0?g_alevel[a]:0); return m<1?1:m>255?255:m; }
+/* an actor's original picture (DOS's far table DS:-0x4af8): the new game's */
+static void md_orig_pic(int a,int*on,int*fr){ *on=g_actors[a].obj_n; *fr=g_actors[a].frame; }
+static void md_set_pic(int s,int on,int fr){ int base; if(on<=0) return; g_atpd[s]=(uint8_t)npc_base_fc(basetile(on),&base); g_abase[s]=(uint16_t)base; g_atile[s]=(uint16_t)(basetile(on)+fr); }
+/* the party (the dream self) to (x,y,z); the members stay where they stand */
+static int md_dream_go(world_t*w,int x,int y,int z)
+{   int M=(z==0?U6_SURFACE_TILES:256)-1;
+    if(z!=(int)w->level){ int lv0=w->level; uint16_t px0=w->px, py0=w->py;
+        if(!g_savetmpl) return 0;
+        (void)objects_reconcile(w);
+        w->level=(uint8_t)z; w->px=(uint16_t)(x&M); w->py=(uint16_t)(y&M);
+        if(level_decode(g_savetmpl,g_savetmpl_len,w->level,0)<0){ w->level=(uint8_t)lv0; w->px=px0; w->py=py0;
+            (void)level_decode(g_savetmpl,g_savetmpl_len,lv0,0); build_blocked(); msgcat(0,"Not enough memory to change level."); return 0; }
+        g_cur_level=w->level; se_sfx_stop_all(); g_mdd_nt=0; }
+    else { w->px=(uint16_t)(x&M); w->py=(uint16_t)(y&M); }
+    g_avatar_hide=0; build_blocked(); eggs_update(w,1); (void)g_tmpdm_invalidate(); return 1; }
+/* the move for scenes (md_levels.md §5) on this level, in a mode: 1 the sound 51 and a dissolve */
+static void md_dream_move(world_t*w,int x,int y,int mode)
+{   if(mode==1) sfx_play(51,0);
+    (void)md_dream_go(w,x,y,(int)w->level);
+    if(mode==1) view_dissolve(w,0); }
+/* the dream self's things: deleted (1b09:4963 with 0) */
+static void md_dself_clear(void)
+{   int k=0; for(int r=0;r<g_ow.ninv;r++){ if((g_ow.inv[r].owner?g_ow.inv[r].owner:1)==1) continue; g_ow.inv[k++]=g_ow.inv[r]; }
+    g_ow.ninv=k; g_iv_cont=0; g_inv_first=0;
+    for(int sl=0;sl<EQ_NSLOTS;sl++){ g_aready[1][sl]=0; g_aready_id[1][sl]=0; g_md_q[1][sl]=0; g_md_n[1][sl]=0; }
+    equip_refold(1); }
+/* a thing given to the dream self (1b09:12ee with status 0x10): its row's id when it can hold things */
+static int md_give(int a,int on,int fr,int qty,int q,int in)      /* a thing into actor a's pack, inside the row with id `in` (0: loose); its id */
+{   if(g_ow.ninv>=OBJ_INV_MAX){ msgcat(msg_end(),"Aargh!\n"); return -1; }
+    invitem_t*v=&g_ow.inv[g_ow.ninv++]; memset(v,0,sizeof *v);
+    v->seq=1; v->obj_n=(uint16_t)on; v->tile=(uint16_t)(basetile(on)+fr); v->qty=(uint16_t)(qty?qty:1); v->quality=(uint8_t)q; v->owner=(uint8_t)a; v->in=(uint16_t)in;
+    if(is_holder(on)||on==331) v->id=(uint16_t)++g_inv_next;           /* dreamstuff holds what it will become (md_use.md §3an) */
+    return v->id; }
+static int md_dself_give(int on,int fr,int qty,int q,int in){ return md_give(1,on,fr,qty,q,in); }
+static void md_dself_heal(void){ g_ahp[1]=(uint8_t)md_avatar_max(); g_party[0].hp=g_ahp[1]; }
+/* a made object kept (its temporary bit cleared) or not; failing: `Aargh!` */
+static int md_mk(int on,int fr,int x,int y,int q,int kept)
+{   int i=kept?persist_obj_new(on,fr,x,y,q):temp_obj_new(on,fr,x,y,q);
+    if(i<0) msgcat(msg_end(),"Aargh!\n"); return i; }
+static int md_mk_in(int h,int on,int fr,int qty,int q,int kept)    /* made inside holder h */
+{   if(h<0) return -1;
+    int i=md_mk(on,fr,g_wobj[h].x,g_wobj[h].y,q,kept); if(i<0) return -1;
+    g_wobj[i].alive=0; g_wobj[i].parent=(uint16_t)h; g_wobj[i].qty=(uint16_t)qty; return i; }
+static int md_mk_q(int on,int x,int y){ int i=md_mk(on,se_rand(0,2),x,y,0,1); if(i>=0) g_wobj[i].qty=3; return i; }   /* a pitcher (frame 0-2, 3) */
+static void md_mk_n(int on,int x,int y,int n){ int i=md_mk(on,0,x,y,0,1); if(i>=0) g_wobj[i].qty=(uint16_t)n; }        /* a pile of n */
+static void md_del_with(int i)                                       /* deleted with what it holds (1b09:1872) */
+{   for(int j=0;j<(int)g_ow.nobjs;j++) if(j!=i && !g_wobj[j].alive && g_wobj[j].parent==(uint16_t)i && g_wobj[j].dirty!=WOBJ_DIRTY_DESTROYED) md_del_with(j);
+    obj_destroy(i); }
+static int md_first_in(int h){ for(int j=0;j<(int)g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)h && g_wobj[j].dirty!=WOBJ_DIRTY_DESTROYED) return j; return -1; }
+static int md_in_box(const wobj_t*o,int x0,int y0,int x1,int y1){ return o->alive && o->parent==WOBJ_PARENT_NONE && o->x>=x0 && o->x<=x1 && o->y>=y0 && o->y<=y1; }
+static void md_box_del(int x0,int y0,int x1,int y1,const uint16_t*k,int nk)   /* the map things of those kinds in the box, with their contents */
+{   for(int j=0;j<(int)g_ow.nobjs;j++) if(md_in_box(&g_wobj[j],x0,y0,x1,y1) && on_list(k,nk,g_wobj[j].obj_n)) md_del_with(j); }
+static int md_box_first(int x0,int y0,int x1,int y1,int on){ for(int j=0;j<(int)g_ow.nobjs;j++) if(md_in_box(&g_wobj[j],x0,y0,x1,y1) && g_wobj[j].obj_n==on) return j; return -1; }
+/* "put out of the world" (§5): its far-table bit 0x80 and worktype 0, at (x,y,z) in frame fr, its alignment 0 */
+static void md_out(int a,int x,int y,int z,int fr){ md_sc_put(a,x,y,z,fr); if(a>1&&a<U6_MAX_ACTORS) md_set_align(a,0); }
+/* a creature made where it may stand (0x1652c then 7d1:416): up to 8 tries within 3; mode 1 more than 5 from the party */
+static int md_scatter(const world_t*w,int s,int mode)
+{   int M=(w->level==0?U6_SURFACE_TILES:256)-1, x0=g_actx[s], y0=g_acty[s];
+    for(int t=0;t<8;t++){ int nx=(x0+se_rand(1,4)+se_rand(1,4)-5)&M, ny=(y0+se_rand(1,4)+se_rand(1,4)-5)&M, ok;
+        if(mode==1 && wrap_dist(nx,(int)w->px,M+1)<=5 && wrap_dist(ny,(int)w->py,M+1)<=5) continue;
+        g_mover=s; ok=mover_can_enter(w,nx,ny)&&!npc_occupied(s,nx,ny); g_mover=-1;
+        if(ok){ g_actx[s]=(uint16_t)nx; g_acty[s]=(uint16_t)ny; return 1; } }
+    return 0; }
+static int md_creature(const world_t*w,int on,int fr,int x,int y,int wt,int kept)
+{   int s=md_hatch_creature(w,x,y,on); if(s<0){ msgcat(msg_end(),"Aargh!\n"); return -1; }
+    if(fr>=0) md_actor_frame(s,fr); md_set_wt(s,wt); if(kept) g_temp[s]=0; return s; }
+/* an object's status byte (the record's first): the side table for those made here, else the save's record */
+static int md_obj_status(int i)
+{   for(int k=0;k<g_mdd_nt;k++) if(g_mdd_tst[k].i==i) return g_mdd_tst[k].st;
+    { int32_t c; int k; if(!is_temp_obj(i) && g_wobj[i].dirty!=WOBJ_DIRTY_NEW && rec_locate(i,&c,&k,0)) return g_savetmpl[c+2+k*8]; }
+    return 0; }
+static void md_obj_set_status(int i,int st)
+{   for(int k=0;k<g_mdd_nt;k++) if(g_mdd_tst[k].i==i){ g_mdd_tst[k].st=(uint8_t)st; return; }
+    if(g_mdd_nt<8){ g_mdd_tst[g_mdd_nt].i=(int16_t)i; g_mdd_tst[g_mdd_nt].st=(uint8_t)st; g_mdd_nt++; } }
+/* ---- the rescue and waking (§8) ---- */
+static void md_dream_rescue(int n)
+{   if(n==92){ md_out(92,92,92,6,-1); n=83; }
+    if(n<2||n>=U6_MAX_ACTORS) return;
+    if(g_actors[n].nsched>0){ u6sched_entry_t e; u6sched_decode(g_actors[n].sched,&e);       /* its first schedule entry's place */
+        g_actx[n]=(uint16_t)e.x; g_acty[n]=(uint16_t)e.y; g_actz[n]=(uint8_t)(g_wp?g_wp->level:e.z); g_amoved[n]=1;   /* on the current level */
+        { int t=obj_idx_at(e.x,e.y,461), o=obj_idx_at(e.x,(e.y-1)&255,292);
+          if(t>=0) obj_destroy(t); else msgcat(msg_end(),"Aargh!\n");
+          if(o>=0) obj_destroy(o); else msgcat(msg_end(),"Aargh!\n"); } }
+    g_cg.talk_flags[n]|=0x80;
+    if((g_cg.talk_flags[86]&g_cg.talk_flags[84]&g_cg.talk_flags[82]&g_cg.talk_flags[85]&0x80)) g_cg.talk_flags[96]|=0x10;
+    { int all=1; for(int a=80;a<=87;a++) if(!(g_cg.talk_flags[a]&0x80)) all=0; if(all) g_cg.talk_flags[32]|=0x10; }
+    build_blocked(); }
+static void md_area_leave(world_t*w,int area);
+static void md_dream_wake(world_t*w)
+{   if(!g_mdd.on) return;
+    if(g_mdd.area) md_area_leave(w,g_mdd.area);
+    md_temps_clear(); g_mdd.foes=0;
+    md_dself_clear(); g_md_turn=0;
+    { int d,m,y; (void)d; (void)m; (void)y;                                /* the clock: 08:00 on the wake date */
+      int32_t days=((int32_t)(g_mdd.wake_y-g_year0)*12+(g_mdd.wake_m-g_month0))*28+(g_mdd.wake_d-g_day0);
+      int32_t tgt=days*1440+480-(int32_t)g_start_min; if(tgt>(int32_t)w->clock) w->clock=(uint32_t)tgt;
+      g_hour=clock_hour(w); g_minutes=clock_minutes(w); }
+    int ax=g_actx[0], ay=g_acty[0], az=g_actz[0];
+    md_dream_unpack(w);
+    g_actx[0]=(uint16_t)ax; g_acty[0]=(uint16_t)ay; g_actz[0]=6;              /* actor 0 parked at the party's place on level 6 */
+    for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a<0||a>=U6_MAX_ACTORS) continue;
+        if(a<16){ g_md_berry[a][0]&=0xf0; g_md_berry[a][1]&=0xf0; }
+        if(g_poison[a]){ int h=g_ahp[a]; h=h>30?h-se_rand(24,30):h>10?se_rand(1,10):1; g_ahp[a]=(uint8_t)(h<1?1:h); g_party[p].hp=g_ahp[a]; } }
+    g_mdd.on=0; g_mdd.panel_normal=0; g_mdd.area=0; g_mdd.rx=g_mdd.ry=0;
+    (void)md_dream_go(w,ax,ay,az);
+    g_status_actor=1; g_show_inv=0; g_iv_cont=0;
+    if(g_combat_mode) g_combat_mode=0;
+    { int n=msg_tail(); msgcat(n,"You wake up.\n"); }
+    md_morning(1,(int)w->level); }
+
+/* ---- the areas (§6) ---- */
+static const uint16_t MDD_WW[5]={16,56,331,334,341};
+static void md_area_wildwest(world_t*w,int x,int y)
+{   int M=(w->level==0?U6_SURFACE_TILES:256)-1;
+    if(!(g_atile[91]!=0xffff && actor_objn(91)==347 && g_actz[91]==2)){ int on,fr; md_orig_pic(91,&on,&fr);   /* the horse trader raised */
+        g_adead[91]=0; g_cg.talk_flags_hi[91]&=0x7f; md_set_pic(91,on,fr); g_ahp[91]=(uint8_t)se_max_hp(91); g_poison[91]=0;
+        g_actx[91]=13; g_acty[91]=29; g_actz[91]=2; g_amoved[91]=1; }
+    g_cg.talk_flags[93]&=0xa7; g_cg.talk_flags[92]&=0xe6; g_cg.talk_flags[91]=g_cg.talk_flags[90]=g_cg.talk_flags[89]=0;
+    for(int a=89;a<=93;a++){ md_set_align(a,0); if(g_atile[a]!=0xffff) md_set_wt(a,a==91?0x8f:0); }
+    { int h=obj_idx_at(9,31,79); if(h>=0) md_set_fr(h,79,0); }
+    md_box_del(8,16,31,55,MDD_WW,5);
+    { int d=md_dself_give(331,0,1,0,0); if(d>=0) (void)md_dself_give(56,0,1,0,d); }
+    { int n=g_mdd_np-1; if(n<1) n=4; g_mdd.foes=(uint8_t)n;
+      for(int k=n-1;k>=0;k--){ int d=(2*k)&7; (void)md_creature(w,364,-1,(x+D8X[d])&M,(y+D8Y[d])&M,8,0); } }
+    g_combat_mode=1; build_blocked(); }
+static void md_area_belt(world_t*w,int x,int y)
+{   g_mdd.belt=0; (void)md_creature(w,391,-1,x,(y-1)&255,0x15,0); build_blocked(); }
+static void md_area_cliff(world_t*w)
+{   int X=w->px, Y=w->py; g_mdd.belt=0;
+    { int n=msg_tail(); msgcat(n,"You fall off the cliff!\n"); }
+    md_set_pic(1,g_md_female?295:294,0);
+    for(int a=2;a<U6_MAX_ACTORS;a++){ int ax,ay; if(g_atile[a]==0xffff||actor_objn(a)!=391||!actor_where(a,&ax,&ay)||(int)g_actz[a]!=(int)w->level) continue;
+        if(ax>=X-1&&ax<=X+1&&ay>=Y-8&&ay<=Y-4){ g_atile[a]=0xffff; g_ahp[a]=0; g_temp[a]=0; break; } }
+    g_mdd.belt=1; }
+static const uint16_t MDD_CHINA[5]={161,162,217,218,398};
+static void md_area_china(world_t*w)
+{   g_cg.talk_flags[84]&=(uint8_t)~0x41; md_out(84,55,61,2,9);
+    md_box_del(33,51,61,67,MDD_CHINA,5);
+    (void)md_mk(161,0,36,54,0,1);
+    for(int y=57;y<=65;y++){ if(y!=62) (void)md_mk_q(217,55,y); if(y>=59&&y!=64) (void)md_mk_q(217,57,y); (void)md_mk_q(217,59,y); }
+    (void)md_mk_q(217,56,57); (void)md_mk_q(217,56,65); (void)md_mk_q(217,58,57); (void)md_mk_q(217,58,65);
+    (void)md_creature(w,398,-1,59,65,0x16,1); build_blocked(); }
+static const uint16_t MDD_WELLS[5]={42,46,57,60,129};
+static void md_area_wells(world_t*w)
+{   int bag=0, bar=0, grn=0, ber=0; (void)w;
+    g_cg.talk_flags[82]=0; md_out(82,95,16,2,9);
+    for(int j=0;j<(int)g_ow.nobjs;j++){ wobj_t*o=&g_wobj[j]; if(!md_in_box(o,88,8,127,46)) continue;
+        int on=o->obj_n;
+        if(on==89||on==104){ int want=on==89?46:60, have=0;
+            if(on==104) md_set_fr(j,104,1);
+            for(int c=0;c<(int)g_ow.nobjs;c++) if(!g_wobj[c].alive&&g_wobj[c].parent==(uint16_t)j&&g_wobj[c].dirty!=WOBJ_DIRTY_DESTROYED){
+                if(g_wobj[c].obj_n==want&&!have) have=1; else md_del_with(c); }
+            if(!have) (void)md_mk_in(j,want,0,on==89?1:16,0,1);
+            if(on==89) bag=1; else bar=1; }
+        else if(on==119){ if(o->x==126&&o->y==33) grn=1; else md_del_with(j); }
+        else if(on==73){ if(o->x==117&&o->y==33) ber=1; else md_del_with(j); }
+        else if(on==331){ int c=md_first_in(j); if(c>=0&&(g_wobj[c].obj_n==42||g_wobj[c].obj_n==57||g_wobj[c].obj_n==129)) md_del_with(j); }
+        else if(on_list(MDD_WELLS,5,on)) md_del_with(j); }
+    if(!bag) (void)md_mk_in(md_mk(89,0,88,32,0,1),46,0,1,0,1);
+    if(!bar) (void)md_mk_in(md_mk(104,0,88,32,0,1),60,0,16,0,1);
+    if(!grn) (void)md_mk(119,0,126,33,0,1);
+    if(!ber) (void)md_mk(73,0,117,33,0,1);
+    (void)md_mk_in(md_mk(331,0,115,33,0,1),129,0,1,0,1);
+    (void)md_mk_in(md_mk(331,0,117,41,0,1),42,0,1,0,1);
+    (void)md_mk_in(md_mk(331,0,118,42,0,1),57,0,24,0,1);
+    build_blocked(); }
+static const uint16_t MDD_PERSEUS[8]={15,40,147,150,151,334,335,336};
+static void md_area_perseus(world_t*w)
+{   g_cg.talk_flags[80]&=(uint8_t)~0x21; md_out(80,165,164,2,9);
+    { int i=obj_idx_at(201,155,146); if(i>=0) md_del_with(i); }
+    md_box_del(118,152,206,204,MDD_PERSEUS,8);
+    (void)md_mk(147,0,193,156,0,1); (void)md_mk(40,0,193,155,0,1); (void)md_mk(15,0,199,154,0,1);
+    (void)md_mk(150,0,193,161,1,1); (void)md_mk(151,0,193,161,8,1);
+    g_md_berry[1][0]=(uint8_t)((g_md_berry[1][0]&0xf0)|2);
+    (void)md_creature(w,403,-1,176,162,8,1); (void)md_creature(w,379,15,160,163,8,1);
+    build_blocked(); }
+static const uint16_t MDD_BARGE[15]={1,3,7,44,75,88,101,122,184,256,278,301,385,417,418};
+static const int16_t MDD_MARK[16]={-1,122,75,3,7,184,44,101,45,22,129,-1,89,111,117,32};
+static void md_area_barge(world_t*w,int x,int y)
+{   int x0=x-3, y0=y-8, x1=x+92, y1=y+55; (void)w;
+    for(int j=0;j<(int)g_ow.nobjs;j++){ wobj_t*o=&g_wobj[j]; if(!md_in_box(o,x0,y0,x1,y1)) continue;
+        if(o->obj_n==331||on_list(MDD_BARGE,15,o->obj_n)) md_del_with(j); }
+    { static const int8_t P[9][3]={{0,-2,0},{1,-2,1},{2,-2,2},{0,-1,3},{2,-1,5},{0,0,6},{1,0,7},{2,0,8},{1,-1,4}};
+      for(int k=0;k<9;k++){ int i=md_mk(k<8?417:418,P[k][2],x+P[k][0],y+P[k][1],1,1);
+          if(i>=0) g_wobj[i].qty=(uint16_t)(k==8?9:P[k][2]==0?2:P[k][2]==6?1:0); } }
+    g_cg.talk_flags[87]=0; md_out(87,x,(y-2)&255,2,9);
+    for(int j=0;j<(int)g_ow.nobjs;j++){ wobj_t*o=&g_wobj[j]; if(!md_in_box(o,x0,y0,x1,y1)||o->obj_n!=120) continue;
+        int t=MDD_MARK[o->quality&15]; if(t<0) continue;
+        if(t==122) (void)md_mk(122,0,o->x,o->y,0,1);
+        else (void)md_mk_in(md_mk(331,0,o->x,o->y,0,1),t,0,t==75?4:0,0,1); }
+    build_blocked(); }
+static const uint16_t MDD_LENIN[5]={111,112,132,425,426};
+static void md_area_lenin(world_t*w)
+{   (void)w; g_cg.talk_flags[85]=0; md_out(85,78,77,2,1);
+    md_box_del(73,74,87,81,MDD_LENIN,5);
+    (void)md_mk(112,0,73,74,255,1); (void)md_mk(112,0,81,74,255,1); (void)md_mk(112,0,73,81,255,1); (void)md_mk(112,0,81,81,255,1);
+    (void)md_mk(425,0,77,80,0,1); md_mk_n(132,77,80,9);
+    { static const int8_t D0[4]={0,2,6,8}, D1[4]={1,3,5,7}, K0[3]={2,4,6}, K1[2]={5,7};
+      for(int a=0;a<4;a++) for(int b=0;b<3;b++) md_mk_n(132,73+D0[a],74+K0[b],D0[a]+K0[b]+2);
+      for(int a=0;a<4;a++) for(int b=0;b<2;b++) md_mk_n(132,73+D1[a],74+K1[b],10); }
+    md_mk_n(132,74,75,11); md_mk_n(132,74,77,11); md_mk_n(132,80,75,11); md_mk_n(132,80,77,11);
+    build_blocked(); }
+static void md_area_rooms(world_t*w,int first,int x,int y)
+{   (void)w;
+    if(first){ static const uint16_t K[2]={331,235};
+        md_dself_clear(); g_cg.talk_flags[81]=0;
+        md_out(81,57,101,2,9); md_out(10,61,102,2,9); md_out(11,52,102,2,9); md_out(12,60,94,2,9); md_out(13,52,94,2,9); md_out(14,60,86,2,9); md_out(15,52,86,2,9);
+        md_box_del(48,80,63,103,K,2);
+        (void)md_mk_in(md_mk(331,0,52,80,0,1),235,4,0,0,1); build_blocked(); return; }
+    { int px=(int)w->px&0xf8, py=(int)w->py&0xf8, f=x>58&&y>=96, rx=x&0xf8, ry=y&0xf8, i;
+      if((i=md_box_first(rx,ry,rx+7,ry+7,331))<0) i=md_box_first(rx,ry,rx+7,ry+7,235);
+      if(i>=0) md_del_with(i);
+      if((i=md_box_first(px,py,px+7,py+7,331))<0) i=md_box_first(px,py,px+7,py+7,235);
+      if(i>=0){ int nx=f?rx+5:(rx==56&&ry==96)?rx+1:rx+4; if(!is_temp_obj(i)&&g_wobj[i].dirty!=WOBJ_DIRTY_NEW) moved_register(i); g_wobj[i].x=(uint16_t)nx; g_wobj[i].y=(uint16_t)ry; }
+      build_blocked(); } }
+/* leaving an area through a special teleporter, or waking (§5 step 1) */
+static void md_area_leave(world_t*w,int area)
+{   switch(area){
+    case 5: for(int a=2;a<U6_MAX_ACTORS;a++){ int on, ax, ay; if(g_atile[a]==0xffff||(int)g_actz[a]!=(int)w->level||!actor_where(a,&ax,&ay)) continue;
+                on=actor_objn(a); if((on==379||on==403)&&ax>=118&&ax<=206&&ay>=152&&ay<=204){ g_atile[a]=0xffff; g_ahp[a]=0; g_temp[a]=0; } }
+            break;
+    case 0x20: md_dself_clear(); break;
+    case 0x40: { int on=actor_objn(0); md_set_pic(1,on>0?on:(g_md_female?344:343),9); } break;
+    case 0x44: if(!(g_cg.talk_flags[84]&0x80)) g_cg.talk_flags[84]|=(uint8_t)((g_cg.talk_flags[84]&0x08)?0x10:0x08);
+               for(int a=2;a<U6_MAX_ACTORS;a++){ int ax, ay; if(g_atile[a]==0xffff||actor_objn(a)!=398||!actor_where(a,&ax,&ay)) continue;
+                   if(ax>=33&&ax<=61&&ay>=51&&ay<=67){ g_atile[a]=0xffff; g_ahp[a]=0; g_temp[a]=0; break; } }
+               break;
+    case 0xa0: g_mdd.panel_normal=0;
+               { int k=0; for(int r=0;r<g_ow.ninv;r++){ invitem_t*v=&g_ow.inv[r]; if((v->owner?v->owner:1)==1 && !v->in && v->obj_n!=24) continue; g_ow.inv[k++]=*v; } g_ow.ninv=k; }
+               for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[1][sl]!=24) g_aready[1][sl]=0;
+               { int k=0; for(int r=0;r<g_ow.ninv;r++){ invitem_t*v=&g_ow.inv[r]; int keep=1;   /* what lay in the deleted holders goes with them */
+                     if((v->owner?v->owner:1)==1 && v->in){ keep=0; for(int q=0;q<g_ow.ninv;q++) if(g_ow.inv[q].id==v->in){ keep=1; break; } }
+                     if(keep) g_ow.inv[k++]=*v; } g_ow.ninv=k; }
+               music_resume_area(w->level); break;
+    default: break; }
+    build_blocked(); }
+
+/* ---- the special teleporter (§5) and the step (§4a) ---- */
+static int md_dream_special(world_t*w,int i,int st)
+{   int x=g_wobj[i].quality, y=g_wobj[i].qty&0xff, mode=se_frame(i), area=g_mdd.area;
+    if(area && st!=0xa5 && st!=0xe5) md_area_leave(w,area);
+    switch(st){
+    case 1: g_mdd.area=0; return 1;
+    case 4: md_area_barge(w,x,y); break;
+    case 0x24: md_dream_wake(w); return 1;
+    case 0x40: md_area_cliff(w); break;
+    case 0x85: md_area_rooms(w,area!=0x85,x,y); break;
+    case 0xa1: md_area_wells(w); break;
+    case 0xa4: g_cg.talk_flags[87]&=0x01; md_out(86,111,25,2,1); break;
+    case 0xc0: md_dself_heal(); md_dself_clear(); break;
+    case 0xc1: case 0xc5: case 0xe0:
+        g_cg.talk_flags[st==0xc1?107:st==0xc5?106:108]|=0x04;
+        { int o=obj_idx_at(g_wobj[i].x,(g_wobj[i].y-1)&255,292); if(o>=0) obj_destroy(o); obj_destroy(i); }
+        if(st==0xc1 && se_rand(1,100)<=50){ uint16_t tx=g_actx[109], ty=g_acty[109]; uint8_t tz=g_actz[109];
+            g_actx[109]=g_actx[103]; g_acty[109]=g_acty[103]; g_actz[109]=g_actz[103]; g_actx[103]=tx; g_acty[103]=ty; g_actz[103]=tz; g_amoved[103]=g_amoved[109]=1; }
+        break;
+    case 0xc4: md_dself_clear(); break;
+    default: break; }
+    if(st!=0xa5){ md_temps_clear(); g_mdd.foes=0; }
+    g_md_berry[1][0]=0; g_md_berry[1][1]&=0xf0;
+    md_dream_move(w,x,y,mode);
+    switch(st){
+    case 5: md_area_perseus(w); break;
+    case 0x20: md_area_wildwest(w,x,y); break;
+    case 0x25: md_area_belt(w,x,y); break;
+    case 0x44: md_area_china(w); break;
+    case 0x60: md_area_lenin(w); break;
+    case 0xa5: return 1;
+    case 0xc0: md_dself_heal(); g_mdd.rx=(uint8_t)x; g_mdd.ry=(uint8_t)y; md_dself_clear(); break;
+    case 0xc4: g_mdd.rx=(uint8_t)x; g_mdd.ry=(uint8_t)y; break;
+    case 0xc5: g_cg.talk_flags[104]=0; break;
+    case 0xe5: if(!(g_cg.talk_flags[102]&0x08)) g_mdd.foes=6; return 1;
+    default: break; }
+    build_blocked(); g_mdd.area=(uint16_t)st; return 1; }
+static int md_dream_step(world_t*w)
+{   if(!HAS_MD) return -1;
+    int X=w->px, Y=w->py;
+    if(world_tile(w,X,Y)==0x6f){ if(g_mdd.belt<4) g_mdd.belt++; if(g_mdd.belt>=2){ int n=msg_tail(); msgcat(n,"...faster!\n"); } }
+    for(int i=0;i<(int)g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i]; int q;
+        if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=X||o->y!=Y) continue;
+        switch(o->obj_n){
+        case 461: { int st=md_obj_status(i)&0xe5;
+                if(st==0xa5 && g_ahp[1]<=4) return 0;
+                if(st) return md_dream_special(w,i,st);
+                { int tx=o->quality, ty=o->qty&0xff, mode=se_frame(i); md_temps_clear(); md_dream_move(w,tx,ty,mode); }
+                return 1; }
+        case 462: q=o->quality;
+            if(q){ md_set_pic(1,g_md_female?319:318,0); }
+            else { int on=g_md_female?344:343; md_set_pic(1,on,1); }
+            return 1;
+        case 465: q=o->quality&7;
+            if(q!=g_md_turn){ g_md_turn=q; sfx_play(50,0); { int n=msg_tail(); msgcat(n,"You feel dizzy...\n"); } }
+            return 1;
+        default: break; } }
+    return -1; }
+
+/* ---- entering (§2) ---- */
+static int g_mdd_pend_q, g_mdd_pend_second;
+static void md_dream_begin(void)
+{   world_t*w=(world_t*)g_wp; if(!w) return;
+    int second=g_mdd_pend_second, q=g_mdd_pend_q, x, y, z, on=g_md_female?344:343;
+    if(second){ x=53; y=38; z=3; } else if(q<=1){ x=100; y=59; z=2; } else { x=147; y=52; z=2; }
+    md_set_pic(0,on,1); g_ahp[0]=(uint8_t)md_avatar_max(); g_adead[0]=0; g_asleep[0]=0; g_paralyze[0]=0; md_set_align(0,0x40);
+    g_md_berry[0][0]=g_md_berry[0][1]=0; g_md_freeze[0]=g_md_gasp[0]=0;
+    for(int sl=0;sl<EQ_NSLOTS;sl++){ g_aready[0][sl]=0; g_aready_id[0][sl]=0; }
+    if(!second) g_md_dizzy=0;
+    g_actx[0]=(uint16_t)x; g_acty[0]=(uint16_t)y; g_actz[0]=(uint8_t)z;
+    g_mdd.on=1; g_mdd.panel_normal=0; g_mdd.area=second?0xe1:0; g_mdd.rx=(uint8_t)(second?53:0); g_mdd.ry=(uint8_t)(second?38:0); g_mdd.foes=0; g_mdd.belt=0;
+    { int ax=w->px, ay=w->py, az=w->level; md_dream_pack(ax,ay,az); }
+    md_dself_clear();
+    (void)md_dream_go(w,x,y,z);
+    if(!second) music_resume_area(w->level); }
+/* a member sits in a dream machine (2f5f:20 with the machine's quality and the sitter; 2f5f:34 the second dream) */
+static void md_dream_enter(world_t*w,int q,int sitter,int second)
+{   if(!HAS_MD || g_mdd.on) return;
+    { int d,m,y; cur_date(w,&d,&m,&y); if(g_hour>=8 && ++d>28){ d=1; if(++m>12){ m=1; y++; } }   /* the wake date */
+      g_mdd.wake_d=(uint8_t)d; g_mdd.wake_m=(uint8_t)m; g_mdd.wake_y=(uint16_t)y; }
+    if(!second && sitter!=1 && sitter>1 && sitter<U6_MAX_ACTORS){                  /* a member dreams until dawn */
+        char nm[24]; actor_name(sitter,nm,sizeof nm); g_asleep[sitter]=1; solo_end(w);
+        { int n=msg_tail(); n=msgcat(n,nm); msgcat(n," dreams until dawn while the party waits.\n"); }
+        if(g_minutes) se_time_pass(60-g_minutes);
+        for(int guard=0;guard<200;guard++){ int d,m,y; cur_date(w,&d,&m,&y);
+            if(d==g_mdd.wake_d && m==g_mdd.wake_m && y==g_mdd.wake_y && g_hour>=8) break;
+            se_time_pass(20); step_npcs(w); }
+        g_asleep[sitter]=0; md_morning(1,(int)w->level); return; }
+    solo_end(w);
+    g_mdd_pend_q=q; g_mdd_pend_second=second;
+    md_scene(second?11:4,md_dream_begin); }
+
+/* ---- dying in a dream (§7) ---- */
+static int g_mdd_pend_end, g_mdd_pend_last;
+static void md_dream_count(int id,int on)                     /* the death routine's count (0x9300) */
+{   if(!g_mdd.on || !g_mdd.area || !g_mdd.foes || on==362 || on==384 || id==1) return;
+    if(--g_mdd.foes) return;
+    if(g_mdd.area==0xa1) g_cg.talk_flags[82]|=0x02;
+    else if(g_mdd.area==0x20 || g_mdd.area==0xc0){ g_mdd_pend_end=g_mdd.area; g_mdd_pend_last=on; } }
+static void md_wildwest_end(world_t*w)
+{   int count=g_mdd_np, k=count>1?1:2, step=count>1?52/(count-1):13, S=0;
+    { int n=msg_tail(); msgcat(n,"Overcome by fatigue, you pass out.\n"); }
+    if(g_combat_mode) g_combat_mode=0;
+    view_dissolve(w,0);
+    for(int j=0;j<(int)g_ow.nobjs;j++){ wobj_t*o=&g_wobj[j]; if(!md_in_box(o,33,25,39,31)) continue;
+        int on=o->obj_n, nx=o->x-19, ny=o->y+24, rec=!is_temp_obj(j)&&o->dirty!=WOBJ_DIRTY_NEW;
+        if(on==331||on==461) continue;
+        if(on==337){ int a=count>1?(k<count?g_mdd_party[k].actor:0):k, aon=0, afr=0, b;
+            if(a>0&&a<U6_MAX_ACTORS) md_orig_pic(a,&aon,&afr);
+            b=md_mk(341,aon>=342?aon-342:0,nx,ny,0,1);
+            if(b>=0){ int left=step+se_rand(0,3); while(left>0){ int s=left>240?240:left; (void)md_mk_in(b,24,0,s,0,1); left-=s; } }
+            md_del_with(j); k++; continue; }
+        if(on!=336 && on!=56 && on!=334){ if(!is_temp_obj(j)) continue;
+            { int n=msg_tail(); char nm[24]; obj_name(o->tile,nm,sizeof nm); n=msgcat(n,"Moving "); n=msgcat(n,nm); msgcat(n," to new room.\n"); } }
+        if(rec) moved_register(j);
+        if(on==336){ o->obj_n=334; o->tile=(uint16_t)basetile(334); if(is_temp_obj(j)){ g_wtemp[j>>3]&=(uint8_t)~(1u<<(j&7)); o->dirty=WOBJ_DIRTY_NEW; } }
+        else if(on==56){ int fr=se_frame(j); o->obj_n=16; o->tile=(uint16_t)(basetile(16)+fr); }
+        o->x=(uint16_t)nx; o->y=(uint16_t)ny; if(rec) o->dirty=WOBJ_DIRTY_STATE; }
+    { int keep=0; for(int r=0;r<g_ow.ninv;r++){ invitem_t*v=&g_ow.inv[r]; if((v->owner?v->owner:1)!=1){ g_ow.inv[keep++]=*v; continue; }
+          if(v->in) continue; if(v->obj_n==56){ v->obj_n=16; v->tile=(uint16_t)basetile(16); g_ow.inv[keep++]=*v; } }
+      g_ow.ninv=keep; }
+    for(int sl=0;sl<EQ_NSLOTS;sl++){ if(g_aready[1][sl]==56){ g_aready[1][sl]=16; S=1; } else if(g_aready[1][sl]) g_aready[1][sl]=0; }
+    for(int sl=0;sl<EQ_NSLOTS;sl++){ int on=g_aready[0][sl]; if(!on) continue;   /* copies of the Avatar's things, one level */
+        if(S && (sl==EQ_ARM||sl==EQ_ARM2)) continue;
+        if(!g_aready[1][sl]){ g_aready[1][sl]=(uint16_t)on; g_md_q[1][sl]=g_md_q[0][sl]; g_md_n[1][sl]=g_md_n[0][sl]; } }
+    for(int r=0;r<g_mdd_nrows;r++) if(!g_mdd_rows[r].in) (void)md_dself_give(g_mdd_rows[r].obj_n,(int)g_mdd_rows[r].tile-basetile(g_mdd_rows[r].obj_n),g_mdd_rows[r].qty,g_mdd_rows[r].quality,0);
+    equip_refold(1);
+    { int on=actor_objn(0); md_set_pic(1,on>0?on:(g_md_female?344:343),11); }
+    (void)md_dream_go(w,16,51,2); view_dissolve(w,0);
+    g_mdd.panel_normal=1;
+    { int n=msg_tail(); msgcat(n,"You wake up!\n"); }
+    md_morning(1,(int)w->level); g_mdd.area=0xa0;
+    { int n=msg_tail(); msgcat(n,"All your friends have been killed!\n"); } }
+static void md_raxachk_end(void)
+{   int last=g_mdd_pend_last;
+    if(last==385){ int i=obj_idx_at(109,22,466); if(i>=0) md_del_with(i); else msgcat(msg_end(),"Aargh!\n");
+        if(obj_idx_at(112,23,461)<0){ int t=md_mk(461,1,112,23,115,1); if(t>=0) g_wobj[t].qty=23; }
+        g_cg.talk_flags[102]|=0x0a; }
+    else if(last==363){ int i=obj_idx_at(115,236,466); if(i>=0) md_del_with(i); else msgcat(msg_end(),"Aargh!\n"); g_cg.talk_flags[102]|=0x12; }
+    else return;
+    build_blocked(); se_talk_open(102); }
+/* run at the turn's end what a death in a dream set going (the death routine's own calls, 0x988c/0x98b1) */
+static int md_dream_pending(world_t*w)
+{   int e=g_mdd_pend_end; if(!e) return 0; g_mdd_pend_end=0;
+    if(e==0x20) md_wildwest_end(w); else md_raxachk_end();
+    return 1; }
+/* the dream self dies (the leader's death 0x20093, its dream part) */
+static void md_dream_self_dies(world_t*w)
+{   g_adead[1]=0; g_mdd.foes=0;
+    if(g_mdd.rx||g_mdd.ry){
+        md_dself_heal(); g_poison[1]=0;
+        (void)md_dream_go(w,g_mdd.rx,g_mdd.ry,(int)w->level);
+        if(g_combat_mode) g_combat_mode=0;
+        { int n=msg_tail(); msgcat(n,"You feel your dream consciousness returning.\n"); }
+        if(g_mdd.area==0xc0 && (g_cg.talk_flags[102]&0x3c)==0x18){
+            for(int a=2;a<U6_MAX_ACTORS;a++){ int ax,ay; if(g_atile[a]==0xffff||actor_objn(a)!=373||!actor_where(a,&ax,&ay)) continue;
+                if(ax==135&&ay==23&&npc_live_worktype(a)==0x12){ g_atile[a]=0xffff; g_ahp[a]=0; g_temp[a]=0; } }
+            if(obj_idx_at(127,24,224)<0) (void)md_mk(224,3,127,24,0,1);
+            g_cg.talk_flags[102]|=0x80; build_blocked(); se_talk_open(102); }
+        return; }
+    if(g_combat_mode) g_combat_mode=0;
+    { int n=msg_tail(); msgcat(n,"You shake yourself awake from the nightmare.\n"); }
+    g_ahp[1]=1; md_dream_wake(w); }
+
+/* ---- the bull (worktype 0x16, §9) and the cave worm (0x18, §10) ---- */
+static void md_dream_after_talk(void)
+{   int a=g_mdd_after; g_mdd_after=0; if(!a || !g_wp) return;
+    if(a&0x100) md_dream_rescue(a&0xff);
+    md_dream_wake((world_t*)g_wp); }
+static void md_dream_talk_then(int who,int after)                    /* its talk (2f83:34), then what follows once it closes */
+{   g_mdd_after=after; se_talk_open(who); if(!g_talking) md_dream_after_talk(); }
+static void md_tiffany_freed(void){ md_dream_rescue(84); g_cg.talk_flags[84]|=0x02; md_dream_talk_then(84,1); }
+static void md_wt_bull(const world_t*w,int i)
+{   int tx=-1, ty=-1, carried=0, cape=-1, x=g_actx[i], y=g_acty[i], M=(w->level==0?U6_SURFACE_TILES:256)-1;
+    if(g_mdd.area==0x60){ g_atile[i]=0xffff; g_ahp[i]=0; g_temp[i]=0; return; }
+    for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].obj_n==162 && (g_ow.inv[r].owner?g_ow.inv[r].owner:1)==1){ carried=1; break; }
+    for(int sl=0;sl<EQ_NSLOTS&&!carried;sl++) if(g_aready[1][sl]==162) carried=1;
+    if(carried){ tx=(int)w->px; ty=(int)w->py; }
+    else { int cx=((int)w->px-VT/2-14)&M, cy=((int)w->py-VT/2-14)&M;
+        for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->obj_n!=162) continue;
+            if(((o->x-cx)&M)<40 && ((o->y-cy)&M)<40){ cape=j; tx=o->x; ty=o->y; break; } } }
+    if(tx<0){ md_wt_dust(w,i); return; }
+    if(wrap_dist(x,tx,M+1)<=1 && wrap_dist(y,ty,M+1)<=1){
+        if(carried){ int ax=x,ay=y,bx=tx,by=ty; (void)actor_where(i,&ax,&ay); (void)actor_where(1,&bx,&by); wt_strike(w,i,1,0,ax,ay,bx,by); pay(i,10); return; }
+        md_flash_at(g_wobj[cape].x,g_wobj[cape].y,0,0);
+        if(!(g_cg.talk_flags[84]&0x40) && x>=55 && y<=55){ md_tiffany_freed(); }
+        pay(i,10); return; }
+    md_pause(250);
+    (void)walk_to(w,i,tx,ty);
+    for(int j=0;j<U6_MAX_ACTORS;j++){ int jx,jy; if(j==i||g_atile[j]==0xffff||!g_ahp[j]||!actor_where(j,&jx,&jy)) continue;
+        if(jx!=g_actx[i]||jy!=g_acty[i]||(int)g_actz[j]!=(int)g_actz[i]||md_unharmed(j)) continue;
+        md_wound(0,se_rand(1,10)+se_rand(1,10),j,i); }
+    for(int oi=0;oi<(int)g_ow.nobjs;oi++){ const wobj_t*o=&g_wobj[oi]; if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=g_actx[i]||o->y!=g_acty[i]) continue;
+        md_obj_wound(0,se_rand(1,10)+se_rand(1,10),oi); }
+    pay(i,5); }
+static void md_wt_worm(const world_t*w,int i)
+{   int x=g_actx[i], y=g_acty[i], M=(w->level==0?U6_SURFACE_TILES:256)-1, p=-1, tx, ty, best=-30000, bd=-1;
+    for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->obj_n!=251) continue;
+        if(wrap_dist(o->x,x,M+1)<=10 && wrap_dist(o->y,y,M+1)<=10){ p=j; break; } }
+    if(p>=0 && wrap_dist(g_wobj[p].x,x,M+1)<=1 && wrap_dist(g_wobj[p].y,y,M+1)<=1){
+        sfx_play(36,0); { int n=msg_tail(); msgcat(n,"The cave worm eats the pod plant!\n"); } sfx_play(5,0);
+        md_del_with(p); build_blocked(); pay(i,10); return; }
+    if(p>=0){ tx=g_wobj[p].x; ty=g_wobj[p].y; } else { tx=(int)w->px; ty=(int)w->py; }
+    for(int d=0;d<8;d++){ int nx=(x+D8X[d])&M, ny=(y+D8Y[d])&M, dx=wrap_dist(nx,tx,M+1), dy=wrap_dist(ny,ty,M+1), dist=dx>dy?dx:dy, s=200-15*dist;
+        if(dist<=1) s+=50;
+        { int f=g_tflags[world_tile(w,nx,ny)&2047]&0x0e; if(f&6) s-=1000; else if(f&8) s-=100; else if(npc_at(w,nx,ny)>=0) s-=50; }
+        for(int ey=-1;ey<=1;ey++) for(int ex=-1;ex<=1;ex++){ int k=obj_idx_at((nx+ex)&M,(ny+ey)&M,157); if(k>=0) s-=se_frame(k)>0?1000:5; if(obj_idx_at((nx+ex)&M,(ny+ey)&M,158)>=0) s-=1; }
+        if(s>best || (s==best && se_rand(0,1))){ best=s; bd=d; } }
+    { int stay=200-15*(wrap_dist(x,tx,M+1)>wrap_dist(y,ty,M+1)?wrap_dist(x,tx,M+1):wrap_dist(y,ty,M+1));
+      if(bd<0 || best<=stay) bd=se_rand(0,7); }
+    (void)try_dir(w,i,bd); pay(i,5); }
+
+/* the turn (§4c): a walking key's step (click 0), or a click's offset from the window's centre (click 1) */
+static void md_turned(int*dx,int*dy,int click)
+{   int t=g_md_turn&7;
+    if(!click){ int d=0; for(int k=0;k<8;k++) if(D8X[k]==*dx&&D8Y[k]==*dy) d=k; d=(d+t)&7; *dx=D8X[d]; *dy=D8Y[d]; return; }
+    { static const signed char C8[8]={1,1,0,-1,-1,-1,0,1}, S8[8]={0,1,1,1,0,-1,-1,-1};
+      int c=C8[t], sn=S8[t], x=*dx, y=*dy; *dx=c*x-sn*y; *dy=sn*x+c*y; } }
+/* ---- a game saved in a dream (§1): the save has DOS's layout, made the dream's again ---- */
+static void md_dream_resume(world_t*w)
+{   const uint8_t*q; int dx,dy,dz;
+    memset(&g_mdd,0,sizeof g_mdd); g_mdd_nrows=0; g_mdd_nt=0; g_mdd_pend_end=0; g_mdd_after=0;
+    if(!g_savetmpl||g_objlist_off<0) return;
+    q=g_savetmpl+g_objlist_off;
+    g_md_turn=q[0x1d2d]&7; g_mdd.area=(uint16_t)(q[0x1d53]|(q[0x1d54]<<8)); g_mdd.rx=q[0x1d03]; g_mdd.ry=q[0x1d04];
+    g_mdd.foes=q[0x1d22]; g_mdd.kept_wt=q[0x1d25]; g_mdd.wake_d=q[0x1d4f]; g_mdd.wake_m=q[0x1d50]; g_mdd.wake_y=(uint16_t)(q[0x1d51]|(q[0x1d52]<<8));
+    if(!(q[0x1d29]&0x10)) return;
+    dx=g_actx[0]; dy=g_acty[0]; dz=g_actz[0];
+    g_mdd.on=1; g_mdd.panel_normal=g_mdd.area==0xa0;
+    md_dream_pack((int)w->px,(int)w->py,(int)w->level);
+    g_pooled[1]=0; g_absorb_from=0; pool_absorb(g_savetmpl,g_savetmpl_len,g_objlist_off,1); g_absorb_from=-1; g_pooled[1]=1;
+    equip_refold(1);
+    (void)md_dream_go(w,dx,dy,dz); g_actx[1]=w->px; g_acty[1]=w->py; g_actz[1]=(uint8_t)w->level;
+    g_hostile[1]=0; g_align_hostile[1]=0; }
+
+/* ---- the talk events (§11; converse.md EVENT 52-57, 101-111, 254) ---- */
+static int md_obelisk_pair(int ox,int oy,int oq,int ty_qty,int tq,int st,int mvx,int mvy)   /* 0: not made (DOS keeps the action for the next talk: a slip, the engine does not) */
+{   int o=md_mk(292,3,ox,oy,oq,0), t=o>=0?md_mk(461,1,ox,oy+1,tq,0):-1;
+    if(o<0||t<0) return 0;
+    g_wobj[t].qty=(uint16_t)ty_qty; md_obj_set_status(t,st);
+    if(g_wp && (int)g_wp->px==ox && (int)g_wp->py==oy) (void)md_dream_go((world_t*)g_wp,mvx,mvy,(int)g_wp->level);
+    build_blocked(); return 1; }
+static void md_tarpch_strikes(void)
+{   int f=g_cg.talk_flags[104], tx, ty, v;
+    if(!(f&0x04)){ g_cg.talk_flags[104]|=0x04; tx=20; ty=11; v=4; }
+    else if(!(f&0x08)){ g_cg.talk_flags[104]|=0x08; tx=22; ty=11; v=3; }
+    else if(!(f&0x10)){ g_cg.talk_flags[104]|=0x10; tx=24; ty=11; v=5; }
+    else { tx=g_wp?(int)g_wp->px:0; ty=g_wp?(int)g_wp->py:0; v=1; }
+    sfx_play(2,0);
+    { int n=msg_tail(); n=msg_name(n,104); msgcat(n,(g_cg.talk_flags[104]&0x08)?" critical!\n":" heavily wounded.\n"); }
+    sfx_play(10,0);
+    if(g_wp){ int lx,ly; missile_fly(g_wp,g_actx[104],g_acty[104],tx,ty,0x16a,&lx,&ly); fx_clear(g_wp); }
+    sfx_play(1,0);
+    { int n=msg_tail(); char nm[24]; if(v==1){ int o=0; while(g_avatar_name[o]&&o<23){ nm[o]=g_avatar_name[o]; o++; } nm[o]=0; } else actor_name(v,nm,sizeof nm);
+      n=msgcat(n,nm); msgcat(n," killed!\n"); }
+    if(v!=1){ int f3=obj_idx_at(tx,ty,393), b=obj_idx_at(tx,ty,174), on, fr;
+        if(f3<0||b<0){ msgcat(msg_end(),"Aargh!\n"); return; }
+        md_orig_pic(v,&on,&fr); g_wobj[f3].obj_n=341; g_wobj[f3].tile=(uint16_t)(basetile(341)+(on>=342?on-342:0)); if(g_wobj[f3].dirty!=WOBJ_DIRTY_NEW&&!is_temp_obj(f3)) g_wobj[f3].dirty=WOBJ_DIRTY_STATE;
+        build_blocked(); return; }
+    { int on,fr; md_orig_pic(1,&on,&fr); md_set_pic(1,on,fr); md_orig_pic(104,&on,&fr); md_set_pic(104,on,fr); }
+    if(g_wp) (void)md_dream_go((world_t*)g_wp,g_mdd.rx,g_mdd.ry,(int)g_wp->level); }
+static void md_dream_event(int n)
+{   world_t*w=(world_t*)g_wp; if(!w) return;
+    switch(n){
+    case 52: md_dream_rescue(92); g_md_defer=52; break;
+    case 54: md_dream_rescue(82); g_md_defer=54; break;
+    case 53: { int placed=0; music_resume_area(w->level); g_mdd.foes=0;
+        for(int k=0;k<6;k++){ int s=md_hatch_creature(w,(int)w->px,(int)w->py,145); if(s<0) continue;
+            if(md_scatter(w,s,0)){ md_set_wt(s,8); g_mdd.foes++; placed++; } else { g_atile[s]=0xffff; g_temp[s]=0; } }
+        if(!placed) msgcat(msg_end(),"Aargh!\n");
+        build_blocked(); } break;
+    case 55: { md_out(86,86,86,6,-1); md_temps_clear();
+        if(md_dself_give(158,0,4,0,0)<0 && g_ow.ninv>=OBJ_INV_MAX) break;
+        (void)md_dself_give(242,0,1,0,0); (void)md_dself_give(160,1,1,0,0);
+        { int h=md_mk(257,0,25,111,0,0), s=md_mk(251,0,25,111,15,0); if(h<0||s<0) break; (void)md_mk_in(h,252,0,1,0,0); }
+        { static const int16_t G[3][2]={{10,111},{25,96},{40,111}};
+          for(int g=0;g<3;g++) for(int k=0;k<4;k++){ int s=md_hatch_creature(w,G[g][0],G[g][1],366); if(s<0){ msgcat(msg_end(),"Aargh!\n"); continue; }
+              md_actor_frame(s,1); md_set_wt(s,0x18); if(!md_scatter(w,s,1)){ g_atile[s]=0xffff; g_temp[s]=0; } } }
+        build_blocked(); music_resume_area(w->level); } break;
+    case 56: { int f=g_cg.talk_flags[85], piles=0, q0=-1;
+        f=(f|0x18)&~0x04;
+        for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; if(!md_in_box(o,73,48,87,81)) continue;
+            if(o->obj_n==132){ piles++; f&=~0x10; if(q0<0) q0=o->qty; else if(o->qty!=q0) f&=~0x08; }
+            else if(o->obj_n==425||o->obj_n==426) f|=0x04; }
+        for(int r=0;r<g_ow.ninv;r++){ const invitem_t*v=&g_ow.inv[r]; if((v->owner?v->owner:1)!=1||v->in) continue;
+            if(v->obj_n==132){ f&=~0x18; f|=0x20; } else if(v->obj_n==425||v->obj_n==426) f|=0x04; }
+        if(!((piles==0||piles==25) && (q0<0||q0==0||q0==10))) f&=~0x08;
+        g_cg.talk_flags[85]=(uint8_t)f; g_md_defer=56; } break;
+    case 57: { int b=-1; for(int j=0;j<(int)g_ow.nobjs;j++) if(md_in_box(&g_wobj[j],8,24,22,57) && g_wobj[j].obj_n==341 && g_wobj[j].quality==91){ b=j; break; }
+        if(b<0){ msgcat(msg_end(),"Aargh!\n"); break; }
+        { int on,fr; g_actx[91]=g_wobj[b].x; g_acty[91]=g_wobj[b].y; g_actz[91]=(uint8_t)w->level; g_amoved[91]=1;
+          for(int c=0;c<(int)g_ow.nobjs;c++) if(!g_wobj[c].alive&&g_wobj[c].parent==(uint16_t)b&&g_wobj[c].dirty!=WOBJ_DIRTY_DESTROYED) md_del_with(c);
+          md_del_with(b);
+          g_adead[91]=0; g_poison[91]=0; md_set_align(91,0); md_orig_pic(91,&on,&fr); md_set_pic(91,on,fr); g_ahp[91]=(uint8_t)se_max_hp(91);
+          g_cg.talk_flags[91]&=(uint8_t)~0x10; build_blocked(); } } break;
+    case 101: case 102: case 104: music_resume_area(w->level); g_md_defer=n; break;
+    case 103: g_md_defer=103; break;
+    case 105: { sfx_play(50,0); int d=g_actx[103]==44?obj_idx_at(59,12,219):obj_idx_at(43,15,219);
+        if(d<0){ msgcat(msg_end(),"Aargh!\n"); break; }
+        md_set_fr(d,219,g_actx[103]==44?3:7); md_become(103,369); build_blocked(); g_md_defer=105; } break;
+    case 106: (void)md_dream_go(w,g_mdd.rx,g_mdd.ry,(int)w->level); break;
+    case 107: sfx_play(4,0); md_temps_clear(); (void)md_dream_go(w,106,44,(int)w->level); md_dself_clear(); g_mdd.rx=106; g_mdd.ry=44; g_mdd.area=0xe4; break;
+    case 108: case 109: { int bx=n==108?117:122, by=n==108?23:18, bf=n==108?3:7;
+        if(!g_combat_mode) g_combat_mode=1; g_mdd.foes=6; md_temps_clear();
+        g_md_eggs_tele=1; (void)md_dream_go(w,n==108?110:122,n==108?23:13,(int)w->level); g_md_eggs_tele=0;
+        if(obj_idx_at(bx,by,224)<0) (void)md_mk(224,bf,bx,by,0,1); build_blocked(); } break;
+    case 110: if(!g_combat_mode) g_combat_mode=1; md_temps_clear(); (void)md_dream_go(w,130,24,(int)w->level); break;
+    case 111: g_ahp[g_mdd.on?1:0]=(uint8_t)md_avatar_max(); if(g_mdd.on) g_party[0].hp=g_ahp[1]; break;
+    case 254: g_md_dizzy++; break;
+    default: break; } }
+/* the deferred actions of the dream (converse.md §6e, after the talk closes) */
+static void md_dream_deferred(int d)
+{   world_t*w=(world_t*)g_wp; if(!w) return;
+    switch(d){
+    case 52: case 54: md_dream_wake(w); break;
+    case 56: if((g_cg.talk_flags[85]&0x0c)==0x08){ md_dream_rescue(85); md_dream_wake(w); } break;
+    case 101: (void)md_obelisk_pair(52,32,14,11,52,0xc1,52,34); break;
+    case 102: if(!md_obelisk_pair(18,34,15,26,27,0xc5,19,35)) break;
+        g_cg.talk_flags[104]&=0x01;
+        { static const int8_t X[3]={20,22,24}; for(int k=0;k<3;k++){ int b=obj_idx_at(X[k],11,341); if(b<0) continue;
+              g_wobj[b].obj_n=393; g_wobj[b].tile=(uint16_t)(basetile(393)+k); if(g_wobj[b].dirty!=WOBJ_DIRTY_NEW&&!is_temp_obj(b)) g_wobj[b].dirty=WOBJ_DIRTY_STATE; } }
+        build_blocked(); break;
+    case 103: md_tarpch_strikes(); break;
+    case 104: if(md_obelisk_pair(106,42,16,40,83,0xe0,107,43)) g_cg.talk_flags[105]|=0x01; break;
+    case 105: build_blocked(); break;
+    case 200: { int i=obj_idx_at(g_mdd_mx,g_mdd_my,291); g_cg.talk_flags[33]|=0x04;
+        md_out(97,97,97,6,-1); g_cg.talk_flags_hi[97]|=0xcb; g_cmode[97]=0;
+        g_actx[33]=(uint16_t)g_mdd_mx; g_acty[33]=(uint16_t)((g_mdd_my+1)&1023); g_actz[33]=(uint8_t)w->level; g_amoved[33]=1;
+        if(i>=0) obj_destroy(i); build_blocked(); } break;
+    case 201: { int i=obj_idx_at(g_mdd_mx,g_mdd_my,287);
+        g_actx[6]=(uint16_t)g_mdd_mx; g_acty[6]=(uint16_t)((g_mdd_my+1)&1023); g_actz[6]=(uint8_t)w->level; g_amoved[6]=1;
+        md_out(99,99,99,6,-1); g_cg.talk_flags_hi[99]|=0xcb; g_cmode[99]=0;
+        if(i>=0) obj_destroy(i); build_blocked(); } break;
+    default: break; } }
 /* MD's worktypes (md_ai.md §1) */
 static int md_wt_act(const world_t*w,int i,int wt)
 {   if(g_se_wild[i] && i!=1) wt=6;                                       /* a wild one (object status 0x80) */
@@ -20109,7 +20833,9 @@ static int md_wt_act(const world_t*w,int i,int wt)
     case 0x95: md_wt_greet(w,i); return 1;
     case 0xd: md_rw_turn(w,i); return 1;
     case 0x11: if(actor_objn(i)==370) pay(i,g_pts[i]); else (void)md_rw_pull(w,i,1); return 1;   /* going home */
+    case 0x16: md_wt_bull(w,i); return 1;
     case 0x17: md_wt_walktree(w,i); return 1;
+    case 0x18: md_wt_worm(w,i); return 1;
     case 0x1a: md_wt_settle(i); return 1;
     case 0x98: md_wt_guard(w,i); return 1;
     case 0x99: case 0x9a: case 0x9b: case 0x9c: case 0x9d: case 0x9e: md_wt_coal(w,i,wt); return 1;
@@ -25612,6 +26338,63 @@ int main(int argc, char **argv)
                   g_combat_mode=0; g_song_logn=0; md_music_update(0); ok3=ok3 && g_song_logn>=1 && g_song_log[0]==11 && g_se_tide==0;
                   dbg_num("MD song tide=", ok3);
                   g_hour=h0; g_combat_mode=cm; (void)lv; g_music_group=-1; g_se_next=-1; }
+                /* the dream world (rules/md_dream.md §12) */
+                { int np0=g_nparty, ax0=w.px, ay0=w.py, lv0=w.level, k=0, ok, t, nr0, dd, mm, yy;
+                  g_msg[0]=0; md_dream_enter(&w,0,1,0); while(g_scene && k++<40) se_scene_key();
+                  nr0=g_mdd_nrows;
+                  ok=g_mdd.on && w.level==2 && w.px==100 && w.py==59 && g_nparty==1 && g_party[0].actor==1 && md_pan()==7
+                     && (actor_objn(1)==343||actor_objn(1)==344) && g_actx[0]==ax0 && g_acty[0]==ay0 && g_mdd_np==np0;
+                  for(int r=0;r<g_ow.ninv;r++) if((g_ow.inv[r].owner?g_ow.inv[r].owner:1)==1) ok=0;   /* actor 0 carries nothing */
+                  dbg_num("MD dream enter=", ok);
+                  { int x=0, y=-1, ok2; g_md_turn=4; md_turned(&x,&y,0); ok2=x==0&&y==1;
+                    x=1; y=0; g_md_turn=2; md_turned(&x,&y,1); ok2=ok2&&x==0&&y==1;
+                    x=0; y=-1; g_md_turn=1; md_turned(&x,&y,0); ok2=ok2&&x==1&&y==-1; g_md_turn=0;
+                    dbg_num("MD dream turn=", ok2); }
+                  t=temp_obj_new(461,0,w.px,w.py,100); if(t>=0){ g_wobj[t].qty=61; md_obj_set_status(t,0xc4); }
+                  ok=t>=0 && md_dream_step(&w)==1 && g_mdd.area==0xc4 && g_mdd.rx==100 && g_mdd.ry==61 && w.px==100 && w.py==61;
+                  dbg_num("MD dream teleporter area=", ok);
+                  (void)md_dream_go(&w,100,59,2); g_ahp[1]=0; g_msg[0]=0; (void)party_deaths(&w);
+                  ok=g_mdd.on && g_ahp[1]==md_avatar_max() && w.px==100 && w.py==61 && strstr(g_msg,"You feel your dream consciousness returning.")!=0;
+                  dbg_num("MD dream death respawn=", ok);
+                  (void)md_dself_give(158,0,4,0,0);
+                  { int sv=do_save(&w), ld=sv?load_game(&w):0, has=0;
+                    for(int r=0;r<g_ow.ninv;r++) if((g_ow.inv[r].owner?g_ow.inv[r].owner:1)==1 && g_ow.inv[r].obj_n==158 && g_ow.inv[r].qty==4) has=1;
+                    ok=sv && ld && g_mdd.on && w.level==2 && w.px==100 && w.py==61 && g_nparty==1 && g_mdd_np==np0 && g_mdd.area==0xc4
+                       && g_mdd.rx==100 && g_actx[0]==ax0 && g_acty[0]==ay0 && has && g_mdd_nrows==nr0 && md_pan()==7;
+                    dbg_num("MD dream save=", ok); }
+                  g_mdd.rx=g_mdd.ry=0; g_ahp[1]=0; g_msg[0]=0; (void)party_deaths(&w);
+                  cur_date(&w,&dd,&mm,&yy);
+                  ok=!g_mdd.on && w.level==lv0 && w.px==ax0 && w.py==ay0 && g_nparty==np0 && md_pan()==220 && g_actz[0]==6 && g_hour==8
+                     && dd==g_mdd.wake_d && mm==g_mdd.wake_m && strstr(g_msg,"You shake yourself awake from the nightmare.")!=0 && strstr(g_msg,"You wake up.")!=0;
+                  dbg_num("MD dream death wakes=", ok);
+                  k=0; md_dream_enter(&w,2,1,0); while(g_scene && k++<40) se_scene_key();
+                  ok=g_mdd.on && w.px==147 && w.py==52;
+                  t=temp_obj_new(461,0,w.px,w.py,0); if(t>=0) md_obj_set_status(t,0x24);
+                  g_msg[0]=0; ok=ok && t>=0 && md_dream_step(&w)==1 && !g_mdd.on && w.px==ax0 && w.py==ay0 && g_nparty==np0 && strstr(g_msg,"You wake up.")!=0;
+                  for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].owner==MD_DOWN) ok=0;
+                  dbg_num("MD dream wake=", ok);
+                  k=0; md_dream_enter(&w,0,1,0); while(g_scene && k++<40) se_scene_key();   /* the dreamstuff, the pod, the crystal */
+                  { int hx=(w.px+1)&255, hy=w.py, h=temp_obj_new(455,0,hx,hy,1), d=-1, in=-1, gun=-1, dsl=0, ds2, c2, s2=-1, p, f70=g_cg.talk_flags[70];
+                    g_md_berry[1][0]=0; g_msg[0]=0; (void)md_use_map(h); ok=strstr(g_msg,"You lack the mental power to affect the dreamstuff hoard.")!=0;
+                    g_md_berry[1][0]=0x10; g_msg[0]=0; (void)md_use_map(h);
+                    for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].obj_n==331&&g_ow.inv[r].owner==1) d=r;
+                    if(d>=0&&g_ow.inv[d].id) for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].in==g_ow.inv[d].id) in=r;
+                    dbg_num("MD dream hoard=", ok && strstr(g_msg,"You pull some of the dreamstuff from the hoard.")!=0 && in>=0 && g_ow.inv[in].obj_n==313 && g_wobj[h].quality==0);
+                    g_inv_sel=md_pack_find(1,331); g_msg[0]=0; (void)md_use_pack(&w,331);
+                    for(int r=0;r<g_ow.ninv;r++){ if(g_ow.inv[r].obj_n==313&&g_ow.inv[r].owner==1&&!g_ow.inv[r].in) gun=r; if(g_ow.inv[r].obj_n==331&&g_ow.inv[r].owner==1) dsl=1; }
+                    ok=strstr(g_msg,"You imagine ")!=0 && gun>=0 && !dsl;
+                    ds2=md_mk(331,0,hx,hy,0,0); c2=md_mk_in(ds2,364,0,1,3,0); g_msg[0]=0; (void)md_use_map(ds2);
+                    for(int i2=2;i2<U6_MAX_ACTORS;i2++){ int x2,y2; if(g_atile[i2]!=0xffff&&actor_objn(i2)==364&&actor_where(i2,&x2,&y2)&&wrap_dist(x2,w.px,256)<=1&&wrap_dist(y2,w.py,256)<=1) s2=i2; }
+                    dbg_num("MD dream dreamstuff=", ok && c2>=0 && s2>=0 && strstr(g_msg,"You imagine ")!=0 && !g_wobj[ds2].alive && g_cmode[s2]==3);
+                    if(s2>=0){ g_atile[s2]=0xffff; g_temp[s2]=0; }
+                    p=temp_obj_new(251,3,hx,hy,0); g_mdu.on_idx=p; g_msg[0]=0; (void)md_h_pod(0);
+                    ok=p>=0 && g_actx[86]==hx && g_acty[86]==hy && se_frame(p)==4 && g_talking;   /* (its talk may change the flags at once) */
+                    if(g_talking) end_talk();
+                    dbg_num("MD dream pod=", ok);
+                    md_crystal_end(); dbg_num("MD dream crystal wakes=", !g_mdd.on && (g_cg.talk_flags[70]&0x08) && g_nparty==np0);
+                    g_cg.talk_flags[70]=(uint8_t)f70; }
+                  if(sl>0 && ((const char*)sb)[0]=='D'){ k=0; md_dream_enter(&w,0,1,0); while(g_scene && k++<40) se_scene_key();   /* left dreaming for a picture */
+                      (void)md_dself_give(158,0,4,0,0); g_md_berry[1][0]=0x11; } }
                 #undef MDSPOT
                 #undef MDKILL
             }
@@ -27949,6 +28732,8 @@ int main(int argc, char **argv)
                 default: break;
                 }
                 if(dx||dy) a=0;                                     /* a keypad digit walks: it picks no solo member */
+                if((dx||dy) && HAS_MD && g_md_turn && !g_pan_focus && !g_pending_verb && !g_talking){   /* MD: the walking turned by eighths (md_dream.md §4c) */
+                    md_turned(&dx,&dy,0); }
                 if((key&PLAT_KEY_ALT) && !g_pending_verb && !g_talking){   /* Alt+letter: that command becomes the default (DOS 0x5cad, as a right-click on its icon) */
                     static const uint8_t altsc[]={0x1E,0x2E,0x14,0x26,0x22,0x20,0x32,0x16,0x13,0x30};   /* A C T L G D M U R B: the icons in order */
                     int sc=(key>>8)&0xFF;
@@ -28144,6 +28929,7 @@ int main(int argc, char **argv)
                         g_pending_verb=0; { int rc=resolve_target(&w,pv,dx,dy); g_mouse_target=0; g_pending_verb=g_next_verb; g_next_verb=0;
                           if (rc||VERB_CURSOR(pv)){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } }
                     } else if (dx||dy) {                        /* plain click: WALK there (click-to-travel) */
+                        if(HAS_MD && g_md_turn) md_turned(&dx,&dy,1);   /* turned about the window's centre (md_dream.md §4c) */
                         g_travel_tx=(int)((w.px+dx)&(U6_SURFACE_TILES-1));
                         g_travel_ty=(int)((w.py+dy)&(U6_SURFACE_TILES-1));
                         g_travel_active=1; g_travel_level=w.level;

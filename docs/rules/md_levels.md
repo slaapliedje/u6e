@@ -105,9 +105,10 @@ The iteration stops if the iterator is on a larger object's part (DS:0x14f2 not 
 ## 5. The move for scenes (0x15c46)
 Scenes and the dream world move the party with 0x15c46(mode, x, y, level): the gather in the mode (mode 1 adds
 sound 51), the party's place, the place update with DS:0x13f0 set, the view, the top box, the time routine with 0
-minutes, then the arrival in the mode. The step's dream teleporters (§6) use it; so do the scenes (13h, 13j).
+minutes, then the arrival in the mode. The step's dream teleporters (§6) use it; so do the scenes (13h) and the
+dream world (md_dream.md).
 
-## 6. Not built yet (the dream world, 13j)
+## 6. The dream's part of the step (built with md_dream.md §4a)
 The step's start tests the terrain under the party (0x163b2 = 0x6f: overlay 0x51aa3), and its list goes on with:
 - 461 dream teleporter: unless the dreamer is held or the like (status 0xe5; 0xa5 with DS:0x6dbe at most 4 does
   nothing), the temporaries cleared and the move for scenes (§5) to (q, quantity) on this level in the mode of
@@ -126,8 +127,8 @@ down with the party).
 ## 8. Open
 - DS:0x16a3 (counted down in the creatures' and the hatching's code) and DS:0x13f0 (read by the place update's
   creature pass) after the level-3 way of q 3: not read. The engine clears the temporaries only.
-- The dream world's parts (§6).
 
 ## Status
 2026-12-11: §1-§5 built (the step, the list, the gather and the arrival with the dissolve and the chamber's flash,
-what travels along); §6 waits for the dream world (13j).
+what travels along); 2026-12-11: §6 built with the dream world (md_dream.md); the obelisk's turning is not
+(md_deviations.md).

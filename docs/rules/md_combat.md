@@ -211,7 +211,7 @@ Only on the party's level, and only a damage of 0 or more.
   flashes; the heat ray burns a thing that burns (md_use.md §3c) to nothing. With hit points left: a devil pod
   `The pod splits open!` and a pod devil (384) stands there; a glow worm at frame 0 gets quality 11-18 and sound
   0x22; the damage comes off. None left: a glass pitcher breaks (sound 26) into broken crystal (218) (and when
-  DS:0x16d4 is 0x44 and no pitcher is left near (0x47,0x55)... actor 84's talk flag 0x40); anything else is gone
+  dreaming in the area 0x44 no pitcher is left in (55,55)..(71,71): actor 84's talk flag 0x40, md_dream.md §9); anything else is gone
   (sound 0).
 - A **bucket** (160): the heat ray thaws ice (frame 2): `The ice thaws.`, frame 1; the freeze ray freezes water.
 
@@ -257,8 +257,8 @@ temporary thing (status 0x20) at frame 0-2.
 
 Built (2026-12-09): 3a (without status 0x80: MD's eggs are not built), 3b, 3c, 3d (ammunition and charges;
 a ray gun's or sprayer's charges travel with it readied, in the save's readied record), 3e, 3f, 3g, 3h, 3i,
-3j (the words, the experience, the story's deaths, the remains, the blood), 3l (the M60, but for actor 0's
-picture and Raxachk's scene and waking, item 13j); the wear-offs: a charm ends 1 time
+3j (the words, the experience, the story's deaths, the remains, the blood), 3l (the M60; Raxachk's scene and
+waking with md_dream.md, 2026-12-11); the wear-offs: a charm ends 1 time
 in 26 each turn, paralysis as U6's roll on the effective strength, and actor 6 shakes it off at once (0x130ff).
 The engine's remains are an object made where the actor lay, its things inside (U6's way); DOS turns the actor
 itself into them. What the player sees is the same.
@@ -266,7 +266,6 @@ itself into them. What the player sees is the same.
 Waiting:
 - a thrown weapon (none of MD's weapons reaches past one tile without being in the missile table, so it never
   happens in play);
-- the rockworms and the giant maw's tentacles (actor quality links them; the engine keeps none yet; item 13j);
 - the wound's worktype switch (read: one that lives on, working at 9 or 11, then works at 8; at 10 or 12, at
   0x1b), the words' change on `critical!` (fleeing), and worktype 0xa0 of §3h (built as U6's fighting back,
   0x9b): all wait until MD's worktypes are read, since the engine reads worktypes with U6's meanings;
@@ -293,7 +292,7 @@ The player's A)ttack with the M60 does not take the blow (3c) but this, which re
 5. If the flight got to the aim, that is all (open question 3). Otherwise: sounds 8 and 6; while the bullets
    fly from the attacker to the aim the tiles 0x90-0x97 lose their missile boundary (tile flag 0x20); the
    first actor reached, if any and not the attacker: sound 11; Raxachk (actor 102): it flashes, a pause, a
-   scene (2f75:66, not yet read), you wake (2f5f:2a; item 13j) and actor 70's talk flag 0x08; anyone else is
+   scene (2f75:66: md_scenes.md routine 9), you wake (2f5f:2a; md_dream.md §8) and actor 70's talk flag 0x08; anyone else is
    hurt (3e) by harm 0 and 254, with no roll to hit.
 Other actors' M60 takes the plain blow.
 
@@ -312,7 +311,7 @@ What the flag bits do, where MD reads them:
   paralyzes either (§3); weed killer harms 0x80 without 0x4000 (the plants and beasts, not people).
 - 0x04: its blow that lands paralyzes 1 time in 4 (0xa614; the sand trapper).
 - 0x100, 0x200, 0x400: the steps (0x10714): read as SE's flier (0x100) and swimmer (0x200) until MD's
-  movement is read (item 13j); 0x400 is not yet read.
+  movement is read; 0x400 is not yet read.
 - 0x800, 0x1000, 0x2000: the remains (0x83d1, not yet read), 0x2000 also blood.
 - 0x8000: the steps (0x1081c, not yet read).
 - 0x08 (immune to the heat ray) and 0x10 (the heat ray doubled) are tested (0x9cd6, 0x9cfb) but no row has them;
@@ -408,7 +407,8 @@ seeing in the dark.
 Built (2026-12-09): 5a, 5d. For each of actors 0-7, each count above 0 loses 1 when a roll of 1 to 4 x its effective intelligence comes up
 1 (0x82d0: the intelligence less 3 while gasping for air, or for an egg's creature other than actor 1; at least
 1). A count that reaches 0, for a party member: sound 50 and `A psychic power fades...` (actor 0 only while
-DS:0x16aa has 0x10, the others only while it has not: the dream, item 13j), and DS:0xf12, 0xf13 set; when it
+DS:0x16aa has 0x10, the others only while it has not: the dream, md_dream.md; the engine's party of one while
+dreaming gives the same), and DS:0xf12, 0xf13 set; when it
 is the active member's B, the map is redrawn (DS:0x1431). The every-turn sweep at 0x12bed also brings any count
 above 10 down to 10 (md_use.md §3af).
 

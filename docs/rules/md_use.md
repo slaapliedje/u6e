@@ -333,7 +333,7 @@ of them but the ones that refuse early, sound 17. Kinds:
 - **21, the dream levers (0x54976), by number:** 1: the world turned (DS:0x16ae 4): `You feel a strange
   disorientation.`, frame 1; turned back: `The world returns to normal.`, frame 0; sound 17. (DS:0x16ae turns
   the walking directions by eighths, so 4 reverses them; stepping on object 465 sets it to its quality's low
-  three bits. The turning itself is built with the dream world, item 13j.) 2: the acting
+  three bits: md_dream.md §4c.) 2: the acting
   member dreams (2f5f:20); 3: 2f5f:34. Else `Strangely, the lever does nothing at all!`
 - Any other kind: `What an odd lever!`
 
@@ -461,7 +461,7 @@ filled in the hole.`
 **Opening the pod (rule 20, 50 axe, 54 knife, 55 machete, 71 scythe, 72 saw, 242 martian ritual pod knife or 264
 martian scythe On a covered seed 251; 0x5b99d).**
 - In frame 3 (ripe) it opens (frame 4). In a dream (DS:0x16aa bit 0x10), actor 86 is put on the pod's tile, its
-  talk flags gain 0x88, and its conversation runs (item 13j). Else an unconscious Martian 291 is made on the pod's
+  talk flags gain 0x88, and its conversation runs (md_dream.md). Else an unconscious Martian 291 is made on the pod's
   tile, `An unconscious Martian falls out of the pod.`, the opened pod is made temporary (DOS's status bit 0x20: it
   is not saved), and actor 97's talk flags gain 0x08.
 - Below frame 3: `It is not fully grown.`; above: `The pod is already open.`
@@ -672,7 +672,7 @@ item <quality> fills the map window's place, then `Press any key...` and a key, 
 The cabinet's quality picks (a jump table, cs:0xf78):
 - 0 `You are completely unsure what you just did.`; 1 `You actuate the mechanism to no apparent effect.`; 2
   `Status lights change but you see no other effect.`; 3 `Lights flash and change color but nothing else happens.`
-- 4, the dream machines (0x5d843; item 13j): actor 70's flag 0x08: `The dream machines seem to have ceased
+- 4, the dream machines (0x5d843; md_dream.md §2): actor 70's flag 0x08: `The dream machines seem to have ceased
   functioning.` Else the 11x11 around the cabinet (1b09:ede) gives a power unit 290 in frame 1, the place of a dream
   machine 289, a dream machine 100 and the quality of a dream machine 288 (the list's last of each). The one sitting
   in 289 (1b09:1081 with 1) is noted. No power unit, 288 or 100: `The machine does not work.` Then:
@@ -773,7 +773,7 @@ hammer, sledge hammer, pliers, knife, machete, saber; 26ce:27); not made: `Aargh
 first inside); nothing: `nothing!`
 - A thing (kind below 342): its name (47a:455 then 1b09:4759, `%s` and a new line); it takes the dreamstuff's place,
   on the map or where it is carried (1b09:239c); the dreamstuff is gone.
-- A creature (342 and up; item 13j): one is made at the party's place (1649:9c), its frame the held one's, its
+- A creature (342 and up): one is made at the party's place (1649:9c), its frame the held one's, its
   status 0x20 kept only if the held one has it; it moves to the first tile of the eight around the party it can
   stand on (104e:7); none and 7d1:416 refusing: `nothing!` and it is gone. The held one's quality 1-4 gives its
   alignment (0x00, 0x20, 0x40, 0x60 in the actor flags) and is its worktype and combat mode; status 0x80 copied.
@@ -815,11 +815,11 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 | 17 | 86 wooden crate | — | 102 272 273 | 0x5b7c9 | built §3ac |
 | 18 | 427 hatch | — | 102 272 | 0x5b867 | built §3ac but the timed sweep |
 | 19 | any | — | 107 108 110 112 114 116 118 | 0x5f437 || built §3i |
-| 20 | 251 covered martain seed | — | 50 54 55 71 72 242 264 | 0x5b99d | built §3ab but in a dream (13j) |
+| 20 | 251 covered martain seed | — | 50 54 55 71 72 242 264 | 0x5b99d | built §3ab |
 | 21 | 130 oxium geode | — | 51 52 231 273 | 0x5bafc | built §3ac |
 | 22 | 83 brass chest, 85 obsidian box, 87 steamer trunk, 304 open brass trunk | — | 51 52 231 273 | 0x5b7c9 | built §3ac |
-| 23 | — | — | 418 | 0x5e3b4 | read §3ae (the barge's moving: the timed sweep, 13j) |
-| 24 | — | — | 196 311 312 | 0x54420 | built §3u but the dreams (13j) |
+| 23 | — | — | 418 | 0x5e3b4 | read §3ae (the barge's moving: the timed sweep) |
+| 24 | — | — | 196 311 312 | 0x54420 | built §3u (the dreams and the minotaur's door: md_dream.md) |
 | 25 | — | — | 333 | 0x5d583 | built §3ag but objects hurt by the burst (13e) |
 | 26 | — | — | 73 74 75 76 | 0x60818 | built §3af |
 | 27 | — | — |  | 0x60b14 | never reached: no kind uses it (a battle frenzy: out of combat `That would be a waste outside of combat.`, sound 5; in combat `<name> enters a battle frenzy!`, sound 50, the member's object flag 0x80, one used up) |
@@ -840,7 +840,7 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 | 42 | any | — | 160 | 0x5ff82 | built §3ae |
 | 43 | — | — | 150 | 0x60e40 | built §3ak (md_scenes.md §4) |
 | 44 | — | — | 152 222 421 | 0x60e58 |yes, §3b |
-| 45 | — | — | 458 | 0x5ded3 | built §3ak but the dream machines past their checks (13j) |
+| 45 | — | — | 458 | 0x5ded3 | built §3ak (the dream machines: md_dream.md §2; not the metal woman's actor-5 talk) |
 | 46 | 192 bare rollers | — | 144 | 0x5d42a | built §3al |
 | 47 | 240 heat ray gun, 241 freeze ray gun | — | 449 | 0x5ca20 | built (§3aj) |
 | 48 | 129 weed sprayer, 261 spray gun | — | 119 128 | 0x5e008 | built §3al (a readied gun's charges: 13e) |
@@ -848,8 +848,8 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 | 50 | — | — | 212 | 0x5e5e8 | built §3al |
 | 51 | 276 sprayer system | — | 123 332 | 0x60efc | built §3al |
 | 52 | 288 dream machine, 289 dream machine | — | 296 | 0x5e2b7 | built §3ao |
-| 53 | — | — | 331 | 0x5ec36 | read §3an: with the dreams (13j; things inside carried things) |
-| 54 | — | — | 455 | 0x5eaf5 | read §3an: with the dreams (13j) |
+| 53 | — | — | 331 | 0x5ec36 | built §3an (a creature's status 0x80 not copied) |
+| 54 | — | — | 455 | 0x5eaf5 | built §3an |
 | 55 | any | — | 121 | 0x5ee88 | built §3am |
 | 56 | — | — | 179 227 | 0x60f6e |yes, §3c |
 | 57 | — | — | 280 281 282 283 | 0x60ff6 | built §3t |
@@ -1047,8 +1047,7 @@ empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air
 
 ## Status
 DONE for item 13d: the dispatch, the tables and the target picker built, and every handler built or read. Built:
-1-22, 24-26, 28-42, 44-52, 55-74. What remains belongs to other items: 0 (sleep, with R)est, 13f), 23 (the barge's
-moving, the timed sweep), 53 and 54 (dreamstuff, 13j), and the parts named in
-the table: the dreams (13j), combat and the powers (13e: weed killer at a person, the objects a
+1-22, 24-26, 28-74 (53 and 54 and the dreams with md_dream.md, 2026-12-11). What remains belongs to other items: 0
+(sleep, with R)est, 13f), 23 (the barge's moving, the timed sweep), and the parts named in the table: combat and the powers (13e: weed killer at a person, the objects a
 burst hurts, a readied gun's charges, from afar), the timed sweep (the seeds', wormsbane's and the barge's
 growth and moving). 27 is never reached.

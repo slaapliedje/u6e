@@ -153,5 +153,7 @@ command chosen pulls its lever down while it waits for its target and puts it ba
   (and the clicks on them), `watch ticks`.
 
 ## Status
-BUILT 2026-12-09 (checklist item 13g). Not built: status-2 flags 0x01 and 0x80 (nothing sets them yet), the dream
-world's empty top box (md_in_dream(), item 13j), palette 7's tiles (DOS never uses them).
+BUILT 2026-12-09 (checklist item 13g). Not built: status-2 flags 0x01 and 0x80 (nothing sets them yet), palette 7's
+tiles (DOS never uses them). 2026-12-11: the dream's panel (colour 7, tiles 0x126-0x12e, actor 0's inventory only)
+is md_dream.md §3. The leader is drawn from actor 1's own picture (MD has no fixed Avatar shape; before this the
+engine drew no leader at all in MD).

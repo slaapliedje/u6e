@@ -113,6 +113,14 @@ list once SE's seams exist.
       the pull-back, a blow at the base or a piece striking the head, the two dying together), the settling thing
       (0x1a), the walking tree (0x17), the guard (0x98), Coker and Stoker's coal (0x99-0x9e, DOS's slip 18); the
       maw's death takes its tentacles. Still unread: 0x16 and 0x18 (the dream world).
+      2026-12-11: the dream world built (rules/md_dream.md): the dream machines and levers, actor 0 as the dream
+      self (the engine plays it in slot 1, the Avatar and the members wait aside; a save is written in DOS's
+      layout), the grey dream panel, the special teleporters and the twelve areas, the turn, the belt, dying
+      (the respawn, the nightmare, the Wild West's and Raxachk's ends), waking and the rescue, the bull and the
+      cave worm (0x16, 0x18), the dream's talk events (converse.md 52-57, 101-111, 254), dreamstuff and the hoard
+      (md_use.md rules 53, 54), the pod in a dream, the crystal on Raxachk, the minotaur's door; 11 `MD dream`
+      tests. Found on the way: the engine never drew MD's Avatar on the map (no fixed Avatar shape); it now draws
+      actor 1's own picture. Seven small parts listed in md_deviations.md. Next: the vehicles.
     - 13k. **Register.** MD's own deviations list, worked to zero (rules/md_deviations.md).
 
 ## Status

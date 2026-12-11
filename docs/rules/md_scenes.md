@@ -103,11 +103,12 @@ a record made and removed on level 1 while the party is on the surface), `MD sce
 one key).
 
 ## 6. Open
-- Routines 4, 5, 9, B and C are built but wait for their callers: the dream world (md_dream.md, item 13j).
+- Routines 4, 5, 9, B and C are called by the dream world (md_dream.md): 4 the first dream, B the second, 5 the
+  panel's Martian, C the metal woman, 9 the crystal on Raxachk.
 - DOS's DS:0xf13, set by routine 2, is not read.
 - DS:0x2805, 0x1b8d, 0xf12, 0x80e (the redraw state each routine sets) and the pointer hiding (DS:0xda) are drawing
   details the engine does its own way.
 
 ## Status
 2026-12-11: read and built: the player, MDMAP, routines 1-3, 6-8, A (Tekapesh's deferred action 10) and D (the
-slippers' N). Routines 4, 5, 9, B and C wait for the dream's callers (item 13j). Not yet compared with DOS on screen.
+slippers' N). 2026-12-11: routines 4, 5, 9, B and C called by the dream world. Not yet compared with DOS on screen.

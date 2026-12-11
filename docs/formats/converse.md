@@ -292,22 +292,22 @@ Avatar's dream self. Read from the code (the RE workspace's dos/md_events_spec.m
 | 10 | Tekapesh | deferred: the MIDGAMEA scenes and the world change after them (md_scenes.md §3 A) | yes |
 | 11 | Tekapesh | the door (152) at (319,404) to frame 7, quality 0 | yes |
 | 51 | Auctioneer | the hitching post (79) at (9,31) to frame 1 | yes |
-| 52, 54 | Marshall, Wells | the dream rescue of 92 / 82, then deferred: `You wake up.` | no |
-| 53 | Wells | six creatures (145) on the party's tile for Wells' dream | no |
-| 55 | Carver | Carver's dream garden: 86 moved, temporaries removed, seeds and a knife into actor 0's pack | no |
-| 56 | Lenin | Lenin's ruble puzzle judged (rubles 132 in x 73-87, y 48-81), his flags; deferred: wake | no |
-| 57 | Auctioneer | the horse trader (91) raised from his body (341) in x 8-22, y 24-57 | no |
-| 101, 102, 104 | the Shadowlords | deferred: an obelisk (292) and a dream teleporter (461) made | no |
-| 103 | Tarpch | deferred: Tarpch kills the next figure on the slabs | no |
-| 105 | Shartek | sound 50; the door (219) at (59,12) or (43,15) by Shartek's place | no |
-| 106 | Spector | the party moved to the dream respawn point | no |
-| 107 | Tarpch | temporaries removed, the party to (106,44), actor 0's things deleted, the respawn point set | no |
-| 108-110 | Raxachk | combat on, the party moved (110,23) / (122,13) / (130,24), bridges (224), the foe count | no |
-| 111 | Nosfentor | the dream self healed to the Avatar's maximum | no |
-| 254 | — | adds 1 to DS:0x1686 | no |
+| 52, 54 | Marshall, Wells | the dream rescue of 92 / 82, then deferred: `You wake up.` | yes (md_dream.md §11) |
+| 53 | Wells | six creatures (145) on the party's tile for Wells' dream | yes (md_dream.md §11) |
+| 55 | Carver | Carver's dream garden: 86 moved, temporaries removed, seeds and a knife into actor 0's pack | yes (md_dream.md §11) |
+| 56 | Lenin | Lenin's ruble puzzle judged (rubles 132 in x 73-87, y 48-81), his flags; deferred: wake | yes (md_dream.md §11) |
+| 57 | Auctioneer | the horse trader (91) raised from his body (341) in x 8-22, y 24-57 | yes (md_dream.md §11) |
+| 101, 102, 104 | the Shadowlords | deferred: an obelisk (292) and a dream teleporter (461) made | yes (md_dream.md §11) |
+| 103 | Tarpch | deferred: Tarpch kills the next figure on the slabs | yes (md_dream.md §11) |
+| 105 | Shartek | sound 50; the door (219) at (59,12) or (43,15) by Shartek's place | yes (md_dream.md §11) |
+| 106 | Spector | the party moved to the dream respawn point | yes (md_dream.md §11) |
+| 107 | Tarpch | temporaries removed, the party to (106,44), actor 0's things deleted, the respawn point set | yes (md_dream.md §11) |
+| 108-110 | Raxachk | combat on, the party moved (110,23) / (122,13) / (130,24), bridges (224), the foe count | yes (md_dream.md §11) |
+| 111 | Nosfentor | the dream self healed to the Avatar's maximum | yes (md_dream.md §11) |
+| 254 | — | adds 1 to DS:0x1686 | yes (md_dream.md §11) |
 | 255 | — | quits to DOS | no |
 
-The rest wait for their machinery: scenes (item 13h), the dream world and temporary actors (13j).
+255 (quit to DOS) is not built: the engine keeps running.
 
 ## 7. Status
 Savage Empire (2026-11-07): its scripts run on the same VM in SE's dialect (§6c), in the game and on

@@ -51,3 +51,10 @@ back at each slip's site.
 |---|---|---|
 | A front-end song ends with a fade over 120 ticks (2 s; 0x118fc with 120): Create Character's, the story's scenes 2-4, About's | design/md_front_end.md §5g | Cut at once (SE's songs are cut the same way where DOS fades them: se_deviations.md) |
 | In play a song changes by a crossfade over 60 ticks, and song -1 fades out over 60 (0x1fc44) | md_music.md §2 | Cut at once |
+| Stepping on the belt (terrain 0x6f) speeds the belt tile's animation (speed 4 - count) | md_dream.md §4a | The count and `...faster!` only; the animation keeps its pace |
+| The bull (and the dreamed minotaur as a dust devil) shakes the screen for 0.25 s | md_dream.md §9, md_ai.md §9b | A pause of the same length |
+| A plain dream teleporter with an obelisk (292) north of the party turns the obelisk first (driver entry 4, 0.1 s) | md_dream.md §4a | Not turned |
+| The metal woman in the dream machine: when actor 0's kind is 5, actor 5's flag 0x04 and a talk with actor 5 before actor 6's | md_dream.md §2, md_use.md §3ak | Actor 6's talk only |
+| The raised horse trader (event 57) gets what his body holds (readied when its status had 0x40) | md_dream.md §11 | The body's contents are deleted |
+| While dreaming, the members stay in the party list after actor 0 (DOS makes actor 0 the acting slot) | md_dream.md §1 | The party is actor 0 alone; the members wait aside (a talk script sees a party of one) |
+| A creature imagined from dreamstuff copies the held one's status bit 0x80 | md_use.md §3an | Not copied |

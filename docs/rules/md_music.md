@@ -90,5 +90,5 @@ fights below; SE's foe sets the tide only while it is 0. U6 plays its own groups
 - 0x16c61's caller (what restarts the level's song there).
 
 ## Status
-2026-12-11: read and built (§3a-§3e, §3g, §3h); §3f waits for its callers (the dream's talk events, item 13j). The
+2026-12-11: read and built (§3a-§3e, §3g, §3h); §3f's callers (the dream's talk events) built 2026-12-11 (md_dream.md §11). The
 engine cuts where DOS fades (as SE's). Not yet heard against DOS.
