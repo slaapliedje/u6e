@@ -509,3 +509,65 @@ are cached and "free at template" reads lower (263 / 299 KB); that is the cache,
 4 MB TT still streams them, with 580 KB free at the template. Checked: the throne room on the 4 MB TT and
 Mega STe; SE and MD programs boot on the Mega STe (template ok); U6's ST program given SE's pack names the
 SAVAGE folder.
+
+## 2026-12-10: the diet, step 3 — 4-bit tiles on the ST
+
+The plan's fourth step, done third: the save stays in memory until a target such as 2 MB needs it on disk.
+The ST shows 16 colours but kept every tile as 256 bytes of 256-colour indices (512 KB for 2,048 tiles),
+because its lighting, band rasters and conversation palettes all work on the 256-colour values. The
+original ST program kept its tiles 16-colour on disk and in memory.
+
+**The store is lossless.** A tile that uses at most 16 of the 256 colours is kept as its colour list (16
+bytes: the 256-colour indices, transparent 255 included, unused entries 0) and 128 bytes of 4-bit indices
+into that list, two pixels a byte, the left pixel in the high nibble: 144 bytes instead of 256. A tile with
+more colours stays 256 raw bytes. Every reader gets the same 256-colour values as before, so nothing
+downstream changes. U6: 1,808 of 2,048 tiles fit (318 KB); SE 1,863 (312 KB); MD 1,871 (311 KB).
+
+**The converter builds it once** (mkworld, inside CONVERT.TOS). Counting and repacking 2,048 tiles at every
+start took 20 s on an 8 MHz 68000 (8 s to size the store before the memory plan, 12 s to fill it), so the
+store is a tail of U6.PAK, after the core and after the SE/MD library tail:
+
+    [core][SE/MD: library tail + its "CLIB" footer][store][u32 store offset]["TPK4"]
+    store = [u16 ntiles][ntiles x u8 colours (0 = raw)][the records, in tile order]
+            record = colours > 0: colour list[16] + nibbles[128]; 0: 256 raw bytes
+
+A record's place follows from the counts (144 or 256 bytes each), so no offsets are stored.
+
+**The engine:**
+- every program reads the footer before the memory plan (`tpk_find`) and cuts the tail off the core
+  before it looks for the library tail; the TT, Falcon and graphics-card programs never read the store;
+- the ST program (`TILES_PACKED`: the ST renderer alone) counts the store instead of the 8-bit tiles,
+  loads the core with the tile span cut out (`load_core`), and reads the store into one allocation plus
+  the per-tile counts and record offsets (2 KB + 4 KB);
+- the readers go through three accessors: `tile_px` (a tile's 256 pixels: a raw record as it lies, a
+  packed one decoded into one of 16 slots, found through a per-tile slot index), `tile_pixel` (one pixel,
+  no decode) and `tile_mapped` (the tile through a colour table: the darkening maps the 16-entry list,
+  not 256 pixels). The planar caches read pixels only on a miss; the frayed map border, drawn about 235
+  times a frame, passes no pixels at all and the renderer asks for them on a miss
+  (`rdr_planar_set_src`);
+- a pack from an older converter has no tail: the ST program keeps that pack's 8-bit tiles, as before.
+
+Checked in Hatari on the dev ST program: every tile of all three games decodes byte-identical to the
+pack's 8-bit tile (TPKCHECK.REQ); the throne room by day and at night, a conversation and the inventory
+match the previous program pixel for pixel apart from the flames' and cursor's animation frame; an
+8-step walk takes 3,473 ms a step in both, and Hatari's CPU profile of the walk counts 0.07% fewer cycles
+(before the border passed no pixels it was 0.6% more: each lookup costs about 500 cycles on a 68000).
+
+The player's ST programs on a 4 MB Mega STe:
+
+| | play needs, before -> now | spare over play needs (the boot check), before -> now |
+|---|--:|--:|
+| U6 | 1,269 -> 1,075 KB | 686 -> 870 KB |
+| SE | 868 -> 668 KB | 983 -> 1,173 KB |
+| MD | 953 -> 752 KB | 874 -> 1,065 KB |
+
+(SE's library tail now fits its resident rule, so its "free at template" reads lower: 376 KB, the rest a
+cache.) The stock 4 MB TT and Falcon report the same memory to the KB as before: they cut the tail and
+never read it. The ST reaches its first full map 0.2 s later in Hatari, whose disk reads cost nothing:
+the first screen's tiles are decoded once; it reads 194 KB less from the disk.
+
+The conversion: the stage takes 11.6 s on an 8 MHz ST, 0.5 s on a TT and 2 s on a Falcon. The store
+CONVERT.TOS writes on an ST is byte-identical to the host's (SE compared). The converter's disk-space
+check now counts the tail; its SE and MD figures were already short (1.5 and 1.7 MB against 3.6 and 4.1 MB
+written since their front-end art went into the pack), as were its time estimates and progress weights
+for them (first_boot_convert.md §2a): all measured again the same day.

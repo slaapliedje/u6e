@@ -152,8 +152,12 @@ colours (the quantiser) 33 s, building the rows 28 s, each portrait's decode and
 |---|---|---|---|
 | 2026-11-03 (above) | 185 s | 17 s | 36 s |
 | 2026-11-15, with the line colours | 502 s | 47 s | 96 s |
+| 2026-12-10, with the ST's 4-bit tiles (memory_streaming.md) | 508 s | 48 s | 98 s |
 
-The notice's estimate (`fr_estimate_s`, platform/firstrun.h) uses the 2026-11-15 times.
+The notice's estimate (`fr_estimate_s`, platform/firstrun.h) uses the 2026-12-10 times. Savage Empire
+and Martian Dreams the same day, with their front-end art: SE 137 s, 13 s, 27 s; MD 74 s, 7 s, 15 s
+(their figures below predate that art). The progress bar's weights (tools/convert.c) are the stage
+times of these ST runs, a table per game.
 
 **Game start on a 4 MB ST** (after the conversion, every time): from the program start to the
 main loop took 11.8 s; 2.6 s was `npc_base_fc` scanning BASETILE once per actor (now a table),

@@ -90,6 +90,55 @@ static int g_mo=MAP_INSET, g_mx0=0, g_mx1=160, g_my0=0, g_my1=160;
 enum { C_BLACK=0 };            /* U6PAL index 0 is pure black                 */
 
 static const uint8_t *g_tileset, *g_font, *g_paper, *g_portraits;
+#if defined(HAVE_RDR_ST) && !defined(HAVE_RDR_TT) && !defined(HAVE_RDR_FALCON) && !defined(HAVE_RDR_VCARD)
+#define TILES_PACKED 1   /* the ST program keeps its tiles 4-bit (memory_streaming.md "the diet, step 3") */
+#endif
+#ifdef TILES_PACKED
+/* THE ST'S TILES, 4 BITS A PIXEL. A tile of at most 16 colours is kept as the list of its colours' 256-colour
+ * indices (16 bytes) and 4 bits a pixel (128 bytes, the left pixel in the high nibble); a tile of more
+ * colours stays 256 raw bytes. Lossless: the lighting, the raster bands, the conversation and STE palettes
+ * all still work on the 256-colour values. U6: 1808 of 2048 tiles fit, 318 KB instead of 512. The converter
+ * builds the store once, as the pack's last tail (tpk_find, tpk_size, tpk_load); a pack without it keeps its
+ * 8-bit tiles. The ST reads tile pixels only when its dimmed and planar caches miss and for the panel, so the
+ * decode (tile_px) is off the walk path. */
+static uint8_t  *g_tpk_n;               /* per tile: its colour count, 0 = raw (NULL: the tiles are whole, g_tileset) */
+static uint8_t  *g_tpk;                 /* the records */
+static uint16_t *g_tpk_off;             /* per tile: its record, in 16-byte units */
+static int32_t   g_tpk_nt;              /* tiles */
+static uint8_t   g_tdec[16][256];       /* the last 16 tiles decoded */
+static int16_t   g_tdec_t[16]={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}; static int g_tdec_next;
+static uint8_t   g_tdec_at[2048];       /* per tile: the slot it was last decoded into (checked against g_tdec_t) */
+/* tile t's 256 pixels (256-colour indices; 255 = transparent), valid until 16 more tiles are decoded */
+static const uint8_t *tile_px(int t)
+{   if(!g_tpk) return g_tileset+(int32_t)t*256;
+    const uint8_t *r=g_tpk+((int32_t)g_tpk_off[t]<<4);
+    if(!g_tpk_n[t]) return r;                                        /* raw: as it lies */
+    int sl=g_tdec_at[t&2047]&15; if(g_tdec_t[sl]==t) return g_tdec[sl];   /* (the frayed border asks ~200 times a frame) */
+    sl=g_tdec_next; g_tdec_next=(sl+1)&15; g_tdec_t[sl]=(int16_t)t; g_tdec_at[t&2047]=(uint8_t)sl;
+    uint8_t *d=g_tdec[sl]; const uint8_t *q=r+16;
+    for(int i=0;i<128;i++){ uint8_t b=q[i]; d[0]=r[b>>4]; d[1]=r[b&15]; d+=2; }
+    return g_tdec[sl]; }
+static const uint8_t *fray_src(int32_t key){ return tile_px((int)(key&0x7ff)); }   /* the border's tile, on a miss */
+static uint8_t tile_pixel(int t,int i)                              /* one pixel, without a decode */
+{   if(!g_tpk) return g_tileset[(int32_t)t*256+i];
+    const uint8_t *r=g_tpk+((int32_t)g_tpk_off[t]<<4);
+    if(!g_tpk_n[t]) return r[i];
+    uint8_t b=r[16+(i>>1)]; return r[(i&1)?(b&15):(b>>4)]; }
+/* tile t through a colour table into d[256]: the table is applied to the tile's colour list only, so a
+ * darkening costs 16 lookups instead of 256. base: transparent becomes 0 before the table (a static-layer
+ * base), else it stays transparent. 0 = the tile is raw: the caller maps it pixel by pixel. */
+static int tile_mapped(int t,const uint8_t *lut,int base,uint8_t *d)
+{   if(!g_tpk || !g_tpk_n[t]) return 0;
+    const uint8_t *r=g_tpk+((int32_t)g_tpk_off[t]<<4), *q=r+16; uint8_t m[16]; int n=g_tpk_n[t];
+    for(int c=0;c<n;c++){ uint8_t v=r[c];
+        m[c] = base ? lut[v==TILE_TRANSPARENT?0:v] : (uint8_t)(v==TILE_TRANSPARENT?TILE_TRANSPARENT:lut[v]); }
+    for(int i=0;i<128;i++){ uint8_t b=q[i]; d[0]=m[b>>4]; d[1]=m[b&15]; d+=2; }
+    return 1; }
+#else
+static inline const uint8_t *tile_px(int t){ return g_tileset+(int32_t)t*256; }
+static inline uint8_t tile_pixel(int t,int i){ return g_tileset[(int32_t)t*256+i]; }
+static inline int tile_mapped(int t,const uint8_t *lut,int base,uint8_t *d){ (void)t; (void)lut; (void)base; (void)d; return 0; }
+#endif
 static const char *g_gamename;   /* SE/MD: the game's name, shown in the panel; NULL for U6 */
 static const GameDef *g_gd = &gamedef_u6;   /* the loaded game's GameDef — authoritative game identity + per-game
                                              * data (id, geometry, wko, rules). Set at pack-load; drives the
@@ -4477,10 +4526,10 @@ static void draw_cell(uint8_t*tmp,int T,int cvx,int cvy,int tile,int pass)
     if(cvx<g_clip_x0||cvx>=g_clip_x1||cvy<g_clip_y0||cvy>=g_clip_y1) return;  /* band clip (incremental recompose) */
     if(g_pd_objgate && !g_pd_objgate[cvy*VT+cvx]) return;   /* incremental static objects: skip already-shifted clean cells */
     if(pass>=0 && ((g_tflags[tile]>>4)&1)!=pass) return;   /* tile belongs to other pass */
-    const uint8_t*src;
+    const uint8_t*src=0;
     if(g_predim && g_dim_smooth){                          /* SMOOTH-PREDIM: per-pixel bilinear dim-at-draw (chunky) */
         int cc=cvy*VT+cvx, vis=g_predim_vis[cc];           /* invisible cell -> black (Lp forced 0), matches ph3 vr test */
-        const uint8_t*s=g_tileset+(int32_t)tile*256;
+        const uint8_t*s=tile_px(tile);
         for(int r=0;r<16;r++){ int Y=cvy*16+r; uint8_t*dr=tmp+Y*T+cvx*16; const uint8_t*sr=s+r*16;
             for(int c=0;c<16;c++){ uint8_t v=sr[c]; if(v==TILE_TRANSPARENT) continue;   /* masked: keep dimmed static below */
                 int Lp = vis ? smooth_lp(cvx*16+c,Y,g_predim_light) : 0;
@@ -4504,10 +4553,10 @@ static void draw_cell(uint8_t*tmp,int T,int cvx,int cvy,int tile,int pass)
         }
 #endif
     }
-    else src=g_tileset+(int32_t)tile*256;
-    if((!g_predim || g_chunky_dyn) && !g_planar_static)    /* planar-static / planar-only skip the chunky copy */
-    for(int r=0;r<16;r++){uint8_t*d=tmp+(cvy*16+r)*T+cvx*16;const uint8_t*s=src+r*16;
-        for(int c=0;c<16;c++) if(s[c]!=TILE_TRANSPARENT) d[c]=s[c];}
+    if((!g_predim || g_chunky_dyn) && !g_planar_static){   /* planar-static / planar-only skip the chunky copy */
+        if(!src) src=tile_px(tile);                         /* (undimmed; read only when it is drawn) */
+        for(int r=0;r<16;r++){uint8_t*d=tmp+(cvy*16+r)*T+cvx*16;const uint8_t*s=src+r*16;
+            for(int c=0;c<16;c++) if(s[c]!=TILE_TRANSPARENT) d[c]=s[c];} }
 }
 
 /* draw an object/actor at view cell (vx,vy): `tile` is what the anchor cell shows (anim-resolved),
@@ -4573,10 +4622,11 @@ static const uint8_t *dim_tile(int tile, int lev){
     int slot=(int)(((unsigned)key*2654435761u)>>23)&(DIMSLOTS-1);   /* Knuth mult. hash (not low bits) */
     g_dim_calls++;
     if(g_dimkey[slot]!=key){ g_dim_miss++;            /* miss: dim this tile at this level ONCE */
-        const uint8_t *src=g_tileset+(int32_t)tile*256, *lut=g_darklut[lev];
+        const uint8_t *lut=g_darklut[lev];
         uint8_t *d=g_dimcache[slot];
-        for(int i=0;i<256;i++){ uint8_t v=src[i];      /* PRESERVE transparency so masked sprites stay masked */
-            d[i]=(v==TILE_TRANSPARENT)?TILE_TRANSPARENT:lut[v]; }
+        if(!tile_mapped(tile,lut,0,d)){ const uint8_t *src=tile_px(tile);   /* (the ST's 4-bit tiles: 16 lookups) */
+            for(int i=0;i<256;i++){ uint8_t v=src[i];      /* PRESERVE transparency so masked sprites stay masked */
+                d[i]=(v==TILE_TRANSPARENT)?TILE_TRANSPARENT:lut[v]; } }
         g_dimkey[slot]=key;
     }
     return g_dimcache[slot];
@@ -4592,7 +4642,7 @@ static const uint8_t *dim_tile_d(int tile, int Lc){
     int slot=(int)(((unsigned)key*2654435761u)>>23)&(DIMSLOTS-1);
     g_dim_calls++;
     if(g_dimkey[slot]!=key){ g_dim_miss++;
-        const uint8_t *src=g_tileset+(int32_t)tile*256;
+        const uint8_t *src=tile_px(tile);
         int k=Lc>>4, f=Lc&15;                        /* darklut level + 0..15 fraction */
         uint8_t *d=g_dimcache[slot];
         for(int i=0;i<256;i++){ uint8_t v=src[i];
@@ -4615,10 +4665,11 @@ static const uint8_t *dim_tile_base(int tile, int Lc, int dither){
     int slot=(int)(((unsigned)key*2654435761u)>>23)&(DIMSLOTS-1);
     g_dim_calls++;
     if(g_dimkey[slot]!=key){ g_dim_miss++;
-        const uint8_t *src=g_tileset+(int32_t)tile*256; uint8_t *d=g_dimcache[slot];
+        uint8_t *d=g_dimcache[slot];
         if(!dither){ const uint8_t *lut=g_darklut[Lc>>4];
-            for(int i=0;i<256;i++){ uint8_t v=src[i]; d[i]=lut[(v==TILE_TRANSPARENT)?0:v]; } }   /* 255->0 then dim */
-        else { int k=Lc>>4, f=Lc&15;
+            if(!tile_mapped(tile,lut,1,d)){ const uint8_t *src=tile_px(tile);
+                for(int i=0;i<256;i++){ uint8_t v=src[i]; d[i]=lut[(v==TILE_TRANSPARENT)?0:v]; } } }   /* 255->0 then dim */
+        else { const uint8_t *src=tile_px(tile); int k=Lc>>4, f=Lc&15;
             for(int i=0;i<256;i++){ uint8_t v=(src[i]==TILE_TRANSPARENT)?0:src[i];
                 int lev=k+((g_bayer4[(i>>4)&3][i&3]<f)?1:0); if(lev>NLEV-1)lev=NLEV-1;
                 d[i]=g_darklut[lev][v]; } }
@@ -4878,7 +4929,7 @@ static void fill_tiles(const world_t*w,int32_t left,int32_t top,int cx0,int cy0,
                                       : (0x10000000|((int32_t)tile<<4)|(Lc>>4));  /* from objects/roofs/dither)     */
             rdr_pstatic_blit(pk, bs, vx, vy); continue; }
 #endif
-        const uint8_t*src=g_tileset+(int32_t)tile*256;
+        const uint8_t*src=tile_px(tile);
         for(int r=0;r<16;r++){uint8_t*d=g_tmp_map+(vy*16+r)*TMP_T+vx*16;const uint8_t*s=src+r*16;
             for(int c=0;c<16;c++){ uint8_t v=s[c]; d[c]=(v==TILE_TRANSPARENT)?0:v; }}
     }
@@ -5665,8 +5716,12 @@ static void compose_map(const world_t*w)
         int cx0=X<0?0:X>>4, cy0=Y<0?0:Y>>4, cx1=(X+15)>>4, cy1=(Y+15)>>4; if(cx1>VT-2) cx1=VT-2; if(cy1>VT-2) cy1=VT-2;
         int go=!g_pd_dyngate;
         for(int cy=cy0;cy<=cy1&&!go;cy++) for(int cx=cx0;cx<=cx1;cx++) if(g_pd_dyngate[cy*VT+cx]){ go=1; break; }
-        if(go) rdr_pfray_tile(0x70000000|t, g_tileset+(int32_t)t*256, X, Y);
-        if(g_chunky_dyn){ const uint8_t*s=g_tileset+(int32_t)t*256;   /* the INV2 reference (tmp) gets the same fray */
+#ifdef TILES_PACKED
+        if(go) rdr_pfray_tile(0x70000000|t, NULL, X, Y);      /* (read on a cache miss: fray_src) */
+#else
+        if(go) rdr_pfray_tile(0x70000000|t, tile_px(t), X, Y);
+#endif
+        if(g_chunky_dyn){ const uint8_t*s=tile_px(t);   /* the INV2 reference (tmp) gets the same fray */
             for(int r=0;r<16;r++){ int yy=Y+r; if(yy<0||yy>=160) continue; uint8_t*d=tmp+yy*T;
                 for(int c=0;c<16;c++){ int xx=X+c; uint8_t v=s[r*16+c]; if(xx>=0&&xx<160&&v!=TILE_TRANSPARENT) d[xx]=v; } } } } }
 #endif
@@ -5835,7 +5890,7 @@ static void blit_tile(int sx,int sy,int tile,int transp)
 {
     if(g_se_staff_pic && tile==g_se_staff_t) tile=g_se_staff_pic;     /* (the black staff's lent picture, in the inventory) */
     if(g_se_dev_pic && tile==g_se_dev_t) tile=g_se_dev_pic;           /* (the device's arrow, §5x) */
-    const uint8_t*src=g_tileset+(int32_t)tile*256;
+    const uint8_t*src=tile_px(tile);
     if(sx>=0 && sx+16<=LW && sy>=0 && sy+16<=LH){      /* wholly on screen: row pointers */
         uint8_t*d=ROW(sy)+sx;
         for(int y=0;y<16;y++,d+=g_W,src+=16){
@@ -8544,7 +8599,7 @@ static void overview_render(const world_t*w,int cx,int cy)
         uint8_t*r0=ROW(MAPY+oy*2)+MAPX, *r1=ROW(MAPY+oy*2+1)+MAPX;
         for(int ox=0;ox<88;ox++){
             int wx=(cx-R+ox)&(U6_SURFACE_TILES-1), wy=(cy-R+oy)&(U6_SURFACE_TILES-1);
-            int t=world_tile(w,wx,wy); uint8_t col=g_tileset[(int32_t)t*256+8*16+8];
+            int t=world_tile(w,wx,wy); uint8_t col=tile_pixel(t,8*16+8);
             if(col==TILE_TRANSPARENT) col=0;
             r0[ox*2]=col; r0[ox*2+1]=col; r1[ox*2]=col; r1[ox*2+1]=col;
         }
@@ -14812,7 +14867,7 @@ static void draw_peer(const world_t*w)
     for(int ty=0;ty<48;ty++) for(int tx=0;tx<48;tx++){
         int mx=(ox+tx)&(span-1), my=(oy+ty)&(span-1);
         int bt=world_tile(w,mx,my), t=bt; int oi=objworld_at(&g_ow,mx,my); if(oi>=0) t=obj_tile(&g_wobj[oi]);
-        uint8_t c=g_tileset[(int32_t)t*256+8*16+8]; if(c==255) c=g_tileset[(int32_t)bt*256+8*16+8];
+        uint8_t c=tile_pixel(t,8*16+8); if(c==255) c=tile_pixel(bt,8*16+8);
         if(mx==(int)w->px && my==(int)w->py) c=0x0c;                   /* the party: the text palette's red */
         for(int yy=0;yy<3;yy++) for(int xx=0;xx<3;xx++) ui_px(bx+tx*3+xx,by+ty*3+yy,c); }
 }
@@ -20673,37 +20728,75 @@ static int cmid_item(int f,int it,int *w,int *h,uint8_t *buf,int32_t cap)
         data=p; }
     if(at<0 || !kind || len>cap || plat_read_at(pf,data+at,buf,len)!=len) kind=0;
     plat_fclose(pf); return kind; }
-/* The core pack's STARTING OBJECTS (the U6WT records, 14 bytes each, after the tiles, palette and passability:
- * 114 KB on U6) are read once, straight from the file into the object store, and never again; so the core is
- * loaded with that span cut out and they never take pool memory (memory_streaming.md "2026-12-10: the diet").
- * pack_objs_span: their place in a core of len bytes, from its 26-byte header; 0 = no sane span (load whole). */
+/* The core pack's spans that are not kept as they lie in the file (memory_streaming.md "the diet"): the
+ * STARTING OBJECTS (the U6WT records, 14 bytes each, after the tiles, palette and passability: 114 KB on U6)
+ * are read once, straight from the file into the object store, and never again; on the ST program the TILES
+ * (256 bytes each, after the chunks) are kept 4-bit (TILES_PACKED). load_core loads the core with them cut out.
+ * pack_spans: their places in a core of len bytes, from its 26-byte header; 0 = no sane layout (load whole). */
 static int32_t g_objs_foff, g_objs_flen;          /* the starting objects' place in the file (flen 0: not cut) */
-static int pack_objs_span(const uint8_t *h,int32_t len,int32_t *off,int32_t *ol)
+static int32_t g_tiles_foff, g_tiles_flen;        /* the tiles' place in the file (flen 0: not cut) */
+static int pack_spans(const uint8_t *h,int32_t len,int32_t *toff,int32_t *tl,int32_t *off,int32_t *ol)
 {   uint32_t ml=((uint32_t)h[4]<<24)|((uint32_t)h[5]<<16)|((uint32_t)h[6]<<8)|h[7];
     uint32_t cl=((uint32_t)h[8]<<24)|((uint32_t)h[9]<<16)|((uint32_t)h[10]<<8)|h[11];
     uint32_t nt=((uint32_t)h[12]<<24)|((uint32_t)h[13]<<16)|((uint32_t)h[14]<<8)|h[15];
     uint32_t no=((uint32_t)h[16]<<24)|((uint32_t)h[17]<<16)|((uint32_t)h[18]<<8)|h[19];
     if(len<26 || ml>(uint32_t)len || cl>(uint32_t)len || nt>4096u || no>65535u) return 0;
-    uint32_t o=26u+ml+cl+nt*256u+768u+256u, l=no*14u;
+    uint32_t to=26u+ml+cl, o=to+nt*256u+768u+256u, l=no*14u;
     if(o+l>(uint32_t)len) return 0;
-    *off=(int32_t)o; *ol=(int32_t)l; return 1; }
+    *toff=(int32_t)to; *tl=(int32_t)(nt*256u); *off=(int32_t)o; *ol=(int32_t)l; return 1; }
 static int32_t pack_objs_len(const char *path,int32_t len)
 {   plat_file pf=plat_fopen(path,0); if(pf<0) return 0;
-    uint8_t h[26]; int32_t off=0, ol=0;
-    int ok=plat_read_at(pf,0,h,26)==26 && pack_objs_span(h,len,&off,&ol);
+    uint8_t h[26]; int32_t to=0, tl=0, off=0, ol=0;
+    int ok=plat_read_at(pf,0,h,26)==26 && pack_spans(h,len,&to,&tl,&off,&ol);
     plat_fclose(pf); return ok?ol:0; }
-/* the first len bytes of the pack (its core) into a pool, the starting objects cut out (g_objs_foff/flen) */
-static void *load_core(const char *path,int32_t len,bool fast)
+/* the first len bytes of the pack (its core) into a pool, the starting objects cut out (g_objs_foff/flen),
+ * and the tiles too when cut_tiles (g_tiles_foff/flen): [0,tiles) [tiles end,objects) [objects end,len) */
+static void *load_core(const char *path,int32_t len,bool fast,int cut_tiles)
 {   plat_file pf=plat_fopen(path,0); if(pf<0) return NULL;
-    uint8_t h[26]; int32_t off=len, ol=0;
+    uint8_t h[26]; int32_t to=len, tl=0, off=len, ol=0;
     if(len<26 || plat_read_at(pf,0,h,26)!=26){ plat_fclose(pf); return NULL; }
-    if(!pack_objs_span(h,len,&off,&ol)){ off=len; ol=0; }
-    uint8_t *b=(uint8_t*)(fast?plat_alloc_fast((uint32_t)(len-ol)):plat_alloc_chip((uint32_t)(len-ol)));
-    int32_t tail=len-off-ol;
-    if(b && (plat_read_at(pf,0,b,off)!=off || (tail>0 && plat_read_at(pf,off+ol,b+off,tail)!=tail))) b=NULL;
+    if(!pack_spans(h,len,&to,&tl,&off,&ol)){ to=off=len; tl=ol=0; }
+    if(!cut_tiles) tl=0;
+    uint8_t *b=(uint8_t*)(fast?plat_alloc_fast((uint32_t)(len-tl-ol)):plat_alloc_chip((uint32_t)(len-tl-ol)));
+    int32_t a=to, m=off-(to+tl), z=len-off-ol;
+    if(b && (plat_read_at(pf,0,b,a)!=a || (m>0 && plat_read_at(pf,to+tl,b+a,m)!=m)
+             || (z>0 && plat_read_at(pf,off+ol,b+a+m,z)!=z))) b=NULL;
     plat_fclose(pf);
-    if(b){ g_objs_foff=off; g_objs_flen=ol; }
+    if(b){ g_objs_foff=off; g_objs_flen=ol; g_tiles_foff=to; g_tiles_flen=tl; }
     return b; }
+/* the ST's 4-bit tile store: the pack's last tail, [store][u32 store offset]["TPK4"] (memory_streaming.md,
+ * "the diet, step 3"). Every program cuts it off the core; only the ST program reads it. g_tpk_flen 0: none. */
+static int32_t g_tpk_foff, g_tpk_flen;
+static void tpk_find(int32_t sz)
+{   plat_file pf=plat_fopen(PACK_NAME,0); uint8_t ft[8]; g_tpk_foff=g_tpk_flen=0;
+    if(pf<0) return;
+    if(sz>34 && plat_read_at(pf,sz-8,ft,8)==8 && ft[4]=='T'&&ft[5]=='P'&&ft[6]=='K'&&ft[7]=='4'){
+        int32_t o=(int32_t)(((uint32_t)ft[0]<<24)|((uint32_t)ft[1]<<16)|((uint32_t)ft[2]<<8)|ft[3]);
+        if(o>=26 && o<sz-10){ g_tpk_foff=o; g_tpk_flen=sz-8-o; } }
+    plat_fclose(pf); }
+#ifdef TILES_PACKED
+/* before the memory plan: the store's per-tile colour counts into g_tpk_n (kept); returns what the rest
+ * needs (the records + the offsets), 0 = no store that fits this core's nt tiles: they stay whole */
+static int32_t tpk_size(int32_t nt)
+{   if(!g_tpk_flen || nt<=0 || g_tpk_flen<2+nt) return 0;
+    plat_file pf=plat_fopen(PACK_NAME,0); if(pf<0) return 0;
+    uint8_t h[2]; uint8_t *kn=NULL; int32_t rec=0;
+    if(plat_read_at(pf,g_tpk_foff,h,2)==2 && ((h[0]<<8)|h[1])==nt && (kn=(uint8_t*)plat_alloc_fast((uint32_t)nt))
+       && plat_read_at(pf,g_tpk_foff+2,kn,nt)==nt){
+        for(int t=0;t<nt;t++) rec+=kn[t]>16?-1000000:kn[t]?144:256;
+        if(rec!=g_tpk_flen-2-nt) rec=0; }                 /* (the counts and the length must agree) */
+    plat_fclose(pf);
+    if(rec<=0) return 0;
+    g_tpk_n=kn; g_tpk_nt=nt; return rec+nt*2; }
+/* after the core: the records into g_tpk, the offsets from the counts; 0 = the read failed */
+static int tpk_load(void)
+{   plat_file pf=plat_fopen(PACK_NAME,0); if(pf<0) return 0;
+    int32_t rl=g_tpk_flen-2-g_tpk_nt, at=0;
+    int ok=plat_read_at(pf,g_tpk_foff+2+g_tpk_nt,g_tpk,rl)==rl;
+    plat_fclose(pf);
+    for(int t=0;t<g_tpk_nt;t++){ g_tpk_off[t]=(uint16_t)at; at+=g_tpk_n[t]?9:16; }   /* (16-byte units) */
+    return ok; }
+#endif
 /* resident: the whole tail in RAM; else the names and the script index only, faces and scripts read when wanted */
 static void clib_open(int resident)
 { if(!HAS_SE && !HAS_MD) return;
@@ -20853,6 +20946,7 @@ int main(int argc, char **argv)
     int32_t sz_fe   = plat_fsize_path("U6FE.PAK");  if(sz_fe<0)   sz_fe=0;
     int32_t sz_core = plat_fsize_path(PACK_NAME);   if(sz_core<0) sz_core=0;
     int32_t sz_libs = 0; for(int i=0;i<LIB_N;i++){ int32_t z=plat_fsize_path(g_lib[i].name); if(z>0) sz_libs+=z; }
+    tpk_find(sz_core); if(g_tpk_flen) sz_core=g_tpk_foff;   /* the ST's 4-bit tiles: the last tail, not core */
     clib_find(sz_core); if(g_clib_off){ sz_core=g_clib_off; sz_libs+=g_clib_len; }   /* SE/MD: the library tail is not core */
 #if GAMES_N==1
     if(sz_core>=26 && !gamedef_for_magic(g_pack_magic)){   /* a one-game program (ruleset.h HAS_*) given another game's pack */
@@ -20863,6 +20957,13 @@ int main(int argc, char **argv)
 #endif
     int32_t sz_core_file = sz_core;                 /* the core's span in the file */
     sz_core -= pack_objs_len(PACK_NAME, sz_core);   /* what stays resident: the starting objects are read through (load_core) */
+#ifdef TILES_PACKED
+    int32_t sz_tpk = 0;                             /* the ST's tiles, 4-bit: their size instead of 256 a tile */
+    {   int32_t to_=0, tl_=0, of_=0, ol_=0; plat_file pf_=plat_fopen(PACK_NAME,0); uint8_t h_[26];
+        if(pf_>=0){ if(plat_read_at(pf_,0,h_,26)==26 && pack_spans(h_,sz_core_file,&to_,&tl_,&of_,&ol_)) sz_tpk=tpk_size(tl_/256);
+                    plat_fclose(pf_); } }
+    if(sz_tpk>0) sz_core -= g_tpk_nt*256 - sz_tpk;
+#endif
     int32_t sz_save = plat_fsize_path("SAVE.000");  if(sz_save<0) sz_save=0;   /* optional dev template (chip) */
     int fe_resident=0, fe_prefer_fast=0;
     {   plat_mem_info_t mi; plat_mem_get_info(&mi);
@@ -20975,9 +21076,27 @@ int main(int argc, char **argv)
             if(g_fi_lc_on){ rdr_set_lowcolor(g_black16,NULL); g_fi_lc_on=0; }
             fe_leave_black(); } }
     /* (no console line here: the video mode is up — text would scribble on the game screen) */
-    uint8_t *pak=(uint8_t*)load_core(PACK_NAME,sz_core_file,1);   /* 8.3 name (real-TOS safe); prefer FAST (TT/Falcon) RAM */
-    if(!pak) pak=(uint8_t*)load_core(PACK_NAME,sz_core_file,0);
-    if(pak) n=sz_core_file-g_objs_flen;   /* fast pool full (tight TT-RAM) -> load into CHIP (ST-RAM);
+    int cut_tiles=0;
+#ifdef TILES_PACKED
+    if(g_tpk_n){ g_tpk=(uint8_t*)plat_alloc_fast((uint32_t)(sz_tpk-g_tpk_nt*2)); g_tpk_off=(uint16_t*)plat_alloc_fast((uint32_t)g_tpk_nt*2);
+        if(g_tpk && g_tpk_off) cut_tiles=1; else { g_tpk=NULL; g_tpk_off=NULL; g_tpk_n=NULL; } }   /* no room: the tiles load whole */
+    rdr_planar_set_src(fray_src);                       /* (the border reads its tiles only on a cache miss) */
+#endif
+    uint8_t *pak=(uint8_t*)load_core(PACK_NAME,sz_core_file,1,cut_tiles);   /* 8.3 name (real-TOS safe); prefer FAST (TT/Falcon) RAM */
+    if(!pak) pak=(uint8_t*)load_core(PACK_NAME,sz_core_file,0,cut_tiles);
+#ifdef TILES_PACKED
+    if(pak && cut_tiles && !tpk_load()) pak=NULL;      /* (a read that failed: as a pack that did not load) */
+    {   int32_t rl_=0;                                  /* TPKCHECK.REQ (dev): every tile decoded == the file's 8-bit tile */
+        if(pak && g_tpk && TEST_REQ("TPKCHECK.REQ",&rl_)){ plat_file pf_=plat_fopen(PACK_NAME,0); uint8_t row_[256]; int bad=0, packed=0;
+            for(int t=0;t<g_tpk_nt && pf_>=0;t++){
+                if(plat_read_at(pf_,g_tiles_foff+(int32_t)t*256,row_,256)!=256 || memcmp(row_,tile_px(t),256)) bad++;
+                for(int i=0;i<256;i++) if(row_[i]!=tile_pixel(t,i)){ bad++; break; }
+                if(g_tpk_n[t]) packed++; }
+            if(pf_>=0) plat_fclose(pf_); else bad=9999;
+            dbg_num("TPK tiles=", (int)g_tpk_nt); dbg_num("TPK packed=", packed);
+            dbg_num("TPK store KB=", (int)(sz_tpk/1024)); dbg_num("TPK differing=", bad); } }
+#endif
+    if(pak) n=sz_core_file-g_objs_flen-g_tiles_flen;   /* fast pool full (tight TT-RAM) -> load into CHIP (ST-RAM);
                                                               * the tileset then reads slower but the game FITS. A stock
                                                               * 4 MB TT can't hold the pack in its ~2.7 MB fast pool + the
                                                               * full engine, but has ST-RAM to spare. See fast-pool-tight-on-tt. */
@@ -21010,8 +21129,8 @@ int main(int argc, char **argv)
     int32_t startx=(pak[20]<<8)|pak[21], starty=(pak[22]<<8)|pak[23];
     g_start_min=(pak[24]<<8)|pak[25];          /* game-time of day from the save clock (U6WH) */
     const uint8_t *map=pak+26, *chunks=map+map_len;
-    g_tileset=chunks+chunks_len;
-    const uint8_t *palette=g_tileset+(int32_t)ntiles*256, *passable=palette+768;
+    g_tileset=g_tiles_flen?NULL:chunks+chunks_len;   /* (cut out: the ST's 4-bit store, tile_px) */
+    const uint8_t *palette=chunks+chunks_len+(g_tiles_flen?0:(int32_t)ntiles*256), *passable=palette+768;
     /* (the starting objects followed passable[256] in the file; load_core cut them out, the fill reads them) */
 
     /* M9: every game's pack has the same layout (tools/mkworld.c); the pack magic says which game
@@ -21320,7 +21439,11 @@ int main(int argc, char **argv)
             plat_mem_get_info(&_mi);
             dbg_num("MEM pool_size KB=", (int)(_mi.chip_size/1024));
             dbg_num("MEM after_pack_used KB=", (int)(_mi.chip_used/1024));
-            dbg_num("MEM after_pack_free KB=", (int)((_mi.chip_size-_mi.chip_used)/1024)); } }
+            dbg_num("MEM after_pack_free KB=", (int)((_mi.chip_size-_mi.chip_used)/1024));
+#ifdef TILES_PACKED
+            dbg_num("MEM 4-bit tiles KB=", g_tpk ? (int)((g_tpk_nt*2+((int32_t)g_tpk_off[g_tpk_nt-1]<<4)+256)/1024) : 0);
+#endif
+        } }
 
     /* CONVERSE/PORTRAIT libraries: RESIDENT if they fit the pool with headroom to spare, else ON DEMAND
      * (offset index only; entries read per conversation). memory_streaming.md */
@@ -22317,7 +22440,7 @@ int main(int argc, char **argv)
                 if(g_resting) g_rest_turns=30000; dbg_num("RS camp held=", g_resting);
             }
             if(mode=='4'){
-                { const uint8_t*t6=g_tileset+(int32_t)436*256; int tr=0; for(int k=0;k<256;k++) if(t6[k]==TILE_TRANSPARENT) tr++; dbg_num("RS border tile 436 transparent px=", tr);
+                { const uint8_t*t6=tile_px(436); int tr=0; for(int k=0;k<256;k++) if(t6[k]==TILE_TRANSPARENT) tr++; dbg_num("RS border tile 436 transparent px=", tr);
                   int tr2=0; for(int k=6*16;k<14*16;k++) if(t6[k]==TILE_TRANSPARENT) tr2++; dbg_num("RS  ... in the text rows 6-13=", tr2); }
                 { uint32_t t0=plat_ticks_200hz(); for(int t=0;t<12;t++){ w.clock+=10; g_hour=clock_hour(&w); g_minutes=clock_minutes(&w); step_npcs(&w); }
                   dbg_num("RS castle 08h ms per plain turn=", (int)((plat_ticks_200hz()-t0)*5/12)); w.clock=0; g_hour=clock_hour(&w); g_minutes=clock_minutes(&w); }

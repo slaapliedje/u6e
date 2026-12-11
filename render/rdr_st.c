@@ -913,6 +913,8 @@ static int           g_pcache_ready;
 #ifdef BENCH
 uint32_t g_pcache_calls, g_pcache_miss;   /* planar-cache instrumentation */
 #endif
+static const uint8_t *(*g_psrc)(int32_t key);       /* supplies a NULL chunky on a miss (rdr_planar_set_src) */
+void rdr_planar_set_src(const uint8_t *(*fn)(int32_t key)){ g_psrc = fn; }
 static const planar_tile_t *rdr_planar_get(int32_t key, const uint8_t *chunky, const uint8_t *lut)
 {
     if (!g_pcache_ready){ for (int i=0;i<PLANAR_SLOTS;i++) g_pkey[i]=-1; g_pcache_ready=1; }
@@ -924,6 +926,7 @@ static const planar_tile_t *rdr_planar_get(int32_t key, const uint8_t *chunky, c
 #ifdef BENCH
         g_pcache_miss++;
 #endif
+        if (!chunky) chunky = g_psrc(key);
         rdr_chunky_tile_to_planar(chunky, lut, &g_pcache[slot]); g_pkey[slot]=key; }
     return &g_pcache[slot];
 }

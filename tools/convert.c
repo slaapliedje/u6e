@@ -52,19 +52,25 @@ static void wait_key(void)
     (void)Bconin(2);
 }
 
-/* ---- progress: each stage's share of the run, as its time in tenths of a second on an 8 MHz ST ---- */
+/* ---- progress: each stage's share of the run, as its time in tenths of a second on an 8 MHz ST
+ *      (measured 2026-12-10 in Hatari, a 4 MB ST from the DOS files; "ST files" from the floppies earlier) ---- */
 typedef struct { const char *label; int weight; } stage_t;
 static const stage_t STAGES_U6[] = {
-    { "ST files", 150 }, { "Save template", 79 }, { "Object lists", 4 }, { "Map and objects", 22 }, { "Tiles", 130 },
-    { "Indoor map", 189 }, { "World tables", 79 }, { "Main menu", 19 }, { "Intro scenes", 95 },
-    { "Scroll", 5 }, { "Intro: TV", 46 }, { "Intro: moongate", 26 }, { "Portraits", 16 },
-    { "Intro text", 62 }, { "Gypsy", 70 }, { "Woods", 27 }, { "Storm", 54 }, { "Stones", 32 },
-    { "Into the gate", 76 }, { "Gargoyles", 45 }, { "Vellum", 20 }, { "Font", 5 }, { "Logos", 60 },
-    { "Ending", 61 }, { "Pointer", 1 }, { "Colour tables", 1 }, { "Portrait palettes", 627 },
-    { "Books", 1 }, { 0, 0 } };
-static const stage_t STAGES_SEMD[] = {                          /* Savage Empire and Martian Dreams, averaged */
-    { "Save template", 37 }, { "Object lists", 5 }, { "Map and objects", 26 }, { "Tiles", 112 },
-    { "Portraits", 164 }, { "Conversation art", 50 }, { "People", 1 }, { 0, 0 } };
+    { "ST files", 150 }, { "Save template", 79 }, { "Object lists", 5 }, { "Map and objects", 22 }, { "Tiles", 131 },
+    { "Indoor map", 189 }, { "World tables", 79 }, { "Main menu", 22 }, { "Intro scenes", 152 },
+    { "Scroll", 2 }, { "Intro: TV", 43 }, { "Intro: moongate", 25 }, { "Portraits", 16 },
+    { "Intro text", 200 }, { "Gypsy", 63 }, { "Woods", 28 }, { "Storm", 68 }, { "Stones", 30 },
+    { "Into the gate", 71 }, { "Gargoyles", 43 }, { "Vellum", 23 }, { "Font", 5 }, { "Logos", 61 },
+    { "Ending", 57 }, { "Pointer", 1 }, { "Portrait lines", 2912 }, { "Colour tables", 1 },
+    { "Portrait palettes", 630 }, { "Books", 6 }, { "ST tiles", 116 }, { 0, 0 } };
+static const stage_t STAGES_SE[] = {
+    { "Save template", 30 }, { "Object lists", 5 }, { "Map and objects", 27 }, { "Tiles", 119 }, { "Indoor map", 37 },
+    { "World tables", 81 }, { "Colour tables", 1 }, { "Portrait palettes", 1 }, { "Books", 1 }, { "Portraits", 108 },
+    { "Conversation art", 845 }, { "ST tiles", 115 }, { 0, 0 } };
+static const stage_t STAGES_MD[] = {
+    { "Save template", 44 }, { "Object lists", 5 }, { "Map and objects", 38 }, { "Tiles", 119 }, { "Indoor map", 56 },
+    { "World tables", 79 }, { "Colour tables", 1 }, { "Portrait palettes", 1 }, { "Books", 8 }, { "Portraits", 116 },
+    { "Conversation art", 156 }, { "ST tiles", 117 }, { 0, 0 } };
 
 static const stage_t *g_stages;
 static int  g_total, g_done_w, g_cur = -1, g_finished;
@@ -191,7 +197,7 @@ int main(int argc, char **argv)
     g_stdout = Fdup(1);                             /* Fdup 0x45: keep handle 1 to put back */
     if (!freopen("CONVERT.LOG", "w", stdout)) return fail("Cannot write CONVERT.LOG.", NULL);
     setvbuf(stdout, NULL, _IOFBF, 4096);
-    g_stages = g == FR_U6 ? (fr_is_st() ? STAGES_U6 : STAGES_U6 + 1) : STAGES_SEMD;
+    g_stages = g == FR_U6 ? (fr_is_st() ? STAGES_U6 : STAGES_U6 + 1) : g == FR_SE ? STAGES_SE : STAGES_MD;
     for (int i = 0; g_stages[i].label; i++) g_total += g_stages[i].weight;
     g_est_s = fr_estimate_s(g, fr_speed());
     g_t0 = fr_ticks();

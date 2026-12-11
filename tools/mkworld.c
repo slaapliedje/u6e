@@ -92,6 +92,45 @@ static uint8_t *scratch(size_t n, int fill)
 }
 static void be16(FILE *f, unsigned v){ fputc((v>>8)&0xFF,f); fputc(v&0xFF,f); }
 static void be32(FILE *f, unsigned long v){ fputc((v>>24)&0xFF,f); fputc((v>>16)&0xFF,f); fputc((v>>8)&0xFF,f); fputc(v&0xFF,f); }
+/* The ST's 4-bit tile store (docs/design/memory_streaming.md, "the diet, step 3"), appended to the finished
+ * pack: [u16 ntiles][ntiles x u8 colours, 0 = raw][records], then the footer [u32 store offset]["TPK4"].
+ * A tile of at most 16 colours is its colour list (16 bytes, unused entries 0) + 128 bytes of 4-bit indices,
+ * the left pixel high; any other tile 256 raw bytes. Read back from the pack's own 8-bit tiles. */
+static int append_tpk4(const char *out)
+{
+    FILE *f = fopen(out, "r+b"); uint8_t h[26];
+    if (!f) return 0;
+    if (fread(h, 1, 26, f) != 26) { fclose(f); return 0; }
+    unsigned long ml = ((unsigned long)h[4]<<24)|((unsigned long)h[5]<<16)|((unsigned long)h[6]<<8)|h[7];
+    unsigned long cl = ((unsigned long)h[8]<<24)|((unsigned long)h[9]<<16)|((unsigned long)h[10]<<8)|h[11];
+    unsigned long nt = ((unsigned long)h[12]<<24)|((unsigned long)h[13]<<16)|((unsigned long)h[14]<<8)|h[15];
+    if (nt == 0 || nt > 4096) { fclose(f); return 0; }
+    enum { B = 32 };                                     /* tiles a read */
+    static uint8_t buf[B*256], rec[B*256], cnt[4096];
+    long to = 26L + (long)ml + (long)cl;
+    fseek(f, 0, SEEK_END); long so = ftell(f);
+    be16(f, (unsigned)nt); fwrite(cnt, 1, nt, f);        /* (the counts are patched in at the end) */
+    unsigned long packed = 0, bytes = 2 + nt;
+    for (unsigned long t0 = 0; t0 < nt; t0 += B) {
+        unsigned long k = nt - t0 < B ? nt - t0 : B; size_t rl = 0;
+        fseek(f, to + (long)t0*256, SEEK_SET);
+        if (fread(buf, 1, k*256, f) != k*256) { fclose(f); return 0; }
+        for (unsigned long j = 0; j < k; j++) {
+            const uint8_t *q = buf + j*256; uint8_t slot[256], *r = rec + rl; int c = 0;
+            memset(slot, 0xff, sizeof slot); memset(r, 0, 16);
+            for (int i = 0; i < 256 && c <= 16; i++) { uint8_t v = q[i];
+                if (slot[v] == 0xff) { if (c < 16) { slot[v] = (uint8_t)c; r[c] = v; } c++; } }
+            if (c > 16) { memcpy(r, q, 256); rl += 256; cnt[t0+j] = 0; continue; }
+            for (int i = 0; i < 128; i++) r[16+i] = (uint8_t)((slot[q[2*i]]<<4) | slot[q[2*i+1]]);
+            rl += 144; cnt[t0+j] = (uint8_t)c; packed++; }
+        fseek(f, 0, SEEK_END); fwrite(rec, 1, rl, f); bytes += rl;
+        cv_tick(); }
+    fseek(f, so + 2, SEEK_SET); fwrite(cnt, 1, nt, f);
+    fseek(f, 0, SEEK_END); be32(f, (unsigned long)so); fwrite("TPK4", 1, 4, f);
+    int ok = !ferror(f); if (fclose(f)) ok = 0;
+    printf("ST tiles (TPK4): %lu of %lu tiles 4-bit, %lu KB\n", packed, nt, (bytes + 1023)/1024);
+    return ok;
+}
 
 /* Decode one U6 shape FRAME (a U6MCGA.PTR library item / .shp frame) into a flat
  * width*height 8-bit bitmap (255 = transparent). See docs/formats/cursor.md.
@@ -3175,6 +3214,8 @@ int main(int argc, char **argv)
              if(marker==U6LZC_COMP_MD){ convert_mdfe(dir, marker, f); convert_mdmid(f); }   /* (md_front_end.md) */
              be32(f,(unsigned long)tail); fwrite("CLIB",1,4,f); }   /* footer: [u32 tail offset]["CLIB"] */
     fclose(f);
+    cv_step("ST tiles");                              /* the ST's 4-bit tiles: the last tail, after the library */
+    if (!append_tpk4(out)) { printf("cannot add the ST tiles to %s\n", out); return 2; }
 
     printf("demo NPC %d script = %d bytes; %d actors w/ tiles, SCHEDULE %ld bytes; "
            "look %d bytes, %d/1024 gettable; cursor %dx%d hot(%d,%d)\n",
