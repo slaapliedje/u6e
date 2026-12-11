@@ -12073,10 +12073,10 @@ static int summon_creature(int x,int y,uint16_t obj_n,uint8_t mode,uint8_t life,
  * The save template's eggs chunk is the source: each egg (obj 335, invisible) is followed by its
  * embryos. The current level's eggs live in a small table; the party's 8x8 block is watched and
  * a block change (or a teleport / level change / load) runs the hatch check (§2). */
-#define EGG_MAX 700
+#define EGG_MAX (HAS_MD?1000:700)                  /* MD's surface has 901 (md_eggs.md §5) */
 #define EMB_MAX 1200
 typedef struct { uint16_t x, y; uint8_t quality, chance, active, nemb, temp, made; uint16_t emb, rec; } egg_t;   /* made: SE's bulb egg, 1 new, 2 kept, 3 gone (se_eggs.md §2) */
-typedef struct { uint16_t obj_n; uint8_t qty, quality, status; } embryo_t;
+typedef struct { uint16_t obj_n; uint8_t qty, quality, status, frame; } embryo_t;
 static egg_t    g_eggs[EGG_MAX];
 static embryo_t g_emb[EMB_MAX];
 static int      g_neggs, g_nemb;
@@ -12087,12 +12087,12 @@ static int      g_egg_checked, g_egg_hatched, g_egg_nofree;   /* last check's co
 
 static void eggs_load_level(const uint8_t *d, int32_t n, int level)
 {
-    static int16_t map[2048];
+    static int16_t map[HAS_MD?3072:2048];                         /* MD's chunk has 2,088 records */
     g_neggs=0; g_nemb=0; g_egg_blk_x=g_egg_blk_y=g_egg_blk_z=-1;
     int32_t pos=sav_inv_end(d,n); if(pos<0||pos+2>n) return;
     int cnt=d[pos]|(d[pos+1]<<8); const uint8_t*rec=d+pos+2;
     if(pos+2+(int32_t)cnt*8>n) return;
-    if(cnt>2048) cnt=2048;
+    if(cnt>(int)(sizeof map/sizeof map[0])) cnt=(int)(sizeof map/sizeof map[0]);
     for(int k=0;k<cnt;k++){ const uint8_t*b=rec+k*8; int loc=b[0]&0x18;
         int x=b[1]|((b[2]&3)<<8), y=(b[2]>>2)|((b[3]&0xf)<<6), z=b[3]>>4, on=b[4]|((b[5]&3)<<8);
         map[k]=-1;
@@ -12106,7 +12106,7 @@ static void eggs_load_level(const uint8_t *d, int32_t n, int level)
             if(link<k && map[link]>=0){ egg_t*e=&g_eggs[map[link]];
                 if(g_nemb<EMB_MAX && e->emb+e->nemb==g_nemb && e->nemb<255){
                     g_emb[g_nemb].obj_n=(uint16_t)on; g_emb[g_nemb].qty=b[6]; g_emb[g_nemb].quality=b[7];
-                    g_emb[g_nemb].status=b[0]; g_nemb++; e->nemb++; } } } }
+                    g_emb[g_nemb].status=b[0]; g_emb[g_nemb].frame=(uint8_t)(b[5]>>2); g_nemb++; e->nemb++; } } } }
 }
 /* write the eggs' active bits back into the template's eggs chunk (status 0x40), so a save
  * remembers which eggs have hatched on this approach and a load does not hatch them again */
@@ -12325,6 +12325,104 @@ static void se_eggs_update(const world_t *w, int teleport)
         if(teleport==2 || (dx<=8 && dy<=8 && !teleport)) continue;                           /* a start or load hatches nothing (DS:0x2362) */
         se_egg_hatch(w,eg,teleport,&heard); }
     se_remains_sync(w);
+    build_blocked(); }
+/* ---- MD's eggs (rules/md_eggs.md): SE's window, unload, scan and toss with U6's periods and alignment digit ---- */
+static int md_counted(int on);
+static int g_md_eggs_tele;                       /* DS:0x13f0: the scan hatches at any distance, the toss goes anywhere */
+static int g_md_st;                              /* the alignment bits last given (0x00, 0x20, 0x40, 0x60) */
+static void md_set_align(int s,int st)
+{   g_md_st=st&0x60; int h=align_is_hostile(((st&0x60)>>5)+1); g_align_hostile[s]=(uint8_t)h; g_hostile[s]=0; g_alert[s]=(uint8_t)h;
+    g_agood[s]=(uint8_t)((st&0x60)==0x40); g_achaos[s]=(uint8_t)((st&0x60)==0x60); }
+/* a new creature (0x1652c): the table's stats rolled (or 15/15/15 and 30, status 0x60), level 0 (1), worktype 8, no kit */
+static int md_hatch_creature(const world_t*w,int x,int y,int on)
+{   int s=se_slot_alloc(); if(s<0) return -1;
+    int M=((w->level==0)?U6_SURFACE_TILES:256)-1, base, tpd=npc_base_fc(basetile(on),&base), st, hp;
+    mon_base_t mb; int row=monster_base(on,&mb);
+    g_atile[s]=(uint16_t)base; g_abase[s]=(uint16_t)base; g_atpd[s]=(uint8_t)tpd; g_facing[s]=2; g_walkf[s]=0;
+    g_actx[s]=(uint16_t)(x&M); g_acty[s]=(uint16_t)(y&M); g_actz[s]=(uint8_t)w->level;
+    if(row){ g_astr[s]=(uint8_t)monster_roll_stat(mb.str,&g_egg_rng); g_adex[s]=(uint8_t)monster_roll_stat(mb.dex,&g_egg_rng);
+        g_aint[s]=(uint8_t)monster_roll_stat(mb.intel,&g_egg_rng); hp=monster_roll_stat(mb.hp,&g_egg_rng); g_alevel[s]=0; st=(mb.align-1)<<5; }
+    else { g_astr[s]=g_adex[s]=g_aint[s]=15; hp=30; g_alevel[s]=1; st=0x60; }
+    if(hp>255) hp=255;
+    g_ahp[s]=(uint8_t)hp; g_amaxhp[s]=(uint8_t)(hp?hp:1); g_aexp[s]=0; g_amaxmana[s]=g_amana[s]=0;
+    g_aweapon[s]=0; g_aac[s]=0; g_aflee[s]=0; g_asleep[s]=g_paralyze[s]=0; g_ainvis[s]=0;
+    g_summon[s]=0; g_summon_life[s]=0; g_temp[s]=1; g_charm[s]=0;
+    md_set_align(s,st); g_wt_force[s]=0; g_sched_st[s]=0; g_pts[s]=(int8_t)(g_adex[s]?g_adex[s]:1);
+    return s; }
+/* may a hatched object go on (x,y)? (0x5b65 and the terrain flags 0x02/0x04); not where one of its kind lies */
+static int md_egg_tile_ok(const world_t*w,int x,int y,int on,int single)
+{   int f=g_tflags1[world_tile(w,x,y)]; if(f&0x06) return 0;
+    if(obj_idx_at(x,y,on)>=0) return 0;
+    if(single && obj_idx_at(x,y,331)>=0) return 0;                       /* nor on dreamstuff */
+    return 1; }
+static int md_takes_quality(int on){ return on==179||on==388||on==307||on==300||on==217; }   /* 0x1043e */
+/* one egg (0x1662b); 0 = it stopped unmarked (a bottle already there) */
+static int md_egg_hatch(const world_t*w,egg_t*eg,int*heard)
+{   if(eg->active) return 1;
+    int q=eg->quality, per=(q%100)/10, h=g_hour;                         /* slip 14: DOS reads q/10 */
+    int M=((w->level==0)?U6_SURFACE_TILES:256)-1, loud=0, first=1;
+    g_egg_checked++;
+    if(q>=100 && !(g_cg.talk_flags[70]&0x08)) goto mark;
+    if(!(per==0 || (per==1 && h>=6 && h<18) || (per==2 && (h<6 || h>=18)))) goto mark;
+    if(se_rand(1,100)>eg->chance) goto mark;
+    g_egg_hatched++;
+    for(int k=0;k<eg->nemb;k++){ const embryo_t*em=&g_emb[eg->emb+k]; int on=em->obj_n, n=em->qty, fr=em->frame;
+        if(eg->chance!=100 && n>0) n=se_rand(1,n);
+        if(on==324){                                                     /* the oxygenated air bottle: on the egg's tile, once */
+            if(obj_idx_at(eg->x,eg->y,324)>=0) return 0;
+            for(int c=0;c<n;c++) if(persist_obj_new(324,0,eg->x,eg->y,0)<0) break;
+            *heard=1; continue; }
+        if((on<342||em->quality==26) && md_counted(on)){                /* a heap: one object holding the number */
+            for(int t=0;t<3;t++){ int tx=(eg->x+se_rand(0,6)-3)&M, ty=(eg->y+se_rand(0,6)-3)&M;
+                if(!md_egg_tile_ok(w,tx,ty,on,0)) continue;
+                { int oi=temp_obj_new(on,fr,tx,ty,0); if(oi>=0) g_wobj[oi].qty=(uint16_t)(n?n:1); }
+                break; }
+            continue; }
+        for(int c=0;c<n;c++){
+            if(on<342||em->quality==26){                                 /* single things */
+                int v=(md_takes_quality(on)&&on<342)?em->quality:0;
+                for(int t=0;t<3;t++){ int tx=(eg->x+se_rand(0,6)-3)&M, ty=(eg->y+se_rand(0,6)-3)&M;
+                    if(!md_egg_tile_ok(w,tx,ty,on,1)) continue;
+                    if(temp_obj_new(on,fr,tx,ty,v)<0) break;
+                    if(on==300 && se_rand(0,1)==0){ int p=temp_obj_new(307,0,tx,ty,0); if(p>=0) g_wobj[p].qty=(uint16_t)se_rand(4,10); }   /* a devil plant's pods */
+                    break; }
+                continue; }
+            if(on==370 && obj_idx_at(eg->x,eg->y,370)>=0) continue;     /* one rockworm base to an egg's tile */
+            { int s=md_hatch_creature(w,eg->x,eg->y,on); if(s<0){ g_egg_nofree++; continue; }
+              int al=q%10; if(al>=1 && al<=4) md_set_align(s,(al-1)<<5);
+              if(g_md_st&0x20) loud=1;                                     /* evil or chaotic: heard */
+              if(fr) g_atile[s]=(uint16_t)(g_atile[s]+fr);                 /* the embryo's frame */
+              hatched_worktype(s,em->quality);
+              g_se_egg_made++;
+              { int ok=0;
+                if(first){ g_mover=s; ok=mover_can_enter(w,eg->x,eg->y)&&!npc_occupied(s,eg->x,eg->y); g_mover=-1; if(ok) first=0; }   /* (0x104e7): the first that can stand there stays */
+                if(!ok && !se_toss(w,s,-1,g_md_eggs_tele)){ g_atile[s]=0xffff; g_temp[s]=0; g_se_egg_made--; } } } } }
+    build_blocked();
+    if(loud && !*heard && !md_in_dream()){ static const char*D[8]={"North","Northeast","East","Southeast","South","Southwest","West","Northwest"};
+        int span=M+1, ex=wrap_sub(eg->x,w->px,span), ey=wrap_sub(eg->y,w->py,span), ax=iabs_(ex), ay=iabs_(ey);
+        int sx=ax*2<ay?0:ex<0?-1:1, sy=ay*2<ax?0:ey<0?-1:1, d=sy<0?(sx<0?7:sx>0?1:0):sy>0?(sx<0?5:sx>0?3:4):(sx<0?6:2);
+        int nn=msg_tail(); nn=msgcat(nn,"You hear something to the "); nn=msgcat(nn,D[d]); msgcat(nn,"!"); *heard=1; }
+mark:
+    eg->active=1; return 1; }
+/* the window (0x1561c): SE's 40 x 40; the unload (0x1caad) at 20 tiles, the scan (0x16ca6) beyond 8 */
+static void md_eggs_update(const world_t *w, int teleport)
+{   int bx=w->px>>3, by=w->py>>3, bz=w->level;
+    if(!teleport && bx==g_egg_blk_x && by==g_egg_blk_y && bz==g_egg_blk_z) return;
+    g_egg_blk_x=bx; g_egg_blk_y=by; g_egg_blk_z=bz;
+    g_egg_checked=0; g_egg_hatched=0; g_egg_nofree=0; g_se_egg_made=0;
+    int span=(w->level==0)?U6_SURFACE_TILES:256, heard=0, M=span-1;
+    int wx=((int)w->px-16)&M&~7, wy=((int)w->py-16)&M&~7, cx=(wx+20)&M, cy=(wy+20)&M;
+    for(int i=192;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_atile[i]!=0xffff &&
+        (wrap_dist(g_actx[i],cx,span)>=20 || wrap_dist(g_acty[i],cy,span)>=20 || (int)g_actz[i]!=w->level)){ g_atile[i]=0xffff; g_temp[i]=0; }
+    for(int i=0;i<(int)g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i]; if(!o->alive || o->parent!=WOBJ_PARENT_NONE) continue;
+        if(wrap_dist(o->x,cx,span)<20 && wrap_dist(o->y,cy,span)<20) continue;
+        if((g_wtemp[i>>3]&(1u<<(i&7))) && o->obj_n!=461) obj_destroy(i); }   /* the dream teleporters stay */
+    for(int e=0;e<g_neggs;e++){ egg_t*eg=&g_eggs[e];
+        if(wrap_dist(eg->x,cx,span)>=20||wrap_dist(eg->y,cy,span)>=20){ eg->active=0; continue; }   /* re-armed */
+        if(((eg->x-wx)&M)>=40||((eg->y-wy)&M)>=40) continue;
+        if(teleport==2) continue;                                        /* a start or load hatches nothing (DS:0x13f2) */
+        if(!g_md_eggs_tele && wrap_dist(eg->x,w->px,span)<=8 && wrap_dist(eg->y,w->py,span)<=8) continue;
+        if(!md_egg_hatch(w,eg,&heard)) continue; }
     build_blocked(); }
 /* nearest living hostile to (x,y) within `maxd`, or -1 (fills *tx,*ty). */
 /* place a summon of obj_n on the first free/passable tile at or beside (tx,ty). */
@@ -15125,7 +15223,8 @@ static int md_level_change(world_t*w,int idx)
     { int span2=(z==0)?U6_SURFACE_TILES:256, ty=(on==163?y+2:y-1)&(span2-1);
       for(int k=0;k<nb;k++){ int fr=bes[k].fr+(bes[k].on==441?3:0), i=persist_obj_new(bes[k].on,fr,x,ty,bes[k].q); if(i>=0) g_wobj[i].qty=bes[k].qty; } }
     build_blocked();
-    md_arrive(w,mode);
+    g_md_eggs_tele=lv0==3 && q==3 && on!=197 && !(g_cg.talk_flags[102]&0x10);   /* (DS:0x13f0) */
+    md_arrive(w,mode); g_md_eggs_tele=0;
     g_show_inv=0; (void)g_tmpdm_invalidate(); music_resume_area(w->level);
     return 1; }
 /* after the leader's step (0x17ee6): the first object on the tile, larger objects' parts included, that leads away */
@@ -16751,7 +16850,7 @@ static int first_start(void)
 }
 
 /* the game layers (docs/design/game_layer.md) */
-static const GameObjs objs_md = { .holder={80,81,82,83,85,87,89,139,285}, .container={80,81,82,83,85,86,87,89,304,139,341,257,104,284,285} };   /* MD's containers (md_look.md §3, DS:0xd60); the carried ones take pack things */
+static const GameObjs objs_md = { .holder={80,81,82,83,85,87,89,139,285}, .container={80,81,82,83,85,86,87,89,304,139,341,257,104,284,285}, .egg=466 };   /* MD's containers (md_look.md §3, DS:0xd60); the carried ones take pack things */
 static const GameObjs objs_se = { .use_takes={302,307}, .str_weapons={24,29,33,34,94,118,119}, .boomerang=39, .body=249, .body_first=249, .body_n=1, .deep_sleeper=294, .holder={59,60,258,181,188,183,182,184,97}, .egg=230 };   /* SE's named objects, as its GAME.EXE is read (se_md_checklist.md) */
 static const GameLayer gl_u6 = {
     .on=&objs_u6, .talk=u6_talk, .use=use_object_inner, .asks_count=1, .see="Thou dost see ", .rest=u6_rest, .use_pack=u6_use_pack,
@@ -19477,7 +19576,7 @@ static void md_hour_air(void)
         if(!pack_count(a,131)){ if(!g_md_gasp[a]){ g_md_gasp[a]=1; md_say(a," gasps for air!"); } }
         else if(g_md_gasp[a]){ g_md_gasp[a]=0; md_say(a," breathes easier!"); } } }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -24796,6 +24895,37 @@ int main(int argc, char **argv)
                 dbg_num("MD level chamber=", w.level==0 && w.px==717 && w.py==506);
                 g_cg.talk_flags[115]=(uint8_t)pw; MDAT(x0,y0);
                 #undef MDAT
+            }
+            if(w.level==0){ int heard=0, h0=g_hour, f70=g_cg.talk_flags[70], ex=(w.px+12)&1023;   /* the eggs (rules/md_eggs.md §7) */
+                for(int d_=12;d_<24;d_++){ ex=(w.px+d_)&1023; if(world_is_passable(&w,ex,w.py) && npc_at(&w,ex,w.py)<0) break; }
+                dbg_num("MD egg table=", g_neggs==901);
+                #define MDEGG(Q,CH,ON,N,EQ) ( eg=&g_eggs[g_neggs], eg->x=(uint16_t)ex, eg->y=(uint16_t)w.py, eg->quality=(uint8_t)(Q), eg->chance=(uint8_t)(CH), \
+                    eg->active=0, eg->temp=0, eg->made=0, eg->nemb=1, eg->emb=(uint16_t)g_nemb, eg->rec=0xffff, \
+                    g_emb[g_nemb].obj_n=(uint16_t)(ON), g_emb[g_nemb].qty=(uint8_t)(N), g_emb[g_nemb].quality=(uint8_t)(EQ), g_emb[g_nemb].status=0, g_emb[g_nemb].frame=0 )
+                #define MDCOUNT(ON) ({ int c_=0; for(int i_=192;i_<U6_MAX_ACTORS;i_++) if(g_temp[i_]&&g_atile[i_]!=0xffff&&actor_objn(i_)==(ON)) c_++; c_; })
+                #define MDLAST(ON) ({ int s_=-1; for(int i_=192;i_<U6_MAX_ACTORS;i_++) if(g_temp[i_]&&g_atile[i_]!=0xffff&&actor_objn(i_)==(ON)&&!seen_[i_]) s_=i_; s_; })
+                egg_t*eg; int ne0=g_neggs, nm0=g_nemb, a0; static uint8_t seen_[U6_MAX_ACTORS];
+                g_hour=12; a0=MDCOUNT(359); MDEGG(20,100,359,1,8); (void)md_egg_hatch(&w,eg,&heard);
+                dbg_num("MD egg period=", MDCOUNT(359)==a0 && eg->active);
+                MDEGG(10,100,359,1,8); (void)md_egg_hatch(&w,eg,&heard); dbg_num("MD egg by day=", MDCOUNT(359)==a0+1);
+                g_cg.talk_flags[70]=(uint8_t)(f70&~0x08); a0=MDCOUNT(359); MDEGG(100,100,359,1,8); (void)md_egg_hatch(&w,eg,&heard);
+                { int no=MDCOUNT(359)==a0; g_cg.talk_flags[70]=(uint8_t)(f70|0x08); MDEGG(100,100,359,1,8); (void)md_egg_hatch(&w,eg,&heard);
+                  dbg_num("MD egg gated=", no && MDCOUNT(359)==a0+1); }
+                for(int i_=0;i_<U6_MAX_ACTORS;i_++) seen_[i_]=(uint8_t)(g_temp[i_]&&g_atile[i_]!=0xffff);
+                g_msg[0]=0; g_msg_append=0; heard=0; MDEGG(103,100,359,1,19); (void)md_egg_hatch(&w,eg,&heard);
+                { int s=MDLAST(359); dbg_num("MD egg creature=", s>=0 && g_agood[s] && wt_now(s)==19 && !strstr(g_msg,"You hear")); }
+                g_msg[0]=0; g_msg_append=0; heard=0; MDEGG(2,100,359,1,8); (void)md_egg_hatch(&w,eg,&heard);
+                dbg_num("MD egg heard=", strstr(g_msg,"You hear something to the East!")!=0);
+                MDEGG(0,100,324,1,0); (void)md_egg_hatch(&w,eg,&heard);
+                { int b=obj_idx_at(eg->x,eg->y,324)>=0; eg->active=0; int r=md_egg_hatch(&w,eg,&heard);
+                  dbg_num("MD egg bottle=", b && r==0 && !eg->active); }
+                for(int i_=192;i_<U6_MAX_ACTORS;i_++) if(g_temp[i_]&&!seen_[i_]&&actor_objn(i_)==359){ g_atile[i_]=0xffff; g_temp[i_]=0; }
+                for(int i_=192;i_<U6_MAX_ACTORS;i_++) if(g_temp[i_]&&actor_objn(i_)==359&&wrap_dist(g_actx[i_],ex,1024)<10){ g_atile[i_]=0xffff; g_temp[i_]=0; }
+                { int b=obj_idx_at(ex,w.py,324); if(b>=0) obj_destroy(b); }
+                g_neggs=ne0; g_nemb=nm0; g_hour=h0; g_cg.talk_flags[70]=(uint8_t)f70; g_msg[0]=0; build_blocked();
+                #undef MDEGG
+                #undef MDCOUNT
+                #undef MDLAST
             }
         } }
     /* headless validation of SAVAGE-EMPIRE USE (only meaningful when booted on SE.PAK; g_gd==savage).

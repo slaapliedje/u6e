@@ -93,7 +93,10 @@ list once SE's seams exist.
       2026-12-11: the level changes built (rules/md_levels.md: the mine entrances and exits, the stairs' upper
       row, the ice, the four alien chambers with the surface power; MD's gather and arrival with the dissolve and
       the chamber's flash; what stands beside the way goes along). Found for SE: the floor plates' draws dissolve
-      (se_levels.md §3). Next: the eggs, the dream world, the vehicles.
+      (se_levels.md §3).
+      2026-12-11: the eggs built (rules/md_eggs.md: SE's window, unload and toss; U6's periods and alignment
+      digit; the gated eggs of quality 100+ hatch once actor 70's flag is set, DOS's slip 14; heaps, single
+      things, creatures with the embryo's worktype and frame, the air bottles). Next: the dream world, the vehicles.
     - 13k. **Register.** MD's own deviations list, worked to zero (rules/md_deviations.md).
 
 ## Status

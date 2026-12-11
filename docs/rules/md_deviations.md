@@ -30,6 +30,8 @@ back at each slip's site.
 | 11 | `<name> feels better.` after the rest names the member who was cured | md_rest.md §9 | Indexes the party's name table by the member's actor number, not its place in the party: another member's name, or a blank, or whatever lies past the table |
 | 12 | A member at level 8 dreams no more | md_rest.md §8 | With 32 767 experience or more it levels again, comparing with the word past its table (whatever the stack holds), up to level 9 and beyond |
 | 13 | The Origin opening runs at a steady pace: a step every 73 ms | design/md_front_end.md §5f | Draws a step a frame with one retrace's wait, so its pace is the machine's. The same code as SE's opening, whose slip 30 the user confirmed (2026-11-27); MD's speed step k (§5e) only lets a slow machine skip steps |
+| 14 | An egg of quality 100 or more hatches once actor 70's talk flag 0x08 is set, in the period its tens digit names | md_eggs.md §3 | Tests the flag, then reads the period as quality / 10 (10 or more), which no period matches: the 23 such eggs of the new game never hatch |
+| 15 | No `monster <n> (0x<n>) unplaced.` | md_eggs.md §3 | Prints that programmer's line for each creature that finds no tile while the counter set by level 3's way q 3 runs (up to 6) |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 
