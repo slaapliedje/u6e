@@ -7,7 +7,7 @@ user's choices.
 > Provenance
 > - Derived from: reading MD's GAME.EXE. The rule specs named in each row cite the routines read.
 > - Validated by: `make check-md-use` checks each fix below.
-> - Last updated: 2026-12-10
+> - Last updated: 2026-12-11
 
 ## Fixed by the user's rule (dos-slips-intent, 2026-11-12): DOS's own slips we don't copy
 
@@ -35,6 +35,8 @@ back at each slip's site.
 | 16 | A creature fighting at range steps directly away from a foe within 2 | md_ai.md §4 | Walks to the tile whose coordinates are the difference of the two positions (`(x - fx, y - fy)`), not the tile opposite the foe; SE's code is the same (se_deviations.md slip 32) |
 | 17 | A roaming creature (worktypes 0xa, 0xb) walks 10 tiles one way along an axis | md_ai.md §7 | Sets that coordinate to 10 (or 1014) instead of adding 10 to it: the sum and its test read as one expression. SE adds 10 |
 | 18 | Stoking without the repaired belt leaves the furnace lit | md_ai.md §11d | After the coal lever's routine, sets the furnace's frame to the frame of the thing four places on in the object list (its index ORed with 4; the event 0x552cd ORs the frame) |
+| 19 | A diagonal push to the north-west may go when the tile west or the tile north of the thing is free | md_vehicles.md §1b | Reads the second tile from past the end of its x table: (x - 1, y - 23) instead of the tile north |
+| 20 | A rail car pushed into an empty canal sinks (`Splash!!`, the canals full) or crashes into the drained canal bed (`Crash!!`, a smashed rail car) | md_vehicles.md §3 | Asks what lies on the tile after putting the car there, finds the car itself, and does nothing: the car stands in the water |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 
@@ -58,3 +60,4 @@ back at each slip's site.
 | The raised horse trader (event 57) gets what his body holds (readied when its status had 0x40) | md_dream.md §11 | The body's contents are deleted |
 | While dreaming, the members stay in the party list after actor 0 (DOS makes actor 0 the acting slot) | md_dream.md §1 | The party is actor 0 alone; the members wait aside (a talk script sees a party of one) |
 | A creature imagined from dreamstuff copies the held one's status bit 0x80 | md_use.md §3an | Not copied |
+| A rail car sinking or crashing in a canal plays MD's own splash (1fa9:be4) and crash (1fa9:a8a) effects | md_vehicles.md §3 | Silent: MD's own effects are not read |

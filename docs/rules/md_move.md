@@ -64,7 +64,8 @@ The words differ from SE's: the target is asked with `Where? ` (SE: `To `), and 
 9. Ice onto an empty bucket: the bucket of water (§1.10). A container there that takes it (§2), the weight not
    255, and not a hole (257, which lets the thing onto its tile): into it.
 10. Else the push check (0x6aec): `Blocked!`, or for the rail car (410) pushed across its track
-    `It won't go in that direction!` (the rail car's rule, with the vehicles, item 13j); else it moves.
+    `It won't go in that direction!` (the push check's 2: the rail car across its track or off it diagonally, the
+    wheelbarrow and object 441 diagonally; md_vehicles.md §1); else it moves (a rail car landing in a canal: §3 there).
 
 ### 3b. A thing in a pack
 1. Radium burns (as above). A readied thing comes off first (0x2213d may refuse).
@@ -91,7 +92,7 @@ The words differ from SE's: the target is asked with `Where? ` (SE: `To `), and 
 - A pack container takes what §2 allows (any container on the list); the engine's holder list (backpack, large
   sack, small pouch, brass chest, obsidian box, steamer trunk, carpet bag, lead box, bag) only decides which
   rows show as bags in the pack.
-- Not built: the rail car's push along its track (13j); a lit light handed over readied. (The far-reaching power: built 2026-12-09, md_combat.md §5a.)
+- Not built: a lit light handed over readied. (The rail car's push: built 2026-12-11, md_vehicles.md.) (The far-reaching power: built 2026-12-09, md_combat.md §5a.)
 - The strength used is plain strength until MD's effective strength (md_combat.md) is built.
 
 ## 5. Test hook

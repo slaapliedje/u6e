@@ -13,7 +13,7 @@
 > - References   : none (DOS GAME.EXE only); md_levels.md, md_use.md, md_ai.md, md_combat.md, md_screen.md,
 >                  md_scenes.md for the routines named
 > - Tools        : objdump -m i8086; scratch switch-table and string readers
-> - Validated by  : `make check-md-use` (`MD dream ...`, 7 tests); a panel dump; NOT YET compared with DOS on screen
+> - Validated by  : `make check-md-use` (`MD dream ...`, 11 tests); a panel dump; NOT YET compared with DOS on screen
 > - Confidence   : probable (read from the code)
 > - Last updated : 2026-12-11
 
@@ -295,7 +295,10 @@ click by 2), `MD dream teleporter area` (a special teleporter 0xc4 moves the par
 `MD dream death respawn` (the dream self dies with a respawn: healed there), `MD dream save` (a save and load in a
 dream: the area, the respawn, the Avatar's place and things, actor 0's pack), `MD dream death wakes` (no respawn:
 the nightmare, 08:00 on the wake date, the party back at the Avatar's place, actor 0 parked on level 6),
-`MD dream wake` (the second place (147, 52); a teleporter 0x24 wakes). MDUSE.BIN `D` leaves the game dreaming
+`MD dream wake` (the second place (147, 52); a teleporter 0x24 wakes), `MD dream hoard` (no mental power: the
+refusal; with it, dreamstuff holding an M60, 313), `MD dream dreamstuff` (imagining: the held thing comes out, a creature
+stands beside, hostile), `MD dream pod` (a covered seed, 251, in a dream: actor 86 comes, the pod opens, its talk), `MD dream
+crystal wakes` (the crystal on Raxachk: awake, actor 70's flag 0x08). MDUSE.BIN `D` leaves the game dreaming
 for a picture (SHOT.REQ).
 
 ## Status

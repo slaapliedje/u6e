@@ -121,6 +121,11 @@ list once SE's seams exist.
       (md_use.md rules 53, 54), the pod in a dream, the crystal on Raxachk, the minotaur's door; 11 `MD dream`
       tests. Found on the way: the engine never drew MD's Avatar on the map (no fixed Avatar shape); it now draws
       actor 1's own picture. Seven small parts listed in md_deviations.md. Next: the vehicles.
+      2026-12-11: the vehicles built (rules/md_vehicles.md): the push check (the rail car on its track, the
+      wheelbarrow and object 441 refusing diagonals, 441's facing), the leader walking into one pushes it ahead, a
+      rail car landing in a canal sinks or crashes (DOS's slip 20: in DOS it never does), the barges moving by
+      their levers in the time routine with their load and the party; DOS's slips 19 and 20; 11 `MD vehicle`
+      tests. MD has no airship or balloon (no such object or text). Next: the Avatar's death in the waking world.
     - 13k. **Register.** MD's own deviations list, worked to zero (rules/md_deviations.md).
 
 ## Status

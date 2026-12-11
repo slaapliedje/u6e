@@ -555,7 +555,7 @@ stands on the controller, `Push lever to ` waits for a key, and sound 17 plays. 
 period (`North.` ...) and sets the controller's frame to the direction's eighth halved (north and northeast 0, east
 and southeast 1, south and southwest 2, west and northwest 3); any other key prints `center.` and sets frame 4.
 The barge itself moves by its controller's frame in the timed sweep (120e:a47 calls 3ce:1fc for each controller):
-not read yet.
+md_vehicles.md §4 (built 2026-12-11).
 
 ### 3af. The berries (rule 26, berries 73-76 used; 0x60818) and dizziness
 The member eating is the active member (DS:0x4ea4 at the place DS:0x167a). Actor 6: `A mechanical person can't
@@ -1048,6 +1048,6 @@ empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air
 ## Status
 DONE for item 13d: the dispatch, the tables and the target picker built, and every handler built or read. Built:
 1-22, 24-26, 28-74 (53 and 54 and the dreams with md_dream.md, 2026-12-11). What remains belongs to other items: 0
-(sleep, with R)est, 13f), 23 (the barge's moving, the timed sweep), and the parts named in the table: combat and the powers (13e: weed killer at a person, the objects a
-burst hurts, a readied gun's charges, from afar), the timed sweep (the seeds', wormsbane's and the barge's
-growth and moving). 27 is never reached.
+(sleep, with R)est, 13f), and the parts named in the table: combat and the powers (13e: weed killer at a person, the objects a
+burst hurts, a readied gun's charges, from afar), the timed sweep (the seeds' and wormsbane's growth;
+the barge's moving is built with md_vehicles.md, 2026-12-11). 27 is never reached.

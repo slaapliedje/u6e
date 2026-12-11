@@ -17870,6 +17870,7 @@ static int md_push_select(world_t*w,int dx,int dy)
     if(id<0 && (on==411||on==458) && !(g_wobj[idx].quality&1)){ msgcat(n,"It is fastened securely."); return 0; }
     g_push_act=id; g_push_idx=idx; g_push_x=tx; g_push_y=ty;
     g_next_verb='N'; return 0; }
+static int md_push_check(const world_t*w,int idx,int x,int y,int e); static int md_eighth(int dx,int dy); static void md_car_lands(const world_t*w,int idx,int fx,int fy);
 static int md_push_to(world_t*w,int dx,int dy)
 {   int sx=dx<0?-1:(dx>0?1:0), sy=dy<0?-1:(dy>0?1:0), lead=g_nparty?g_party[0].actor:1;
     if(g_push_act<0 && g_push_idx<0){ msgcat(0,"nothing!"); return 0; }
@@ -17896,11 +17897,14 @@ static int md_push_to(world_t*w,int dx,int dy)
       if((on==314||on==206) && !drop_surface(tx,ty)){ char dn[40]; obj_name(basetile(on),dn,sizeof dn); n=msgcat(n,"The "); n=msgcat(n,dn); msgcat(n," cannot be moved onto the ground."); return 0; }
       if(on==256 && ti>=0 && g_wobj[ti].obj_n==160 && se_frame(ti)==0){ obj_destroy(g_push_idx); g_push_idx=-1; g_wobj[ti].tile=(uint16_t)(basetile(160)+2); build_blocked(); sched_run(w); return 1; }
       if(ti>=0 && obj_weight10(on,1)<255 && g_wobj[ti].obj_n!=257 && md_store(ti,g_push_idx)){ contain_obj(g_push_idx,ti); sched_run(w); return 1; }
-      if(!push_good(w,-1,g_push_idx,g_push_x,g_push_y,tx,ty,sx,sy)){ msgcat(n,on==410?"It won't go in that direction!":"Blocked!"); sched_run(w); return 0; }
+      { int r=md_push_check(w,g_push_idx,g_push_x,g_push_y,md_eighth(sx,sy));      /* md_vehicles.md §1 */
+        if(r){ msgcat(n,r==2?"It won't go in that direction!":"Blocked!"); build_blocked(); sched_run(w); return 0; } }
       if(ti>=0) raise=ti;
       moved_register(g_push_idx); o->x=(uint16_t)tx; o->y=(uint16_t)ty; if(o->dirty!=WOBJ_DIRTY_DROPPED) o->dirty=WOBJ_DIRTY_STATE;
       if(raise>=0) g_push_idx=wobj_raise(g_push_idx,raise);
-      build_blocked(); sched_run(w); return 1; } }
+      build_blocked();
+      if(on==410 && raise<0) md_car_lands(w,g_push_idx,g_push_x,g_push_y);        /* the mover's canal (md_vehicles.md §3) */
+      sched_run(w); return 1; } }
 /* a pack row (container) and how many rows it holds */
 static int md_row_holds(int t){ int c=0; for(int k=0;g_ow.inv[t].id&&k<g_ow.ninv;k++) if(g_ow.inv[k].in==g_ow.inv[t].id) c++; return c; }
 static int md_takes_kind(int cn,int fr,int on,int held){
@@ -18259,6 +18263,132 @@ static void md_set_fr(int j,int on,int fr){   /* a map object's kind and frame, 
 static void md_obj_move(int j,int x,int y){ if(g_wobj[j].dirty!=WOBJ_DIRTY_NEW) moved_register(j); g_wobj[j].x=(uint16_t)x; g_wobj[j].y=(uint16_t)y; md_keep(j); }
 static void md_steam(int j){ int x=g_wobj[j].x, y=(g_wobj[j].y+1)&1023; if(obj_idx_at(x,y,209)<0) (void)persist_obj_new(209,1,x,y,0); }   /* a crack's steam leak */
 static void md_show_step(void){ build_blocked(); if(g_wp && !g_bot){ compose_map((world_t*)g_wp); present_map(); for(int k=0;k<13;k++) sfx_wait(); } }   /* the map drawn, then 150,000 timer counts */
+/* MD's rail cars, wheelbarrow and barges (rules/md_vehicles.md). The eighths: 0 north, clockwise (DS:0xae, DS:0xb6) */
+static int md_mk(int on,int fr,int x,int y,int q,int kept); static void md_del_with(int i);
+static const int8_t MD_E8X[8]={0,1,1,1,0,-1,-1,-1}, MD_E8Y[8]={-1,-1,0,1,1,1,0,-1};
+static int md_eighth(int dx,int dy){ static const int8_t D8[3][3]={{7,0,1},{6,-1,2},{5,4,3}}; return D8[(dy>0)-(dy<0)+1][(dx>0)-(dx<0)+1]; }
+static int md_is_canal(int t){ return (t>=0x10&&t<=0x17)||(t>=0xc0&&t<=0xc3); }     /* 222c:8 */
+static int md_track_ground(int t){ return t==0x4d||t==0x4f||t==0x6c||t==0x6d||t==0x6e; }   /* 222c:33 */
+static int md_span(const world_t*w){ return w->level==0?U6_SURFACE_TILES:256; }
+static int md_anyone_at(const world_t*w,int x,int y){ return npc_at(w,x,y)>=0 || (x==(int)w->px&&y==(int)w->py); }
+/* the first map object on (x,y) but `skip`, or -1 (with md_anyone_at: 0x1b94c's "anything lies there") */
+static int md_obj_on(int x,int y,int skip)
+{   int b=((y>>4)&(OBKT-1))*OBKT+((x>>4)&(OBKT-1));
+    for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k]; const wobj_t*o=&g_wobj[j];
+        if(j!=skip && o->alive && o->parent==WOBJ_PARENT_NONE && o->x==x && o->y==y) return j; }
+    return -1; }
+/* the push check (0x6aec, §1): 0 it goes, 1 `Blocked!`, 2 `It won't go in that direction!` */
+static int md_push_check(const world_t*w,int idx,int x,int y,int e)
+{   int M=md_span(w)-1, tx=(x+MD_E8X[e])&M, ty=(y+MD_E8Y[e])&M, on=g_wobj[idx].obj_n;
+    if(on==410){ int fr=se_frame(idx), trk=-1, obst=md_anyone_at(w,tx,ty);         /* §1a: the rail car on its track */
+        if(e&1) return 2;
+        if((fr&1)?(e==2||e==6):(e==0||e==4)) return 2;
+        if(!obst){ int b=((ty>>4)&(OBKT-1))*OBKT+((tx>>4)&(OBKT-1));
+            for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k], n; const wobj_t*o=&g_wobj[j];
+                if(j==idx||!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=tx||o->y!=ty) continue;
+                n=o->obj_n; if(n==414||n==419||n==413||n==412||n==175||n==163){ trk=j; break; }
+                if((n>=334&&n<=336)||n==417) continue;
+                obst=1; break; } }
+        if(obst || (trk<0 && !md_track_ground(world_tile(w,tx,ty)))) return 1;
+        if(trk<0) return 0;
+        { int tf=se_frame(trk), n=g_wobj[trk].obj_n; return ((fr&1)==tf||tf==2||n==412||n==175||n==163)?0:2; } }
+    if(!push_stand(w,-1,idx,tx,ty)){                                                /* §1b: not free */
+        if(on==441){ static const uint8_t F[8]={3,4,4,5,5,1,1,3}; int f=F[e];
+            if((e==0||e==7) && obj_idx_at(x,(y+1)&M,175)>=0) f=5;
+            md_set_fr(idx,441,f); }
+        return 1; }
+    if(!(e&1)) return 0;
+    if(on==268||on==441) return 2;
+    { int e2=(e+1)&7, x2=(x+MD_E8X[e2])&M, y2=(y+MD_E8Y[e2])&M;
+      if(e==7 && g_dos_slips){ x2=(x-1)&M; y2=(y-23)&M; }                          /* slip 19: past the x table's end */
+      return (push_stand(w,-1,idx,(x+MD_E8X[e-1])&M,(y+MD_E8Y[e-1])&M) || push_stand(w,-1,idx,x2,y2))?0:1; } }
+static int md_line(const char*s){ int n=msg_end(); if(n && g_msg[n-1]!='\n') n=msgcat(n,"\n"); return msgcat(n,s); }   /* a line of its own */
+/* a rail car that landed on canal water from (fx,fy) (the mover's part, §3; slip 20: DOS never gets here) */
+static void md_car_lands(const world_t*w,int idx,int fx,int fy)
+{   int M=md_span(w)-1, x=g_wobj[idx].x, y=g_wobj[idx].y, t=world_tile(w,x,y), e;
+    if(g_dos_slips || g_wobj[idx].obj_n!=410 || !md_is_canal(t)) return;
+    if(md_anyone_at(w,x,y) || md_obj_on(x,y,idx)>=0) return;
+    for(e=0;e<8;e++) if(((fx+MD_E8X[e])&M)==x && ((fy+MD_E8Y[e])&M)==y) break;
+    if(e==8){ md_line("BOOM!!!"); return; }
+    md_show_step();
+    if((MD_CANALS&0x60)==0x60){ md_line("Splash!!"); md_del_with(idx); build_blocked(); return; }
+    if(t==0x10||t==0x12){ x=(x+1)&M; y=(y+1)&M; } else if(t==0x11||t==0x13) y=(y+1)&M; else if(t==0x14||t==0x15) x=(x+1)&M;
+    for(int k=0;k<8;k++){ int e2=(e+k)&7, nx=(x+MD_E8X[e2])&M, ny=(y+MD_E8Y[e2])&M, nt=world_tile(w,nx,ny);
+        if((nt==0x16||nt==0x17) && !md_anyone_at(w,nx,ny) && md_obj_on(nx,ny,idx)<0){ int s=md_mk(416,0,nx,ny,0,0); if(s>=0) g_wobj[s].qty=1; break; } }
+    md_line("Crash!!"); md_del_with(idx); build_blocked(); }
+/* the leader walks into a rail car, the wheelbarrow or 441 and pushes it ahead (the step test's part, §2) */
+static int md_lead_step(world_t*w,int dx,int dy)
+{   int M=md_span(w)-1, nx=(int)((w->px+dx)&M), ny=(int)((w->py+dy)&M), idx=-1, e, on, ox, oy, tx, ty, r;
+    if(!dx&&!dy) return -1;
+    if(!w->passable[world_tile(w,nx,ny)] && !(w->force_pass&&w->force_pass(nx,ny))) return -1;   /* the terrain alone (world_is_passable counts the thing too) */
+    { int b=((ny>>4)&(OBKT-1))*OBKT+((nx>>4)&(OBKT-1));
+      for(int k=g_obkt_start[b];k<g_obkt_start[b+1]&&idx<0;k++){ int j=g_obkt_idx[k], tl; const wobj_t*o=&g_wobj[j];
+          if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=nx||o->y!=ny||(o->obj_n!=410&&o->obj_n!=268&&o->obj_n!=441)) continue;
+          tl=o->tile; if(g_tflags3 && (g_tflags3[tl]&0x10) && !(g_tflags1[tl]&0x02) && !(g_tflags3[tl]&0x04)) continue;   /* merely ignored */
+          idx=j; } }
+    if(idx<0) return -1;
+    e=md_eighth(dx,dy); on=g_wobj[idx].obj_n; ox=nx; oy=ny;
+    if(on==268){ static const uint8_t F[8]={0,1,1,1,2,3,3,3}; md_set_fr(idx,268,F[e]); }
+    else if(on==441){ static const uint8_t F[8]={3,4,4,5,5,1,1,3};
+        md_set_fr(idx,441,(obj_idx_at(ox,oy,175)>=0||obj_idx_at((int)w->px,(int)w->py,175)>=0)?5:F[e]); }
+    r=md_push_check(w,idx,ox,oy,e); tx=(ox+MD_E8X[e])&M; ty=(oy+MD_E8Y[e])&M;
+    if(r && !(on==410 && md_is_canal(world_tile(w,tx,ty)) && !md_anyone_at(w,tx,ty) && md_obj_on(tx,ty,-1)<0)){
+        if(r==2) msgcat(0,"It won't go in that direction!");
+        build_blocked(); return 0; }
+    md_obj_move(idx,tx,ty); build_blocked();
+    if(on==410) md_car_lands(w,idx,ox,oy);
+    if(on==410){ sfx_play(12,0); if(obj_idx_at(tx,ty,419)>=0){ md_pause(100); sfx_play(13,0); } }
+    return (!avatar_way_blocked(nx,ny) && world_try_move(w,dx,dy))?1:0; }
+/* the barges (segment 0x3ce, §4): once each time minutes pass */
+static uint16_t g_md_load[512];
+static void md_barge_sweep(world_t*w)
+{   if(!w || !((MD_CANALS&0x60)==0x60 || md_in_dream())) return;
+    int M=md_span(w)-1, wx=((int)w->px-16)&M&~7, wy=((int)w->py-16)&M&~7, q[16], nq=0, any=0;
+#define MD_INWIN(x_,y_) (((((int)(x_))-wx)&M)<40 && ((((int)(y_))-wy)&M)<40)
+    for(int i=0;i<(int)g_ow.nobjs&&nq<16;i++){ const wobj_t*o=&g_wobj[i];
+        if(o->alive && o->parent==WOBJ_PARENT_NONE && o->obj_n==418 && MD_INWIN(o->x,o->y) && se_frame(i)<4) q[nq++]=i; }
+    while(nq>0){ int c=q[--nq], qual, cx, cy, f, dx, dy, np=1, aboard=0, stop=0, out=0, nl=0, la[U6_MAX_ACTORS], nla=0, lead=0; int16_t parts[32];
+        if(!g_wobj[c].alive || g_wobj[c].obj_n!=418){ md_line("The barge creaks."); sfx_play(12,0); continue; }
+        qual=g_wobj[c].quality; cx=g_wobj[c].x; cy=g_wobj[c].y; parts[0]=(int16_t)c;
+        for(int j=0;j<(int)g_ow.nobjs&&np<32;j++){ const wobj_t*o=&g_wobj[j];
+            if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->obj_n!=417||o->quality!=qual||!MD_INWIN(o->x,o->y)) continue;
+            if(wrap_dist(o->x,cx,M+1)>6||wrap_dist(o->y,cy,M+1)>6) continue;
+            parts[np++]=(int16_t)j; }
+        if(np!=(int)g_wobj[c].qty){ if(np>(int)g_wobj[c].qty){ int n=md_line("Found "); n=msgcat_int(n,np); n=msgcat(n," barge pieces when expecting "); n=msgcat_int(n,(int)g_wobj[c].qty); msgcat(n,"!"); } continue; }
+        f=se_frame(c); dx=MD_E8X[f*2]; dy=MD_E8Y[f*2];
+        for(int p=0;p<np&&!stop&&!out;p++){ int px=g_wobj[parts[p]].x, py=g_wobj[parts[p]].y, tx=(px+dx)&M, ty=(py+dy)&M, own=0, other=0;
+            for(int k=0;k<g_nparty;k++){ int a=g_party[k].actor, ax, ay; if(a>=1&&a<U6_MAX_ACTORS&&actor_where(a,&ax,&ay)&&ax==px&&ay==py) aboard++; }
+            if(!MD_INWIN(tx,ty)){ out=1; break; }
+            if(!md_is_canal(world_tile(w,tx,ty))){ stop=1; break; }
+            if(md_anyone_at(w,tx,ty)) other=1;
+            { int b=((ty>>4)&(OBKT-1))*OBKT+((tx>>4)&(OBKT-1));
+              for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k]; const wobj_t*o=&g_wobj[j];
+                  if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=tx||o->y!=ty) continue;
+                  if(o->obj_n==417||o->obj_n==418){ if(o->quality==qual) own=1; else { stop=1; break; } }
+                  else if(o->obj_n<461) other=1; } }
+            if(other && !own) stop=1; }
+        if(out) continue;
+        if(stop){ md_set_fr(c,418,4); continue; }
+        if(!g_solo_m && !md_in_dream() && aboard>0 && g_nparty>aboard) continue;
+        for(int p=0;p<np;p++){ int px=g_wobj[parts[p]].x, py=g_wobj[parts[p]].y;               /* the load */
+            int b=((py>>4)&(OBKT-1))*OBKT+((px>>4)&(OBKT-1));
+            for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k], tl; const wobj_t*o=&g_wobj[j];
+                if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=px||o->y!=py||o->obj_n>=461) continue;
+                tl=o->tile; if((g_tflags3&&(g_tflags3[tl]&0x04))||(g_tflags[tl]&0x10)) continue;
+                if(nl<512) g_md_load[nl++]=(uint16_t)j; }
+            if(px==(int)w->px&&py==(int)w->py) lead=1;
+            for(int a=2;a<U6_MAX_ACTORS;a++) if(g_atile[a]!=0xffff&&(int)g_actz[a]==w->level&&g_actx[a]==px&&g_acty[a]==py&&nla<U6_MAX_ACTORS) la[nla++]=a; }
+        if(nl+nla+lead>=512){ md_line("The barge is scraping the bottom of the canal."); continue; }
+        if(nl+nla+lead>=412) md_line("The barge is riding low in the water.");
+        for(int p=0;p<np;p++){ int j=parts[p]; md_obj_move(j,(g_wobj[j].x+dx)&M,(g_wobj[j].y+dy)&M); }
+        for(int k=nl-1;k>=0;k--){ int j=g_md_load[k], fx=g_wobj[j].x, fy=g_wobj[j].y;
+            if(g_wobj[j].obj_n==417||g_wobj[j].obj_n==418){ md_line("The barge shudders!"); sfx_play(12,0); continue; }
+            md_obj_move(j,(fx+dx)&M,(fy+dy)&M); if(g_wobj[j].obj_n==410){ build_blocked(); md_car_lands(w,j,fx,fy); } }
+        for(int k=0;k<nla;k++){ int a=la[k]; g_actx[a]=(uint16_t)((g_actx[a]+dx)&M); g_acty[a]=(uint16_t)((g_acty[a]+dy)&M); }
+        if(lead){ w->px=(uint16_t)((w->px+dx)&M); w->py=(uint16_t)((w->py+dy)&M); }
+        any=1; }
+#undef MD_INWIN
+    if(any){ build_blocked(); g_view_ct++; } }
 static void md_power_on(void){   /* md_power.md §2a */
     int n=(int)g_ow.nobjs;
     for(int e=0;e<g_nanim;e++) if(md_machine_tile(g_anim_dest[e])) g_anim_run[e]=1;
@@ -19815,8 +19945,10 @@ static void md_member_tick(void)                          /* §10: air, warmth, 
         for(int m=0;m<g_turn_minutes&&g_ahp[a];m++){
             if(se_rand(0,1)){ md_say(a," is freezing!"); md_wound(1,se_rand(1,2),a,-1); if(cold>1&&g_ahp[a]) md_wound(1,se_rand(1,2),a,-1); }
             else if(cold>1){ md_say(a," is freezing!"); md_wound(1,se_rand(1,2),a,-1); } } } }
+static void md_barge_sweep(world_t*w);
 static void md_status_tick(void)
-{   md_member_tick();
+{   if(g_turn_minutes>0) md_barge_sweep((world_t*)g_wp);   /* the barges (md_vehicles.md §4) */
+    md_member_tick();
     for(int m=0;m<g_turn_minutes;m++){                                                 /* §11: once for each minute passing */
     for(int a=1;a<U6_MAX_ACTORS;a++){ if(a!=1&&g_atile[a]==0xffff) continue;
         if(g_poison[a] && !se_rand(0,25)) g_poison[a]=0;
@@ -20842,7 +20974,7 @@ static int md_wt_act(const world_t*w,int i,int wt)
     case 0x82: case 0x83: case 0x84: case 0x85: case 0x90: case 0x94: case 0x96: return 0;   /* as U6 */
     default: pay(i,5); return 1; } }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -26397,6 +26529,59 @@ int main(int argc, char **argv)
                       (void)md_dself_give(158,0,4,0,0); g_md_berry[1][0]=0x11; } }
                 #undef MDSPOT
                 #undef MDKILL
+            }
+            if(w.level==0 && !g_mdd.on){   /* the vehicles (rules/md_vehicles.md §6) */
+                int px0=(int)w.px, py0=(int)w.py, np0=g_nparty, f118=g_cg.talk_flags[118], x=-1, y=py0;
+                for(int d=2;d<60&&x<0;d++){ int cx=(px0+d)&1023, fr=1;
+                    for(int k=0;k<4;k++){ int tx=(cx+k)&1023; if(!world_is_passable(&w,tx,y)||md_anyone_at(&w,tx,y)||md_obj_on(tx,y,-1)>=0||md_track_ground(world_tile(&w,tx,y))) fr=0; }
+                    if(fr) x=cx; }
+                if(x>=0){ int x1=(x+1)&1023, x2=(x+2)&1023, car, trk, b=-1, r;
+                    w.px=(uint16_t)x; w.py=(uint16_t)y;                              /* the avatar, the car east of it, its track beyond */
+                    car=temp_obj_new(410,0,x1,y,0); trk=temp_obj_new(414,0,x2,y,0); build_blocked();
+                    g_msg[0]=0; g_next_verb=0; (void)md_push_select(&w,1,0); g_msg[0]=0; (void)md_push_to(&w,1,0);
+                    car=obj_idx_at(x2,y,410);                                        /* (raised over the track: a new index) */
+                    dbg_num("MD vehicle rail along=", car>=0 && trk>=0 && obj_idx_at(x1,y,410)<0);
+                    md_obj_move(car,x1,y); build_blocked();
+                    g_msg[0]=0; g_next_verb=0; (void)md_push_select(&w,1,0); g_msg[0]=0; (void)md_push_to(&w,0,-1);
+                    dbg_num("MD vehicle rail across=", strstr(g_msg,"It won't go in that direction!")!=0 && g_wobj[car].x==x1 && g_wobj[car].y==y && md_push_check(&w,car,x1,y,4)==2);
+                    obj_destroy(trk); build_blocked();
+                    dbg_num("MD vehicle rail no track=", md_push_check(&w,car,x1,y,2)==1 && md_push_check(&w,car,x1,y,1)==2);
+                    for(int e=1;e<8&&b<0;e+=2) if(push_stand(&w,-1,car,(x1+MD_E8X[e])&1023,(y+MD_E8Y[e])&1023)) b=e;
+                    g_wobj[car].obj_n=268; g_wobj[car].tile=(uint16_t)basetile(268);
+                    dbg_num("MD vehicle barrow diagonal=", b>=0 && md_push_check(&w,car,x1,y,b)==2 && md_push_check(&w,car,x1,y,2)==0);
+                    g_wobj[car].obj_n=410; g_wobj[car].tile=(uint16_t)basetile(410); trk=temp_obj_new(414,0,x2,y,0); build_blocked();
+                    g_msg[0]=0; r=md_lead_step(&w,1,0);
+                    dbg_num("MD vehicle walk push=", r==1 && w.px==x1 && w.py==y && g_wobj[car].x==x2 && g_wobj[car].y==y);
+                    md_set_fr(car,410,1); build_blocked(); g_msg[0]=0; r=md_lead_step(&w,1,0);
+                    dbg_num("MD vehicle walk refused=", r==0 && w.px==x1 && g_wobj[car].x==x2 && strstr(g_msg,"It won't go in that direction!")!=0);
+                    obj_destroy(car); obj_destroy(trk); build_blocked(); }
+                {   int c2, c3, s=-1, ok;                                            /* a car into the canal west of barge 127 */
+                    ok=md_obj_on(106,170,-1)<0 && md_is_canal(world_tile(&w,106,170)) && md_obj_on(107,170,-1)<0;
+                    c2=temp_obj_new(410,0,106,170,0); build_blocked(); g_cg.talk_flags[118]=(uint8_t)(f118|0x60); g_msg[0]=0; md_car_lands(&w,c2,105,170);
+                    dbg_num("MD vehicle car splash=", ok && c2>=0 && !g_wobj[c2].alive && strstr(g_msg,"Splash!!")!=0);
+                    c3=temp_obj_new(410,0,106,170,0); build_blocked(); g_cg.talk_flags[118]=(uint8_t)(f118&~0x60); g_msg[0]=0; md_car_lands(&w,c3,105,170);
+                    s=obj_idx_at(107,170,416);
+                    dbg_num("MD vehicle car crash=", ok && c3>=0 && !g_wobj[c3].alive && s>=0 && g_wobj[s].qty==1 && strstr(g_msg,"Crash!!")!=0);
+                    if(s>=0) obj_destroy(s); build_blocked(); }
+                {   int c=-1, np=0; int16_t pi[32]; uint16_t pxs[32], pys[32];       /* barge 127 at (108, 176) */
+                    for(int i=0;i<(int)g_ow.nobjs&&np<32;i++){ const wobj_t*o=&g_wobj[i];
+                        if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->quality!=127||(o->obj_n!=417&&o->obj_n!=418)) continue;
+                        if(o->obj_n==418) c=i; pi[np]=(int16_t)i; pxs[np]=o->x; pys[np]=o->y; np++; }
+                    if(c>=0){ int cx=g_wobj[c].x, cy=g_wobj[c].y, ld, ob, ok;
+                        g_nparty=1; w.px=(uint16_t)(cx+1); w.py=(uint16_t)(cy+1);   /* the leader alone, aboard */
+                        ld=temp_obj_new(86,0,cx-1,cy-1,0); g_cg.talk_flags[118]=(uint8_t)(f118|0x60); md_set_fr(c,418,0); build_blocked(); g_msg[0]=0;
+                        md_barge_sweep(&w);
+                        ok=g_wobj[c].x==cx && g_wobj[c].y==cy-1 && ld>=0 && g_wobj[ld].y==cy-2 && w.px==cx+1 && w.py==cy && !g_msg[0];   /* (its own pieces are no load) */
+                        for(int k=0;k<np;k++) if(g_wobj[pi[k]].y!=(uint16_t)(pys[k]-1)) ok=0;
+                        dbg_num("MD vehicle barge moves=", ok);
+                        ob=temp_obj_new(86,0,cx,cy-4,0); md_set_fr(c,418,0); build_blocked(); md_barge_sweep(&w);
+                        dbg_num("MD vehicle barge blocked=", ob>=0 && se_frame(c)==4 && g_wobj[c].y==cy-1);
+                        if(ob>=0) obj_destroy(ob); md_set_fr(c,418,0); g_cg.talk_flags[118]=(uint8_t)(f118&~0x60); build_blocked(); md_barge_sweep(&w);
+                        dbg_num("MD vehicle barge stays off=", se_frame(c)==0 && g_wobj[c].y==cy-1);
+                        if(ld>=0) obj_destroy(ld);
+                        for(int k=0;k<np;k++) md_obj_move(pi[k],pxs[k],pys[k]);
+                        md_set_fr(c,418,4); } }
+                g_cg.talk_flags[118]=(uint8_t)f118; g_nparty=np0; w.px=(uint16_t)px0; w.py=(uint16_t)py0; g_msg[0]=0; build_blocked();
             }
         } }
     /* headless validation of SAVAGE-EMPIRE USE (only meaningful when booted on SE.PAK; g_gd==savage).
