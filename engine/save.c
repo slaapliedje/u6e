@@ -137,6 +137,50 @@ int sav_patch_obj_state(uint8_t *d, int32_t n, int32_t surf_off, int level, int 
     return 1;
 }
 
+/* The on-map records of `level` inside the box [x0,x1] x [y0,y1] (rules/md_scenes.md §3: a scene changes a place
+ * the party may not be on). fn(ctx, obj_n, frame) gives the record's new (obj_n << 6 | frame), or -1 to leave it.
+ * Returns the number changed. */
+int sav_box_patch(uint8_t *d, int32_t n, int32_t surf_off, int level, int x0, int y0, int x1, int y1,
+                  int (*fn)(void *ctx, int obj_n, int frame), void *ctx)
+{
+    int changed = 0;
+    if (level < 0 || level > 5) return 0;
+    int32_t pos = chunk_of(d, n, surf_off, level, 0, 0);
+    for (int c = 0; c < (level == 0 ? 64 : 1) && pos >= 0 && pos + 2 <= n; c++){
+        int cnt = le16(d + pos); int32_t p = pos + 2;
+        for (int k = 0; k < cnt && p + 8 <= n; k++, p += 8){
+            uint8_t *r = d + p;
+            if ((r[0] & 0x18) != 0) continue;
+            int rx = r[1] | ((r[2] & 3) << 8), ry = (r[2] >> 2) | ((r[3] & 0x0f) << 6);
+            if (rx < x0 || rx > x1 || ry < y0 || ry > y1) continue;
+            int on = r[4] | ((r[5] & 3) << 8), v = fn(ctx, on, r[5] >> 2);
+            if (v < 0) continue;
+            r[4] = (uint8_t)((v >> 6) & 0xff); r[5] = (uint8_t)(((v >> 14) & 3) | ((v & 0x3f) << 2)); changed++;
+        }
+        pos = skip_chunk(d, n, pos);
+    }
+    return changed;
+}
+
+/* The first on-map record of `level` with obj_n (and a frame up to frmax; -1 any) inside the box: its place in *x, *y. 1 if found. */
+int sav_box_find(const uint8_t *d, int32_t n, int32_t surf_off, int level, int x0, int y0, int x1, int y1, int obj_n, int frmax, int *x, int *y)
+{
+    if (level < 0 || level > 5) return 0;
+    int32_t pos = chunk_of(d, n, surf_off, level, 0, 0);
+    for (int c = 0; c < (level == 0 ? 64 : 1) && pos >= 0 && pos + 2 <= n; c++){
+        int cnt = le16(d + pos); int32_t p = pos + 2;
+        for (int k = 0; k < cnt && p + 8 <= n; k++, p += 8){
+            const uint8_t *r = d + p;
+            if ((r[0] & 0x18) != 0) continue;
+            int rx = r[1] | ((r[2] & 3) << 8), ry = (r[2] >> 2) | ((r[3] & 0x0f) << 6);
+            if (rx < x0 || rx > x1 || ry < y0 || ry > y1 || (r[4] | ((r[5] & 3) << 8)) != obj_n || (frmax >= 0 && (r[5] >> 2) > frmax)) continue;
+            *x = rx; *y = ry; return 1;
+        }
+        pos = skip_chunk(d, n, pos);
+    }
+    return 0;
+}
+
 /* Hull strength write-back (docs/rules/cannons.md §4): the qty byte of the on-map record at
  * (x,y,obj_n) of `level`. Returns 1 if patched. */
 int sav_patch_obj_qty(uint8_t *d, int32_t n, int32_t surf_off, int level, int x, int y, int obj_n, int qty)

@@ -280,16 +280,16 @@ Avatar's dream self. Read from the code (the RE workspace's dos/md_events_spec.m
 
 | Event | Who | What | Built |
 |---|---|---|---|
-| 1 | Edison | every panel (458) the party carries (not readied): sound 4, quality bit 0x02 cleared, count 4; two or more set Edison's flags | no |
-| 2 | Jean | Jean (60) dies | no |
+| 1 | Edison | every panel (458) the party carries (not readied): sound 4, quality bit 0x02 cleared, count 4; two or more set Edison's flags | yes |
+| 2 | Jean | Jean (60) dies | yes |
 | 3 | Melies | nothing | yes (nothing) |
-| 4 | — | actors 24 and 30 come back (status bit 0x80 cleared) | no |
-| 5 | Cooter, 33 | Cooter (24) leaves: off the map at (24,24,6), worktype 0 | no |
+| 4 | — | actors 24 and 30 come back (status bit 0x80 cleared) | yes |
+| 5 | Cooter, 33 | Cooter (24) leaves: off the map at (24,24,6), worktype 0 | yes |
 | 6 | Nathaniel | the gate (181) at (707,499) to frame 3 and moved to (706,499); the gate at (708,499) to frame 7 | yes |
 | 7 | Legrande | the door (152) at (711,476) to frame 7 | yes |
 | 8 | Carnegie | a rail car (410) in x 154-170, y 187-203 with frame over 3 and quality 3 sets Carnegie's flag 0x04 | yes |
-| 9 | Carnegie | deferred: the game ends, MARTIAN.EXE runs (the ending) | no |
-| 10 | Tekapesh | deferred: the MIDGAMEA scenes and the world change after them | no |
+| 9 | Carnegie | deferred: the game ends, MARTIAN.EXE runs (the ending; md_scenes.md §3 D) | yes (the ending itself: md_front_end.md) |
+| 10 | Tekapesh | deferred: the MIDGAMEA scenes and the world change after them (md_scenes.md §3 A) | yes |
 | 11 | Tekapesh | the door (152) at (319,404) to frame 7, quality 0 | yes |
 | 51 | Auctioneer | the hitching post (79) at (9,31) to frame 1 | yes |
 | 52, 54 | Marshall, Wells | the dream rescue of 92 / 82, then deferred: `You wake up.` | no |

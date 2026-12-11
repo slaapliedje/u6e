@@ -74,9 +74,9 @@ static inline int fr_missing(int g, const char **out, int cap)
 }
 
 /* free disk space the outputs need, in KB: the packs + SAVE.000 + the temporary object files, measured
- * 2026-12-10 with the ST's 4-bit tiles in the pack (U6 3.8 MB, SE 3.6 MB, MD 4.1 MB), rounded up; from
- * the ST floppies U6 also needs its DOS-shaped files */
-static inline long fr_need_kb(int g) { return g == FR_U6 ? (fr_is_st() ? 7000 : 4000) : g == FR_SE ? 3700 : 4200; }
+ * 2026-12-10 with the ST's 4-bit tiles in the pack (U6 3.8 MB, SE 3.6 MB), MD 2026-12-11 with its scenes
+ * (5.1 MB), rounded up; from the ST floppies U6 also needs its DOS-shaped files */
+static inline long fr_need_kb(int g) { return g == FR_U6 ? (fr_is_st() ? 7000 : 4000) : g == FR_SE ? 3700 : 5200; }
 
 static long fr_read_hz200(void) { return *(volatile long *)0x4BAL; }
 static inline long fr_ticks(void) { return Supexec(fr_read_hz200); }
@@ -128,9 +128,9 @@ static inline int fr_machine(void) { long m = Supexec(fr_read_mch); return m == 
 static inline long fr_estimate_s(int g, long speed)
 {
     static const long stock_s[3][4] = {                     /* [family][game], measured (first_boot_convert.md §2a) */
-        { 0, 508, 137, 74 },                                /* ST      (2026-12-10: with the ST's 4-bit tiles; */
-        { 0, 48, 13, 7 },                                   /* TT       SE's and MD's with their front-end art, */
-        { 0, 98, 27, 15 } };                                 /* Falcon   which the earlier figures predated) */
+        { 0, 508, 137, 90 },                                /* ST      (2026-12-10: with the ST's 4-bit tiles; */
+        { 0, 48, 13, 9 },                                   /* TT       SE's and MD's with their front-end art, */
+        { 0, 98, 27, 19 } };                                 /* Falcon   which the earlier figures predated; MD's 2026-12-11 with its scenes) */
     static const long stock_speed[3] = { 29, 186, 120 };    /* fr_speed() on each stock machine */
     int m = fr_machine(), f = m == 2 ? 1 : m == 3 ? 2 : 0;
     long s = stock_s[f][g < FR_U6 || g > FR_MD ? FR_U6 : g];

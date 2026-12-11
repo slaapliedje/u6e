@@ -237,8 +237,8 @@ conversation is held, and then DOS rescues them and the party wakes (built with 
   view the Grand Finale.`, `Afterwards, you will exit to DOS. You will be able to resume play from your last
   saved game.` and `Would you like to see the Grand Finale now? If so, press Y. To resume play now, hit N: (Y
   N)`; a key until Y or N. N: the screen is set up again (0x564f7) and play goes on; Y: the Grand Finale
-  (0x56548: its music 12, then MARTIAN.EXE `!`, the ending). The third click is built with the scenes (item
-  13h).
+  (0x56548: its music 12, then MARTIAN.EXE `!`, the ending). N plays MIDGAMED first (0x564f7, md_scenes.md);
+  each `*` of the first two paragraphs is a key.
 
 ### 3q. Pouring between buckets (rule 71: 160 On 160; handler 0x610ee)
 The bucket's frame says what is in it (0 empty).
@@ -254,7 +254,7 @@ The canals' flag is actor 118's talk flags (DS:0x6f3c).
 - Bit 0x40: `The canals are already working.`
 - Bit 0x20 (pressure): bit 0x40 is set, then 3ce:a42 with 0 and the canals' routine (2f75:5c = 0x557f1: a
   scene, the view at (577,635) on the surface, the canal objects in sight turned to frame + 2, a new object
-  460 at (634,579)). Built with the scenes (item 13h).
+  460 at (579,634); md_scenes.md §3, routine 7).
 - Else `There is no water pressure in the valve system.`
 
 ### 3s. The oxygenated air bottle (rule 74: 324 On anything; handler 0x5ef47)
@@ -664,8 +664,8 @@ of radium 449 On a ray gun).** The member is the active one.
 
 ### 3ak. The map and the panel (rules 43 and 45)
 **The map (rule 43, a map 150 used; 0x60e40 calls 2f75:6b = 0x551cd with its quality).** The picture `MDMAP.LZC`
-item <quality> fills the screen (the map window's place), then `Press any key...` and a key, and the screen is
-drawn again. Built with MD's pictures (items 13h and 13k).
+item <quality> fills the map window's place, then `Press any key...` and a key, and the screen is drawn again
+(md_scenes.md §4).
 
 **The panel (rule 45, a panel 458 used; 0x5ded3).** Quality bit 0x02: `The panel is broken.`; bit 0x01 (loose):
 `The panel is not installed.`; no cabinet 457 on its tile (1b09:9c7): `Panels are only installed onto cabinets.`
@@ -803,7 +803,7 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 | 5 | 440 drill | — | 135 | 0x5b3de | built §3w |
 | 6 | 458 panel | — | 135 | 0x5b4c1 | built §3x |
 | 7 | 404 replacement track | 405 broken track | 52 | 0x5b649 | built §3y |
-| 8 | 199 cable spool | 201 tower top, 215 power cable | 53 | 0x5b695 | built §3z but from afar (13e) and the scene (13h) |
+| 8 | 199 cable spool | 201 tower top, 215 power cable | 53 | 0x5b695 | built §3z but from afar (13e) |
 | 9 | 257 hole, 255 hole in the ice | — | 65 66 67 263 267 327 | 0x5bbfe | built §3aa |
 | 10 | 251 covered martain seed | — | 65 66 67 263 267 327 | 0x5bd1c | built §3ab |
 | 11 | any | — | 65 66 67 263 267 327 | 0x5bf45 | built §3ab |
@@ -813,13 +813,13 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 | 15 | 258 dirt pile | any | 66 267 | 0x5c421 | built §3ab |
 | 16 | 444 pile of coal | 233 furnace | 66 267 | 0x5c729 | built §3ab |
 | 17 | 86 wooden crate | — | 102 272 273 | 0x5b7c9 | built §3ac |
-| 18 | 427 hatch | — | 102 272 | 0x5b867 | built §3ac but its scene (13h) and the timed sweep |
+| 18 | 427 hatch | — | 102 272 | 0x5b867 | built §3ac but the timed sweep |
 | 19 | any | — | 107 108 110 112 114 116 118 | 0x5f437 || built §3i |
 | 20 | 251 covered martain seed | — | 50 54 55 71 72 242 264 | 0x5b99d | built §3ab but in a dream (13j) |
 | 21 | 130 oxium geode | — | 51 52 231 273 | 0x5bafc | built §3ac |
 | 22 | 83 brass chest, 85 obsidian box, 87 steamer trunk, 304 open brass trunk | — | 51 52 231 273 | 0x5b7c9 | built §3ac |
 | 23 | — | — | 418 | 0x5e3b4 | read §3ae (the barge's moving: the timed sweep, 13j) |
-| 24 | — | — | 196 311 312 | 0x54420 | built §3u but the scenes (13h) and the dreams (13j) |
+| 24 | — | — | 196 311 312 | 0x54420 | built §3u but the dreams (13j) |
 | 25 | — | — | 333 | 0x5d583 | built §3ag but objects hurt by the burst (13e) |
 | 26 | — | — | 73 74 75 76 | 0x60818 | built §3af |
 | 27 | — | — |  | 0x60b14 | never reached: no kind uses it (a battle frenzy: out of combat `That would be a waste outside of combat.`, sound 5; in combat `<name> enters a battle frenzy!`, sound 50, the member's object flag 0x80, one used up) |
@@ -838,9 +838,9 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 | 40 | — | — | 45 240 241 | 0x5c929 | built (§3aj) |
 | 41 | 333 cannon | — | 138 | 0x5d7f7 | built §3ag |
 | 42 | any | — | 160 | 0x5ff82 | built §3ae |
-| 43 | — | — | 150 | 0x60e40 | read §3ak: its picture with MD's pictures (13h, 13k) |
+| 43 | — | — | 150 | 0x60e40 | built §3ak (md_scenes.md §4) |
 | 44 | — | — | 152 222 421 | 0x60e58 |yes, §3b |
-| 45 | — | — | 458 | 0x5ded3 | built §3ak but the dream machines past their checks (13j) and the scenes (13h) |
+| 45 | — | — | 458 | 0x5ded3 | built §3ak but the dream machines past their checks (13j) |
 | 46 | 192 bare rollers | — | 144 | 0x5d42a | built §3al |
 | 47 | 240 heat ray gun, 241 freeze ray gun | — | 449 | 0x5ca20 | built (§3aj) |
 | 48 | 129 weed sprayer, 261 spray gun | — | 119 128 | 0x5e008 | built §3al (a readied gun's charges: 13e) |
@@ -862,12 +862,12 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 | 64 | — | — | 77 78 131 184 199 288 293 323 427 440 442 443 444 | 0x5bbfe | built §3aa |
 | 65 | 287 metal woman | — | 426 | 0x5b957 | built §3ao |
 | 66 | — | — | 286 | 0x5ea08 | built §3o (the air check, 13f) |
-| 67 | — | — | 12 | 0x5ea3d | built §3p but the third click (13h) |
+| 67 | — | — | 12 | 0x5ea3d | built §3p (the ending itself: md_front_end.md) |
 | 68 | 84 mailbox | — | 88 | 0x60c06 | built §3n |
 | 69 | — | — | 147 | 0x60c33 | built §3n |
 | 70 | — | — | 181 | 0x60c93 |yes, §3d |
 | 71 | 160 empty bucket | — | 160 | 0x610ee | built §3q |
-| 72 | — | — | 220 | 0x5ef03 | built §3r but its scene (13h) |
+| 72 | — | — | 220 | 0x5ef03 | built §3r |
 | 73 | 358 mechanical man | — | 449 | 0x5cd92 | built §3ao |
 | 74 | any | — | 324 | 0x5ef47 | built §3s |
 
@@ -1048,7 +1048,7 @@ empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air
 ## Status
 DONE for item 13d: the dispatch, the tables and the target picker built, and every handler built or read. Built:
 1-22, 24-26, 28-42, 44-52, 55-74. What remains belongs to other items: 0 (sleep, with R)est, 13f), 23 (the barge's
-moving, the timed sweep), 43 (the map's picture, 13h/13k), 53 and 54 (dreamstuff, 13j), and the parts named in
-the table: the scenes (13h), the dreams (13j), combat and the powers (13e: weed killer at a person, the objects a
+moving, the timed sweep), 53 and 54 (dreamstuff, 13j), and the parts named in
+the table: the dreams (13j), combat and the powers (13e: weed killer at a person, the objects a
 burst hurts, a readied gun's charges, from afar), the timed sweep (the seeds', wormsbane's and the barge's
 growth and moving). 27 is never reached.

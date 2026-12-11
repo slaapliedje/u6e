@@ -50,3 +50,4 @@ back at each slip's site.
 | What DOS does | Where | Ours meanwhile |
 |---|---|---|
 | A front-end song ends with a fade over 120 ticks (2 s; 0x118fc with 120): Create Character's, the story's scenes 2-4, About's | design/md_front_end.md §5g | Cut at once (SE's songs are cut the same way where DOS fades them: se_deviations.md) |
+| In play a song changes by a crossfade over 60 ticks, and song -1 fades out over 60 (0x1fc44) | md_music.md §2 | Cut at once |

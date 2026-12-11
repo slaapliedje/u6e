@@ -70,7 +70,7 @@ static const stage_t STAGES_SE[] = {
 static const stage_t STAGES_MD[] = {
     { "Save template", 44 }, { "Object lists", 5 }, { "Map and objects", 38 }, { "Tiles", 119 }, { "Indoor map", 56 },
     { "World tables", 79 }, { "Colour tables", 1 }, { "Portrait palettes", 1 }, { "Books", 8 }, { "Portraits", 116 },
-    { "Conversation art", 156 }, { "ST tiles", 117 }, { 0, 0 } };
+    { "Conversation art", 318 }, { "ST tiles", 115 }, { 0, 0 } };   /* (2026-12-11: with the scenes, 13h) */
 
 static const stage_t *g_stages;
 static int  g_total, g_done_w, g_cur = -1, g_finished;

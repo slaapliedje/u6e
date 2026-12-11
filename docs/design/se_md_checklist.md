@@ -87,6 +87,14 @@ list once SE's seams exist.
       About's; MD.TIM's MT-32 timbres sent at start-up) built; MUSIC.LZC (the game's songs) is in the pack for
       GAME.EXE's rules (md_front_end.md §9 item 2). Next: SUPERTM's turn rule, the scenes in play (MIDGAME), the
       game's songs, the ending, the front end on the ST.
+      2026-12-11: the scenes in play and the game's songs built (rules/md_scenes.md, md_music.md): MIDGAME1-D and
+      MDMAP in the pack (+1.0 MB on disk, read on demand), MD's player (the Avatar's second picture, `*E` pages
+      skipped), the routines' world changes (the power's tower, the surface power's chambers, the lenses' ice, the
+      canals, Chsheket, Tekapesh's deferred action 10; a place on another level changes the save's records), their
+      callers (the levers, the valve, the hatch, the sprayer, the lenses' panel, the stoke, the cable spool, the map,
+      the slippers' Grand Finale question), the talk events 1, 2, 4, 5 and 9; the place's song by the hour, combat
+      begun and forced, the tide, combat over, the morning tune, sound on. Waiting for the dream (13j): routines 4,
+      5, 9, B, C. Next: SUPERTM's turn rule, the ending, the front end on the ST.
     - 13i. **Saves.** MD's objlist layout and slots. 2026-12-09: the layout read (formats/objlist.md §4b: SE's, array for array); the engine now loads and saves MD's talk flags, combat modes, levels and globals (clock, date) at MD's places, not U6's (it had read the clock and talk flags from U6's offsets and written U6's fields into an MD table). The slots are still to do.
     - 13j. **Levels and travel.** The underground, caves and level changes, the dream world, and MD's
       vehicles (rail cars, barges, the airship), the eggs.

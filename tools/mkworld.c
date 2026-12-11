@@ -1983,11 +1983,43 @@ static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
     printf("  +CSFE: MD_TITLE/STRAX.PAL + MDMENU/CREATE/SCENETXT/FONTS/SCENE1-4B/MOONGATE/MARS + the introduction's 8 LZCs + TITLE + the songs + MD.TIM -> %d items (%ld B)\n",ng,L);
     return L;
 }
-/* MD's scenes block: none carried yet (its MIDGAME files come with the scenes, md_front_end.md "Order of work"); an
- * empty CMID [u8 nfiles = 0] keeps the tail's layout, so the engine finds the front end's block before it */
-static long convert_mdmid(FILE *out)
-{   long start=ftell(out); fwrite("CMID",1,4,out); fputc(0,out);
-    long L=ftell(out)-start; be32(out,(unsigned long)L); fwrite("CMDE",1,4,out); return L; }
+/* MD's scenes in play (rules/md_scenes.md): MIDGAME1-9, A-D.LZC (files 1-13) and MDMAP.LZC (file 14), in SE's CMID
+ * layout. MD's scene is five items: three pages, the picture (item 5s+4) and an optional second picture (item 5s+5),
+ * a two-shape library (the male and the female Avatar) stored as kind 3: [u16 w][u16 h][w*h] twice, see-through 255.
+ * MDMAP's items are one-shape pictures. */
+static long convert_mdmid(const char *dir, uint8_t marker, FILE *out)
+{
+    enum { NF=14 };
+    static uint8_t px[2*(4+160*144)], item[65536]; static uint8_t ent[NF][16][9]; int nit[NF]; long tot=0, start=ftell(out);
+    u6lzc_t lc[NF]; uint8_t *buf[NF]; long hdr[NF];
+    for(int f=0;f<NF;f++){ char nm[16]; long fl; nit[f]=0;
+        if(f<13) snprintf(nm,sizeof nm,"MIDGAME%c.LZC","123456789ABCD"[f]); else snprintf(nm,sizeof nm,"MDMAP.LZC");
+        buf[f]=slurp(dir,nm,&fl);
+        if(!buf[f] || !u6lzc_open(&lc[f],buf[f],(int32_t)fl,marker)){ printf("%s: missing\n",nm); free(buf[f]); buf[f]=NULL; continue; }
+        nit[f]=u6lzc_count(&lc[f]); if(nit[f]>16) nit[f]=16; }
+    fwrite("CMID",1,4,out); fputc(NF,out);
+    for(int f=0;f<NF;f++){ fputc(nit[f],out); hdr[f]=ftell(out); for(int k=0;k<nit[f]*9;k++) fputc(0,out); }   /* filled in below */
+    for(int f=0;f<NF;f++) for(int it=0;it<nit[f];it++){
+        int32_t sz=u6lzc_read(&lc[f],it,item,(int32_t)sizeof item), n=0; int k=0, w=0, h=0;
+        int pic=f==13 || (it>0 && it%5==4), two=f<13 && it>0 && it%5==0;
+        cv_tick();
+        if(sz>0 && pic){ if(u6shape_decode(item,sz,0,&w,&h,px,160*144)){ k=2; n=(int32_t)w*h; fwrite(px,1,(size_t)n,out); } else w=h=0; }
+        else if(sz>0 && two){ int w0=0,h0=0,w1=0,h1=0;
+            if(u6shape_count(item,sz)>=2 && u6shape_decode(item,sz,0,&w0,&h0,px+4,160*144)
+               && u6shape_decode(item,sz,1,&w1,&h1,px+8+w0*h0,160*144)){
+                px[0]=(uint8_t)(w0>>8); px[1]=(uint8_t)w0; px[2]=(uint8_t)(h0>>8); px[3]=(uint8_t)h0;
+                uint8_t *q=px+4+w0*h0; q[0]=(uint8_t)(w1>>8); q[1]=(uint8_t)w1; q[2]=(uint8_t)(h1>>8); q[3]=(uint8_t)h1;
+                n=8+w0*h0+w1*h1; k=3; fwrite(px,1,(size_t)n,out); } }
+        else if(sz>0){ while(n<sz && item[n]) n++; fwrite(item,1,(size_t)n,out); fputc(0,out); n++; k=1; }
+        uint8_t *e=ent[f][it]; e[0]=(uint8_t)k; e[1]=(uint8_t)(w>>8); e[2]=(uint8_t)w; e[3]=(uint8_t)(h>>8); e[4]=(uint8_t)h;
+        e[5]=(uint8_t)(n>>24); e[6]=(uint8_t)(n>>16); e[7]=(uint8_t)(n>>8); e[8]=(uint8_t)n; tot+=n; }
+    long end=ftell(out);
+    for(int f=0;f<NF;f++){ fseek(out,hdr[f],SEEK_SET); fwrite(ent[f],9,(size_t)nit[f],out); free(buf[f]); }
+    fseek(out,end,SEEK_SET);
+    long L=end-start; be32(out,(unsigned long)L); fwrite("CMDE",1,4,out);
+    printf("  +CMID: MIDGAME1-D.LZC + MDMAP.LZC -> %ld B\n",tot);
+    return L;
+}
 
 /* Decode the SE/MD portrait library (`FACES.LZC` / `MDFACES.LZC`) and stream a
  * "CFAC" section to `out`: [4 "CFAC"][u16 nface][u16 w][u16 h][nface x w*h indices].
@@ -3223,7 +3255,7 @@ int main(int argc, char **argv)
              cv_step("Conversation art"); if(gp->talk){ convert_talk(dir, gp->talk, marker, f); convert_talk_scripts(dir, gp->talk, marker, f); }   /* SE and MD: their scripts run (converse.md §6e) */
              if(marker==U6LZC_COMP_SE){ convert_sefe(dir, marker, f);        /* the front end's art, then the scenes': never read with the tail */
                  convert_midgame(dir, marker, f); }   /* (rules/se_scenes.md §4) */
-             if(marker==U6LZC_COMP_MD){ convert_mdfe(dir, marker, f); convert_mdmid(f); }   /* (md_front_end.md) */
+             if(marker==U6LZC_COMP_MD){ convert_mdfe(dir, marker, f); convert_mdmid(dir, marker, f); }   /* (md_front_end.md) */
              be32(f,(unsigned long)tail); fwrite("CLIB",1,4,f); }   /* footer: [u32 tail offset]["CLIB"] */
     fclose(f);
     cv_step("ST tiles");                              /* the ST's 4-bit tiles: the last tail, after the library */

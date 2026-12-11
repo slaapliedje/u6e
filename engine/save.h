@@ -49,6 +49,13 @@ int sav_find_onmap(const uint8_t *d, int32_t n, int quality, int (*ok)(int obj_n
 int sav_patch_obj_state(uint8_t *d, int32_t n, int32_t surf_off, int level, int ox, int oy, int obj_n,
                         int x, int y, int frame, int quality, int new_obj_n);   /* new_obj_n <0 = keep (a balloon deflates 423->420) */
 
+/* The on-map records of `level` in the box [x0,x1] x [y0,y1]: fn(ctx, obj_n, frame) returns the record's new
+ * (obj_n << 6 | frame), or -1 to leave it. Returns the number changed (rules/md_scenes.md §3). */
+int sav_box_patch(uint8_t *d, int32_t n, int32_t surf_off, int level, int x0, int y0, int x1, int y1,
+                  int (*fn)(void *ctx, int obj_n, int frame), void *ctx);
+/* The first on-map record of `level` with obj_n (a frame up to frmax; -1 any) in the box: its x, y. 1 if found. */
+int sav_box_find(const uint8_t *d, int32_t n, int32_t surf_off, int level, int x0, int y0, int x1, int y1, int obj_n, int frmax, int *x, int *y);
+
 /* Hull strength (cannons.md §4): write the qty byte of the on-map record at (x,y,obj_n). 1 if patched. */
 int sav_patch_obj_qty(uint8_t *d, int32_t n, int32_t surf_off, int level, int x, int y, int obj_n, int qty);
 

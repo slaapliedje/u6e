@@ -155,7 +155,9 @@ colours (the quantiser) 33 s, building the rows 28 s, each portrait's decode and
 | 2026-12-10, with the ST's 4-bit tiles (memory_streaming.md) | 508 s | 48 s | 98 s |
 
 The notice's estimate (`fr_estimate_s`, platform/firstrun.h) uses the 2026-12-10 times. Savage Empire
-and Martian Dreams the same day, with their front-end art: SE 137 s, 13 s, 27 s; MD 74 s, 7 s, 15 s
+and Martian Dreams the same day, with their front-end art: SE 137 s, 13 s, 27 s; MD 74 s, 7 s, 15 s (2026-12-11,
+with its scenes in play, MIDGAME1-D and MDMAP: 90 s, 9 s, 19 s, and 5.1 MB written; the three machines' U6.PAK
+identical)
 (their figures below predate that art). The progress bar's weights (tools/convert.c) are the stage
 times of these ST runs, a table per game.
 

@@ -94,5 +94,5 @@ The conveyor's stop roll: 26ce:27 (0, 6), the game's random range, 1 in 7 each c
 - 1534:1101, the area's edge test, read by its use only.
 
 ## 7. Status
-IN PROGRESS: 2a-2f built. Not built: the scenes the levers start (item 13h). Where DOS acts on every object it holds,
+IN PROGRESS: 2a-2f built, and the scenes the levers start (md_scenes.md). Where DOS acts on every object it holds,
 the engine acts on the objects of the level the party is on (DOS holds those near the party).

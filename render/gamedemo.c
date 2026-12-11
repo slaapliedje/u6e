@@ -321,7 +321,7 @@ static int g_scene, g_scene_n, g_scene_i, g_scene_pg, g_scene_pw, g_scene_ph; st
 static void (*g_scene_done)(void); static char g_scene_txt[256]; static uint8_t *g_scene_pic; static int32_t g_cmid_off, g_sefe_off; static int g_cmid_n;
 static void se_scene_start(int f,const uint8_t *faces,int n,void (*done)(void)); struct world; static void se_ending(struct world*w); static void se_scene_key(void); static void se_aiela_after(void);
 static void se_actor_xy(int a,int*x,int*y); static int se_actor_z(int a);
-static void se_song_now(int n); static void se_song_then(int n,int next); static void se_song_queue(int n,int back); static int se_place_song(int level,int fixed1); static int g_se_cur; static int g_music_group;
+static void se_song_now(int n); static void se_song_then(int n,int next); static void se_song_queue(int n,int back); static int se_place_song(int level,int fixed1); static int g_se_cur; static int g_music_group; static int g_se_tide; static void md_scene(int f,void (*then)(void));   /* (MD's scenes: md_scenes.md) */
 static int cmid_item(int f,int it,int *w,int *h,uint8_t *buf,int32_t cap); struct world; static int se_level_change(struct world*w,int idx); static void se_eggs_update(const struct world *w, int teleport);   /* SE's dream (rules/se_rest.md §6): its text, the dreamer awaiting an answer */
 static const uint8_t *se_face(int fi); static void se_bkg_draw(int i,int x,int y); static int se_backdrop(int a); static void clib_parse(const uint8_t *ap,const uint8_t *end); static void clib_find(int32_t sz);
 static void *load_prefix_at(const char *path,int32_t off,int32_t len);
@@ -6458,7 +6458,7 @@ static void draw_conversation(uint8_t col)
         else draw_party_roster(col);
         if(g_scene_pic) for(int y=0;y<g_scene_ph && SE_MAPY0+y<=SE_MAPY1;y++){ int w_=g_scene_pw; if(SE_MAPX0+w_>SE_MAPX1+1) w_=SE_MAPX1+1-SE_MAPX0;
             memcpy(ROW(SE_MAPY0+y)+SE_MAPX0, g_scene_pic+(int32_t)y*g_scene_pw, (size_t)w_); }
-        ui_text_wrap(MSG_X, MSG_Y, MSG_W, g_scene_txt, MSG_ROWS, C_BLACK);
+        ui_text_wrap(MSG_X, MSG_Y, MSG_W, g_scene_txt, MSG_ROWS, IS_MD?col:C_BLACK);   /* (MD: its scroll colour, DS:0x81e) */
     } else if((g_talking||g_se_dream_a>0) && IS_SE){   /* SE: the face in its stone frame, the talk in the map window (rules/se_screen.md §5);
                                                      * the dream the same way, the dreamer's face (GAME.EXE 0x29f78 opens the talk window 0xb656) */
         int fa=g_se_dream_a>0?g_se_dream_a:g_talk_face;
@@ -6963,9 +6963,19 @@ static int32_t se_script(int id)
 static int md_set_frame(int x,int y,int on,int fr)
 {   int i=obj_idx_at(x,y,on); if(i<0){ msgcat((int)strlen(g_msg),"Aargh!\n"); return -1; }
     g_wobj[i].tile=(uint16_t)(basetile(on)+fr); build_blocked(); return i; }
+static void md_sc_put(int a,int x,int y,int z,int fr); static void md_sc_kill(int a);
+static int g_md_defer;                            /* the deferred action, run when the talk closes (md_talk_done; converse.md §6e) */
 static void md_event(int n)
 {
     switch(n){
+    case 9: case 10: g_md_defer=n; break;                                                       /* the Grand Finale; Tekapesh's scene */
+    case 1: { int c=0; for(int r=0;r<g_ow.ninv;r++){ invitem_t*v=&g_ow.inv[r]; int o=v->owner?v->owner:1;   /* Edison: the panels the party carries */
+                  if(v->obj_n!=458 || (o!=1 && !is_party_member(o))) continue;
+                  c++; sfx_play(4,0); v->quality&=(uint8_t)~0x02; v->qty=4; }
+              if(c>=2) g_cg.talk_flags[57]|=0x08; else g_cg.talk_flags[57]&=(uint8_t)~0x08; } break;
+    case 2: md_sc_kill(60); break;                                                              /* Jean dies (0x9300) */
+    case 4: g_cg.talk_flags_hi[30]&=0x7f; g_cg.talk_flags_hi[24]&=0x7f; break;                   /* 30 and 24 come back (not moved) */
+    case 5: md_sc_put(24,24,24,6,-1); break;                                                    /* Cooter leaves */
     case 6: { int i=md_set_frame(707,499,181,3); if(i>=0){ g_wobj[i].x=706; build_blocked(); } (void)md_set_frame(708,499,181,7); } break;   /* Nathaniel opens the gates */
     case 7: (void)md_set_frame(711,476,152,7); break;                                       /* Legrande's door */
     case 11: { int i=md_set_frame(319,404,152,7); if(i>=0) g_wobj[i].quality=0; } break;      /* Tekapesh's door, unlocked */
@@ -8037,9 +8047,30 @@ static void se_time_pass(int n){ if(!HAS_SE && !HAS_MD) return;
     w->clock+=(uint32_t)n; g_hour=clock_hour(w); g_minutes=clock_minutes(w);
     if(g_se_fuse>0){ if(g_se_fuse>n) g_se_fuse-=n; else { g_se_fuse=0; se_detonate(); } }
     sched_pass(w); }
+/* MD's player (0x54ea0; rules/md_scenes.md §2): five items a scene, the Avatar's second picture over the first, a page
+ * starting "*E" skipped; the first dream's second scene starts song 3; the map (file 14) is one picture and "Press any
+ * key..." */
+static int g_scene_shown, g_md_sc_dream, g_md_map_q;
+static int md_scene_over(int f,int it);
+static int md_scene_load(void)
+{   for(;;){
+        if(g_scene_i>=g_scene_n) return 0;
+        if(!g_scene_shown){ int w=0,h=0, it=g_scene==14?g_md_map_q:g_scene_i*5+4;
+            if(!g_scene_pic) g_scene_pic=(uint8_t*)plat_alloc_fast(160*144);
+            if(!g_scene_pic || cmid_item(g_scene,it,&w,&h,g_scene_pic,160*144)!=2){ if(g_scene==14) g_md_map_q=-1; return 0; }   /* no picture: the play ends */
+            g_scene_pw=w; g_scene_ph=h; g_scene_shown=1;
+            if(g_scene<14) (void)md_scene_over(g_scene,g_scene_i*5+5);
+            if(g_md_sc_dream && g_scene_i==1) se_song_now(3); }
+        if(g_scene==14){ if(g_scene_pg==0){ strcpy(g_scene_txt,"Press any key..."); return 1; } }
+        else while(g_scene_pg<3){ int w=0,h=0;
+            if(cmid_item(g_scene,g_scene_i*5+1+g_scene_pg,&w,&h,(uint8_t*)g_scene_txt,(int32_t)sizeof g_scene_txt-1)==1
+               && !(g_scene_txt[0]=='*'&&g_scene_txt[1]=='E')){ g_scene_txt[sizeof g_scene_txt-1]=0; return 1; }
+            g_scene_pg++; }
+        g_scene_i++; g_scene_pg=0; g_scene_shown=0; } }
 /* SE's scene player (GAME.EXE 0x29b0a; rules/se_scenes.md §2): the scene's picture and its page, read from the pack */
 static int se_scene_load(void)
-{   for(;;){
+{   if(IS_MD) return md_scene_load();
+    for(;;){
         if(g_scene_i>=g_scene_n) return 0;
         if(g_scene_pg==0){ int w=0,h=0;
             if(!g_scene_pic) g_scene_pic=(uint8_t*)plat_alloc_fast(160*144);
@@ -8050,12 +8081,16 @@ static int se_scene_load(void)
            && !(g_scene_txt[0]=='*'&&g_scene_txt[1]=='E')){ g_scene_txt[sizeof g_scene_txt-1]=0; return 1; }
         g_scene_i++; g_scene_pg=0; } }      /* past the third page or at *END*: the next scene */
 static void se_scene_finish(void)
-{   g_scene=0; if(!g_game_over) music_resume_area(g_cur_level);         /* the place's song comes back */ if(g_scene_done){ void (*d)(void)=g_scene_done; g_scene_done=0; d(); } }
+{   int f=g_scene, song=!IS_MD || (f!=4 && f!=9 && f!=11);              /* MD: the dreams' and Raxachk's leave the song (md_scenes.md §3) */
+    g_scene=0; g_scene_shown=0; g_md_sc_dream=0;
+    if(!g_game_over && song) music_resume_area(g_cur_level);           /* the place's song comes back */
+    if(g_scene_done){ void (*d)(void)=g_scene_done; g_scene_done=0; d(); } }
 /* play MIDGAME`f`: n scenes, faces[k] the face over scene k (0 none); done runs after the last */
 static void music_play_song(const char *base); static void music_resume_area(int level);
 static void se_scene_start(int f,const uint8_t *faces,int n,void (*done)(void))
-{   { static const uint8_t SONG[5]={14,15,16,17,12}; if(f>=1&&f<=5) se_song_now(SONG[f-1]); }   /* each routine's song first */
-    g_scene=f; g_scene_n=n; g_scene_i=0; g_scene_pg=0; g_scene_done=done;
+{   if(IS_MD){ if(f==9||f==13) music_stop_all(); else if(f==11) se_song_now(15); }   /* MD: Raxachk's and the stay's stop the song, the second dream's 15 */
+    else { static const uint8_t SONG[5]={14,15,16,17,12}; if(f>=1&&f<=5) se_song_now(SONG[f-1]); }   /* each routine's song first */
+    g_scene_shown=0; g_scene=f; g_scene_n=n; g_scene_i=0; g_scene_pg=0; g_scene_done=done;
     for(int k=0;k<4;k++) g_scene_face[k]=(uint8_t)(faces&&k<n?faces[k]:0);
     if(!se_scene_load()) se_scene_finish(); }
 /* a key or a click: the next page (the game's input routine, 0x5d0:0x22c8) */
@@ -14748,6 +14783,7 @@ static void gear_to_body(int id,int bi,int x,int y)
 /* a companion at 0 HP: its body (quality = the actor) where it stood, holding all it carried; off the map and off the
  * roster, but still marked in the party for when it rises (combat.md §3d) */
 static void companion_die(const world_t*w,int id){
+    if(IS_MD && g_combat_mode) g_se_tide=-1;                    /* MD: the tide turns against the party (md_music.md §3c) */
     if(IS_SE){ int k=member_index(id), sf=0, sb;               /* SE: lies as its remains (or 0x19bf), its things with it */
         if(k>=0) for(int e=sizeof g_party[0].name,n=0;n<e;n++) g_lost_name[id][n<16?n:15]=g_party[k].name[n<16?n:15];
         if(veh_aboard()){ g_actx[id]=(uint16_t)w->px; g_acty[id]=(uint16_t)w->py; g_actz[id]=(uint8_t)w->level; }
@@ -16311,8 +16347,9 @@ static const char *music_group_pick(int g){
 }
 /* SE's song changes (formats/se_music.md §4.2, §5.3): now, then a follow-on at the current song's exit point or end, with
  * an interlude returning to the song it cut. (DOS fades over 15-120 ticks between them; we cut.) */
-static int g_se_cur=-1, g_se_next=-1, g_se_ret=-1, g_se_tide;
-static void se_song_now(int n){ if(!HAS_SE && !HAS_MD) return; char b[5]={'S','E',(char)('0'+n/10),(char)('0'+n%10),0}; g_se_next=g_se_ret=-1; g_se_cur=n; music_play_song(b); }
+static int g_se_cur=-1, g_se_next=-1, g_se_ret=-1;
+static uint8_t g_song_log[8]; static int g_song_logn;   /* the last songs started (the tests read them) */
+static void se_song_now(int n){ if(!HAS_SE && !HAS_MD) return; if(g_song_logn<8) g_song_log[g_song_logn++]=(uint8_t)n; char b[5]={'S','E',(char)('0'+n/10),(char)('0'+n%10),0}; g_se_next=g_se_ret=-1; g_se_cur=n; music_play_song(b); }
 static void se_song_then(int n,int next){ se_song_now(n); g_smf.ending=1; g_se_next=next; }
 static void se_song_queue(int n,int back){ if(!g_smf_on||!g_smf.playing){ se_song_now(n); return; } g_se_ret=back?g_se_cur:-1; g_se_next=n; g_smf.ending=1; }
 static void se_song_poll(void)
@@ -16322,8 +16359,25 @@ static void se_song_poll(void)
 static int se_place_song(int level,int fixed1)
 {   if(level==3) return 3; if(level>0) return 2; if(fixed1) return 1;
     g_music_rng = g_music_rng*1103515245u + 12345u; return (int)((g_music_rng>>24)&1); }
+/* MD's songs (rules/md_music.md): the place's (§3a), started only when another plays or it has ended (0x1fc44) */
+static int g_md_forced, g_md_song_hour=-1;
+static int md_place_song(int level){ return (level==2||level==3)?3:level>0?2:g_combat_mode?8:(g_hour>=6&&g_hour<=17)?0:1; }
+static void md_song(int n){ if(n!=g_se_cur || !(g_smf_on&&g_smf.playing)) se_song_now(n); }
+/* the morning tune (0x1fd5e, §3e): with the flag, or on the surface 5:00-11:59: 4 at once, then 0 */
+static void md_morning(int flag,int level){ if(flag || (level==0 && g_hour>=5 && g_hour<=11)){ se_song_then(4,0); g_music_group=md_place_song(level); g_md_song_hour=g_hour; } }
+static void md_music_update(int level)
+{   int pl=md_place_song(level), cb=level==0?8:(level==2||level==3)?13:14, g=g_combat_mode?200+cb:pl, was=g_music_group;
+    if(g!=was){ g_music_group=g; g_md_song_hour=g_hour;
+        if(g>=200 && was>=0 && was<200){ g_se_tide=0; if(level==0) se_song_then(g_md_forced?7:6,8); else se_song_now(cb); }   /* combat begun (§3b) */
+        else if(was>=200 && g<200){ if(level==0 && g_se_tide) se_song_then(g_se_tide<0?11:12,pl); else md_song(pl); g_se_tide=0; }   /* over (§3d) */
+        else md_song(pl); }                                                 /* a level, the hour's day or night, after a scene */
+    else if(g_hour!=g_md_song_hour){ g_md_song_hour=g_hour; if(g<200) md_song(pl); }   /* each hour: an ended song again */
+    g_md_forced=0;
+    if(g>=200 && (g_se_tide==1||g_se_tide==-1)){ if(level==0) se_song_then(g_se_tide<0?9:10,8); g_se_tide*=2; }   /* the tide turns (§3c) */
+    se_song_poll(); }
 static void music_update_area(int level){
     if(g_music_forced) return;             /* a forced song (test hook / event) owns the music */
+    if(IS_MD){ md_music_update(level); return; }
     if(IS_SE){                 /* SE (GAME.EXE 0x27201): level 3 song 3, other levels below 2, combat 8, else 0 or 1 */
         int g = g_combat_mode ? 8 : level==3 ? 3 : level>0 ? 2 : 100;
         if(g != g_music_group){ int was=g_music_group; g_music_group = g;
@@ -16347,6 +16401,7 @@ static void music_sound_toggle(int level){
     g_sound_off=!g_sound_off;
     if(g_sound_off){ music_stop_all(); se_sfx_stop_all(); }       /* SE 0x570e: the effects stop too */
     else if(g_music_forced){ char b[16]; int i=0; while(g_music_cur[i]){ b[i]=g_music_cur[i]; i++; } b[i]=0; music_play_song(b); }
+    else if(IS_MD && g_combat_mode){ se_song_now(8); g_music_group=200+(level==0?8:(level==2||level==3)?13:14); g_md_song_hour=g_hour; }   /* MD: in combat 8 (0x14661) */
     else music_resume_area(level);
     msgcat(0,g_sound_off?"Sound off":"Sound on");
 }
@@ -18081,12 +18136,24 @@ static int md_h_mirror(int n){
 static int md_h_spit(int n){ msgcat(n,g_md_gasp[use_actor()]?"Your mouth is too dry.":"You spit into the spittoon."); return 1; }
 /* rule 67 (0x5ea3d): the ruby slippers are readied by using them; readied, the heels click twice; the third
  * click asks about the Grand Finale (built with the scenes, item 13h) */
+/* the Grand Finale's question (0x5ea93): a key after each paragraph, then Y or N. N: MIDGAMED and play goes on (0x564f7);
+ * Y: the ending (0x56548) */
+static int g_md_fin;
+static void md_finale(void){ se_song_now(12); g_game_over=1; }   /* 0x56548: song 12, then MARTIAN.EXE "!" (the ending, md_front_end.md) */
+static void md_finale_key(int a)
+{   if(g_md_fin==1){ msgcat(msg_end(),"Afterwards, you will exit to DOS. You will be able to resume play from your last saved game.\n\n"); g_md_fin=2; return; }
+    if(g_md_fin==2){ msgcat(msg_end(),"Would you like to see the Grand Finale now? If so, press Y. To resume play now, hit N: (Y N)\n"); g_md_fin=3; return; }
+    if(a>='a'&&a<='z') a-=32;
+    if(a!='Y'&&a!='N') return;
+    g_md_fin=0; g_mantra=0;
+    if(a=='N') md_scene(13,0); else md_finale(); }
 static int md_h_slippers(int n){
     int ra=g_mdu.ra, rs=g_mdu.rs, q;
     if(ra<0) return md_h_ready(n);
     q=g_md_q[ra][rs];
     if(q<2){ g_md_q[ra][rs]=(uint8_t)(q+1); msgcat(n,"Click."); return 1; }
-    msgcat(n,"Nothing happens."); return 0; }   /* stand-in until the finale (md_use.md §3p) */
+    msgcat(n,"You may use the ruby slippers to go home. If you choose to, you may now view the Grand Finale.\n\n");
+    g_md_fin=1; g_mantra=9; return 1; }                                   /* each '*' a key (md_use.md §3p) */
 /* rule 71 (0x610ee): one bucket poured into another (the frame is what is in it, 0 empty) */
 static int mdth_fr(int idx,int row){ return idx>=0?se_frame(idx):row>=0?(int)g_ow.inv[row].tile-basetile(g_ow.inv[row].obj_n):0; }
 static void mdth_set_fr(int idx,int row,int fr){
@@ -18222,9 +18289,71 @@ static void md_conveyor(world_t*w,int turn){ if(!HAS_MD) return;
     while(ne>0) md_belt(w,E[--ne],0,wx);
     build_blocked();
     if(turn && (MD_COAL&0x08) && se_rand(0,6)==0){ msgcat(msg_tail(),"The conveyor belt stops.\n"); MD_POWER&=(uint8_t)~0x04; MD_COAL&=(uint8_t)~0x08; md_power_off(); } }
+/* ---- MD's scenes in play (rules/md_scenes.md): MIDGAMEn played, then what its routine does to the world. A routine
+ * that changes a place the party is not on changes the save's records of that level (DOS loads the place, 1534:56f) */
+static const uint8_t MD_SC_N[14]={2,3,2,2,3,3,3,3,2,2,1,3,1,1};          /* each file's scenes (§1); 14 the map */
+static int g_md_sc_f; static void (*g_md_sc_then)(void);
+static void md_actor_frame(int i,int f);
+static int md_sc_here(int z){ return g_wp && (int)g_wp->level==z; }
+static void md_sc_box(int z,int x0,int y0,int x1,int y1,int (*fn)(void*,int,int))   /* each object in the box (1b09:ede) */
+{   if(md_sc_here(z)){ for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; int v;
+            if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x<x0||o->x>x1||o->y<y0||o->y>y1) continue;
+            if((v=fn(0,o->obj_n,se_frame(j)))>=0) md_set_fr(j,v>>6,v&63); }
+        build_blocked(); return; }
+    if(g_savetmpl){ int32_t surf=sav_surface_off(g_savetmpl,g_savetmpl_len); if(surf>=0) (void)sav_box_patch(g_savetmpl,g_savetmpl_len,surf,z,x0,y0,x1,y1,fn,0); } }
+static void md_sc_remove(int z,int x0,int y0,int x1,int y1,int on,int frmax)   /* each such object in the box removed (1b09:1872) */
+{   if(md_sc_here(z)){ for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j];
+            if(o->alive&&o->parent==WOBJ_PARENT_NONE&&o->obj_n==on&&o->x>=x0&&o->x<=x1&&o->y>=y0&&o->y<=y1&&(frmax<0||se_frame(j)<=frmax)) obj_destroy(j); }
+        build_blocked(); return; }
+    if(g_savetmpl && frmax<0){ int32_t surf=sav_surface_off(g_savetmpl,g_savetmpl_len); int x, y, guard=0;   /* (the frame-limited one, the lenses', is only called on the surface) */
+        while(surf>=0 && guard++<256 && sav_box_find(g_savetmpl,g_savetmpl_len,surf,z,x0,y0,x1,y1,on,-1,&x,&y)){
+            int32_t nn=sav_delete_record(g_savetmpl,g_savetmpl_len,surf,z,x,y,on); if(nn<=0) break;
+            g_savetmpl_len=nn; g_objlist_off=sav_objlist_off(g_savetmpl,nn); surf=sav_surface_off(g_savetmpl,nn); } } }
+static void md_sc_make(int on,int fr,int x,int y,int z)                     /* a kept object (1b09:116e, its 0x20 cleared); else "Aargh!" */
+{   int ok=0;
+    if(md_sc_here(z)){ ok=persist_obj_new(on,fr,x,y,0)>=0; if(ok) build_blocked(); }
+    else if(g_savetmpl){ int32_t surf=sav_surface_off(g_savetmpl,g_savetmpl_len), nn=surf<0?-1:sav_insert_onmap(g_savetmpl,g_savetmpl_len,g_savetmpl_cap,surf,z,x,y,on,fr,0,0,0x01);
+        if(nn>0){ ok=1; g_savetmpl_len=nn; g_objlist_off=sav_objlist_off(g_savetmpl,nn); } }
+    if(!ok) msgcat(msg_end(),"Aargh!\n"); }
+static void md_sc_put(int a,int x,int y,int z,int fr)                      /* taken out (flags 8-15 0x80, worktype 0) and put at (x,y,z) */
+{   if(a<2||a>=U6_MAX_ACTORS) return;
+    g_cg.talk_flags_hi[a]|=0x80;
+    g_actx[a]=(uint16_t)x; g_acty[a]=(uint16_t)y; g_actz[a]=(uint8_t)z; g_amoved[a]=1;
+    if(g_atile[a]!=0xffff){ hatched_worktype(a,0); if(fr>=0) md_actor_frame(a,fr); } }
+static void md_sc_kill(int a)                                               /* 0x9300 */
+{   if(a<2||a>=U6_MAX_ACTORS||g_atile[a]==0xffff||g_adead[a]) return;
+    if(md_sc_here((int)g_actz[a])) actor_die(a);
+    else { g_atile[a]=0xffff; g_ahp[a]=0; g_adead[a]=1; } }
+static int md_sc_tower_on(void*c,int on,int fr){ (void)c; return on==201?(201<<6)|(fr|4):on==214?(215<<6)|fr:-1; }
+static int md_sc_tower_off(void*c,int on,int fr){ (void)c; return on==215?(214<<6)|fr:-1; }
+static int md_sc_hoops(void*c,int on,int fr){ (void)c; return on==459&&fr==1?(459<<6)|2:-1; }
+static void md_scene_done(void)                                             /* §3 */
+{   void (*t)(void)=g_md_sc_then; g_md_sc_then=0;
+    switch(g_md_sc_f){
+    case 2: md_sc_box(0,976,464,1008,487,md_sc_tower_on); break;            /* the power: the tower's tops and cables */
+    case 3: md_sc_box(0,976,464,1008,487,md_sc_tower_off);                  /* the surface power */
+            md_sc_remove(0,200,656,215,672,315,-1); md_sc_remove(0,840,656,855,672,315,-1);
+            md_sc_remove(0,312,376,327,391,315,-1); md_sc_remove(0,712,504,727,519,315,-1); break;
+    case 6: md_sc_remove(0,315,278,320,282,210,1); break;                   /* the lenses: the ice melts */
+    case 7: md_sc_box(0,560,616,599,655,md_sc_hoops); md_sc_make(460,0,579,634,0); break;   /* the canals, around (577,635) */
+    case 8: md_sc_kill(65); md_sc_kill(67); md_sc_kill(68); md_sc_kill(69);  /* Chsheket */
+            md_sc_put(66,916,644,0,-1); md_sc_put(64,64,64,6,-1); md_sc_put(70,915,642,0,-1); break;
+    case 10: for(int a=32;a<=41;a++) if(a!=33) md_sc_put(a,a,a,6,-1);      /* Tekapesh's (deferred 10, converse.md §6e) */
+             for(int a=42;a<=49;a++){ int x, y, z; g_cg.talk_flags_hi[a]&=0x7f;   /* back, at their schedule's place */
+                 if(sched_dest(a,&x,&y,&z)){ g_actx[a]=(uint16_t)x; g_acty[a]=(uint16_t)y; g_actz[a]=(uint8_t)z; g_amoved[a]=1; }
+                 wt_force_clear(a); g_wt_force[a]=0; g_sched_st[a]=0; }
+             for(int a=80;a<=87;a++) md_sc_put(a,a,a,6,-1); break;
+    case 14: if(g_md_map_q>=0) msgcat(msg_end(),"Press any key...\n"); break;   /* the map: its line stays in the scroll */
+    default: break; }
+    if(t) t(); }
+/* play MIDGAMEf (1-13) or the map (14) with what follows it; `then` after the routine's own work */
+static void md_scene(int f,void (*then)(void))
+{   if(f<1||f>14){ if(then) then(); return; }
+    g_md_sc_f=f; g_md_sc_then=then; g_md_sc_dream=(f==4);
+    se_scene_start(f,0,MD_SC_N[f-1],md_scene_done); }
 static int md_valve(int n){   /* the canals (§3r): the control valve and the canal lever */
     if(MD_CANALS&0x40){ msgcat(n,"The canals are already working."); return 0; }
-    if(MD_CANALS&0x20){ MD_CANALS|=0x40; md_canal_water(0); return 1; }   /* then the canals' scene (2f75:5c): item 13h */
+    if(MD_CANALS&0x20){ MD_CANALS|=0x40; md_canal_water(0); md_scene(7,0); return 1; }   /* then the canals' scene (2f75:5c) */
     msgcat(n,"There is no water pressure in the valve system."); return 0; }
 static int md_h_valve(int n){ return md_valve(n); }
 static int md_lever_doors(int li,int n){   /* kinds 1 and 2 (0x54496) */
@@ -18274,28 +18403,31 @@ static int md_bridge(int n){   /* kind 10, a drawbridge (overlay 81, 0x50750) */
         else for(int x=x1;x>=x0;x--){ for(int y=y1;y>=y0;y--) (void)persist_obj_new(195,y==y1?2:1,x,y,num); md_show_step(); }
         msgcat(n,"The drawbridge slides out to cross the canal."); }
     build_blocked(); return 1; }
+static void md_lever_click(void){ sfx_play(17,0); }
+static int md_lens_align(int n);
 static int md_coal(world_t*w,int n){   /* the coal lever with the power off (0x50473) */
     msgcat(n,"The coal begins moving down the belt."); MD_POWER|=0x04; MD_COAL|=0x08; md_power_on(); md_conveyor(w,0); return 1; }
 static int md_lever_plant(int li,int n){   /* kind 20, the power plant's levers (0x5476b) */
     switch(g_wobj[li].qty&0xff){
     case 1: if(MD_POWER&0x04){ if(!(MD_COAL&0x08)){ msgcat(n,"Sorry, boss, the power is on for good."); break; }
                 MD_POWER&=(uint8_t)~0x04; MD_COAL&=(uint8_t)~0x08; md_power_off(); }
-            MD_POWER|=0x04; md_power_on(); break;                              /* then the scene 2f75:43 (13h) */
+            MD_POWER|=0x04; md_power_on(); md_scene(2,0); break;               /* then the scene 2f75:43 */
     case 2: if(!(MD_POWER&0x04)||(MD_COAL&0x08)){ msgcat(n,g_dos_slips?"You can't turn the surface power on until the undergroundpower is permanently on.":   /* slip 2 */
                 "You can't turn the surface power on until the underground power is permanently on."); return 0; }
             if(MD_POWER&0x10){ msgcat(n,"Sorry, boss.  The surface power can't be turned off."); return 0; }
-            MD_POWER|=0x10; md_surface_power(); break;                         /* the scene 2f75:48 */
+            MD_POWER|=0x10; md_surface_power(); md_scene(3,0); break;          /* the scene 2f75:48 */
     case 3: if(MD_CANALS&0x20){ msgcat(n,"The ruby lenses are already aligned."); break; }
-            g_cg.talk_flags[46]|=0x80; g_cg.talk_flags[57]|=0x80; g_cg.talk_flags[48]|=0x80; MD_CANALS|=0x20;
-            md_canal_water(1); break;                                          /* the scene 2f75:57 */
+            (void)md_lens_align(n); md_scene(6,0); break;                      /* the scene 2f75:57 */
     case 4: (void)md_valve(n); break;
     case 5: if(MD_POWER&0x04){ if(!(MD_COAL&0x08)){ msgcat(n,"Power is already permanently on."); return 0; }
                 msgcat(n,"Power prematurely cut off."); MD_POWER&=(uint8_t)~0x04; MD_COAL&=(uint8_t)~0x08; md_power_off(); break; }
             (void)md_coal((world_t*)g_wp,n); break;
     case 6: if(actor_objn(6)!=357){ msgcat(n,"Chsheket has already been treated."); break; }
-            se_look_set(6,basetile(354)+(g_atile[6]-basetile(357))); g_cg.talk_flags[6]|=0x02; break;   /* the scene 2f75:61 */
+            se_look_set(6,basetile(354)+(g_atile[6]-basetile(357))); g_cg.talk_flags[6]|=0x02; md_scene(8,0); break;   /* the scene 2f75:61 */
     default: msgcat(n,"The lever doesn't do anything!"); return 0; }
-    md_set_fr(li,g_wobj[li].obj_n,se_frame(li)^1); build_blocked(); sfx_play(17,0); return 1; }
+    md_set_fr(li,g_wobj[li].obj_n,se_frame(li)^1); build_blocked();
+    if(g_scene && !g_md_sc_then) g_md_sc_then=md_lever_click; else sfx_play(17,0);   /* the click after a scene the lever started */
+    return 1; }
 static int md_lever_dream(int li,int n){   /* kind 21 (0x54976) */
     switch(g_wobj[li].qty&0xff){
     case 1: if(g_md_turn){ msgcat(n,"The world returns to normal."); g_md_turn=0; } else { msgcat(n,"You feel a strange disorientation."); g_md_turn=4; }
@@ -18313,7 +18445,8 @@ static int md_h_lever(int n){   /* rule 24 (md_use.md §3u): the lever's quality
 /* rules 4-9 and 64 (md_use.md §3v-§3z and the hints) */
 static int g_md_tf_a=-1, g_md_tf_and=0xff;   /* a talk flag DOS sets for one conversation and puts back after (§3z) */
 static int md_talk_flagged(int who,int a,int set,int keep){ g_cg.talk_flags[a]|=(uint8_t)set; g_md_tf_a=a; g_md_tf_and=keep; se_talk_open(who); return 0; }
-static void md_talk_done(void){ if(g_md_tf_a>=0){ g_cg.talk_flags[g_md_tf_a]&=(uint8_t)g_md_tf_and; g_md_tf_a=-1; } }
+static void md_talk_done(void){ if(g_md_tf_a>=0){ g_cg.talk_flags[g_md_tf_a]&=(uint8_t)g_md_tf_and; g_md_tf_a=-1; }
+    if(g_md_defer){ int d=g_md_defer; g_md_defer=0; if(d==10) md_scene(10,0); else if(d==9) md_finale(); } }   /* the deferred actions 9, 10 */
 static int md_h_switchbar(int n){   /* rule 4 (§3v) */
     int s=g_mdu.on_idx, r=g_mdu.on_row, q=s>=0?g_wobj[s].quality:r>=0?g_ow.inv[r].quality:0, t=-1;
     if(q==1){ if(s>=0) t=obj_idx_at((g_wobj[s].x-1)&1023,(g_wobj[s].y-1)&1023,413);
@@ -18354,7 +18487,7 @@ static int md_h_cable(int n){   /* rule 8 (§3z) */
             return md_talk_flagged(2,2,0x04,0x04);                          /* DOS keeps only 0x04 after (md_deviations.md open 2) */
         return 0; }
     sfx_play(31,0); mdth_take(g_mdu.on_idx,g_mdu.on_row,g_mdu.on_ra,g_mdu.on_rs,0,0);
-    MD_POWER|=0x10; md_surface_power(); return 1; }                       /* then the scene 2f75:48 (13h) */
+    MD_POWER|=0x10; md_surface_power(); md_scene(3,0); return 1; }                       /* then the scene 2f75:48 */
 static int md_h_hint(int n){   /* rules 9 and 64 (0x5bbfe): a word on the thing used */
     int on=mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs); const char*t="It has no effect.";
     switch(on){
@@ -18501,11 +18634,12 @@ static int md_h_pry(int n){   /* rules 17 and 22 (0x5b7c9) */
     if(fr==2){ mdth_set_frame(c,r,1); sfx_play(31,0); msgcat(n,"You pried the nails out of the crate."); return 1; }
     if(fr==1 && tool==273){ mdth_set_frame(c,r,2); sfx_play(32,0); msgcat(n,"You nail the crate shut."); return 1; }
     msgcat(n,"It has no effect."); return 0; }
+static void md_hatch_talk(void){ g_cg.talk_flags[18]|=0x48; se_talk_open(18); }
 static int md_h_hatch(int n){   /* rule 18 (0x5b867) */
     int a=use_actor(), h=g_mdu.on_idx, m=g_wp->level?255:1023; char nm[40];
     if(a!=1){ actor_name(a,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," is not strong enough."); return 0; }
     if(!(g_cg.talk_flags[16]&0x10)){ g_cg.talk_flags[16]|=0x04; se_talk_open(16); return 1; }
-    g_cg.talk_flags[18]|=0x48; se_talk_open(18);                           /* after the scene 2f75:3e (13h) */
+    md_scene(1,md_hatch_talk);                                             /* the scene 2f75:3e, then actor 18's talk */
     if(h>=0){ md_set_fr(h,428,0); md_obj_move(h,(g_wobj[h].x+1)&m,(g_wobj[h].y+1)&m); build_blocked(); }
     g_cg.talk_flags[16]|=0x20; return 1; }                                 /* (then the timed sweep 120e:a47: not built) */
 static int md_h_geode(int n){   /* rule 21 (0x5bafc) */
@@ -18756,6 +18890,7 @@ static int md_panel_dream(int cab,int n){   /* 4, the dream machines (0x5d843): 
     if(m>=0 && (obj_idx_at(g_wobj[m].x,g_wobj[m].y,291)>=0 || obj_idx_at(g_wobj[m].x,g_wobj[m].y,287)>=0)){ msgcat(n,"Nothing happens."); return 0; }   /* the Martian, the metal woman: 13j */
     if(m<0 || md_live_at(g_wobj[m].x,g_wobj[m].y)<0){ msgcat(n,"There is nobody sitting in the machine."); return 0; }
     msgcat(n,"Nothing happens."); return 0; }                            /* a dream: 13j */
+static void md_chsheket_talk(void){ (void)md_talk_flagged(6,6,0x22,0xdf); }   /* its flag 0x20 cleared after */
 static int md_panel_sprayer(int cab,int n){   /* 5, the sprayer (0x5dbaf) */
     int sp=md_box_find(g_wobj[cab].x,g_wobj[cab].y,276,-1), q, who;
     if(sp<0){ msgcat(n,"Funny, no sprayer near sprayer controls!"); return 0; }
@@ -18767,10 +18902,11 @@ static int md_panel_sprayer(int cab,int n){   /* 5, the sprayer (0x5dbaf) */
     if(who<0){ msgcat(n,"Nobody is standing under the sprayer."); return 0; }
     if(who!=6){ msgcat(n,"You don't think it would be safe to coat an animal or plant with rubber."); return 0; }
     if(actor_objn(6)!=357){ msgcat(n,"Chsheket has already been treated."); return 0; }
-    se_look_set(6,basetile(354)+(g_atile[6]-basetile(357)));             /* (then the scene 2f75:61: item 13h) */
-    return md_talk_flagged(6,6,0x22,0xdf); }
-static int md_lens_align(int n){   /* aligned: as the lever's (§3u, 3) */
+    se_look_set(6,basetile(354)+(g_atile[6]-basetile(357))); g_cg.talk_flags[6]|=0x22;
+    md_scene(8,md_chsheket_talk); return 1; }                              /* the scene 2f75:61, then actor 6's talk */
+static int md_lens_align(int n){   /* aligned: as the lever's (§3u, 3); its scene follows */
     g_cg.talk_flags[46]|=0x80; g_cg.talk_flags[57]|=0x80; g_cg.talk_flags[48]|=0x80; MD_CANALS|=0x20; md_canal_water(1); (void)n; return 1; }
+static void md_lens_talk(void){ (void)md_talk_flagged(5,5,0x10,0xef); }
 static int md_panel_lenses(int n){   /* 6, the ruby lenses (0x5dd73): the coordinate is asked */
     if(MD_CANALS&0x20){ msgcat(n,"The ruby lenses are already aligned."); return 0; }
     if(!(g_cg.talk_flags[46]&0x80)||!(g_cg.talk_flags[57]&0x80)||!(g_cg.talk_flags[48]&0x80)){ msgcat(n,"Some of the lenses are not responding."); return 0; }
@@ -18787,7 +18923,7 @@ static void md_align_submit(world_t*w){ if(!HAS_MD) return;   /* the coordinate 
         if(!g_dos_slips) mm%=24*60;                                       /* DOS: md_deviations.md 7 */
         n=msgcat(n,"You wait until dawn...\n"); se_time_pass(mm); }
     (void)md_lens_align(n); (void)w;
-    md_talk_flagged(5,5,0x10,0xef); }
+    md_scene(6,md_lens_talk); }                                            /* the scene 2f75:57, then a talk with actor 5 */
 static int md_h_panel_use(int n){   /* rule 45 (0x5ded3) */
     int i=g_mdu.idx, r=g_mdu.row, q=mdth_q(i,r,g_mdu.ra,g_mdu.rs), cab;
     if(q&2){ msgcat(n,"The panel is broken."); return 0; }
@@ -19025,7 +19161,7 @@ static void md_rest_finish(world_t*w,int night)
     g_resting=0; g_rest_turns=0; md_rest_off();
     md_rest_pause(w);
     if(g_md_tent[4]>=0 && g_wobj[g_md_tent[4]].obj_n==134) g_wobj[g_md_tent[4]].tile=(uint16_t)(basetile(134)+8);   /* open */
-    md_rest_pause(w);                                       /* (DOS plays the morning tune here with music on: MD's music waits, 13h) */
+    if(!g_sound_off) md_morning(0,(int)w->level); else md_rest_pause(w);   /* with music on the morning tune, else a pause (md_rest.md §9) */
     md_tent_leave(w);
     for(int j=0,c=0;j<g_ow.nobjs&&c<5;j++){ wobj_t*o=&g_wobj[j];   /* up to five pieces within 6 tiles */
         if(o->alive&&o->obj_n==134&&o->parent==WOBJ_PARENT_NONE&&iabs_((int)o->x-g_md_rx)<=6&&iabs_((int)o->y-g_md_ry)<=6){ o->alive=0; c++; } }
@@ -19161,6 +19297,7 @@ static int md_use_run(int r,int n){
     case 41: return md_h_load_cannon(n);
     case 42: return md_h_bucket(n);
     case 72: return md_h_valve(n);
+    case 43: g_md_map_q=mdth_q(idx,row,g_mdu.ra,g_mdu.rs); md_scene(14,0); return 1;   /* the map (0x60e40 -> 0x551cd with its quality) */
     case 34: if(idx<0&&row<0) return 0; return md_h_container(idx,row,n);
     case 44: return md_h_door(idx,n);
     case 56: return idx>=0?md_h_autodoor(idx,n):0;
@@ -19310,6 +19447,8 @@ static int md_kill_exp(int v){ return (align_of(v)&0x20) ? monster_exp_se(actor_
 /* what a death does besides its remains (0x92fe; §3j): the story, the blood; 1 = no remains (its things go with it) */
 static int md_dying(int id,int temp)
 {   int x,y, fr, on=actor_objn(id); (void)temp;
+    if(g_combat_mode){ if(id==1||is_party_member(id)) g_se_tide=-1;           /* the tide (0x93bb; md_music.md §3c) */
+        else if(on==373 || ((g_align_hostile[id]||g_hostile[id]) && on!=362 && g_se_tide<=0)) g_se_tide=1; }
     if(on==372){ int b=g_md_link[id]; if(b>0&&g_atile[b]!=0xffff&&actor_objn(b)==370) md_gone(b); g_md_link[id]=0; }   /* the head takes its base (md_combat.md §3j) */
     if(on==370) g_md_link[id]=0;
     if(on==373) for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&g_md_link[j]==id){ g_md_xexp+=md_kill_exp(j); md_gone(j); }   /* the maw takes its tentacles */
@@ -19745,7 +19884,7 @@ static void md_wt_hidden(const world_t*w,int i)
     (void)actor_where(i,&x,&y); (void)actor_where(t,&tx,&ty);
     if(md_dist(i,tx,ty)>1 && md_dist(t,x,y)>1){ pay(i,2); return; }
     { int n=msg_tail(); msgcat(n,"Suddenly, something bursts up through the sand!\n"); }
-    sfx_play(33,0); if(!g_combat_mode){ g_combat_mode=1; g_show_inv=0; }   /* combat begins (0xd9bf) */
+    sfx_play(33,0); if(!g_combat_mode){ g_combat_mode=1; g_show_inv=0; g_md_forced=1; }   /* combat begins (0xd9bf): forced, song 7 (md_music.md §3b) */
     md_set_wt(i,0xe); g_ainvis[i]=0;
     if(actor_objn(i)==373){ int k=se_rand(0,10)+se_rand(0,10)+10;
         while(k-->0){ int s=md_hatch_creature(w,(int)w->px,(int)w->py,362), tries; if(s<0) break;
@@ -19924,7 +20063,7 @@ static void md_stoke(world_t*w)
 {   if(g_cg.talk_flags[114]&0x04){                                     /* the belt repaired */
         if((MD_POWER&0x04)&&!(MD_COAL&0x08)) return;
         if(MD_COAL&0x08){ MD_POWER&=(uint8_t)~0x04; MD_COAL&=(uint8_t)~0x08; md_power_off(); }
-        MD_POWER|=0x04; md_power_on(); return; }                         /* then 0x552cd: its scene MIDGAME2 waits for the in-game scenes */
+        MD_POWER|=0x04; md_power_on(); md_scene(2,0); return; }          /* then 0x552cd: its scene MIDGAME2 */
     (void)md_coal(w,msg_tail()); }                                       /* slip 18: the furnace stays lit */
 static int md_at(int x,int y,int on){ int M=(g_wp&&g_wp->level)?255:1023; return obj_idx_at(x&M,y&M,on); }
 static void md_blocked_words(int i){ if(se_on_screen(i)){ msgcat(msg_tail(),"Stoker's path is blocked!\n"); sfx_play(0,0); } }
@@ -21335,21 +21474,38 @@ static void md_run_menu(void)
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
             rdr_set_palette(pal,256); dirty=1; }
         if(!dirty) vsync_pump(); } }
-/* item `it` of MIDGAME`f` (1-5) from the pack: its kind (1 text, 2 picture), size and bytes into buf (up to cap); 0 = none */
+/* item `it` of scene file `f` in the pack's CMID block (SE: MIDGAME1-5; MD: MIDGAME1-D and MDMAP as 14): its kind (1 text,
+ * 2 picture, 3 MD's two-shape second picture), size, and its place in the open file; 0 = none */
+static int cmid_find(plat_file pf,int f,int it,int *w,int *h,int32_t *off,int32_t *len)
+{   uint8_t hd[5]; int kind=0; int32_t p=g_cmid_off, at=-1, sum=0;
+    if(!g_cmid_off || f<1 || f>14 || plat_read_at(pf,p,hd,5)!=5 || hd[0]!='C'||hd[1]!='M'||hd[2]!='I'||hd[3]!='D') return 0;
+    { int nf=hd[4]; p+=5;
+      for(int k=0;k<nf;k++){ uint8_t c; if(plat_read_at(pf,p,&c,1)!=1) return 0; p++;
+          for(int i=0;i<c;i++){ uint8_t e[9]; if(plat_read_at(pf,p,e,9)!=9) return 0; p+=9;
+              int32_t l=(int32_t)(((uint32_t)e[5]<<24)|((uint32_t)e[6]<<16)|((uint32_t)e[7]<<8)|e[8]);
+              if(k==f-1 && i==it){ kind=e[0]; *w=(e[1]<<8)|e[2]; *h=(e[3]<<8)|e[4]; at=sum; *len=l; }
+              sum+=l; } } }
+    if(at<0) return 0;
+    *off=p+at; return kind; }
 static int cmid_item(int f,int it,int *w,int *h,uint8_t *buf,int32_t cap)
-{   if(!g_cmid_off || f<1 || f>5) return 0;
+{   if(!g_cmid_off) return 0;
     plat_file pf=plat_fopen(PACK_NAME,0); if(pf<0) return 0;
-    uint8_t hd[5]; int kind=0; int32_t p=g_cmid_off, data=0, at=-1, len=0;
-    if(plat_read_at(pf,p,hd,5)==5 && hd[0]=='C'&&hd[1]=='M'&&hd[2]=='I'&&hd[3]=='D'){ int nf=hd[4]; p+=5;
-        int32_t sum=0;
-        for(int k=0;k<nf;k++){ uint8_t c; if(plat_read_at(pf,p,&c,1)!=1) break; p++;
-            for(int i=0;i<c;i++){ uint8_t e[9]; if(plat_read_at(pf,p,e,9)!=9) break; p+=9;
-                int32_t l=(int32_t)(((uint32_t)e[5]<<24)|((uint32_t)e[6]<<16)|((uint32_t)e[7]<<8)|e[8]);
-                if(k==f-1 && i==it){ kind=e[0]; *w=(e[1]<<8)|e[2]; *h=(e[3]<<8)|e[4]; at=sum; len=l; }
-                sum+=l; } }
-        data=p; }
-    if(at<0 || !kind || len>cap || plat_read_at(pf,data+at,buf,len)!=len) kind=0;
+    int32_t off=0, len=0; int kind=cmid_find(pf,f,it,w,h,&off,&len);
+    if(!kind || len>cap || plat_read_at(pf,off,buf,len)!=len) kind=0;
     plat_fclose(pf); return kind; }
+/* MD's second picture (rules/md_scenes.md §1): the Avatar's shape (0 a man, 1 a woman) over the picture at its origin,
+ * colour 255 see-through; read row by row from the pack */
+static int md_scene_over(int f,int it)
+{   plat_file pf; int32_t off=0, len=0; int w=0, h=0, ok=0;
+    if(!g_scene_pic || (pf=plat_fopen(PACK_NAME,0))<0) return 0;
+    if(cmid_find(pf,f,it,&w,&h,&off,&len)==3){ uint8_t hd[4], row[160]; int sw=0, sh=0;
+        if(plat_read_at(pf,off,hd,4)==4){ sw=(hd[0]<<8)|hd[1]; sh=(hd[2]<<8)|hd[3];
+            if(g_md_female){ off+=4+(int32_t)sw*sh; if(plat_read_at(pf,off,hd,4)==4){ sw=(hd[0]<<8)|hd[1]; sh=(hd[2]<<8)|hd[3]; } else sw=sh=0; }
+            off+=4; ok=sw>0;
+            for(int y=0;y<sh && y<g_scene_ph;y++){ int nb=sw<160?sw:160;
+                if(plat_read_at(pf,off+(int32_t)y*sw,row,nb)!=nb) break;
+                for(int x=0;x<nb && x<g_scene_pw;x++) if(row[x]!=255) g_scene_pic[y*g_scene_pw+x]=row[x]; } } }
+    plat_fclose(pf); return ok; }
 /* The core pack's spans that are not kept as they lie in the file (memory_streaming.md "the diet"): the
  * STARTING OBJECTS (the U6WT records, 14 bytes each, after the tiles, palette and passability: 114 KB on U6)
  * are read once, straight from the file into the object store, and never again; on the ST program the TILES
@@ -22966,7 +23122,11 @@ int main(int argc, char **argv)
         if(IS_SE && eq_ && el_>0){ if(eq_[0]=='A') g_cg.talk_flags[2]|=0x20; if(eq_[0]=='T') g_cg.talk_flags[51]|=0x20; g_game_over=1; } }
     {   int32_t sl_=0; const uint8_t*sq_=(const uint8_t*)TEST_REQ("SCENE.REQ",&sl_);   /* test: play MIDGAME1-5 at boot (rules/se_scenes.md) */
         if(IS_SE && sq_ && sl_>0 && sq_[0]>='1' && sq_[0]<='5'){ static const uint8_t N[5]={3,3,4,3,3}, F1[3]={2,0,0}; int f=sq_[0]-'0';
-            se_scene_start(f,f==1?F1:0,N[f-1],0); } }
+            se_scene_start(f,f==1?F1:0,N[f-1],0); }
+        if(IS_MD && sq_ && sl_>0){ int f=sq_[0]>='1'&&sq_[0]<='9'?sq_[0]-'0':sq_[0]>='A'&&sq_[0]<='E'?sq_[0]-'A'+10:0;   /* MD: MIDGAME1-D, E the map (md_scenes.md) */
+            if(sl_>1 && sq_[1]=='F') g_md_female=1;
+            if(f==14) g_md_map_q=sl_>2&&sq_[2]=='1'; if(f) md_scene(f,0);
+            dbg_num("SCENE pack block=", g_cmid_off!=0); dbg_num("SCENE playing=", g_scene); dbg_num("SCENE picture=", g_scene_pic!=0); } }
     {   int32_t fl_=0; if(IS_SE && TEST_REQ("SESFX.REQ",&fl_) && fl_>0){   /* test: song 0, then every effect a second and a half apart */
             music_play_song("SE00"); dbg_num("SESFX live=", g_sefx_live);           /* (rules/se_sound_effects.md; to record the PSG or MIDI OUT) */
             for(int id_=0;id_<SESFX_N;id_++){ se_sfx(id_); uint32_t t_=plat_ticks_200hz(); while(plat_ticks_200hz()-t_<300){ plat_dma_music_pump(); se_shadow_pump(); } }
@@ -24766,8 +24926,8 @@ int main(int argc, char **argv)
                       g_cg.talk_flags[16]&=(uint8_t)~0x10; MDTL(102); MDAT(ht);
                       ok=a!=1 ? strstr(g_msg,"is not strong enough.")!=0 : ((g_cg.talk_flags[16]&0x04) && g_wobj[ht].obj_n==427);
                       if(g_talking) end_talk();
-                      if(a==1){ g_cg.talk_flags[16]|=0x10; MDTL(102); MDAT(ht); if(g_talking) end_talk();
-                        ok=ok && g_wobj[ht].obj_n==428 && g_wobj[ht].x==(uint16_t)((fx2[0]+1)&1023) && g_wobj[ht].y==(uint16_t)((fy2[0]+1)&1023) && (g_cg.talk_flags[18]&0x40) && (g_cg.talk_flags[16]&0x20); }   /* (its talk takes the 0x08 it was handed) */
+                      if(a==1){ int sc_, k_=0; g_cg.talk_flags[16]|=0x10; MDTL(102); MDAT(ht); sc_=g_scene==1; while(g_scene && k_++<30) se_scene_key(); if(g_talking) end_talk();   /* the scene first (md_scenes.md) */
+                        ok=ok && sc_ && g_wobj[ht].obj_n==428 && g_wobj[ht].x==(uint16_t)((fx2[0]+1)&1023) && g_wobj[ht].y==(uint16_t)((fy2[0]+1)&1023) && (g_cg.talk_flags[18]&0x40) && (g_cg.talk_flags[16]&0x20); }   /* (its talk takes the 0x08 it was handed) */
                       dbg_num("MD use hatch=", ok); obj_destroy(ht); build_blocked(); g_cg.talk_flags[16]=f16; g_cg.talk_flags[18]=f18; }
                     if(nf2>=3){ int h=persist_obj_new(257,0,fx2[1],fy2[1],0), sd=persist_obj_new(252,0,fx2[1],fy2[1],0), cs, r2, day, mo, yr; build_blocked(); contain_obj(sd,h);
                       cs=persist_obj_new(251,0,fx2[1],fy2[1],0); build_blocked();
@@ -25408,6 +25568,50 @@ int main(int argc, char **argv)
                   ok2=(MD_POWER&0x04) && (MD_COAL&0x08) && strstr(g_msg,"The coal begins moving down the belt.")!=0;
                   dbg_num("MD ai stoker stokes=", ok1 && ok2);
                   g_cg.talk_flags[114]=f114; MD_POWER=fp; MD_COAL=fc; if(!(fp&0x04)) md_power_off(); g_msg[0]=0; }
+                { int k=0; while(g_scene && k++<30) se_scene_key(); }                 /* (the stoke's scene) */
+                /* the scenes in play (rules/md_scenes.md §5) */
+                { uint8_t fem=g_md_female; uint32_t s0=0, s1=0; int pages=0, ok=1, song3=0;
+                  g_md_female=0; g_song_logn=0; md_scene(4,0); ok=g_scene==4 && g_scene_pw==160 && g_scene_ph==144 && g_scene_txt[0];
+                  if(g_scene_pic) for(int i=0;i<160*144;i++) s0=s0*31u+g_scene_pic[i];
+                  while(g_scene && pages<30){ pages++; se_scene_key(); if(g_scene_i==1 && g_song_logn && g_song_log[g_song_logn-1]==3) song3=1; }
+                  g_md_female=1; md_scene(4,0); if(g_scene_pic) for(int i=0;i<160*144;i++) s1=s1*31u+g_scene_pic[i];
+                  { int k=0; while(g_scene && k++<30) se_scene_key(); }
+                  g_md_female=fem;
+                  dbg_num("MD scene items=", ok && pages>=2 && pages<=6 && s0!=s1 && song3 && !g_scene); }
+                { int h=persist_obj_new(459,1,575,630,0), st, k=0, ok;              /* the canals: the hoops in sight to frame 2, the strap made */
+                  md_scene(7,0); while(g_scene && k++<30) se_scene_key();
+                  st=obj_idx_at(579,634,460); ok=h>=0 && se_frame(h)==2 && st>=0;
+                  dbg_num("MD scene canals=", ok);
+                  if(h>=0) obj_destroy(h); if(st>=0) obj_destroy(st); build_blocked(); }
+                { int k=0, low=0, high=0;                                              /* the lenses: the ice of frame 0 and 1 melts */
+                  md_scene(6,0); while(g_scene && k++<30) se_scene_key();
+                  for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; if(!o->alive||o->obj_n!=210||o->x<315||o->x>320||o->y<278||o->y>282) continue;
+                      if(se_frame(j)<=1) low++; else high++; }
+                  dbg_num("MD scene lenses=", low==0 && high>0); }
+                { int x=0, y=0, f1, f2, n0=g_savetmpl_len; int32_t sf;               /* another level: the save's records */
+                  md_sc_make(460,0,40,40,1); sf=g_savetmpl?sav_surface_off(g_savetmpl,g_savetmpl_len):-1;
+                  f1=sf>=0 && sav_box_find(g_savetmpl,g_savetmpl_len,sf,1,38,38,42,42,460,-1,&x,&y) && x==40 && y==40;
+                  md_sc_remove(1,38,38,42,42,460,-1); sf=g_savetmpl?sav_surface_off(g_savetmpl,g_savetmpl_len):-1;
+                  f2=sf>=0 && !sav_box_find(g_savetmpl,g_savetmpl_len,sf,1,38,38,42,42,460,-1,&x,&y);
+                  dbg_num("MD scene other level=", f1 && f2 && g_savetmpl_len==n0); }
+                { int ok, k=0; g_msg[0]=0; g_md_map_q=1; md_scene(14,0);              /* the map */
+                  ok=g_scene==14 && g_scene_pw==160 && strcmp(g_scene_txt,"Press any key...")==0;
+                  while(g_scene && k++<5) se_scene_key();
+                  dbg_num("MD scene map=", ok && k==1 && strstr(g_msg,"Press any key...\n")!=0); g_msg[0]=0; }
+                /* the songs (rules/md_music.md §5) */
+                { int h0=g_hour, cm=g_combat_mode, ok1, ok2, ok3; uint8_t lv=w.level;
+                  g_combat_mode=0; g_hour=12; g_music_group=-1; g_song_logn=0; md_music_update(0); ok1=g_song_logn && g_song_log[g_song_logn-1]==0;
+                  g_hour=20; g_song_logn=0; md_music_update(0); ok1=ok1 && g_song_logn && g_song_log[g_song_logn-1]==1;
+                  g_music_group=-1; g_song_logn=0; md_music_update(2); ok1=ok1 && g_song_logn && g_song_log[g_song_logn-1]==3;
+                  dbg_num("MD song day night=", ok1);
+                  g_combat_mode=1; g_song_logn=0; md_music_update(2); ok2=g_song_logn && g_song_log[0]==13;
+                  g_combat_mode=0; g_song_logn=0; md_music_update(2); ok2=ok2 && g_song_logn && g_song_log[0]==3;
+                  dbg_num("MD song combat below=", ok2);
+                  g_hour=12; g_music_group=-1; md_music_update(0); g_combat_mode=1; g_md_forced=0; g_song_logn=0; md_music_update(0); ok3=g_song_logn>=1 && g_song_log[0]==6;
+                  g_se_tide=-1; g_song_logn=0; md_music_update(0); ok3=ok3 && g_song_logn>=1 && g_song_log[0]==9 && g_se_tide==-2;
+                  g_combat_mode=0; g_song_logn=0; md_music_update(0); ok3=ok3 && g_song_logn>=1 && g_song_log[0]==11 && g_se_tide==0;
+                  dbg_num("MD song tide=", ok3);
+                  g_hour=h0; g_combat_mode=cm; (void)lv; g_music_group=-1; g_se_next=-1; }
                 #undef MDSPOT
                 #undef MDKILL
             }
@@ -27700,6 +27904,7 @@ int main(int argc, char **argv)
                 }
             } else if (g_mantra) {                   /* typing an answer: a rune's mantra, a wish, the crystal ball (usecode_use.md) */
                 if      (g_mantra==8){ if(talk_waiting()) (void)talk_page_key(a); else md_dream_key(&w,a); compose_map(&w); draw_border_tiles(); redraw=1; }   /* MD's dream: a page, then B, H or S (md_rest.md §8) */
+                else if (g_mantra==9){ md_finale_key(a); redraw=1; }   /* MD's Grand Finale: a key a paragraph, then Y or N (md_use.md §3p) */
                 else if (g_mantra==6 && talk_waiting()){ (void)talk_page_key(a); redraw=1; }   /* SE's dream pages as a talk (converse.md §6d) */
                 else if (a==0x0d) { entry_submit(&w); compose_map(&w); draw_border_tiles(); redraw=1; }
                 else if (a==0x08) { if(g_inlen){ g_inbuf[--g_inlen]=0; } if(g_mantra!=6){ int n=msgcat(0,entry_prompt()); msgcat(n,g_inbuf); } redraw=1; }

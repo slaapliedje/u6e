@@ -170,5 +170,5 @@ breathes easier. The lamp posts and the level of light follow (md_use.md §3h, m
   (md_use.md §3ak) moves the clock without the per-minute block, so its hours of oxium are one.
 
 ## Status
-Built: §1-§11 but §11's "not built" line. Open: the dream's window and colours (13g); the morning tune (MD's
-music, 13h); the per-minute block during a long wait (§13).
+Built: §1-§11 but §11's "not built" line; the morning tune (md_music.md §3e). Open: the dream's window and colours
+(13g); the per-minute block during a long wait (§13).

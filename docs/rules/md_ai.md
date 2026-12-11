@@ -241,8 +241,7 @@ plays: the scene MIDGAME2 (3 pictures), then the tower tops (201) around (992, 4
 214 there become 215. Without the repaired belt: the coal lever's routine (md_power.md §2f: `The coal begins moving
 down the belt.`, the power on the coal only, the conveyor once); DOS then sets the furnace's frame to the frame of the
 thing four places on in the object list (the index ORed with 4 where 0x552cd ORs the frame: slip 18); the engine
-leaves the furnace lit. The engine holds the whole world, so §2a already reaches the tower; the scene waits for the
-in-game scenes.
+leaves the furnace lit. The scene and its tower are md_scenes.md's routine 2 (on another level, the save's records).
 
 ## 11e. Not yet read
 0x16 (the dream: the bull and the red cape, 162; actor 84) and 0x18 (in an overlay): they pay 5 for now.
@@ -260,5 +259,5 @@ Not yet tested: the corner walk, the dust devil, the tentacle sinking and rising
 Coker's and Stoker's walks (the bot phase).
 
 ## Status
-2026-12-11: §1-§11d built (but the dust devil's minotaur, §9b; the scene MIDGAME2 of §11d), the hook `make check-md-use`
+2026-12-11: §1-§11d built (but the dust devil's minotaur, §9b), the hook `make check-md-use`
 passing. §11e (0x16, 0x18: the dream) open.

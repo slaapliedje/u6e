@@ -1097,7 +1097,7 @@ check-md-use: world-md $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	             'rest dream=1' 'rest dream keys=1' 'rest night=1' 'rest wake=1' 'rest hours=1' 'rest hours none=1' 'rest feels better=1' 'rest poison hurts=1' \
 	             'screen face numbers=1' 'screen face pictures=1' 'screen backdrops=1' 'screen hp colour=1' 'screen dolls=1' 'screen levers=1' 'screen watch ticks=1' 'fe tree=1' 'fe apply=1' 'fe refuses=1' 'tent in the way=1' 'tent not flat=1' 'air gasps=1' 'air oxium hourly=1' 'cold freezing=1' 'cold warm clothes=1' 'ice melts=1' 'radium poisons=1' 'radium in lead=1' \
 	             'ai foe chaotic=1' 'ai range away=1' 'ai 0xb airsquid=1' 'ai maw surfaces=1' 'ai leech drains=1' \
-	             'ai rockworm grows=1' 'ai rockworm pulls back=1' 'ai rockworm dies=1' 'ai maw takes tentacles=1' 'ai settles=1' 'ai stoker stokes=1'; do \
+	             'ai rockworm grows=1' 'ai rockworm pulls back=1' 'ai rockworm dies=1' 'ai maw takes tentacles=1' 'ai settles=1' 'ai stoker stokes=1' 'scene items=1' 'scene canals=1' 'scene lenses=1' 'scene other level=1' 'scene map=1' 'song day night=1' 'song combat below=1' 'song tide=1'; do \
 	  grep -aq "MD $$want" $(BUILD)/md-use/console.txt || { echo "FAIL: MD $$want"; exit 1; }; done; echo "MD USE: ALL PASS"
 check-se-use: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	rm -rf $(BUILD)/se-use && mkdir -p $(BUILD)/se-use
