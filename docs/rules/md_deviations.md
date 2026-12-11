@@ -34,6 +34,7 @@ back at each slip's site.
 | 15 | No `monster <n> (0x<n>) unplaced.` | md_eggs.md §3 | Prints that programmer's line for each creature that finds no tile while the counter set by level 3's way q 3 runs (up to 6) |
 | 16 | A creature fighting at range steps directly away from a foe within 2 | md_ai.md §4 | Walks to the tile whose coordinates are the difference of the two positions (`(x - fx, y - fy)`), not the tile opposite the foe; SE's code is the same (se_deviations.md slip 32) |
 | 17 | A roaming creature (worktypes 0xa, 0xb) walks 10 tiles one way along an axis | md_ai.md §7 | Sets that coordinate to 10 (or 1014) instead of adding 10 to it: the sum and its test read as one expression. SE adds 10 |
+| 18 | Stoking without the repaired belt leaves the furnace lit | md_ai.md §11d | After the coal lever's routine, sets the furnace's frame to the frame of the thing four places on in the object list (its index ORed with 4; the event 0x552cd ORs the frame) |
 
 ## Open: slips whose intent is unclear (the user's call; the engine does as DOS meanwhile)
 

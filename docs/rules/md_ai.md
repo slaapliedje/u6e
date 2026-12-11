@@ -39,12 +39,13 @@ it (md_eggs.md §3) is wild only in a fight. Otherwise its worktype picks:
 | 0x13 | the dust devil, §9b |
 | 0x14 | the oxy leech, §9c |
 | 0x15 | §9d |
-| 0x16, 0x18 | not yet read (§11c) |
+| 0x16, 0x18 | not yet read (§11e) |
 | 0x17, 0x1a | §11b |
 | 0x19 | the tentacle, §9e |
-| 0x82-0x85, 0x90, 0x94, 0x96, 0x99 | as U6 (the walked path, the post, the meeting); 0x96 talks, §10 |
+| 0x82-0x85, 0x90, 0x94, 0x96 | as U6 (the walked path, the post, the meeting); 0x96 talks, §10 |
 | 0x95 | §10 |
-| 0x98, 0x9a-0x9e | not yet read (§11c) |
+| 0x98 | the guard, §11c |
+| 0x99-0x9e | Coker and Stoker, §11d |
 | anything else | pays 5 |
 
 When the routine spent no points it pays 10, as in U6.
@@ -192,14 +193,17 @@ clockwise (DS:0xae/0xb6); the worm uses the four even ones.
 head. Found and in the window: the head's new facing is the piece's other end (a bend: (frame - 1) × 3 less the bit of
 the head's facing, its one bit's place × 2, + 4; straight: its facing kept); the piece is deleted, the head moves onto
 its tile with the other animation bit, and the answer is the old facing. Found but off the window: -1. None: without
-the flag it pays 5 and answers -1; with the flag, when its base lies there, the head is gone (dead, deleted) and the
-base's quality is 0.
+the flag it pays 5 and answers -1; with the flag, when its base lies there, the head is gone (dead, deleted), the
+base's quality is 0 and the base dies (0x9300: no words, the rockworm casing 340 as its remains).
 
 **0x11 (going home):** the base pays all its points; the head pulls back one piece with the flag.
 
-**Deaths (0x92fe, md_combat.md §3j):** a base dying while its head lives kills the head instead (its words and
-remains) and lives on until its own next turn (step 1); a head dying takes its base with it, silently. The pieces
-stay where they lie. A blow at a base or a piece strikes its head unless that one is dead (md_combat.md §3c).
+**Deaths (0x92fe, md_combat.md §3j):** a base dying while its head lives kills the head instead (its words,
+experience and remains), and the head's death takes the base with it at once, silently (no words, no remains); a head
+dying takes its base the same way. The pieces stay where they lie.
+
+**No foe:** DOS reads a position for actor -1. The engine's base pays its points; its head pulls back on a coin and
+pays 5 (the last branch). A blow at a base or a piece strikes its head unless that one is dead (md_combat.md §3c).
 
 ## 11b. Things that walk or settle (0x17 0xd89e, 0x1a 0x1af67)
 - **0x1a (settles):** the creature becomes a thing: a new temporary thing (status 0x20, as every thing the game makes:
@@ -211,14 +215,50 @@ stay where they lie. A blow at a base or a piece strikes its head unless that on
   lies on its tile (none: a new temporary 408 at frame 3), steps in a random direction (0x19301), and the tree thing
   follows it onto its new tile. It pays 5. Anything else at 0x17 steps at random and pays 5.
 
-## 11c. Not yet read
-0x16 (the dream: the bull and the red cape, 162; actor 84), 0x18 (in an overlay), 0x98, 0x9a-0x9e: they pay 5 for now.
+## 11c. The guard (0x98, inline in the switch)
+Three times in four it works at its post (0x19508, as 0x90). Otherwise its foe (§2); none, or the foe 5 or more from
+the post (the larger axis, 0x7e0b): the post. A foe within 2 of the guard (the larger axis) is flashed (0x8f7d) and the
+guard walks back toward its post (0x196a5). Otherwise it walks at the foe.
+
+## 11d. The coal (0x99-0x9e, inline in the switch): Coker (112) and Stoker (113)
+Each changes only the worktype (not the original). A step is the usual step (0x19301); "on screen" is within 5
+across and 4 down of the party (0x1b99b).
+- **0x99 (Coker mines):** a step north. Blocked: a vein of coal (446) two tiles north: the sound 0x10 when on screen,
+  and 0x9a.
+- **0x9a (Coker carries):** a conveyor belt (188) on the tile south: a huge lump of coal (447) is put there, kept (not
+  temporary), and 0x9b. Bare rollers (192) there: 0x9b. Neither: a step south.
+- **0x9b (Coker waits):** a lump or bare rollers on the tile south: nothing. Neither: 0x99.
+- **0x9c (Stoker returns):** a conveyor belt (191) two tiles south: 0x9d. Otherwise a step south; blocked and on
+  screen: `Stoker's path is blocked!` and the sound 0.
+- **0x9d (Stoker takes the coal):** every lump on the tile south is removed, then 0x9e. None: nothing.
+- **0x9e (Stoker stokes):** a step north. Blocked: a furnace (233) on the tile north or north-east is stoked, then
+  0x9c; none: when on screen, `Stoker's path is blocked!` and the sound 0.
+
+**Stoking.** With the belt repaired (actor 114's flag 0x04, md_use.md §3al): when the underground power is on and not
+on the coal only, nothing; otherwise, when on the coal only, both flags are cleared and the power goes off
+(md_power.md §2b); then the underground power is on for good (actor 115's flag 0x04, §2a) and the event 0x552cd
+plays: the scene MIDGAME2 (3 pictures), then the tower tops (201) around (992, 480) take frame bit 4 and the cables
+214 there become 215. Without the repaired belt: the coal lever's routine (md_power.md §2f: `The coal begins moving
+down the belt.`, the power on the coal only, the conveyor once); DOS then sets the furnace's frame to the frame of the
+thing four places on in the object list (the index ORed with 4 where 0x552cd ORs the frame: slip 18); the engine
+leaves the furnace lit. The engine holds the whole world, so §2a already reaches the tower; the scene waits for the
+in-game scenes.
+
+## 11e. Not yet read
+0x16 (the dream: the bull and the red cape, 162; actor 84) and 0x18 (in an overlay): they pay 5 for now.
 
 ## 12. Test hook
 `make check-md-use`: `MD ai foe chaotic` (a chaotic creature passes over its own kind), `MD ai range away` (RANGE steps
 away from a foe beside it), `MD ai 0xb airsquid` (the airsquid turns: 380, evil, CLOSE), `MD ai maw surfaces` (the
-hidden maw's words, worktype 0xe, seen, tentacles linked to it), `MD ai leech drains` (the Avatar's oxium is stolen).
-Not yet tested: the corner walk, the dust devil, the tentacle sinking and rising (the bot phase).
+hidden maw's words, worktype 0xe, seen, tentacles linked to it), `MD ai leech drains` (the Avatar's oxium is stolen),
+`MD ai rockworm grows` (the base puts out its head; three turns lay three body pieces toward the foe),
+`MD ai rockworm pulls back` (one piece taken up, the head a tile back), `MD ai rockworm dies` (a blow killing the base
+kills the head, and both go), `MD ai maw takes tentacles` (the maw's death removes its tentacles), `MD ai settles`
+(0x1a: a thing with the creature's hit points as its quantity), `MD ai stoker stokes` (with the repaired belt the
+power is on for good and the coal-only state cleared; without it, the coal lever's routine).
+Not yet tested: the corner walk, the dust devil, the tentacle sinking and rising, the walking tree, the guard, the
+Coker's and Stoker's walks (the bot phase).
 
 ## Status
-2026-12-11: §1-§10 built (but the dust devil's minotaur, §9b), the hook `make check-md-use` passing. §11 and §11b read, to build; §11c open.
+2026-12-11: §1-§11d built (but the dust devil's minotaur, §9b; the scene MIDGAME2 of §11d), the hook `make check-md-use`
+passing. §11e (0x16, 0x18: the dream) open.

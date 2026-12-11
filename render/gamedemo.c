@@ -12328,7 +12328,18 @@ static void se_eggs_update(const world_t *w, int teleport)
     build_blocked(); }
 /* ---- MD's eggs (rules/md_eggs.md): SE's window, unload, scan and toss with U6's periods and alignment digit ---- */
 static int md_counted(int on);
-static uint8_t g_md_maw[U6_MAX_ACTORS];                /* a tentacle's giant maw (its quality; md_ai.md §9a) */
+static uint8_t g_md_link[U6_MAX_ACTORS];               /* an actor's quality: a tentacle's maw, a rockworm's base or head (md_ai.md §9a, §11) */
+static uint8_t g_md_rwq[U6_MAX_ACTORS];                /* a rockworm head's quantity: its last pull-back direction + 1, 0xff none */
+static int g_md_xexp;                                   /* experience a death takes with it (the maw's tentacles) */
+static void md_gone(int i){ g_atile[i]=0xffff; g_ahp[i]=0; g_md_link[i]=0; g_temp[i]=0; g_charm[i]=0; g_ally[i]=0; }   /* removed, silently */
+/* a blow at a rockworm's base or a body piece strikes its head unless that one is dead (md_combat.md §3c) */
+static int md_rw_target(int id,int x,int y)
+{   int h=-1;
+    if(id>=0){ if(actor_objn(id)==370) h=g_md_link[id]; }
+    else { int p=obj_idx_at(x,y,371); if(p>=0) h=g_wobj[p].quality; }
+    return (h>0&&g_atile[h]!=0xffff&&g_ahp[h]&&actor_objn(h)==372)?h:id; }
+static void md_rw_turn(const world_t*w,int i);
+static void md_rw_drop_pieces(int h);
 static int g_md_eggs_tele;                       /* DS:0x13f0: the scan hatches at any distance, the toss goes anywhere */
 static int g_md_st;                              /* the alignment bits last given (0x00, 0x20, 0x40, 0x60) */
 static void md_set_align(int s,int st)
@@ -12349,7 +12360,7 @@ static int md_hatch_creature(const world_t*w,int x,int y,int on)
     g_aweapon[s]=0; g_aac[s]=0; g_aflee[s]=0; g_asleep[s]=g_paralyze[s]=0; g_ainvis[s]=0;
     g_summon[s]=0; g_summon_life[s]=0; g_temp[s]=1; g_charm[s]=0;
     md_set_align(s,st); g_wt_force[s]=0; g_sched_st[s]=0; g_pts[s]=(int8_t)(g_adex[s]?g_adex[s]:1);
-    g_md_maw[s]=0; g_se_wild[s]=0;
+    g_md_link[s]=0; g_md_rwq[s]=0xff; g_se_wild[s]=0;
     return s; }
 /* may a hatched object go on (x,y)? (0x5b65 and the terrain flags 0x02/0x04); not where one of its kind lies */
 static int md_egg_tile_ok(const world_t*w,int x,int y,int on,int single)
@@ -12389,7 +12400,7 @@ static int md_egg_hatch(const world_t*w,egg_t*eg,int*heard)
                     if(on==300 && se_rand(0,1)==0){ int p=temp_obj_new(307,0,tx,ty,0); if(p>=0) g_wobj[p].qty=(uint16_t)se_rand(4,10); }   /* a devil plant's pods */
                     break; }
                 continue; }
-            if(on==370 && obj_idx_at(eg->x,eg->y,370)>=0) continue;     /* one rockworm base to an egg's tile */
+            if(on==370){ int a=npc_at(w,eg->x,eg->y); if(a>=0 && actor_objn(a)==370) continue; }   /* one rockworm base to an egg's tile */
             { int s=md_hatch_creature(w,eg->x,eg->y,on); if(s<0){ g_egg_nofree++; continue; }
               int al=q%10; if(al>=1 && al<=4) md_set_align(s,(al-1)<<5);
               if(g_md_st&0x20) loud=1;                                     /* evil or chaotic: heard */
@@ -12400,7 +12411,8 @@ static int md_egg_hatch(const world_t*w,egg_t*eg,int*heard)
               g_se_egg_made++;
               { int ok=0;
                 if(first){ g_mover=s; ok=mover_can_enter(w,eg->x,eg->y)&&!npc_occupied(s,eg->x,eg->y); g_mover=-1; if(ok) first=0; }   /* (0x104e7): the first that can stand there stays */
-                if(!ok && !se_toss(w,s,-1,g_md_eggs_tele)){ g_atile[s]=0xffff; g_temp[s]=0; g_se_egg_made--; } } } } }
+                if(!ok && !se_toss(w,s,-1,g_md_eggs_tele)){ g_atile[s]=0xffff; g_temp[s]=0; g_se_egg_made--; }
+                else if(on==370){ build_blocked(); md_rw_turn(w,s); } } } } }   /* the base puts out its body (0xd230) */
     build_blocked();
     if(loud && !*heard && !md_in_dream()){ static const char*D[8]={"North","Northeast","East","Southeast","South","Southwest","West","Northwest"};
         int span=M+1, ex=wrap_sub(eg->x,w->px,span), ey=wrap_sub(eg->y,w->py,span), ax=iabs_(ex), ay=iabs_(ey);
@@ -12417,10 +12429,10 @@ static void md_eggs_update(const world_t *w, int teleport)
     int span=(w->level==0)?U6_SURFACE_TILES:256, heard=0, M=span-1;
     int wx=((int)w->px-16)&M&~7, wy=((int)w->py-16)&M&~7, cx=(wx+20)&M, cy=(wy+20)&M;
     for(int i=192;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_atile[i]!=0xffff &&
-        (wrap_dist(g_actx[i],cx,span)>=20 || wrap_dist(g_acty[i],cy,span)>=20 || (int)g_actz[i]!=w->level)){ g_atile[i]=0xffff; g_temp[i]=0; }
+        (wrap_dist(g_actx[i],cx,span)>=20 || wrap_dist(g_acty[i],cy,span)>=20 || (int)g_actz[i]!=w->level)){ if(actor_objn(i)==372) md_rw_drop_pieces(i); g_atile[i]=0xffff; g_temp[i]=0; }
     for(int i=0;i<(int)g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i]; if(!o->alive || o->parent!=WOBJ_PARENT_NONE) continue;
         if(wrap_dist(o->x,cx,span)<20 && wrap_dist(o->y,cy,span)<20) continue;
-        if((g_wtemp[i>>3]&(1u<<(i&7))) && o->obj_n!=461) obj_destroy(i); }   /* the dream teleporters stay */
+        if((g_wtemp[i>>3]&(1u<<(i&7))) && o->obj_n!=461 && o->obj_n!=371) obj_destroy(i); }   /* the dream teleporters stay; a body piece goes with its head */
     for(int e=0;e<g_neggs;e++){ egg_t*eg=&g_eggs[e];
         if(wrap_dist(eg->x,cx,span)>=20||wrap_dist(eg->y,cy,span)>=20){ eg->active=0; continue; }   /* re-armed */
         if(((eg->x-wx)&M)>=40||((eg->y-wy)&M)>=40) continue;
@@ -19297,7 +19309,10 @@ static void md_death_words(int a)
 static int md_kill_exp(int v){ return (align_of(v)&0x20) ? monster_exp_se(actor_objn(v)) : 0; }
 /* what a death does besides its remains (0x92fe; §3j): the story, the blood; 1 = no remains (its things go with it) */
 static int md_dying(int id,int temp)
-{   int x,y, fr; (void)temp;
+{   int x,y, fr, on=actor_objn(id); (void)temp;
+    if(on==372){ int b=g_md_link[id]; if(b>0&&g_atile[b]!=0xffff&&actor_objn(b)==370) md_gone(b); g_md_link[id]=0; }   /* the head takes its base (md_combat.md §3j) */
+    if(on==370) g_md_link[id]=0;
+    if(on==373) for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&g_md_link[j]==id){ g_md_xexp+=md_kill_exp(j); md_gone(j); }   /* the maw takes its tentacles */
     if(id==54||id==59){ g_cg.talk_flags[59]|=0x02; for(int a=51;a<=62;a++) if(a!=id && g_atile[a]!=0xffff && !g_adead[a]){ g_align_hostile[a]=1; g_achaos[a]=0; g_agood[a]=0; g_wt_force[a]=8; } }
     if(id==18||id==26){ int n=msg_tail(); msgcat(n,"You have killed someone whose help you need to win the game!"); }
     if(id==91) g_cg.talk_flags[91]|=0x10;
@@ -19326,9 +19341,10 @@ static void md_wound(int mode,int dmg,int def,int att)
     if(md_unharmed(def)){ md_unharmed_words(def,att); return; }
     if(member(def)&&g_bot_tough) dmg=0;                            /* BOTTOUGH.TXT */
     if(mode==0 && se_rand(6,100)<=dmg) md_blood(x,y,fl);
-    if(dmg>=hp){ md_death_words(def); g_ahp[def]=0;
+    if(dmg>=hp){ if(actor_objn(def)==370){ int h=md_rw_target(def,x,y); if(h!=def) def=h; }   /* a base dying takes its head instead */
+        md_death_words(def); g_ahp[def]=0;
         if(member(def)) sync_party_hp();
-        else { int gain=md_kill_exp(def); g_charm[def]=0; g_ally[def]=0; actor_die(def); if(att>=1&&att<U6_MAX_ACTORS) grant_exp(att,gain); }
+        else { int gain=md_kill_exp(def); g_charm[def]=0; g_ally[def]=0; g_md_xexp=0; actor_die(def); gain+=g_md_xexp; g_md_xexp=0; if(att>=1&&att<U6_MAX_ACTORS) grant_exp(att,gain); }
         return; }
     g_ahp[def]=(uint8_t)(hp-dmg); if(member(def)) sync_party_hp(); }
 /* DOS's roll (26ce:27): the bounds unsigned, swapped when the top is the lower */
@@ -19489,13 +19505,13 @@ static int md_blow(const world_t*w,int att,int wobj,int tx,int ty,int dist,int p
     if(one){
         int flies=dist>1 || weapon_shoots(wobj), dmg;
         if(!wobj){ mon_base_t mb; dmg=monster_base(actor_objn(att),&mb)?mb.dmg:1; } else { dmg=weapon_dmg(wobj); if(dmg<=0) dmg=1; }
-        int id=actor_on(w,tx,ty), oi=id<0?objworld_at(&g_ow,tx,ty):-1, hit=-1;
+        int id=md_rw_target(actor_on(w,tx,ty),tx,ty), oi=id<0?objworld_at(&g_ow,tx,ty):-1, hit=-1;
         if(id>=0 && !spray) hit=combat_hit(hit_role(att,wobj),md_dex(id),&g_crng);
         if(flies){ int snd, uses, tile=md_missile(wk,&snd,&uses), lx, ly;
             if(snd>=0) sfx_play(snd,0);
             missile_fly(w,ax,ay,tx,ty,tile,&lx,&ly); if(tile) fx_clear(w);
             if(uses>=0) item_spend(att,uses,1); else if(uses==-2) md_wn_spend(att,wobj,1);
-            tx=lx; ty=ly; id=actor_on(w,tx,ty); oi=id<0?objworld_at(&g_ow,tx,ty):-1; }
+            tx=lx; ty=ly; id=md_rw_target(actor_on(w,tx,ty),tx,ty); oi=id<0?objworld_at(&g_ow,tx,ty):-1; }
         else if(g_wp && iabs_gl(ax-(int)g_wp->px)<6 && iabs_gl(ay-(int)g_wp->py)<6) sfx_play(0,0);
         if(hit<0){ hit=1; if(id>=0 && !spray) hit=combat_hit(hit_role(att,wobj),md_dex(id),&g_crng); }
         if(!hit) sfx_play(3,0);
@@ -19733,7 +19749,7 @@ static void md_wt_hidden(const world_t*w,int i)
     md_set_wt(i,0xe); g_ainvis[i]=0;
     if(actor_objn(i)==373){ int k=se_rand(0,10)+se_rand(0,10)+10;
         while(k-->0){ int s=md_hatch_creature(w,(int)w->px,(int)w->py,362), tries; if(s<0) break;
-            md_actor_frame(s,3); md_set_wt(s,0x19); g_md_maw[s]=(uint8_t)i;                /* its row's alignment */
+            md_actor_frame(s,3); md_set_wt(s,0x19); g_md_link[s]=(uint8_t)i;                /* its row's alignment */
             for(tries=0;tries<8;tries++){ int nx=(x+se_rand(0,12)-6)&M, ny=(y+se_rand(0,12)-6)&M, ok;
                 g_mover=s; ok=mover_can_enter(w,nx,ny)&&npc_at(w,nx,ny)<0&&objworld_at(&g_ow,nx,ny)<0; g_mover=-1;
                 if(ok){ g_actx[s]=(uint16_t)nx; g_acty[s]=(uint16_t)ny; break; } }
@@ -19792,7 +19808,7 @@ static void md_wt_tentacle(const world_t*w,int i)
         md_become(i,254); md_actor_frame(i,0); md_pause(400);
         if(hurt){ g_atile[i]=0xffff; g_temp[i]=0; build_blocked(); } else g_ainvis[i]=1;
         return; }
-    { int m=g_md_maw[i];
+    { int m=g_md_link[i];
       if(m>0 && (g_atile[m]==0xffff || combat_dist(wrap_sub(g_actx[m],x,M+1),wrap_sub(g_acty[m],y,M+1))>8)){ g_atile[i]=0xffff; g_temp[i]=0; build_blocked(); return; } }
     if(t>=0) (void)walk_to(w,i,tx,ty);
     if(se_rand(0,2*d)<=1) md_tentacle_rise(w,i); }
@@ -19801,6 +19817,138 @@ static void md_wt_greet(const world_t*w,int i)
 {   int x=0, y=0, span=md_mspan();
     if(!actor_where(i,&x,&y)||(int)g_actz[i]!=(int)w->level||combat_dist(wrap_sub(x,(int)w->px,span),wrap_sub(y,(int)w->py,span))>2){ pay(i,5); return; }
     g_meet_talk=i; }
+/* ---- the rockworm (md_ai.md §11) ---- */
+static int md_off_window(const world_t*w,int x,int y)                  /* off the 40x40 window around the view (0x170d2) */
+{   int span=(w->level==0)?U6_SURFACE_TILES:256, M=span-1, cx=((((int)w->px-16)&M&~7)+20)&M, cy=((((int)w->py-16)&M&~7)+20)&M;
+    return wrap_dist(x,cx,span)>=20||wrap_dist(y,cy,span)>=20; }
+static int md_rw_piece(int x,int y,int h)                              /* its body piece (371, quality h) on (x,y) */
+{   int b=((y>>4)&(OBKT-1))*OBKT+((x>>4)&(OBKT-1));
+    for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k]; const wobj_t*o=&g_wobj[j];
+        if(o->alive&&o->parent==WOBJ_PARENT_NONE&&o->x==x&&o->y==y&&o->obj_n==371&&o->quality==h) return j; }
+    return -1; }
+static int md_dir_to(int x,int y,int tx,int ty,int span)                /* 0x7d1d: by the signs alone */
+{   int dx=wrap_sub(tx,x,span), dy=wrap_sub(ty,y,span);
+    if(dx<0) return dy<0?7:dy>0?5:6;
+    if(dx>0) return dy<0?1:dy>0?3:2;
+    return dy<0?0:4; }
+/* the pull-back (0xcff6): the head back onto the piece behind it; the old facing, or -1 */
+static int md_rw_pull(const world_t*w,int h,int flag)
+{   int M=(w->level==0?U6_SURFACE_TILES:256)-1, fr=own_frame(h), fc=fr&6, bk=(fr+4)&6,
+        bx=(g_actx[h]+D8X[bk])&M, by=(g_acty[h]+D8Y[bk])&M, p=md_rw_piece(bx,by,h), nf;
+    if(p<0){
+        if(!flag){ pay(h,5); return -1; }
+        { int b=g_md_link[h]; if(b>0&&g_atile[b]!=0xffff&&actor_objn(b)==370&&g_actx[b]==bx&&g_acty[b]==by){
+              md_gone(h); g_md_link[b]=0; actor_die(b); build_blocked(); } }   /* home: the base dies (0x9300) */
+        return -1; }
+    if(md_off_window(w,bx,by)) return -1;
+    { int pf=se_frame(p);
+      if(pf>1){ int bits=(pf-1)*3-(1<<(fc>>1)), k=0; bits>>=1; while(bits){ k+=2; bits>>=1; } nf=(k+4)&6; }
+      else nf=fc; }
+    obj_destroy(p); g_actx[h]=(uint16_t)bx; g_acty[h]=(uint16_t)by;
+    md_actor_frame(h,nf+((fr&1)?0:1)); g_facing[h]=(uint8_t)(nf>>1); build_blocked();
+    return fc; }
+static void md_rw_pulled(const world_t*w,int h){ int r=md_rw_pull(w,h,0); g_md_rwq[h]=(uint8_t)(r>=0?r+1:0xff); }
+/* the head grows a tile (0xd71e): a piece where it stood, the head on */
+static void md_rw_grow(int h,int dir,int nx,int ny)
+{   int fr=own_frame(h), bk=(fr+4)&6, pf, x=g_actx[h], y=g_acty[h];
+    if(dir==bk||(fr&6)==dir) pf=(dir==0||dir==4)?1:0;
+    else pf=((1<<(dir>>1))+(1<<(bk>>1)))/3+1;
+    md_actor_frame(h,dir+((fr&1)?0:1)); g_facing[h]=(uint8_t)(dir>>1);   /* it turns (0x17923) */
+    if(temp_obj_new(371,pf,x,y,h)<0){ pay(h,5); return; }
+    g_actx[h]=(uint16_t)nx; g_acty[h]=(uint16_t)ny; g_md_rwq[h]=0xff; build_blocked(); pay(h,5); }
+/* 0xd (0xd230): the base and the head */
+static void md_rw_turn(const world_t*w,int i)
+{   int on=actor_objn(i), q=g_md_link[i], M=(w->level==0?U6_SURFACE_TILES:256)-1, span=M+1, x=g_actx[i], y=g_acty[i], t, tx=0, ty=0, d, dir, odd;
+    if(q){ int want=on==370?372:370;                                    /* its partner is gone: so is it */
+        if(g_atile[q]==0xffff||!g_ahp[q]||actor_objn(q)!=want){ md_gone(i); build_blocked(); return; } }
+    if(on!=370 && (md_off_window(w,x,y)||(int)g_actz[i]!=w->level)){ pay(i,5); return; }
+    if(on==372 && q && (md_off_window(w,g_actx[q],g_acty[q])||wrap_dist(g_actx[q],x,span)>8||wrap_dist(g_acty[q],y,span)>8)){ md_rw_pulled(w,i); pay(i,5); return; }
+    t=md_nearest_foe(i);
+    if(t<0||!actor_where(t,&tx,&ty)){                                    /* no foe (DOS reads actor -1's place) */
+        if(on==370){ pay(i,g_pts[i]); return; }
+        if(se_rand(0,1)) md_rw_pulled(w,i);
+        pay(i,5); return; }
+    d=md_dist(i,tx,ty); dir=md_dir_to(x,y,tx,ty,span); odd=dir&1; dir&=~1;
+    if(on==370){
+        if(!q && d>1){ int dd=dir, nx=(x+D8X[dir])&M, ny=(y+D8Y[dir])&M, ok=0, h=md_hatch_creature(w,nx,ny,372);
+            if(h>=0){ md_set_wt(h,0xd);
+                for(;;){ g_mover=h; ok=mover_can_enter(w,nx,ny)&&!npc_occupied(h,nx,ny); g_mover=-1;
+                    if(ok){ g_actx[h]=(uint16_t)nx; g_acty[h]=(uint16_t)ny; break; }
+                    dd=(dd+2)&7; if(dd==dir) break;
+                    nx=(x+D8X[dd])&M; ny=(y+D8Y[dd])&M; }
+                if(!ok){ md_gone(h); md_gone(i); build_blocked(); return; }   /* (DS:0x16a3: the engine keeps no count) */
+                md_actor_frame(i,dd>>1); g_facing[i]=(uint8_t)(dd>>1);
+                md_actor_frame(h,dd+se_rand(0,1)); g_facing[h]=(uint8_t)(dd>>1); g_md_rwq[h]=0xff;
+                pay(h,5); g_md_link[h]=(uint8_t)i; g_md_link[i]=(uint8_t)h; build_blocked(); } }
+        pay(i,g_pts[i]); return; }
+    if(d<2){ wt_strike(w,i,t,0,x,y,tx,ty); return; }                     /* pays 10 */
+    for(;;){ int nx=(x+D8X[dir])&M, ny=(y+D8Y[dir])&M, ok;
+        if(md_rw_piece(nx,ny,i)>=0){ md_rw_pulled(w,i); return; }
+        if((int)g_md_rwq[i]-1!=dir){ g_mover=i; ok=mover_can_enter(w,nx,ny); g_mover=-1;
+            if(ok && npc_at(w,nx,ny)<0){ md_rw_grow(i,dir,nx,ny); return; } }
+        if(odd){ odd=0; dir=(dir+2)&6; continue; }
+        if(se_rand(0,1)) md_rw_pulled(w,i);
+        pay(i,5); return; } }
+/* a head unloaded takes its pieces (md_eggs.md §2) */
+static void md_rw_drop_pieces(int h)
+{   for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive&&g_wobj[j].obj_n==371&&g_wobj[j].quality==h&&g_wobj[j].parent==WOBJ_PARENT_NONE) obj_destroy(j); }
+/* a thing moved: a temporary one as it is, a kept one for the save */
+static void md_thing_move(int j,int x,int y){ if(is_temp_obj(j)){ g_wobj[j].x=(uint16_t)x; g_wobj[j].y=(uint16_t)y; } else md_obj_move(j,x,y); }
+/* 0x17 (0xd89e): the walking tree */
+static void md_wt_walktree(const world_t*w,int i)
+{   int on=actor_objn(i), x=g_actx[i], y=g_acty[i], tr=-1;
+    if(on==408){ int m=obj_idx_at(x,y,424);
+        for(int j=0;j<U6_MAX_ACTORS&&m<0;j++) if(j!=i&&g_atile[j]!=0xffff&&g_actx[j]==x&&g_acty[j]==y&&g_actz[j]==g_actz[i]&&actor_objn(j)==424) m=j;
+        if(m>=0){ pay(i,g_pts[i]); md_gone(i); build_blocked(); return; }
+        md_become(i,424); md_actor_frame(i,0); on=424; }
+    if(on==424){ tr=obj_idx_at(x,y,408); if(tr<0){ tr=temp_obj_new(408,3,x,y,0); build_blocked(); } }
+    (void)try_dir(w,i,se_rand(0,7));
+    if(tr>=0){ md_thing_move(tr,g_actx[i],g_acty[i]); build_blocked(); }
+    pay(i,5); }
+/* 0x1a (0x1af67): it settles into a thing */
+static void md_wt_settle(int i)
+{   int o=temp_obj_new(actor_objn(i),own_frame(i),g_actx[i],g_acty[i],g_md_link[i]);
+    if(o<0) return;                                                      /* DOS: a programmer's line (0x22f1); it stays */
+    g_wobj[o].qty=(uint16_t)g_ahp[i]; pay(i,g_pts[i]); md_gone(i); build_blocked(); }
+/* 0x98: the guard */
+static void md_wt_guard(const world_t*w,int i)
+{   int px=g_actx[i], py=g_acty[i], t=-1, tx=0, ty=0, span=md_mspan(), ax, ay;
+    (void)npc_dest(i,&px,&py);
+    if(se_rand(0,3)||(t=md_nearest_foe(i))<0||!actor_where(t,&tx,&ty)){ wt_post(w,i); return; }
+    ax=wrap_dist(tx,px,span); ay=wrap_dist(ty,py,span);
+    if((ax>ay?ax:ay)>=5){ wt_post(w,i); return; }
+    if(wrap_dist(tx,g_actx[i],span)<2&&wrap_dist(ty,g_acty[i],span)<2){ md_flash(t,0); (void)walk_to(w,i,px,py); return; }
+    (void)walk_to(w,i,tx,ty); }
+/* the furnace stoked (md_ai.md §11d) */
+static void md_stoke(world_t*w)
+{   if(g_cg.talk_flags[114]&0x04){                                     /* the belt repaired */
+        if((MD_POWER&0x04)&&!(MD_COAL&0x08)) return;
+        if(MD_COAL&0x08){ MD_POWER&=(uint8_t)~0x04; MD_COAL&=(uint8_t)~0x08; md_power_off(); }
+        MD_POWER|=0x04; md_power_on(); return; }                         /* then 0x552cd: its scene MIDGAME2 waits for the in-game scenes */
+    (void)md_coal(w,msg_tail()); }                                       /* slip 18: the furnace stays lit */
+static int md_at(int x,int y,int on){ int M=(g_wp&&g_wp->level)?255:1023; return obj_idx_at(x&M,y&M,on); }
+static void md_blocked_words(int i){ if(se_on_screen(i)){ msgcat(msg_tail(),"Stoker's path is blocked!\n"); sfx_play(0,0); } }
+/* 0x99-0x9e: Coker (112) and Stoker (113) */
+static void md_wt_coal(const world_t*w,int i,int wt)
+{   int x=g_actx[i], y=g_acty[i], M=(w->level==0?U6_SURFACE_TILES:256)-1;
+    switch(wt){
+    case 0x99: if(!try_dir(w,i,0) && md_at(x,y-2,446)>=0){ if(se_on_screen(i)) sfx_play(0x10,0); wt_apply(i,0x9a); } break;
+    case 0x9a: if(md_at(x,y+1,188)>=0){ (void)persist_obj_new(447,0,x,(y+1)&M,0); build_blocked(); wt_apply(i,0x9b); }
+               else if(md_at(x,y+1,192)>=0) wt_apply(i,0x9b);
+               else (void)try_dir(w,i,4);
+               break;
+    case 0x9b: if(md_at(x,y+1,447)<0 && md_at(x,y+1,192)<0) wt_apply(i,0x99); break;
+    case 0x9c: if(md_at(x,y+2,191)>=0) wt_apply(i,0x9d); else if(!try_dir(w,i,4)) md_blocked_words(i); break;
+    case 0x9d: { int o, any=0; while((o=md_at(x,y+1,447))>=0){ obj_destroy(o); any=1; }
+                 if(any){ build_blocked(); wt_apply(i,0x9e); } } break;
+    case 0x9e: if(try_dir(w,i,0)) break;
+               if(md_at(x,y-1,233)>=0||md_at(x+1,y-1,233)>=0){ md_stoke((world_t*)w); wt_apply(i,0x9c); }
+               else md_blocked_words(i);
+               break; } }
+/* the frames MD's turns set themselves (the rockworm, the maw, the tentacles, the sand trapper, the walking tree's marker) */
+static int md_actor_tile(int i)
+{   int on=actor_objn(i);
+    return (on==370||on==372||on==373||on==362||on==254||on==386||on==424) ? (int)g_atile[i] : -1; }
 /* MD's worktypes (md_ai.md §1) */
 static int md_wt_act(const world_t*w,int i,int wt)
 {   if(g_se_wild[i] && i!=1) wt=6;                                       /* a wild one (object status 0x80) */
@@ -19820,10 +19968,16 @@ static int md_wt_act(const world_t*w,int i,int wt)
     case 0x15: md_wt_south(w,i); return 1;
     case 0x19: md_wt_tentacle(w,i); return 1;
     case 0x95: md_wt_greet(w,i); return 1;
-    case 0x82: case 0x83: case 0x84: case 0x85: case 0x90: case 0x94: case 0x96: case 0x99: return 0;   /* as U6 */
+    case 0xd: md_rw_turn(w,i); return 1;
+    case 0x11: if(actor_objn(i)==370) pay(i,g_pts[i]); else (void)md_rw_pull(w,i,1); return 1;   /* going home */
+    case 0x17: md_wt_walktree(w,i); return 1;
+    case 0x1a: md_wt_settle(i); return 1;
+    case 0x98: md_wt_guard(w,i); return 1;
+    case 0x99: case 0x9a: case 0x9b: case 0x9c: case 0x9d: case 0x9e: md_wt_coal(w,i,wt); return 1;
+    case 0x82: case 0x83: case 0x84: case 0x85: case 0x90: case 0x94: case 0x96: return 0;   /* as U6 */
     default: pay(i,5); return 1; } }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
+    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -25198,9 +25352,9 @@ int main(int argc, char **argv)
                 if(ex>=0){ int mw=md_hatch_creature(&w,ex,py,373), n0=0, n1=0; md_set_align(mw,0x60); g_ainvis[mw]=1; md_set_wt(mw,0x12); build_blocked();
                     for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&actor_objn(j)==362) n0++;
                     g_msg[0]=0; g_msg_append=0; { int cm=g_combat_mode; g_pts[mw]=20; md_wt_hidden(&w,mw); g_combat_mode=cm; }
-                    for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&actor_objn(j)==362){ n1++; if(g_md_maw[j]!=mw) n1=-999; }
+                    for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&actor_objn(j)==362){ n1++; if(g_md_link[j]!=mw) n1=-999; }
                     dbg_num("MD ai maw surfaces=", !g_ainvis[mw] && g_wt_force[mw]==0xe && n1-n0>=1 && strstr(g_msg,"bursts up through the sand")!=0);
-                    for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&actor_objn(j)==362&&g_md_maw[j]==mw) MDKILL(j);
+                    for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&actor_objn(j)==362&&g_md_link[j]==mw) MDKILL(j);
                     MDKILL(mw); build_blocked(); g_msg[0]=0; }
                 /* the oxy leech drains the Avatar's oxium */
                 ex=(px+1)&M;                                               /* beside the Avatar */
@@ -25209,6 +25363,51 @@ int main(int argc, char **argv)
                     (void)pack_new(1,131,0,20); r0=md_oxium_row(1); g_msg[0]=0; g_msg_append=0; g_pts[lc]=20; md_wt_leech(&w,lc); r1=md_oxium_row(1);
                     dbg_num("MD ai leech drains=", r0>=0 && r1<0 && strstr(g_msg,"Oxium stolen!")!=0);
                     MDKILL(lc); build_blocked(); g_msg[0]=0; }
+                /* the rockworm: the base puts out its head, the head grows toward its foe, pulls back, and dies with the base.
+                 * An open row 3-8 south of the party and east of it (the foe north-west: west, DOS's even direction), or north
+                 * and west (south-east: east) */
+                { int rr=-1, sd=0;
+                  for(int side=1;side>=-1&&rr<0;side-=2) for(int k=3;k<=8&&rr<0;k++){ int ok=1, ry=(py+side*k)&M;
+                      for(int d=1;d<=9&&ok;d++){ int tx=(px+side*d)&M; if(!world_is_passable(&w,tx,ry)||npc_at(&w,tx,ry)>=0) ok=0; }
+                      if(ok){ rr=ry; sd=side; } }
+                  if(rr<0) dbg_num("MD ai rockworm no room=", 1);
+                  else { int b=md_hatch_creature(&w,(px+sd*9)&M,rr,370), h, n1=0, n2=0, hx0, ok;
+                    md_set_align(b,0x60); md_set_wt(b,0xd); build_blocked();
+                    g_pts[b]=20; md_rw_turn(&w,b); h=g_md_link[b];
+                    ok=h>0 && g_atile[h]!=0xffff && actor_objn(h)==372 && g_md_link[h]==b;
+                    if(ok){ hx0=g_actx[h];
+                        for(int k=0;k<3;k++){ g_pts[h]=20; md_rw_turn(&w,h); }
+                        for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive&&g_wobj[j].obj_n==371&&g_wobj[j].quality==h) n1++;
+                        dbg_num("MD ai rockworm grows=", n1==3 && wrap_dist(g_actx[h],px,1024)==wrap_dist(hx0,px,1024)-3);
+                        md_rw_pulled(&w,h);
+                        for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive&&g_wobj[j].obj_n==371&&g_wobj[j].quality==h) n2++;
+                        dbg_num("MD ai rockworm pulls back=", n2==n1-1 && wrap_dist(g_actx[h],px,1024)==wrap_dist(hx0,px,1024)-2);
+                        g_msg[0]=0; g_msg_append=0; md_wound(0,255,b,1);
+                        dbg_num("MD ai rockworm dies=", g_atile[h]==0xffff && g_atile[b]==0xffff);
+                        for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive&&g_wobj[j].obj_n==371&&g_wobj[j].quality==h) obj_destroy(j); }
+                    else dbg_num("MD ai rockworm grows=", 0);
+                    MDKILL(b); if(h>0) MDKILL(h); build_blocked(); g_msg[0]=0; } }
+                /* the maw takes its tentacles with it */
+                ex=MDSPOT(3,2);
+                if(ex>=0){ int mw=md_hatch_creature(&w,ex,(py+2)&M,373), t1=md_hatch_creature(&w,ex,(py+3)&M,362), t2=md_hatch_creature(&w,(ex+1)&M,(py+3)&M,362);
+                    md_set_align(mw,0x60); g_md_link[t1]=(uint8_t)mw; g_md_link[t2]=(uint8_t)mw; build_blocked();
+                    g_msg[0]=0; g_msg_append=0; md_wound(0,255,mw,1);
+                    dbg_num("MD ai maw takes tentacles=", g_atile[mw]==0xffff && g_atile[t1]==0xffff && g_atile[t2]==0xffff);
+                    MDKILL(mw); MDKILL(t1); MDKILL(t2); build_blocked(); g_msg[0]=0; }
+                /* 0x1a: a tree settles into a thing */
+                ex=MDSPOT(2,-2);
+                if(ex>=0){ int tr=md_hatch_creature(&w,ex,(py-2)&M,408), o, hp; md_set_wt(tr,0x1a); hp=g_ahp[tr]; build_blocked();
+                    g_pts[tr]=20; md_wt_settle(tr); o=obj_idx_at(ex,(py-2)&M,408);
+                    dbg_num("MD ai settles=", g_atile[tr]==0xffff && o>=0 && g_wobj[o].qty==hp);
+                    if(o>=0) obj_destroy(o); build_blocked(); }
+                /* the Stoker stokes: with the belt repaired the power is on for good; without, the coal lever's way */
+                { uint8_t f114=g_cg.talk_flags[114], fp=MD_POWER, fc=MD_COAL; int ok1, ok2;
+                  g_cg.talk_flags[114]|=0x04; MD_POWER|=0x04; MD_COAL|=0x08; md_stoke(&w);
+                  ok1=(MD_POWER&0x04) && !(MD_COAL&0x08);
+                  g_cg.talk_flags[114]=(uint8_t)(f114&~0x04); MD_POWER&=(uint8_t)~0x04; MD_COAL&=(uint8_t)~0x08; g_msg[0]=0; g_msg_append=0; md_stoke(&w);
+                  ok2=(MD_POWER&0x04) && (MD_COAL&0x08) && strstr(g_msg,"The coal begins moving down the belt.")!=0;
+                  dbg_num("MD ai stoker stokes=", ok1 && ok2);
+                  g_cg.talk_flags[114]=f114; MD_POWER=fp; MD_COAL=fc; if(!(fp&0x04)) md_power_off(); g_msg[0]=0; }
                 #undef MDSPOT
                 #undef MDKILL
             }
