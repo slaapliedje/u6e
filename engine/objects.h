@@ -19,6 +19,8 @@
 #define WOBJ_PARENT_NONE 0xFFFF   /* parent: not inside a container */
 #define WOBJ_OWNED 0x01
 #define WOBJ_INVIS 0x02
+#define WOBJ_WILD 0x08       /* Martian Dreams only: a held thing's status bit 0x80 (a creature in dreamstuff, md_use.md §3an) */
+#define WOBJ_WASREADY 0x04   /* Martian Dreams only: a thing in remains that its owner had readied (status bit 0x40, md_combat.md §3j) */
 
 typedef struct {
     uint16_t x, y, tile, obj_n;

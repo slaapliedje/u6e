@@ -35,6 +35,19 @@ Implemented by: render/gamedemo.c (`md_dream_*`, `md_in_dream`). Per game: MD on
 (the slot at the count, the count itself unchanged), copies slot 0's name to that slot and makes that slot the
 acting member (DS:0x167a). The other members stay where they stood and take no part. Waking takes actor 0 out.
 
+**What a talk sees while dreaming** (the talk driver, overlay 92; converse.md §6c): the actor-argument mapper
+(0x58e5a) turns 0xeb into the speaker and, while dreaming, **actor 1 into actor 0**; OBJINPARTY's search (overlay 91
+entry 3, 0x58230) while dreaming looks only in actor 0's things (answering 0 or none) and never reads the list. The
+other party ops (INPARTY, NPC(index), the party counts 0x17/0x18, JOIN, LEAVE) read the list, but no script of an
+actor on the dream's levels (2 and 3) uses them: their scripts ask about the party only through OBJINPARTY (actors 84,
+85 and 93; 85 also counts rubles with OBJCOUNT(1, 132), which the mapper sends to actor 0). So no talk in a dream
+can tell the members are still listed.
+
+**Ours:** the engine keeps the dream self as actor 1 (actor 0 holds the Avatar, md_dream_swap01) and the party as
+that one actor, the members aside. A talk's actor 1, its OBJINPARTY and its OBJCOUNT(1, ...) reach the dream self,
+as DOS's do; the save is written in DOS's layout (members listed, actor 0 after them). Checked 2026-12-11 against the
+census above (every actor on levels 2 and 3).
+
 ## 2. Going to sleep in a dream machine
 The dream machine (the panel's case 4, md_use.md §3ak; the dream levers 2 and 3, md_use.md rule 21) seats a member:
 
@@ -263,8 +276,12 @@ converse.md §EVENT lists who calls them. "Deferred" runs once the talk has clos
   0x04. Last, 0x08 is cleared unless there are 0 or 25 piles, all of quantity 10. Deferred: when his flags & 0x0c
   = 0x08, Lenin is rescued and you wake.
 - **57 (the auctioneer):** the first body (341) of quality 91 in x 8-22, y 24-57 (none: `Aargh!`): actor 91 goes to
-  its place, is alive, not poisoned, alignment 0, his maximum hit points, his original picture, his talk flag 0x10
-  cleared; the body goes. (DOS gives him what the body holds; the engine deletes it: md_deviations.md.)
+  its place (the body's, or that of what holds it), is alive, not poisoned, alignment 0, his maximum hit points,
+  his original picture, his talk flag 0x10 cleared. What the body holds goes to him first, each thing in turn
+  (0x1ce85, 1b09:1df5): readied when its status has bit 0x40 (set when it went into the body at his death,
+  md_combat.md §3j; cleared now), else into his pack with whatever it holds; the first give that fails (a hand
+  or slot taken, no room) prints `Oh no!` and the rest stays in the body. Then the body goes, with whatever is
+  left in it. (Built 2026-12-11; test `MD horse trader gear`.)
 - **101, 102, 104 (the Shadowlords):** the song again; deferred: an obelisk (292, frame 3, temporary) and a dream
   teleporter (461, frame 1, temporary) south of it; actor 0 standing on the obelisk's tile moves to (52, 34) /
   (19, 35) / (107, 43):
@@ -306,6 +323,7 @@ for a picture (SHOT.REQ).
 
 ## Status
 2026-12-11: built (§1-§11), `make check-md-use` passes; the panel seen in a dump (colour 7, the dream tiles, the
-berries, `HP:`). Not built (md_deviations.md): the metal woman's actor-5 talk (§2 panel), the body's
-contents for the raised horse trader (57), the members kept in DOS's party list while dreaming (the engine shows
-a party of one to the talk scripts too). NOT YET compared with DOS on screen.
+berries, `HP:`); the metal woman's actor-5 talk built 2026-12-11 (md_use.md §3ak, tests `MD metal woman alone`,
+`MD metal woman full party`); the raised horse trader's belongings built 2026-12-11 (§11). The members
+kept in DOS's party list while dreaming are invisible to every talk a dream can run (§1, checked 2026-12-11).
+NOT YET compared with DOS on screen.

@@ -250,7 +250,9 @@ temporary thing (status 0x20) at frame 0-2.
   frame (kind - 359) × 4 + 1, + 2 when its frame was 4 or more; 376 agrobot 339 at frame 3; 372 rockworm a
   rockworm (159) at half its frame; 408 tree a tree stump (253); 370 a rockworm casing (340). A creature with flag
   0x800 or 0x1000 leaves nothing, and with 0x800 7d1:5f2b plays where it was. Others lie as themselves. Blood
-  (§3i) where it fell, and for the giant maw on its three other tiles too.
+  (§3i) where it fell, and for the giant maw on its three other tiles too. **What it carried** goes into its
+  remains (0x1ccd3, 1b09:1c43; a give that fails prints `Oh no!`): what it had readied is marked with status bit
+  0x40 (so a raising can ready it again: md_dream.md §11, event 57), the rest goes in as it is.
 - The leader's death: §3m.
 
 ### 3k. What the engine builds, and what waits
@@ -325,16 +327,17 @@ When the acting slot (DS:0x167a) is 16 (a value only set outside play; not read 
       alignment good (flags & 0x9f | 0x40); status & 0xb9 (invisibility 0x02, the charm 0x04 and gasping 0x40
       end; poison 0x08 and freezing 0x01 stay); flags & 0xe1 (paralysis 0x02 and sleep 0x04 end); hit points to
       its most; experience × 3 / 4 (see the slip below); its combat points its effective dexterity (7d1:576).
-   5. A table of 64 words (DS:-0x462a) is cleared to -1 (not read).
+   5. A table of 64 words (DS:-0x462a) is cleared to -1: the bolt routine's list of what it reached, which each
+      use fills first (0xe453, 0xf08a), so nothing a player sees.
    6. The party mode (120e:19da); combat mode ends (7d1:2c4) when on. In party mode each living member works
       at 1 (following) in its party slot, a dead one at 0; the leader (the solo member's slot, else 0) works at 2,
       its old worktype kept (DS:0x16a6).
-   7. A window is opened (2238:0, 2238:49: probable, the message area).
+   7. The mouse pointer is hidden over a rectangle and shown again (2238:0, 2238:49): nothing to build.
    8. The party moves (0x15c46, mode 0) to (164, 195) on level 4 (the Olympus mine) when actor 70's flag 0x08
       is set, else to (413, 632) on the surface (the space capsule).
    9. **A week passes:** the day + 7 (over 28: - 28 and the next month; over 12: month 1 and the next year);
       the hour 7; the minute a roll of 0-59 (26ce:27).
-   10. The time routine with no minutes (120e:a47 with 0).
+   10. The time routine with no minutes (120e:a47 with 0; md_rest.md §10), as at the end of the move in 8.
    11. Actor 18's talk flags gain 0x20, and actor 18 talks (2f83:34 with actor 18, the acting member 1).
    12. The view and the doors are worked out again (1b09:3e18, 120e:221).
 
@@ -342,10 +345,12 @@ When the acting slot (DS:0x167a) is 16 (a value only set outside play; not read 
 before the division by 4, so from 21 846 experience on most of it is lost (30 000 leaves 6 116). The engine keeps
 three quarters (md_deviations.md 21).
 
-**The engine:** the fall is `md_avatar_death`, MD's avatar-death hook (avatar_death). Fading a song is cut
-(md_deviations.md, the front end's row); the dark screen is SE's dissolve. Step 4 shows the two lines in the
-message area and waits for a key, then the game ends and the program returns to the desktop (DOS's text stays
-on its screen after it quits; the desktop would cover it at once). Actor 1 leaves no body in the engine (it keeps
+**The engine:** the fall is `md_avatar_death`, MD's avatar-death hook (avatar_death). The song fades over 90
+ticks as DOS's; the dark screen is SE's dissolve. Step 4 stops the music and ends the game; once the program has
+shut down (the desktop's screen back), it clears the TOS text screen, prints DOS's string as it is (with its
+`\n\r` and `\r\n`), and returns exit code 4. From a command shell the lines stay as at the DOS prompt; the
+program waits for a key before it returns, because the GEM desktop would cover them at once (test `MD death
+capsule shut`). Actor 1 leaves no body in the engine (it keeps
 its things), so step 5.2 for actor 1 is its hit points, the dead flag and its picture; the dead members are those
 the engine holds as lost party members (their bodies raise them, `md_revive`, and they join again). Steps 5.5,
 5.7 and 5.10 have no engine counterpart yet (md_deviations.md).

@@ -118,7 +118,38 @@ holds); the engine stops at level 8 (md_deviations.md).
   taking their places (as SE's arrival, se_levels.md); each member's movement points are renewed.
 - Up to five tent pieces (134) within 6 tiles of (x, y) are taken away. The folded tent stays where it was.
 
-## 10. Who is checked as time passes (the time routine 0x12b27, per member)
+## 10. The time routine (0x12b27, 120e:a47 with the minutes passing)
+**When it runs.** With 0 minutes: after G)et of a lit light (0x6a62) and D)rop of an unlit light (109, 111, 113,
+115, 117) in a frame above 0 (0x6390; DOS's test reads the dropped thing's number, not its kind: slip 28 of
+md_deviations.md), after each step of the party (0x1812a),
+a change of level (0x15f56), the move for scenes (md_levels.md §5, which the wake after a fall uses too, md_combat.md
+§3m, and again after the week passes, 0x16293), loading a game (0x22810) and the start of play (0x13c31). With 1:
+each turn (0x1ad88), the end of a combat (0x8106 in 0x7fd4: the combat key, the fight ending, a change of level,
+the wake, loading) and the hatch's opening (md_use.md §3ac). (With 60 from a key of
+the developers' own, only with actor 1's talk flag 0x40: not part of play.)
+
+**In order:**
+1. **The quake.** With actor 70's talk flag 0x08 (set when the dream machines stop, md_combat.md §3m): a roll of 0-4
+   (26ce:27); on 0 the shake (0xf289, md_sound_effects.md) of 4-20 frames (26ce:27) by up to 1 pixel. So Mars
+   trembles one call in five from then on.
+2. **The sweep** (only with minutes passing, once for the call, not per minute): each object 0x101-0xbff inside the
+   40 x 40 window on the party's level (170d:2, md_eggs.md §2), by its kind (the table at 120e:18a4):
+   - 157 wormsbane plant (0x12aa7): its quality goes down by 1; at 0, in a frame above 0 it goes back a frame with a
+     new quality of 10-15 (26ce:27), in frame 0 it is destroyed (1b09:1872): a plant left unwatered loses its seed
+     and then dies (md_use.md §3am);
+   - 251 covered seed (0x128e0): the pod's growth (md_use.md §3ab);
+   - 418 barge controller: queued for the barges (md_vehicles.md §4);
+   - 464 (2f80:25): the steam jets by the boiler's pipes (md_power.md §2g).
+   When a plant changed (DS:0x1431) the view is worked out again (0x12360).
+3. **The members** (below).
+4. The per-minute block (§11), once for each minute.
+
+The berry cap (actors 0-15: each count at most 10, 0x12bed) and the burning lights (md_use.md §3f, with no test of
+the minutes: with 0, a light whose fuel is 0 goes out) are part of the member loop. Built 2026-12-11: the engine's
+clock routine is the call with 1 minute; the calls with 0 and the hatch's are its own (test hooks `MD time quake`,
+`MD time zero`, `MD wormsbane wilts`, `MD pod grows`, `MD steam jet`).
+
+### 10a. Who is checked (per member)
 For each party member not dead, in turn, unless the dream world is on (DS:0x16aa bit 0x10) or it is actor 0:
 1. **Air** (only with minutes passing, the member awake and inside the 40 x 40 window): when the thin air is on
    (actor 16's talk flag 0x20), the member is not actor 6, and carries no blob of oxium (131, anywhere in its pack

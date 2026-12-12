@@ -464,9 +464,9 @@ A wait answering -1 (Esc, Ctrl-E, Ctrl-Q, Alt-X) ends the ending at once, no fad
    fades over 120 ticks; a fade out.
 
 **Ours** (md_ending, md_end_film): run from the game layer's ending when the game is won (md_finale), with VGA's
-256 colours (the ST: §9); the Avatar's picture from actor 1 as it is (DOS reads the saved objlist, the same shape
-once a game is saved; a missing objlist, which skips DOS's film, cannot happen in ours); then About and the desktop.
-The song's fade is a cut (§9). Checked 2026-12-11 against DOS recorded in DOSBox-X (`MARTIAN.EXE !` on a saved
+256 colours (the ST: §9); the Avatar's picture from the save Continue Game resumes, as DOS's (its objlist's word
+0x402; md_end_shape, 2026-12-11; test `MD ending shape`); when that save cannot be read there is no film, as in DOS
+(ours writes a save when play starts, so only a test boot meets it); then About and the desktop. Checked 2026-12-11 against DOS recorded in DOSBox-X (`MARTIAN.EXE !` on a saved
 game): the same six scenes, pictures, lines and order; the stills of scenes 1 and 4 identical pixel for pixel but
 for DOS's mouse pointer (palettes compared to 4 bits a component); each scene's length close to DOSBox's slow 386
 (DOS 14, 8, 16, 7.5, 18, 15 s; ours on a 4 MB TT 13, 10, 14, 7, 15, 15 s; a 4 MB Falcon slower in scenes 3 and 5).
@@ -514,7 +514,7 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening and the introduc
   opening plays, at a step every 73 ms (as SE's: rules/md_deviations.md 13).
 - The songs (§5g) through the sequencer SE's songs use: on MIDI out (MT-32, with MD.TIM's timbres sent at start-up,
   or General MIDI) and on the PSG; with DMA music chosen, MD has no rendered songs yet, so the PSG plays them. A
-  fade (120 ticks in DOS) is a cut in ours (rules/md_deviations.md, "Not yet as DOS"). The introduction's waits for
+  fade (120 ticks) fades as DOS's (built 2026-12-11). The introduction's waits for
   a song's end are DOS's: ours holds the picture until the song before has passed its end or its loop jump.
 - Drawing (the story, About and the introduction): a picture is drawn straight from its blocks the first time it is
   used (so a block's pixel of index 255 is drawn, as DOS draws it: CREDITS item 2 has 12; formats/shapes.md); used

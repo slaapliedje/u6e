@@ -403,6 +403,7 @@ static int            g_resting;                 /* 1 = the party camps (rest.md
 static uint8_t        g_rest_counter;            /* hours until resting may heal again (objlist 0x1bf2; rest.md §4) */
 static int            g_rest_hr=-1;              /* the hour the rest counter last ticked at (-1 = unknown) */
 static int            g_game_over;               /* the Codex has vanished: show the ending and leave */
+static const char    *g_quit_text; static int g_quit_code;   /* MD: words for the text screen once the program has quit, its exit code (md_combat.md §3m) */
 static int            g_free_cast;               /* the staff's charge: cast without mana or reagents */
 static void date_from_save(const uint8_t *d, int32_t ol){ sav_get_date(d, ol+g_gl->ol_glob, &g_day0, &g_month0, &g_year0);
     if(g_day0<1||g_day0>28) g_day0=1; if(g_month0<1||g_month0>12) g_month0=1; }
@@ -815,6 +816,7 @@ static int            g_pending_verb;      /* 0/'L'/'G'/'U'/'T'/'M' awaiting a t
 static int g_md_ctx=-1, g_md_cty=-1, g_md_far;   /* g_md_far: the picker's distance when over 1, else 0 */
 #define SEON_OFFER 16                                       /* the totems' offering (0x12ef7, se_invoke.md) */
 static int g_se_on;                                       /* SE's "On " prompt (se_use.md §5): which handler asks */
+static void md_time_now(int m); static void md_combat_seen(void);   /* MD's time routine away from the clock (md_rest.md §10) */
 static int md_seed_at(int tx,int ty); static int se_on_map(world_t*w,int dx,int dy); static int se_on_pack(world_t*w,int row); static int md_use_target(int idx,int row,int act); static int md_use_target_at(int idx,int row,int act,int ra,int rs); static int se_under(int tx,int ty);
 static int            g_fx_on;             /* one-tile overlay drawn over everything: a cannonball in flight / a burst (cannons.md §1) */
 #define TILE_TARGET_CURSOR 365               /* the A)ttack crosshair (combat.md §6b) */
@@ -9247,6 +9249,7 @@ static int player_step(world_t*w,int dx,int dy)
             hazard_check(w,1); pay(1,g_walk_cost); followers_walk(w,0); sched_run(w); } }
     if(stepped) (void)step_triggers(w);
     else if((dx||dy) && !g_veh_kind) sfx_play(1,311);   /* a bump (sound_effects.md) */
+    if(stepped) md_time_now(0);                         /* MD: the time routine after each step (md_rest.md §10) */
     md_conveyor(w,1);                                   /* MD: the end of a walk runs the conveyor (md_power.md §2f) */
     return stepped; }
 /* a passed turn (wind.md §3): a raft or the balloon drifts with the wind; the world moves on */
@@ -12748,6 +12751,7 @@ static void body_children_from_template(int bi,int32_t cpos,int k){
             int slot=temp_obj_new(on,fr,g_wobj[bi].x,g_wobj[bi].y,0); if(slot<0) return;
             g_wtemp[slot>>3]&=(uint8_t)~(1u<<(slot&7));            /* its record exists (just moved) */
             wobj_t*o=&g_wobj[slot]; o->alive=0; o->parent=(uint16_t)map_[link]; o->dirty=0;
+            if(IS_MD && (b[0]&0x40)) o->owned|=WOBJ_WASREADY;          /* MD: its owner had it readied (md_combat.md §3j) */
             if(is_stackable(on)){ int q=(b[7]<<8)|b[6]; o->qty=(uint16_t)(q?q:1); o->quality=0; } else { o->qty=b[6]?b[6]:1; o->quality=b[7]; }
             map_[j]=(int16_t)slot; added++; }
         if(!added) break; } }
@@ -12829,6 +12833,7 @@ static void actor_die(int id){
             int32_t bc; int bk, guard=0;
             while(guard++<64 && rec_locate(bi,&bc,&bk,0)){
                 int sk=sav_inv_owner_first(g_savetmpl,g_savetmpl_len,id); if(sk<0) break;
+                if(IS_MD){ uint8_t*rr=g_savetmpl+sav_inv_off(g_savetmpl,g_savetmpl_len)+2+(int32_t)sk*8; if((rr[0]&0x18)==0x18) rr[0]|=0x40; }   /* MD: readied (0x1ccd3) */
                 int32_t nn=sav_recontain(g_savetmpl,g_savetmpl_len,g_savetmpl_cap,sav_inv_off(g_savetmpl,g_savetmpl_len),sk,bc,bk);
                 if(nn<=0) break; g_savetmpl_len=nn; g_objlist_off=sav_objlist_off(g_savetmpl,nn); }
             if(rec_locate(bi,&bc,&bk,0)) body_children_from_template(bi,bc,bk);
@@ -14409,7 +14414,8 @@ static int reconcile_new(uint8_t*d,int32_t*np,int32_t surf,int lv,int wait_drop)
         int32_t nn=-1;
         if(o->alive && o->parent==WOBJ_PARENT_NONE) nn=sav_insert_onmap(d,n,g_savetmpl_cap,surf,lv,o->x,o->y,o->obj_n,fr,q,ql,0x01);
         else if(!o->alive && o->parent!=WOBJ_PARENT_NONE && o->parent<g_ow.nobjs){ int32_t hc; int hk;
-            if(rec_locate(o->parent,&hc,&hk,0)) nn=sav_insert_child(d,n,g_savetmpl_cap,hc,hk,o->obj_n,fr,q,ql); }
+            if(rec_locate(o->parent,&hc,&hk,0)) nn=sav_insert_child(d,n,g_savetmpl_cap,hc,hk,o->obj_n,fr,q,ql);
+            if(nn>0 && IS_MD && (o->owned&WOBJ_WASREADY)){ int c2=d[hc]|(d[hc+1]<<8); d[hc+2+(int32_t)(c2-1)*8]|=0x40; } }   /* MD: still marked readied */
         if(nn>0){ *np=nn; n=nn; g_savetmpl_len=nn; g_objlist_off=sav_objlist_off(d,nn); o->dirty=(uint8_t)(o->alive?WOBJ_DIRTY_STATE:0); patched++; }
         else { o->dirty=0; g_wtemp[i>>3]|=(uint8_t)(1u<<(i&7)); }      /* no room / no holder record: it stays a runtime object */
     }
@@ -14777,7 +14783,7 @@ static int32_t level_decode(const uint8_t *d, int32_t n, int level, int reset_pa
                 o->x      = contained ? 0 : tmp[i].x;
                 o->y      = contained ? 0 : tmp[i].y;
                 o->qty    = tmp[i].quantity;
-                o->quality= tmp[i].quality; o->owned=(uint8_t)((!(tmp[i].status&1)) | (IS_MD ? tmp[i].status&WOBJ_INVIS : 0));   /* MD: the invisible bit rides along */
+                o->quality= tmp[i].quality; o->owned=(uint8_t)((!(tmp[i].status&1)) | (IS_MD ? (tmp[i].status&WOBJ_INVIS) | (contained && (tmp[i].status&0x40) ? WOBJ_WASREADY : 0) | (contained && (tmp[i].status&0x80) ? WOBJ_WILD : 0) : 0));   /* MD: the invisible bit, and a readied thing in remains (0x40), ride along */
                 o->parent = np; o->origin = WOBJ_PARENT_NONE;
                 o->alive  = (uint8_t)!contained;
                 o->dirty  = 0; }
@@ -14906,7 +14912,8 @@ static int travel_to(world_t*w,int x,int y,int z)
 /* all it has goes into its body, or on the ground if it left none */
 static void gear_to_body(int id,int bi,int x,int y)
 {   for(int sl=0;sl<EQ_NSLOTS;sl++){ int r=g_aready[id][sl]; if(!r) continue; g_aready[id][sl]=0; ready_fx_off(id,r);
-        { int ci=persist_obj_new(r,0,x,y,ON_IS(r,g_wko.spellbook)?g_abook[id][sl==EQ_ARM2?1:0]:0); if(ci>=0&&bi>=0){ g_wobj[ci].alive=0; g_wobj[ci].parent=(uint16_t)bi; } } }
+        { int ci=persist_obj_new(r,0,x,y,ON_IS(r,g_wko.spellbook)?g_abook[id][sl==EQ_ARM2?1:0]:0); if(ci>=0&&bi>=0){ g_wobj[ci].alive=0; g_wobj[ci].parent=(uint16_t)bi; }
+          if(IS_MD && ci>=0){ g_wobj[ci].owned|=WOBJ_WASREADY; g_wobj[ci].quality=g_md_q[id][sl]; g_wobj[ci].qty=(uint16_t)(g_md_n[id][sl]?g_md_n[id][sl]:1); } } }   /* MD: marked readied (0x1ccd3), its quality and count kept */
     for(int r=g_ow.ninv-1;r>=0;r--){ if(r>=g_ow.ninv||(g_ow.inv[r].owner?g_ow.inv[r].owner:1)!=id||g_ow.inv[r].in) continue;
         invitem_t it=g_ow.inv[r]; for(int k=r;k<g_ow.ninv-1;k++) g_ow.inv[k]=g_ow.inv[k+1]; g_ow.ninv--;
         { int ci=persist_obj_new(it.obj_n,(int)it.tile-basetile(it.obj_n),x,y,it.quality); if(ci<0) continue;
@@ -15386,7 +15393,7 @@ static int md_level_change(world_t*w,int idx)
     if(veh_aboard() || !g_savetmpl) return 0;
     int mode=on==163?0:on==197?2:1, bx=o->x, by=o->y, lv0=w->level, span=(lv0==0)?U6_SURFACE_TILES:256;
     uint16_t px0=w->px, py0=w->py;
-    if(g_combat_mode) g_combat_mode=0;                                   /* (0x7fd4: combat ends) */
+    if(g_combat_mode){ g_combat_mode=0; md_combat_seen(); }             /* (0x7fd4: combat ends) */
     w->px=(uint16_t)bx; w->py=(uint16_t)by;                              /* the party's place: the object's own */
     md_song(-1);                                                         /* the song fades out (0x1fc44 with -1, md_levels.md step 3) */
     struct { uint16_t x,y; uint8_t z; } was[MAXPARTY];
@@ -15412,7 +15419,7 @@ static int md_level_change(world_t*w,int idx)
     g_md_eggs_tele=lv0==3 && q==3 && on!=197 && !(g_cg.talk_flags[102]&0x10);   /* (DS:0x13f0) */
     md_arrive(w,mode); g_md_eggs_tele=0;
     g_show_inv=0; (void)g_tmpdm_invalidate(); music_resume_area(w->level);
-    return 1; }
+    md_time_now(0); return 1; }
 /* after the leader's step (0x17ee6): the first object on the tile, larger objects' parts included, that leads away */
 static int md_step_levels(world_t*w)
 {   int span=(w->level==0)?U6_SURFACE_TILES:256, M=span-1, X=(int)w->px, Y=(int)w->py;
@@ -15586,6 +15593,7 @@ static int load_game(world_t *w)
     md_power_load();                                              /* MD's machines, canals and lamps as the flags say (md_power.md §2e) */
     if(IS_MD) md_dream_resume(w);                                 /* saved in a dream (md_dream.md §1) */
     msgcat(0, "Game restored.");
+    md_time_now(0);                                               /* MD: the time routine (0x22810; md_rest.md §10) */
     return 1;
 }
 
@@ -18055,8 +18063,10 @@ static int md_get(world_t*w,int dx,int dy)
     if((on==411||on==458||on==314||on==206) && !(qual&1)){ msgcat(n,"Won't budge !"); g_verb_pts=0; return 0; }
     if(on==110||on==112||on==114||on==116||on==118){
         if(g_aready[a][EQ_ARM] && g_aready[a][EQ_ARM2]){ msgcat(n,"\nYour hands are full."); return 0; }
-        if(equip_ready(g_aready[a],on)<0){ msgcat(n,"That is not possible."); return 0; }
-        g_torch_fuel[a]=(uint8_t)(on==110?180:qual>255?255:qual); obj_destroy(idx); equip_refold(a); build_blocked(); return 1; }
+        { int sl=equip_ready(g_aready[a],on), fu=on==110?180:qual>255?255:qual;
+          if(sl<0){ msgcat(n,"That is not possible."); return 0; }
+          g_torch_fuel[a]=(uint8_t)fu; g_md_q[a][sl]=(uint8_t)fu; g_md_n[a][sl]=0; }   /* the fuel burns in its hand (md_use.md §3f) */
+        obj_destroy(idx); equip_refold(a); build_blocked(); md_time_now(0); return 1; }
     if(!se_take(idx,a)){ msgcat(n,"You are carrying too much already."); return 0; }
     if(on==256) msgcat(n,"The ice is melting.");
     return 1; }
@@ -18091,6 +18101,8 @@ static int md_dropped(world_t*w,int slot,int top,int far,int n)
     if(lost){ se_destroy_all(slot); md_sfx_sink(w,x,y); return 1; }
     if(on==256 && top>=0 && g_wobj[top].alive && g_wobj[top].obj_n==160 && se_frame(top)==0){   /* the ice melts into the bucket */
         obj_destroy(slot); g_wobj[top].tile=(uint16_t)(basetile(160)+2); build_blocked(); return 1; }
+    { static const uint16_t UNLIT[5]={109,111,113,115,117};
+      if(on_list(UNLIT,5,g_dos_slips?slot:on) && se_frame(slot)>0) md_time_now(0); }   /* the time routine (md_rest.md §10; slip 28) */
     if(top>=0 && g_wobj[top].alive && md_store(top,slot)){ contain_obj(slot,top); return 1; }
     return 1; }
 /* MD's M)ove (md_move.md §4-5): on the map, and from the pack */
@@ -18482,7 +18494,8 @@ static int md_avatar_max(void); static void md_song_fade(void);
 static void md_wake(world_t*w,int mine)
 {   int tx=mine?164:413, ty=mine?195:632, tz=mine?4:0;
     if(g_solo_m) solo_end(w);                                           /* the party mode (2077:9d, 120e:19da) */
-    g_combat_mode=0; g_pending_verb=0; g_show_inv=0; if(g_talking) end_talk();
+    if(g_combat_mode){ g_combat_mode=0; md_combat_seen(); }             /* combat ends (7d1:2c4) */
+    g_pending_verb=0; g_show_inv=0; if(g_talking) end_talk();
     for(int i=2;i<0xc0;i++){
         if(g_lost[i] && g_adead[i]) for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j];   /* a dead member: its body raises it (2f55:20) */
             if(o->alive && o->parent==WOBJ_PARENT_NONE && o->obj_n==341 && o->quality==(uint8_t)i){ (void)md_revive(j); break; } }
@@ -18493,10 +18506,11 @@ static void md_wake(world_t*w,int mine)
         g_ahp[a]=(uint8_t)(a==1?md_avatar_max():g_amaxhp[a]); g_adead[a]=0;
         e=g_aexp[a]; g_aexp[a]=g_dos_slips?(uint16_t)((uint16_t)(e*3u)>>2):(uint16_t)(((uint32_t)e*3u)/4u);   /* slip 21: DOS reckons it in 16 bits */
         g_pts[a]=(int8_t)md_dex(a); }
-    (void)travel_to(w,tx,ty,tz); teleport_party(w,tx,ty);              /* the Olympus mine, else the space capsule (0x15c46) */
+    (void)travel_to(w,tx,ty,tz); teleport_party(w,tx,ty); md_time_now(0);   /* the Olympus mine, else the space capsule (0x15c46) */
     w->clock+=7u*1440u;                                                 /* a week on, 07:00 and a minute of 0-59 */
     { int r=(int)rng_range(&g_crng,60), m=clock_minutes(w); w->clock=w->clock-(uint32_t)m+(uint32_t)(7*60+r); }
     g_hour=clock_hour(w); g_minutes=clock_minutes(w);
+    md_time_now(0);                                                     /* (0x16293) */
     g_cg.talk_flags[18]|=0x20;
     sync_party_hp(); build_blocked(); view_dissolve(w,0);
     se_talk_open(18); }                                                 /* actor 18 talks (2f83:34) */
@@ -18506,11 +18520,9 @@ static void md_avatar_death(world_t*w)
     msgcat(0,"\nOvercome by your wounds, you fall unconscious..... "); draw_status(w,C_BLACK); present_frame();
     view_dissolve(w,1);
     { int pl=md_place_song(w->level); se_song_then(11,pl); g_se_cur=pl; }   /* 11 at once, then the place's song, its number kept */
-    if(!(g_cg.talk_flags[16]&0x10)){                                    /* the capsule's door not yet open: DOS quits to DOS */
-        music_stop_all();
-        n=msg_end(); msgcat(n,"\nYour character cannot be resurrected before the capsule door is open.\nPlease try again!");
-        draw_status(w,C_BLACK); present_frame();
-        if(!g_bot && !g_look_test){ int d; while((d=plat_input_raw())) (void)d; for(;;){ if(plat_input_raw()||fe_click_edge()) break; vsync_pump(); } }
+    if(!(g_cg.talk_flags[16]&0x10)){                                    /* the capsule's door not yet open: DOS quits to DOS (exit code 4), */
+        music_stop_all();                                               /* its words left on the text screen (DS:0x19a8) */
+        g_quit_text="Your character cannot be resurrected before the capsule door is open.\n\rPlease try again!\r\n"; g_quit_code=4;
         g_game_over=1; return; }
     n=msg_tail(); n=msgcat(n,"\n....You awaken back at "); n=msgcat(n,mine?"the Olympus mine":"the space capsule"); msgcat(n,", feeling restored.");
     md_wake(w,mine); }
@@ -19146,7 +19158,7 @@ static int md_h_hatch(int n){   /* rule 18 (0x5b867) */
     if(!(g_cg.talk_flags[16]&0x10)){ g_cg.talk_flags[16]|=0x04; se_talk_open(16); return 1; }
     md_scene(1,md_hatch_talk);                                             /* the scene 2f75:3e, then actor 18's talk */
     if(h>=0){ md_set_fr(h,428,0); md_obj_move(h,(g_wobj[h].x+1)&m,(g_wobj[h].y+1)&m); build_blocked(); }
-    g_cg.talk_flags[16]|=0x20; return 1; }                                 /* (then the timed sweep 120e:a47: not built) */
+    g_cg.talk_flags[16]|=0x20; md_time_now(1); return 1; }                 /* then the time routine with a minute (120e:a47) */
 static int md_h_geode(int n){   /* rule 21 (0x5bafc) */
     int g=g_mdu.on_idx, r=g_mdu.on_row, q;
     if(mdth_frame(g,r)!=0){ msgcat(n,"It has no effect."); return 0; }
@@ -19390,8 +19402,17 @@ static int md_box_find(int cx,int cy,int on,int frame){   /* the last object of 
     return r; }
 static int g_mdd_mx, g_mdd_my;                 /* the dream machine's seat (289) while its scene plays */
 static void md_panel_martian(void)             /* after the scene 2f75:52: actor 33's talk, then the Martian is out of the machine */
-{   g_md_defer=200; se_talk_open(33); if(!g_talking) md_dream_deferred(200); }
-static void md_panel_metal(void){ g_md_defer=201; se_talk_open(6); if(!g_talking) md_dream_deferred(201); }
+{   g_md_defer=200; se_talk_open(33); if(!g_talking){ g_md_defer=0; md_dream_deferred(200); } }
+static int g_mdm_solo, g_mdm_on;               /* the solo member set aside while Sherman talks */
+static void md_panel_metal(void)               /* after the scene 2f75:2a (md_use.md §3ak 4) */
+{   world_t*w=(world_t*)g_wp;
+    if(g_nparty==5 && w){                      /* the party is full (DS:-0x6340): Sherman, actor 5, makes room (his flag 0x04) */
+        if(g_solo_m==5) solo_end(w);           /* (120e:19da; the party mode when he leads, 2077:9d) */
+        g_mdm_solo=g_solo_m; g_mdm_on=g_solo_on; if(g_solo_m) solo_end(w);   /* no one solo while he talks (0x16a5 := -1) */
+        g_md_defer=202; md_talk_flagged(5,5,0x04,0xfb);
+        if(!g_talking){ g_cg.talk_flags[5]&=0xfb; g_md_tf_a=-1; g_md_defer=0; md_dream_deferred(202); }
+        return; }
+    g_md_defer=201; se_talk_open(6); if(!g_talking){ g_md_defer=0; md_dream_deferred(201); } }
 static int md_panel_dream(int cab,int n){   /* 4, the dream machines (0x5d843): the checks; what follows is the dreams' (item 13j) */
     int cx=g_wobj[cab].x, cy=g_wobj[cab].y, pu, m, d100, d288;
     if(g_cg.talk_flags[70]&0x08){ msgcat(n,"The dream machines seem to have ceased functioning."); return 0; }
@@ -19538,6 +19559,7 @@ static int md_h_dreamstuff(int n){   /* rule 53 (0x5ec36; md_use.md §3an) */
         if(s<0||!placed){ if(s>=0){ g_atile[s]=0xffff; g_temp[s]=0; } msgcat(n,"nothing!"); }
         else { if(hi>=0?!is_temp_obj(hi):1) g_temp[s]=0;
             if(q>=1&&q<=4){ md_set_align(s,(q-1)<<5); md_set_wt(s,q); g_cmode[s]=(uint8_t)q; }
+            if(hi>=0 && (g_wobj[hi].owned&WOBJ_WILD)) g_se_wild[s]=1;            /* status 0x80 copied */
             actor_name(s,nm,sizeof nm); n=msgcat(n,nm); msgcat(n,"\n"); }
         if(hi>=0){ obj_destroy(hi); obj_destroy(idx); } else { pack_row_take(hr,1); { int r2=row>hr?row-1:row; pack_row_take(r2,1); } }
         build_blocked(); return 1; } }
@@ -20142,12 +20164,12 @@ static const int8_t MD_CONE[8][12][2]={
 static int md_bolt_obj(int x,int y){ for(int i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i]; if(o->alive&&o->parent==WOBJ_PARENT_NONE&&o->x==x&&o->y==y&&(on_list(MD_BREAKS,5,o->obj_n)||o->obj_n==160)) return i; } return -1; }
 /* the 12 bolts fly together (0xe453): each stops at the first actor, breakable thing or bucket; who and what
  * they end on, each once, goes in ids[] (actors) and objs[] */
-static void md_bolts(const world_t*w,int sx,int sy,const int*ex,const int*ey,int tile,int*ids,int*ni,int*objs,int*no)
+static void md_bolts(const world_t*w,int sx,int sy,const int*ex,const int*ey,int nb,int tile,int*ids,int*ni,int*objs,int*no)
 {   int M=(w->level==0?U6_SURFACE_TILES:256)-1, cx[12],cy[12],err[12],adx[12],ady[12],stx[12],sty[12],live[12];
-    *ni=*no=0;
-    for(int b=0;b<12;b++){ int dx=ex[b]-sx, dy=ey[b]-sy; adx[b]=dx<0?-dx:dx; ady[b]=dy<0?-dy:dy; stx[b]=dx<0?-1:1; sty[b]=dy<0?-1:1; err[b]=adx[b]-ady[b]; cx[b]=sx; cy[b]=sy; live[b]=1; }
+    *ni=*no=0; if(nb>12) nb=12;
+    for(int b=0;b<nb;b++){ int dx=ex[b]-sx, dy=ey[b]-sy; adx[b]=dx<0?-dx:dx; ady[b]=dy<0?-dy:dy; stx[b]=dx<0?-1:1; sty[b]=dy<0?-1:1; err[b]=adx[b]-ady[b]; cx[b]=sx; cy[b]=sy; live[b]=1; }
     for(int st=0;st<8;st++){ int any=0; g_fx_extra=0; g_fx_on=0;
-        for(int b=0;b<12;b++){ if(!live[b]) continue; if(cx[b]==(ex[b]&M)&&cy[b]==(ey[b]&M)){ live[b]=0; continue; }
+        for(int b=0;b<nb;b++){ if(!live[b]) continue; if(cx[b]==(ex[b]&M)&&cy[b]==(ey[b]&M)){ live[b]=0; continue; }
             { int e2=2*err[b]; if(e2>-ady[b]){ err[b]-=ady[b]; cx[b]=(cx[b]+stx[b])&M; } if(e2<adx[b]){ err[b]+=adx[b]; cy[b]=(cy[b]+sty[b])&M; } }
             if(missile_boundary_at(w,cx[b],cy[b])){ live[b]=0; continue; }
             any=1;
@@ -20167,7 +20189,7 @@ static void md_spread(const world_t*w,int att,int wobj,int tx,int ty)
       dx=dx<-4?-4:dx>4?4:dx; dy=dy<-4?-4:dy>4?4:dy;
       int d=MD_CONE_DIR[(dy+4)*9+dx+4]; for(int b=0;b<12;b++){ ex[b]=(ax+MD_CONE[d][b][0])&M; ey[b]=(ay+MD_CONE[d][b][1])&M; } }
     md_sfx(SN[k]);
-    md_bolts(w,ax,ay,ex,ey,SH[k],ids,&ni,objs,&no);
+    md_bolts(w,ax,ay,ex,ey,12,SH[k],ids,&ni,objs,&no);
     for(int i=0;i<ni;i++){ int a=ids[i], n;
         if(a==att) continue;
         if(se_rand(1,MO[k]==1?45:60)<=md_dex(a)){ char nm[24]; n=msg_tail(); actor_name(a,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," dodges!"); md_sfx(3); continue; }
@@ -20258,7 +20280,7 @@ static void md_member_tick(void)                          /* §10: air, warmth, 
 {   const world_t*w=(const world_t*)g_wp; int thin=(g_cg.talk_flags[16]&0x20)!=0;
     for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor, ax, ay, warm=0, cold=0;
         if(a<1||a>=U6_MAX_ACTORS||g_adead[a]||!g_ahp[a]||md_in_dream()) continue;
-        if(!g_asleep[a] && actor_pos(a,&ax,&ay) && (!w||(iabs_(ax-(int)w->px)<20&&iabs_(ay-(int)w->py)<20))){
+        if(g_turn_minutes>0 && !g_asleep[a] && actor_pos(a,&ax,&ay) && (!w||(iabs_(ax-(int)w->px)<20&&iabs_(ay-(int)w->py)<20))){
             if(thin && a!=6 && !pack_count(a,131)){ if(!g_md_gasp[a]){ g_md_gasp[a]=1; md_say(a," gasps for air!"); } }
             else if(g_md_gasp[a]){ g_md_gasp[a]=0; md_say(a," breathes easier!"); } }
         if(g_resting || g_cur_level!=0) continue;                                     /* the cold: on the surface, not while resting */
@@ -20270,8 +20292,50 @@ static void md_member_tick(void)                          /* §10: air, warmth, 
             if(se_rand(0,1)){ md_say(a," is freezing!"); md_wound(1,se_rand(1,2),a,-1); if(cold>1&&g_ahp[a]) md_wound(1,se_rand(1,2),a,-1); }
             else if(cold>1){ md_say(a," is freezing!"); md_wound(1,se_rand(1,2),a,-1); } } } }
 static void md_barge_sweep(world_t*w);
+/* md_rest.md §10, the sweep: the wormsbane plant's time, the pod's growth and the steam jets, once a call with minutes
+ * passing, for what lies inside the 40 x 40 window on the party's level (the barges' queue is md_barge_sweep's) */
+static int g_md_jets;                      /* (counted for the test hook) */
+static void md_jet_fire(world_t*w,int j)   /* md_power.md §2g, the jet (0x572f0) */
+{   int q=g_wobj[j].quality, per=q&15, len=(q>>4)&15, d=(g_wobj[j].qty&0xe0)>>5, M=md_span(w)-1, x=g_wobj[j].x, y=g_wobj[j].y,
+        ex[15], ey[15], ids[12], objs[12], ni, no, k;
+    if(per){ g_wobj[j].qty=(uint16_t)((d<<5)|per); md_keep(j); }
+    for(k=0;k<len;k++){ x=(x+MD_E8X[d])&M; y=(y+MD_E8Y[d])&M; ex[k]=x; ey[k]=y; }
+    g_md_jets++; md_sfx(25);
+    md_bolts(w,g_wobj[j].x,g_wobj[j].y,ex,ey,len,260,ids,&ni,objs,&no);
+    for(k=0;k<ni;k++) md_wound(0,se_rand(10,50),ids[k],-1);
+    for(k=0;k<no;k++) if(g_wobj[objs[k]].alive && on_list(MD_BREAKS,5,g_wobj[objs[k]].obj_n)) md_obj_wound(0,se_rand(10,50),objs[k]); }
+static void md_time_sweep(world_t*w)
+{   if(!w) return;
+    int M=md_span(w)-1, wx=((int)w->px-16)&M&~7, wy=((int)w->py-16)&M&~7, chg=0;
+    for(int i=0;i<(int)g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i]; int on=o->obj_n, f;
+        if(!o->alive || o->parent!=WOBJ_PARENT_NONE || (on!=157 && on!=251 && on!=464)) continue;
+        if(((((int)o->x)-wx)&M)>=40 || ((((int)o->y)-wy)&M)>=40) continue;
+        if(on==157){ int q=(o->quality-1)&0xff;                              /* the wormsbane plant (0x12aa7) */
+            if(q){ o->quality=(uint8_t)q; md_keep(i); continue; }
+            if((f=se_frame(i))>0){ md_set_fr(i,157,f-1); g_wobj[i].quality=(uint8_t)se_rand(10,15); md_keep(i); }
+            else obj_destroy(i);
+            chg=1; }
+        else if(on==251){ int h, s=-1, day, mon, grow=0;                     /* the pod (0x128e0; md_use.md §3ab) */
+            if(o->quality!=0x0f || (f=se_frame(i))>=3) continue;
+            if((h=obj_idx_at(o->x,o->y,257))>=0)
+                for(int j=0;j<(int)g_ow.nobjs&&s<0;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)h && g_wobj[j].obj_n==252 && g_wobj[j].dirty!=WOBJ_DIRTY_DESTROYED) s=j;
+            if(s<0){ md_line("Aargh!"); continue; }
+            day=g_wobj[s].quality; mon=g_wobj[s].qty&0xff;
+            if(md_in_dream()){ mon+=se_rand(1,2);                                /* in a dream it counts up instead */
+                if(mon>12){ grow=1; chg=1; g_wobj[s].qty=0; } else g_wobj[s].qty=(uint16_t)mon;
+                md_keep(s); }
+            else { int d, mo, yr; if(!mon || !day) continue;
+                cur_date(w,&d,&mo,&yr);
+                if(mo*28+d > mon*28+day+3 || mo<mon){ grow=1; g_wobj[s].quality=(uint8_t)d; g_wobj[s].qty=(uint16_t)mo; md_keep(s); } }
+            if(grow){ md_set_fr(i,251,f+1); if(f+1>=3){ g_wobj[i].quality=0x10; md_keep(i); } } }
+        else if(g_cg.talk_flags[115]&0x04){ int per=o->quality&15, q=o->qty&0xff, cnt=g_dos_slips?(q!=0):(q&15);   /* a steam jet (2f80:25); slip 27 */
+            if(per){ if(cnt){ o->qty=(uint16_t)((q&0xf0)|(cnt-1)); md_keep(i); } else md_jet_fire(w,i); }
+            else if(cnt && se_rand(1,cnt)==1) md_jet_fire(w,i); } }
+    if(chg){ build_blocked(); (void)g_tmpdm_invalidate(); } }
+static int g_md_quakes;                    /* (counted for the test hook) */
 static void md_status_tick(void)
-{   if(g_turn_minutes>0) md_barge_sweep((world_t*)g_wp);   /* the barges (md_vehicles.md §4) */
+{   if((g_cg.talk_flags[70]&0x08) && !se_rand(0,4)){ int f=se_rand(4,20); g_md_quakes++; if(!g_bot) se_tremor(1,f); }   /* Mars trembles (md_rest.md §10) */
+    if(g_turn_minutes>0){ md_time_sweep((world_t*)g_wp); md_barge_sweep((world_t*)g_wp); }   /* the sweep, then the barges (md_vehicles.md §4) */
     md_member_tick();
     for(int m=0;m<g_turn_minutes;m++){                                                 /* §11: once for each minute passing */
     for(int a=1;a<U6_MAX_ACTORS;a++){ if(a!=1&&g_atile[a]==0xffff) continue;
@@ -20301,6 +20365,13 @@ static void md_hour_air(void)
         pack_take(a,131,1);
         if(!pack_count(a,131)){ if(!g_md_gasp[a]){ g_md_gasp[a]=1; md_say(a," gasps for air!"); } }
         else if(g_md_gasp[a]){ g_md_gasp[a]=0; md_say(a," breathes easier!"); } } }
+/* the time routine away from the clock's minute (md_rest.md §10): with 0 minutes after a step, a lit light got, a
+ * level's change, a scene's move, the wake, a load and the start of play; with 1 at combat's end and the hatch */
+static void md_time_now(int m)
+{   int sv=g_turn_minutes; if(!IS_MD || !g_wp) return;
+    g_turn_minutes=m; md_berry_cap(); md_burn_tick(g_wp); if(m) status_tick(); else md_status_tick(); g_turn_minutes=sv; }
+static uint8_t g_md_cm;                    /* the combat mode last seen: combat's end (0x7fd4) runs the routine with 1 minute */
+static void md_combat_seen(void){ if(IS_MD && g_md_cm && !g_combat_mode) md_time_now(1); g_md_cm=(uint8_t)g_combat_mode; }
 /* ---- MD's turns (rules/md_ai.md) ---- */
 static int md_kin(int a,int b)                                           /* a chaotic one spares its own (md_ai.md §2) */
 {   int x=actor_objn(a), y=actor_objn(b);
@@ -20343,7 +20414,7 @@ static int md_spread_hits_member(const world_t*w,int i,int t)
     { int dx=wrap_sub(tx,ax,M+1), dy=wrap_sub(ty,ay,M+1), d;
       dx=dx<-4?-4:dx>4?4:dx; dy=dy<-4?-4:dy>4?4:dy; d=MD_CONE_DIR[(dy+4)*9+dx+4];
       for(int b=0;b<12;b++){ ex[b]=(ax+MD_CONE[d][b][0])&M; ey[b]=(ay+MD_CONE[d][b][1])&M; } }
-    md_bolts(w,ax,ay,ex,ey,0,ids,&ni,objs,&no);
+    md_bolts(w,ax,ay,ex,ey,12,0,ids,&ni,objs,&no);
     for(int k=0;k<ni;k++) if(ids[k]!=i && member(ids[k])) return 1;
     return 0; }
 /* the weapon (0xb4bf): the most damage among the readied things that reach; the sprayers only where they work; a careful
@@ -20711,7 +20782,7 @@ static int md_dream_go(world_t*w,int x,int y,int z)
             (void)level_decode(g_savetmpl,g_savetmpl_len,lv0,0); build_blocked(); msgcat(0,"Not enough memory to change level."); return 0; }
         g_cur_level=w->level; se_sfx_stop_all(); g_mdd_nt=0; }
     else { w->px=(uint16_t)(x&M); w->py=(uint16_t)(y&M); }
-    g_avatar_hide=0; build_blocked(); eggs_update(w,1); (void)g_tmpdm_invalidate(); return 1; }
+    g_avatar_hide=0; build_blocked(); eggs_update(w,1); (void)g_tmpdm_invalidate(); md_time_now(0); return 1; }
 /* the move for scenes (md_levels.md §5) on this level, in a mode: 1 the sound 51 and a dissolve */
 static void md_dream_move(world_t*w,int x,int y,int mode)
 {   if(mode==1) md_sfx(51);
@@ -21211,6 +21282,18 @@ static void md_tarpch_strikes(void)
         build_blocked(); return; }
     { int on,fr; md_orig_pic(1,&on,&fr); md_set_pic(1,on,fr); md_orig_pic(104,&on,&fr); md_set_pic(104,on,fr); }
     if(g_wp) (void)md_dream_go((world_t*)g_wp,g_mdd.rx,g_mdd.ry,(int)g_wp->level); }
+/* a thing in remains to actor a (0x1ce85): readied again when it was (status 0x40), else into the pack with what it
+ * holds; 0 when the give fails */
+static int md_body_give(int a,int c)
+{   wobj_t*o=&g_wobj[c]; int on=o->obj_n;
+    if(o->owned&WOBJ_WASREADY){ int sl=equip_ready(g_aready[a],on); if(sl<0) return 0;
+        g_md_q[a][sl]=o->quality; g_md_n[a][sl]=(uint8_t)(is_stackable(on)?0:o->qty); o->owned&=(uint8_t)~WOBJ_WASREADY; }
+    else { invitem_t it; int a0=g_ow.add_owner; if(g_ow.ninv>=OBJ_INV_MAX) return 0;
+        it.obj_n=(uint16_t)on; it.tile=o->tile; it.qty=o->qty?o->qty:1; it.quality=o->quality; it.owner=(uint8_t)a; it.in=0; it.id=0; it.seq=0;
+        if(is_holder(on)) it.id=(uint16_t)++g_inv_next;
+        g_ow.inv[g_ow.ninv++]=it;
+        if(it.id){ g_ow.add_owner=(uint8_t)a; pack_takes_children(c,it.id,1); g_ow.add_owner=(uint8_t)a0; } }
+    o->dirty=WOBJ_DIRTY_DESTROYED; return 1; }
 static void md_dream_event(int n)
 {   world_t*w=(world_t*)g_wp; if(!w) return;
     switch(n){
@@ -21240,9 +21323,13 @@ static void md_dream_event(int n)
         g_cg.talk_flags[85]=(uint8_t)f; g_md_defer=56; } break;
     case 57: { int b=-1; for(int j=0;j<(int)g_ow.nobjs;j++) if(md_in_box(&g_wobj[j],8,24,22,57) && g_wobj[j].obj_n==341 && g_wobj[j].quality==91){ b=j; break; }
         if(b<0){ msgcat(msg_end(),"Aargh!\n"); break; }
-        { int on,fr; g_actx[91]=g_wobj[b].x; g_acty[91]=g_wobj[b].y; g_actz[91]=(uint8_t)w->level; g_amoved[91]=1;
-          for(int c=0;c<(int)g_ow.nobjs;c++) if(!g_wobj[c].alive&&g_wobj[c].parent==(uint16_t)b&&g_wobj[c].dirty!=WOBJ_DIRTY_DESTROYED) md_del_with(c);
-          md_del_with(b);
+        { int on,fr,ok=1; g_actx[91]=g_wobj[b].x; g_acty[91]=g_wobj[b].y; g_actz[91]=(uint8_t)w->level; g_amoved[91]=1;
+          npc_pack(91); if(!is_party_member(91)) g_away[91]=1;
+          for(int c=0;c<(int)g_ow.nobjs;c++) if(!g_wobj[c].alive&&g_wobj[c].parent==(uint16_t)b&&g_wobj[c].dirty!=WOBJ_DIRTY_DESTROYED){
+              if(ok && md_body_give(91,c)) continue;                            /* what the body holds goes to him (0x1ce85) */
+              if(ok) msgcat(msg_end(),"Oh no!\n");
+              ok=0; md_del_with(c); }                                          /* the rest goes with the body */
+          md_del_with(b); equip_refold(91);
           g_adead[91]=0; g_poison[91]=0; md_set_align(91,0); md_orig_pic(91,&on,&fr); md_set_pic(91,on,fr); g_ahp[91]=(uint8_t)se_max_hp(91);
           g_cg.talk_flags[91]&=(uint8_t)~0x10; build_blocked(); } } break;
     case 101: case 102: case 104: music_resume_area(w->level); g_md_defer=n; break;
@@ -21279,6 +21366,9 @@ static void md_dream_deferred(int d)
         md_out(97,97,97,6,-1); g_cg.talk_flags_hi[97]|=0xcb; g_cmode[97]=0;
         g_actx[33]=(uint16_t)g_mdd_mx; g_acty[33]=(uint16_t)((g_mdd_my+1)&1023); g_actz[33]=(uint8_t)w->level; g_amoved[33]=1;
         if(i>=0) obj_destroy(i); build_blocked(); } break;
+    case 202:                                  /* Sherman has spoken: the solo member back (by actor: slip 29), then actor 6's talk */
+        if(g_mdm_solo && is_party_member(g_mdm_solo)) solo_begin(w,g_mdm_solo,g_mdm_on);
+        g_mdm_solo=0; g_md_defer=201; se_talk_open(6); if(!g_talking){ g_md_defer=0; md_dream_deferred(201); } break;
     case 201: { int i=obj_idx_at(g_mdd_mx,g_mdd_my,287);
         g_actx[6]=(uint16_t)g_mdd_mx; g_acty[6]=(uint16_t)((g_mdd_my+1)&1023); g_actz[6]=(uint8_t)w->level; g_amoved[6]=1;
         md_out(99,99,99,6,-1); g_cg.talk_flags_hi[99]|=0xcb; g_cmode[99]=0;
@@ -22598,16 +22688,25 @@ static int md_end_film(int A)
     md_song_fade(); mds_fade_out(); return 0; }
 #undef MDE_W
 /* MARTIAN.EXE with `!` (0x597c): MD_TITLE's palette, the ending, the music stopped, About, back to DOS */
+/* the Avatar's shape for the ending: the save Continue Game resumes, its objlist's word 0x402 (actor 1's): 1 for
+ * object 0x157, else 2; 0 when that objlist cannot be read (DOS reads SAVEGAME\OBJLIST's first 0x1cf1 bytes;
+ * md_front_end.md §5h) */
+static int md_end_shape(void)
+{   char p[12]; int r=0; plat_mark mk=plat_chip_mark(); int32_t n=0; uint8_t *d;
+    save_index_load(); save_path(p,g_save_idx[0],0);
+    if((d=(uint8_t*)plat_load_file(p,0,&n))){ int32_t ol=sav_objlist_off(d,n);
+        if(ol>=0 && ol+0x1cf1<=n) r=((d[ol+0x402]|(d[ol+0x403]<<8))&0x3ff)==0x157?1:2; }
+    plat_chip_reset(mk); return r; }
 static void md_ending(world_t*w)
 {   rdr_caps rc; uint8_t pal[768]; int32_t fl=0; (void)w;
     if(!g_md_won) return;
     rdr_get_caps(&rc); if((rc.colors<256 && !se_lc_have()) || !sefe_palette(0,pal)) return;   /* (the ST: its 16s, md_front_end.md §7a) */
-    int A=actor_objn(1)==0x157?1:2;                          /* (DOS reads it from the saved objlist, 0x402) */
+    int A=md_end_shape();                                    /* 0: the objlist unread, no film (About follows) */
     clear_bb(0); rdr_set_palette(pal,256); rdr_present_doubled(LH);
     plat_mark mk=plat_chip_mark();
     memcpy(g_mds_pal,pal,768); g_mds_tl=0; g_mds_qn=0; g_mds_full=1; g_mds_need=0; g_mds_dn=g_mds_dpn=0; g_mds_ln=-1;
     g_mds_tmp=(uint8_t*)plat_alloc_chip(64000); g_sef=sefe_item(4,0,&fl); g_sef_len=fl;
-    if(g_mds_tmp && g_sef){ g_mds_mark=plat_chip_mark(); g_mds_n=0;
+    if(A && g_mds_tmp && g_sef){ g_mds_mark=plat_chip_mark(); g_mds_n=0;
         music_stop_all(); md_fe_song(11);                      /* (0x5d0d: the song playing stopped, MDD_MUS item 11) */
         int r=md_end_film(A); dbg_num("MDEND film=", r);
         mds_drop(); }
@@ -23292,7 +23391,7 @@ int main(int argc, char **argv)
             g_wobj[i].x=(uint16_t)((o[0]<<8)|o[1]); g_wobj[i].y=(uint16_t)((o[2]<<8)|o[3]);
             g_wobj[i].tile=(uint16_t)((o[4]<<8)|o[5]); g_wobj[i].obj_n=(uint16_t)((o[6]<<8)|o[7]);
             g_wobj[i].qty=(uint16_t)((o[8]<<8)|o[9]); g_wobj[i].quality=o[11];  /* key id on locks/keys */
-            g_wobj[i].owned=(uint8_t)((!(o[10]&1)) | (IS_MD ? o[10]&WOBJ_INVIS : 0));   /* usecode_use.md (Theft); MD: the invisible bit */
+            g_wobj[i].owned=(uint8_t)((!(o[10]&1)) | (IS_MD ? (o[10]&WOBJ_INVIS) | ((((o[12]<<8)|o[13])!=WOBJ_PARENT_NONE && (o[10]&0x40)) ? WOBJ_WASREADY : 0) | ((((o[12]<<8)|o[13])!=WOBJ_PARENT_NONE && (o[10]&0x80)) ? WOBJ_WILD : 0) : 0));   /* usecode_use.md (Theft); MD: the invisible bit, a readied thing in remains */
             g_wobj[i].parent=(uint16_t)((o[12]<<8)|o[13]);
             g_wobj[i].origin=WOBJ_PARENT_NONE;                     /* set when SPILLED (save locator) */
             g_wobj[i].alive=(g_wobj[i].parent==WOBJ_PARENT_NONE);  /* contained: off-map until spilled */
@@ -25954,6 +26053,71 @@ int main(int argc, char **argv)
                     #undef MDOL
                     dbg_num("MD invisible thing hidden=", okh); dbg_num("MD berry C shows it red=", okc); dbg_num("MD look skips the invisible=", okl);
                     dbg_num("MD berry B blue=", okb); dbg_num("MD charmed cyan=", okk); dbg_num("MD obelisk flash=", okf); }
+                {   int f70=g_cg.talk_flags[70], f115=g_cg.talk_flags[115], sb=g_bot, tm=g_turn_minutes, q0, okq, okz, okw, okp, okj, t, h, sd, d, mo, yr;   /* the time routine (md_rest.md §10) */
+                    int tx=(int)((w.px+1)&1023), ty=(int)w.py, hh=g_hour, hp=g_ahp[1], fz=g_md_freeze[1]; uint16_t rk[EQ_NSLOTS]; memcpy(rk,g_aready[1],sizeof rk);
+                    g_bot=1; g_cg.talk_flags[70]=(uint8_t)(f70|0x08); g_md_quakes=0; g_turn_minutes=0;
+                    for(int k=0;k<60;k++) md_status_tick();
+                    okq=g_md_quakes>0 && g_md_quakes<60; q0=g_md_quakes; g_cg.talk_flags[70]=(uint8_t)(f70&~0x08);
+                    for(int k=0;k<20;k++) md_status_tick();
+                    okq=okq && g_md_quakes==q0; g_bot=sb; g_turn_minutes=tm;
+                    okz=1; if(w.level==0){ memset(g_aready[1],0,sizeof rk); g_md_freeze[1]=0; g_ahp[1]=100; g_hour=23; g_msg[0]=0; md_time_now(0);
+                        okz=g_md_freeze[1]==1 && g_ahp[1]==100 && strstr(g_msg," is freezing!")!=0 && !strstr(g_msg,"gasps"); }
+                    memcpy(g_aready[1],rk,sizeof rk); equip_refold(1); g_hour=hh; g_ahp[1]=(uint8_t)hp; g_md_freeze[1]=(uint8_t)fz;
+                    g_turn_minutes=1;
+                    t=temp_obj_new(157,1,tx,ty,1); md_time_sweep(&w); okw=t>=0 && g_wobj[t].alive && se_frame(t)==0 && g_wobj[t].quality>=10 && g_wobj[t].quality<=15;
+                    if(t>=0){ g_wobj[t].quality=1; md_time_sweep(&w); okw=okw && !g_wobj[t].alive; }
+                    cur_date(&w,&d,&mo,&yr);
+                    t=temp_obj_new(251,0,tx,ty,0x0f); h=temp_obj_new(257,0,tx,ty,0); sd=-1;
+                    if(h>=0){ sd=temp_obj_new(252,0,tx,ty,0); if(sd>=0){ g_wobj[sd].alive=0; g_wobj[sd].parent=(uint16_t)h; g_wobj[sd].quality=(uint8_t)d; g_wobj[sd].qty=(uint16_t)(mo>1?mo-1:12); } }
+                    build_blocked(); md_time_sweep(&w); okp=t>=0 && sd>=0 && se_frame(t)==1 && g_wobj[sd].qty==(uint16_t)mo && g_wobj[sd].quality==(uint8_t)d;
+                    md_time_sweep(&w); okp=okp && se_frame(t)==1;                               /* not again the same day */
+                    { if(sd>=0) obj_destroy(sd); } { if(h>=0) obj_destroy(h); } { if(t>=0) obj_destroy(t); }
+                    g_cg.talk_flags[115]=(uint8_t)(f115|0x04); g_bot=1; g_md_jets=0; g_ahp[1]=200;
+                    t=temp_obj_new(464,0,tx,ty,0x10); if(t>=0) g_wobj[t].qty=0xc1;            /* one tile west, period 0, a count of 1 */
+                    md_time_sweep(&w); okj=g_md_jets==1 && g_ahp[1]<200 && g_ahp[1]>=150;
+                    g_cg.talk_flags[115]=(uint8_t)(f115&~0x04); g_md_jets=0; md_time_sweep(&w); okj=okj && g_md_jets==0;
+                    if(t>=0){ obj_destroy(t); } g_cg.talk_flags[115]=(uint8_t)f115; g_cg.talk_flags[70]=(uint8_t)f70; g_bot=sb; g_ahp[1]=(uint8_t)hp; g_turn_minutes=tm; build_blocked();
+                    dbg_num("MD time quake=", okq); dbg_num("MD time zero=", okz); dbg_num("MD wormsbane wilts=", okw); dbg_num("MD pod grows=", okp); dbg_num("MD steam jet=", okj); }
+                {   static uint8_t sp[sizeof g_party]; int sn=g_nparty, f5=g_cg.talk_flags[5], f6=g_cg.talk_flags[6], okm, ok5, t5, t6, mi;   /* the metal woman (md_use.md §3ak 4) */
+                    uint16_t x6=g_actx[6], y6=g_acty[6]; uint8_t z6=g_actz[6], ip[256]; memcpy(sp,g_party,sizeof sp); memcpy(ip,g_cg.in_party,sizeof ip);
+                    g_mdd_mx=(int)((w.px+2)&1023); g_mdd_my=(int)w.py;
+                    mi=temp_obj_new(287,0,g_mdd_mx,g_mdd_my,1); build_blocked();
+                    g_nparty=1; g_cg.talk_flags[6]=0; md_panel_metal(); t6=g_talking?g_talk_actor:-1; { if(g_talking) end_talk(); }
+                    okm=t6==6 && !g_wobj[mi].alive && g_actx[6]==(uint16_t)g_mdd_mx && g_acty[6]==(uint16_t)((g_mdd_my+1)&1023);
+                    for(int k=1;k<5;k++){ g_party[k]=g_party[0]; g_party[k].actor=k==4?5:k+1; } g_nparty=5;
+                    mi=temp_obj_new(287,0,g_mdd_mx,g_mdd_my,1); build_blocked(); g_cg.talk_flags[5]=0;
+                    md_panel_metal(); t5=g_talking?g_talk_actor:-1; ok5=t5==5 && (g_cg.talk_flags[5]&0x04);
+                    { if(g_talking) end_talk(); } t6=g_talking?g_talk_actor:-1;
+                    ok5=ok5 && !(g_cg.talk_flags[5]&0x04) && !is_party_member(5) && t6==6;
+                    { if(g_talking) end_talk(); } ok5=ok5 && !g_wobj[mi].alive;
+                    memcpy(g_party,sp,sizeof sp); g_nparty=sn; memcpy(g_cg.in_party,ip,sizeof ip); g_away[5]=0; g_away[6]=0;
+                    g_cg.talk_flags[5]=(uint8_t)f5; g_cg.talk_flags[6]=(uint8_t)f6; g_actx[6]=x6; g_acty[6]=y6; g_actz[6]=z6; g_amoved[6]=1; build_blocked();
+                    dbg_num("MD metal woman alone=", okm); dbg_num("MD metal woman full party=", ok5); }
+                {   int x91=g_actx[91], y91=g_acty[91], z91=g_actz[91], t91=g_atile[91], h91=g_ahp[91], k0=g_cg.karma, f91=g_cg.talk_flags[91], al91=align_of(91), okd=0, oks=0, es1=0, es0=0, okr=0, bi=-1, gi=-1, ri=-1, sl;   /* the horse trader (md_dream.md §11, 57) */
+                    uint16_t rd[EQ_NSLOTS]; memcpy(rd,g_aready[91],sizeof rd);
+                    npc_pack(91); for(int s2=0;s2<EQ_NSLOTS;s2++) g_aready[91][s2]=0;
+                    sl=equip_ready(g_aready[91],42); if(sl>=0){ g_md_q[91][sl]=7; g_md_n[91][sl]=6; }
+                    (void)pack_new(91,132,0,5);
+                    g_actx[91]=10; g_acty[91]=30; g_actz[91]=(uint8_t)w.level; if(g_atile[91]==0xffff) g_atile[91]=(uint16_t)basetile(342);
+                    actor_die(91);
+                    for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==341 && g_wobj[j].quality==91 && g_wobj[j].x==10 && g_wobj[j].y==30) bi=j;
+                    for(int j=0;bi>=0&&j<(int)g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)bi && g_wobj[j].dirty!=WOBJ_DIRTY_DESTROYED){ if(g_wobj[j].obj_n==42) gi=j; if(g_wobj[j].obj_n==132) ri=j; }
+                    okd=sl>=0 && bi>=0 && gi>=0 && ri>=0 && (g_wobj[gi].owned&WOBJ_WASREADY) && !(g_wobj[ri].owned&WOBJ_WASREADY) && g_wobj[gi].quality==7 && g_wobj[gi].qty==6;
+                    { int had=save_exists(g_save_slot,0), sv=do_save(&w), ld=sv?load_game(&w):0; bi=gi=ri=-1;   /* the mark goes through the save */
+                      es1=md_end_shape()==(actor_objn(1)==0x157?1:2);                       /* the ending's shape, from the save (md_front_end.md §5h) */
+                      if(!had) for(int c=0;c<SAVE_COPIES;c++){ char sp_[12]; save_path(sp_,g_save_slot,c); (void)plat_fdelete(sp_); }   /* (no save left behind) */
+                      es0=had || md_end_shape()==0;
+                      for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==341 && g_wobj[j].quality==91 && g_wobj[j].x==10 && g_wobj[j].y==30) bi=j;
+                      for(int j=0;bi>=0&&j<(int)g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)bi && g_wobj[j].dirty!=WOBJ_DIRTY_DESTROYED){ if(g_wobj[j].obj_n==42) gi=j; if(g_wobj[j].obj_n==132) ri=j; }
+                      oks=ld && gi>=0 && ri>=0 && (g_wobj[gi].owned&WOBJ_WASREADY) && !(g_wobj[ri].owned&WOBJ_WASREADY) && g_wobj[gi].quality==7 && g_wobj[gi].qty==6; }
+                    g_msg[0]=0; md_dream_event(57);
+                    { int got=0, row=0; for(int s2=0;s2<EQ_NSLOTS;s2++) if(g_aready[91][s2]==42){ got=1; okr=g_md_q[91][s2]==7 && g_md_n[91][s2]==6; }
+                      for(int i=0;i<g_ow.ninv;i++) if(g_ow.inv[i].owner==91 && g_ow.inv[i].obj_n==132 && g_ow.inv[i].qty==5) row=1;
+                      okr=okr && got && row && bi>=0 && !g_wobj[bi].alive && !strstr(g_msg,"Oh no!") && !g_adead[91] && g_actx[91]==10 && g_acty[91]==30; }
+                    for(int i=g_ow.ninv-1;i>=0;i--) if(g_ow.inv[i].owner==91){ for(int k=i;k<g_ow.ninv-1;k++) g_ow.inv[k]=g_ow.inv[k+1]; g_ow.ninv--; }
+                    memcpy(g_aready[91],rd,sizeof rd); g_actx[91]=(uint16_t)x91; g_acty[91]=(uint16_t)y91; g_actz[91]=(uint8_t)z91; g_atile[91]=(uint16_t)t91; g_ahp[91]=(uint8_t)h91;
+                    g_amoved[91]=1; g_cg.karma=(int16_t)k0; g_cg.talk_flags[91]=(uint8_t)f91; md_set_align(91,al91); build_blocked();
+                    dbg_num("MD horse trader marked=", okd); dbg_num("MD horse trader saved=", oks); dbg_num("MD ending shape=", es1 && es0); dbg_num("MD horse trader gear=", okr); }
                 MDU(181,2,0); (void)md_use_map(g); dbg_num("MD use gate=", se_frame(g)==1 && g_wobj[g].x==(uint16_t)((ox+1)&1023));
                 MDU(69,0,0); (void)md_use_map(g); dbg_num("MD use can't be used=", strstr(g_msg,"pitchfork can't be used.")!=0);
                 MDU(267,0,0); (void)md_use_map(g); dbg_num("MD use shovel asks On=", g_next_verb=='X' && g_se_on==SEON_MD); g_next_verb=0; g_se_on=0;
@@ -27032,10 +27196,11 @@ int main(int argc, char **argv)
                     g_inv_sel=md_pack_find(1,331); g_msg[0]=0; (void)md_use_pack(&w,331);
                     for(int r=0;r<g_ow.ninv;r++){ if(g_ow.inv[r].obj_n==313&&g_ow.inv[r].owner==1&&!g_ow.inv[r].in) gun=r; if(g_ow.inv[r].obj_n==331&&g_ow.inv[r].owner==1) dsl=1; }
                     ok=strstr(g_msg,"You imagine ")!=0 && gun>=0 && !dsl;
-                    ds2=md_mk(331,0,hx,hy,0,0); c2=md_mk_in(ds2,364,0,1,3,0); g_msg[0]=0; (void)md_use_map(ds2);
+                    ds2=md_mk(331,0,hx,hy,0,0); c2=md_mk_in(ds2,364,0,1,3,0); if(c2>=0) g_wobj[c2].owned|=WOBJ_WILD; g_msg[0]=0; (void)md_use_map(ds2);
                     for(int i2=2;i2<U6_MAX_ACTORS;i2++){ int x2,y2; if(g_atile[i2]!=0xffff&&actor_objn(i2)==364&&actor_where(i2,&x2,&y2)&&wrap_dist(x2,w.px,256)<=1&&wrap_dist(y2,w.py,256)<=1) s2=i2; }
                     dbg_num("MD dream dreamstuff=", ok && c2>=0 && s2>=0 && strstr(g_msg,"You imagine ")!=0 && !g_wobj[ds2].alive && g_cmode[s2]==3);
-                    if(s2>=0){ g_atile[s2]=0xffff; g_temp[s2]=0; }
+                    dbg_num("MD dream dreamstuff wild=", s2>=0 && g_se_wild[s2]);
+                    if(s2>=0){ g_atile[s2]=0xffff; g_temp[s2]=0; g_se_wild[s2]=0; }
                     p=temp_obj_new(251,3,hx,hy,0); g_mdu.on_idx=p; g_msg[0]=0; (void)md_h_pod(0);
                     ok=p>=0 && g_actx[86]==hx && g_acty[86]==hy && se_frame(p)==4 && g_talking;   /* (its talk may change the flags at once) */
                     if(g_talking) end_talk();
@@ -27106,8 +27271,8 @@ int main(int argc, char **argv)
                 int px0=(int)w.px, py0=(int)w.py, f16=g_cg.talk_flags[16], f18=g_cg.talk_flags[18], f70=g_cg.talk_flags[70], lt=g_look_test, ok, m=-1, d0, mo0, y0, d1, mo1, y1;
                 uint16_t e0;
                 g_look_test=1; g_cg.talk_flags[16]=(uint8_t)(f16&~0x10); g_ahp[1]=0; g_msg[0]=0; g_game_over=0; (void)party_deaths(&w);
-                dbg_num("MD death capsule shut=", g_game_over && strstr(g_msg,"Your character cannot be resurrected before the capsule door is open.")!=0 && strstr(g_msg,"Please try again!")!=0);
-                g_game_over=0; g_ahp[1]=(uint8_t)md_avatar_max(); sync_party_hp();
+                dbg_num("MD death capsule shut=", g_game_over && g_quit_code==4 && g_quit_text && strstr(g_quit_text,"Your character cannot be resurrected before the capsule door is open.\n\rPlease try again!\r\n")!=0 && !strstr(g_msg,"resurrected"));
+                g_game_over=0; g_quit_text=0; g_quit_code=0; g_ahp[1]=(uint8_t)md_avatar_max(); sync_party_hp();
                 g_cg.talk_flags[16]=(uint8_t)(f16|0x10); g_cg.talk_flags[70]=(uint8_t)(f70&~0x08);
                 if(g_nparty>1) m=g_party[1].actor;
                 if(m>1){ g_ahp[m]=0; (void)party_deaths(&w); dbg_num("MD death member lies dead=", !is_party_member(m) && g_lost[m]); }   /* a member dies first: its body lies there */
@@ -29383,6 +29548,7 @@ int main(int argc, char **argv)
         if(g_fi_lc_on){ g_fi_lc_on=0; if(g_have_lowcolor){ rdr_set_lowcolor(LCPAL(g_lc_pal, g_lc_pal4), g_lc_lut);   /* (the ST: the game's 16 and bands back) */
             if(g_lcx_nb>=2) rdr_set_lowcolor_bands(g_lcx_nb, g_lcx_y0, LCPAL(g_lcx_pal, g_lcx_pal4), g_lcx_lut); } }
         if(g_cc_done){ apply_chargen(); if(do_save(&w)){ g_msg[0]=0; g_msg_append=0; } } else if(save_exists(g_save_slot,0)) (void)load_game(&w);
+        md_time_now(0); g_md_cm=(uint8_t)g_combat_mode;                 /* MD: the time routine as play starts (0x13c31) */
         g_md_halt=g_savetmpl && !g_savetmpl[g_objlist_off+0x1d28]; }
     for (;;) {                                       /* interactive; holds frame for capture */
 #ifdef KEYPROF
@@ -29729,6 +29895,7 @@ int main(int argc, char **argv)
         plat_dma_music_pump();  /* M10: refill the DMA-sound ring from the streaming PCM file */
         se_shadow_pump();
         music_update_area(w.level);    /* M10: start/switch the area's song (overworld/battle/dungeon) on change */
+        md_combat_seen();              /* MD: combat's end runs the time routine (md_rest.md §10) */
         if(g_songlist_n>1 && plat_ticks_200hz()-g_songlist_t0 >= (uint32_t)SONGLIST_SECS*200u){   /* SONG.REQ playlist step */
             g_songlist_cur=(g_songlist_cur+1)%g_songlist_n; g_songlist_t0=plat_ticks_200hz();
             music_play_song(g_songlist[g_songlist_cur]);
@@ -29792,5 +29959,8 @@ int main(int argc, char **argv)
     music_stop_all();   /* uninstall the Timer-A ISR + silence MIDI/DMA before returning to TOS */
     plat_acia_hook_shutdown();   /* (the MIDI/keyboard hook, platmidi.h) */
     rdr_shutdown();
+    if(HAS_MD && g_quit_text){ Cconws("\033E\033e"); Cconws(g_quit_text);   /* MD: DOS's words on a cleared text screen; */
+        if(!g_bot) (void)Crawcin();                                    /* a key, or the desktop would cover them at once */
+        return g_quit_code; }
     return 0;
 }

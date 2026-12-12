@@ -97,7 +97,8 @@ line, then:
    - 411 switch bar, 458 panel, 314 tracking motor, 206 tiffany lens: taken only when loose (quality odd), keeping
      its quality; else `Won't budge !`;
    - a lit light (110, 112, 114, 116, 118): `\nYour hands are full.` with both hands taken; else readied in a hand;
-     a lit torch's fuel is set to 180 minutes;
+     a lit torch's fuel is set to 180 minutes, another keeps its own; then the time routine with no minutes
+     (md_rest.md §10);
    - anything else: taken; a chunk of ice (256) adds `The ice is melting.`
    A take the pack refuses: `You are carrying too much already.`
 

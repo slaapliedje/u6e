@@ -266,7 +266,9 @@ value-op switch has the same 41 cases (table cs:0xf6d); six handlers differ from
 | 0xCA JOIN | the join routine (overlay 91 entry 0, 0x57ff5) is SE's (0xf8d:0x290) without SE's three exceptions: already in the party → 0; five rows of the party list counting everyone (SE does not count Aiela 2, Yunapotli 11 or Johann 5, and lets them join a full party) → 2 when none is left; DS:0x167a (SE DS:0x27f2, the member who moves alone) equal to the party count → 1; otherwise the actor joins and the answer is 0. Scripts test the answer: Dibbs (5) says "There seems to be an adequate number of people in your group already." on 2. The engine's `vm_join` answers for SE and MD; answer 1 is not built (its condition is being read) |
 
 With calls compared as calls (a near call in SE where MD calls through an overlay stub), INPARTY, OBJINPARTY, LEAVE
-and 0xD7 are SE's.
+and 0xD7 are SE's. Two rules are MD's own, both for the dream (md_dream.md §1): the actor-argument mapper
+(0x58e5a) turns actor 1 into actor 0 while dreaming (DS:0x16aa bit 0x10), and OBJINPARTY's search (overlay 91 entry
+3, 0x58230) while dreaming looks only in actor 0's things.
 
 **EVENT (0xD1)**: 31 numbers in the routine's switch: 1–11, 51–57, 101–111, 254, 255. The scripts use 28 of them
 (by actor): 1 (57), 2 (60), 3 (43), 5 (24, 33), 6 (54), 7 (59), 8 and 9 (58), 10 and 11 (32), 51 and 57 (90),

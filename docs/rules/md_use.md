@@ -509,8 +509,7 @@ handles 157 wormsbane plant, 418 barge controller and 464): a covered seed of qu
 hole under it holding a live seed (else `Aargh!`), grows a frame when more than 3 days have passed since the seed's
 date (or the month count wrapped), and the seed records the date again; at frame 3 its quality is 0x10 (ripe). In
 a dream (DS:0x16aa bit 0x10) the seed's quantity counts up 1-2 per sweep instead and the plant grows past 12. The
-sweep runs after loading and after time passes (callers 0x13c1a and 0x147d5); not built yet (with the clock's
-timed updates).
+sweep is the time routine's (md_rest.md §10), each call with minutes passing; built 2026-12-11.
 
 ### 3ac. Prying, the hatch and the geode (rules 17, 18, 21, 22)
 **Prying and nailing (rule 17, 102 pry bar, 272 chisel or 273 hammer On a wooden crate 86; rule 22, 51 ball-peen
@@ -700,10 +699,15 @@ The cabinet's quality picks (a jump table, cs:0xf78):
   - an unconscious Martian 291 on 289's tile: actor 33's flag 0x04, or actor 97's 0x10 clear: `It has no effect.`
     Else the scene 2f75:52, actor 33's talk (2f83:34), its flag 0x04; actor 97 to (97,97) on level 6, its combat
     mode and worktype 0, its flags 8-15 |= 0xcb; actor 33 to the tile south of 289 (7d1:15f0 then); the 291 gone.
-  - else a metal woman 287 there: quality 0: `It has no effect.` Else the scene 2f75:2a; when actor 0's kind (the
-    word before the object table) is 5: (the one in solo mode is actor 5: 120e:19da; the leader is actor 5: the
-    party mode, 2077:9d), actor 5's flag 0x04 for a talk with actor 5 and the solo actor kept; then actor 6's talk,
-    actor 6 to the tile south of 289, actor 99 to (99,99) on level 6 as above, the 287 gone.
+  - else a metal woman 287 there: quality 0: `It has no effect.` Else the scene 2f75:2a; then, when the party has 5
+    members (the party's count, DS:-0x6340: full), Richard Sherman (actor 5) makes room for her: when he is the one
+    in solo mode, solo mode ends (120e:19da); when he leads, the party mode (2077:9d); with nobody in solo mode for
+    the talk (DS:0x16a5 := -1, put back after), his flag 0x04 is set for a talk with him and cleared after (his
+    script: he leaves the party, and yells his farewell when he is not nearby); then actor 6's talk (the metal
+    woman joins), actor 6 to the tile south of 289, actor 99 to (99,99) on level 6 as above, the 287 gone. DOS's
+    test does not ask whether Sherman is in the party: a full party without him hears his farewell, nobody leaves,
+    and the metal woman's join finds the party full (as DOS). DOS puts back the solo member as a slot number, which
+    after Sherman's leaving can name the next member (slip 29 of md_deviations.md).
   - else nobody sitting: `There is nobody sitting in the machine.`; not on the surface: the party wakes (2f5f:2a);
     288's quality below 2: actor 96's flag 0x08; quality not 3: a dream (2f5f:20 with the quality and the sitter);
     3: with actor 70's flag 0x01 a dream (2f5f:34), else `The machine does not work.`
@@ -772,8 +776,11 @@ thing or person the crosshair chose; the crosshair starts on the leader with 0 t
 **Wormsbane harvested (rule 58, a wormsbane plant 157 used; 0x5e6ea).** The active member farther than 1 tile from
 it: a line to it that stops short: `Blocked!` Frame 0: `No seed to harvest yet.` A wormsbane seed 158 into the
 member's pack (1b09:12ee; status 0x10), unless too heavy: `You are carrying too much already.` From afar the seed
-flies to the member (its tile). The plant shows frame 0 and its quality is a roll of 10-15 (26ce:27; its growth,
-the timed sweep 120e:a47); the view is worked out again.
+flies to the member (its tile). The plant shows frame 0 and its quality is a roll of 10-15 (26ce:27); the view is
+worked out again. **The plant's time** (the time routine's sweep, md_rest.md §10): each call with minutes passing
+its quality goes down by 1; at 0 a plant in a frame above 0 goes back a frame with a new quality of 10-15, one in
+frame 0 dies (it is destroyed). So watering gives a seed (frame 1) that is lost if not harvested within 10-15
+turns, and a plant not watered again within the next 10-15 dies.
 
 **Wormsbane planted (rule 59, a wormsbane seed 158 used; 0x5e835).** `Location: ` and the crosshair (2238:28cc); no
 place chosen: `nowhere.` Else a new line, and from the active member farther than 1 tile a line to the place that
@@ -797,8 +804,11 @@ first inside); nothing: `nothing!`
 - A creature (342 and up): one is made at the party's place (1649:9c), its frame the held one's, its
   status 0x20 kept only if the held one has it; it moves to the first tile of the eight around the party it can
   stand on (104e:7); none and 7d1:416 refusing: `nothing!` and it is gone. The held one's quality 1-4 gives its
-  alignment (0x00, 0x20, 0x40, 0x60 in the actor flags) and is its worktype and combat mode; status 0x80 copied.
-  Then its name (47a:416, 1b09:4759); the held one and the dreamstuff are gone.
+  alignment (0x00, 0x20, 0x40, 0x60 in the actor flags) and is its worktype and combat mode; status 0x80 copied
+  (the actor's wild bit, md_ai.md). Then its name (47a:416, 1b09:4759); the held one and the dreamstuff are gone.
+  (No dreamstuff in the game's data holds a creature (checked over every level), and creatures cannot be carried or
+  moved into one, so in play this branch is never reached. The engine keeps the held one's bit 0x80 as it loads a
+  thing on the map's side (test `MD dream dreamstuff wild`); a creature in carried dreamstuff would lose it.)
 
 ### 3ao. The headgear, the heartstone, the mechanical man (rules 52, 65, 73)
 **The headgear (rule 52, headgear 296 On a dream machine 288 or 289; 0x5e2b7).** On 289 the 288 on its tile is the
@@ -861,7 +871,7 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 | 42 | any | — | 160 | 0x5ff82 | built §3ae |
 | 43 | — | — | 150 | 0x60e40 | built §3ak (md_scenes.md §4) |
 | 44 | — | — | 152 222 421 | 0x60e58 |yes, §3b |
-| 45 | — | — | 458 | 0x5ded3 | built §3ak (the dream machines: md_dream.md §2; not the metal woman's actor-5 talk) |
+| 45 | — | — | 458 | 0x5ded3 | built §3ak (the dream machines: md_dream.md §2; the metal woman with Sherman's talk 2026-12-11) |
 | 46 | 192 bare rollers | — | 144 | 0x5d42a | built §3al |
 | 47 | 240 heat ray gun, 241 freeze ray gun | — | 449 | 0x5ca20 | built (§3aj) |
 | 48 | 129 weed sprayer, 261 spray gun | — | 119 128 | 0x5e008 | built §3al (a readied gun's charges: 13e) |

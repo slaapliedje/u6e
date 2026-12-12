@@ -78,6 +78,22 @@ or 3 to 5 or 7; the power off: the lamp and the furnace in frame 5 or 7 back by 
   - With 1, on the coal only: a roll of 0-6 (26ce:27, the random range); 0: `The conveyor belt stops.`, both
     power flags cleared and 2b.
 
+### 2g. The steam jets (464; the time routine's sweep 2f80:25, the jet 0x572f0)
+Two stand beside the brass pipes by the boiler on level 4, at (20,43) and (34,45). Only while the underground
+power is on (actor 115's talk flag 0x04). The quality's high nibble is the jet's length in tiles (both 3), its
+low nibble a period; the quantity's bits 5-7 the direction (an eighth: DS:0xae and 0xb6), its low nibble a count
+(3 and 4). Each call of the sweep (with minutes passing):
+- a period above 0: a count above 0 goes down by 1; at 0 the jet fires and the count is the period again, so it
+  fires every period + 1 calls;
+- period 0: with a count above 0, it fires 1 time in count (26ce:27(1, count) = 1).
+**DOS's slip (md_deviations.md 27):** it tests the whole quantity byte, not its count: with period 0 a jet with
+any quantity fires at every call (both do, each turn), and with a period above 0 it clears the count and, unless
+its direction is 0, never fires again.
+**The jet (0x572f0):** its tiles from its place, one step at a time in its direction, length times; sound 25; the
+bolt routine (0xe453: one bolt to each of the tiles, each stopping at the first actor, breakable thing or bucket,
+drawn with tile 260); then each actor reached, and each thing reached that can be broken (100b:38e), takes 10-50
+(26ce:27, a roll each) as harm of kind 0 (7d1:1d64, md_combat.md §3g).
+
 ## 3. Per-game deltas -> RuleSet hooks
 Martian Dreams only.
 

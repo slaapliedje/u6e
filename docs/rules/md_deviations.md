@@ -43,15 +43,11 @@ back at each slip's site.
 | 24 | The M60 fires at any aim within range: at an open target the bullets fly and hit the actor there | md_combat.md §3l | The M60 fires only when something stands between it and the aim: at an open target nothing happens (a wall at the aim still breaks) |
 | 25 | A paralysed member's HP shows in palette 13 | md_screen.md §4 | A paralysed member's HP is never coloured: the colour routine sets palette 13 for paralysis first, then every later branch (poisoned, freezing, under 10 HP, gasping, flag 0x80, otherwise black) overwrites it |
 | 26 | A looped effect (the ambient sound of a furnace, a steam leak, a power cable...) repeats its record until it is stopped | md_sound_effects.md §2 | Builds the looped copy of the record (flag 0x08 added) on the play call's stack and hands the effect engine a pointer to it; the engine reads its flags and length again at every step, after the call has returned and the stack has been reused, so the loop runs on whatever is written there later. No DOS branch is kept: what it does depends on unrelated stack contents |
+| 27 | A steam jet (464) of period 0 fires 1 time in its count, one of a period above 0 every period + 1 calls | md_power.md §2g | Tests the whole quantity byte instead of its count: both jets fire every turn |
+| 28 | Dropping an unlit light (109, 111, 113, 115, 117) in a frame above 0 runs the time routine with no minutes | md_rest.md §10 | Compares the dropped thing's number, not its kind, with the unlit lights, so it almost never runs |
+| 29 | After Sherman's talk for the metal woman, the member in solo mode before it is in solo mode again | md_use.md §3ak | Puts back the solo member's slot number: when Sherman's slot came before it, the next member (or none) is put in solo mode |
 
 ## Not yet as DOS (to build)
 
-| What DOS does | Where | Ours meanwhile |
-|---|---|---|
-| The metal woman in the dream machine: when actor 0's kind is 5, actor 5's flag 0x04 and a talk with actor 5 before actor 6's | md_dream.md §2, md_use.md §3ak | Actor 6's talk only |
-| The raised horse trader (event 57) gets what his body holds (readied when its status had 0x40) | md_dream.md §11 | The body's contents are deleted |
-| While dreaming, the members stay in the party list after actor 0 (DOS makes actor 0 the acting slot) | md_dream.md §1 | The party is actor 0 alone; the members wait aside (a talk script sees a party of one) |
-| A creature imagined from dreamstuff copies the held one's status bit 0x80 | md_use.md §3an | Not copied |
-| Falling before the capsule's door is open, DOS quits to the DOS prompt and leaves its two lines on the text screen | md_combat.md §3m | The lines in the message area; a key ends the game and returns to the desktop (which would cover DOS's text at once) |
-| Waking also clears a table of 64 words (DS:-0x462a), opens a window (2238:0, 2238:49) and runs the time routine with no minutes (120e:a47) | md_combat.md §3m | Not read; not done |
-| The ending draws the Avatar's face as the saved objlist gives actor 1's shape, and skips the film (straight to About) when the objlist cannot be read | design/md_front_end.md §5h | Actor 1's shape as it is in play (the same once a game is saved); the film always plays |
+None (2026-12-11: the last rows, the dream's party list, the capsule fall's quit and the ending's Avatar picture,
+closed).
