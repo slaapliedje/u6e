@@ -61,7 +61,18 @@ low 11 bits). A tile with a mode is drawn as an outline: each of its pixels of c
 shapes) is drawn in the mode's colour, and every other pixel, its transparent ones included, is left as it was, so
 what lies under it shows through. A tile drawn in two halves (double width or height) has the mode on both.
 
-The same drawing, mode 2, is the obelisk's flash before a dream teleporter (md_dream.md §4a).
+Before the modes, an invisible thing is left out of the view altogether unless it is an actor of the party (actor
+flag 0x80) or the acting member has count C (the low nibble of the second byte, the berry of "sense of your spatial
+location") above 0. 41 bridge pieces (195) start invisible, so a bridge can be there unseen.
+
+The same drawing, mode 2, is the obelisk's flash before a dream teleporter (md_dream.md §4a); there the outlined
+copy is added on top of the obelisk (it is no Background tile, tileflags3 0x20), so its edges turn red.
+
+As built (2026-12-11): the invisible bit is kept with each thing from the save (the engine's `owned` byte, bit 1)
+and each actor's invisibility, freezing and charm from the engine's own flags. The outline is lit like the cell.
+Seen in a Falcon picture (the Avatar charmed in its seat, an invisible crate with berry C). Test hooks: `MD
+invisible thing hidden`, `MD berry C shows it red`, `MD berry B blue`, `MD charmed cyan`, `MD obelisk flash`, `MD
+look skips the invisible`.
 
 ## 3. The sky (the top border's window, x 32-143, y 2-12)
 Read from GAME.EXE (0xf39a), drawn each time the clock moves:

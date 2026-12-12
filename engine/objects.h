@@ -17,6 +17,8 @@
 #define OBJ_INV_MAX 256        /* distinct inventory stacks the avatar can hold */
 
 #define WOBJ_PARENT_NONE 0xFFFF   /* parent: not inside a container */
+#define WOBJ_OWNED 0x01
+#define WOBJ_INVIS 0x02
 
 typedef struct {
     uint16_t x, y, tile, obj_n;
@@ -28,7 +30,9 @@ typedef struct {
     uint8_t  quality;             /* per-object datum: KEY ID on locks/keys (objblk.md §2) */
     uint8_t  alive;               /* 1 = present ON the map (contained objects load 0) */
     uint8_t  dirty;               /* WOBJ_DIRTY_*: changed since load -> re-serialize on save (nuvie_save.md) */
-    uint8_t  owned;               /* 1 = status bit 0 clear: taking it from the surface is theft (usecode_use.md) */
+    uint8_t  owned;               /* bit 0 (WOBJ_OWNED): status bit 0 clear: taking it from the surface is theft
+                                   * (usecode_use.md); bit 1 (WOBJ_INVIS, Martian Dreams only): status bit 0x02,
+                                   * the thing is invisible (md_screen.md §2a) */
 } wobj_t;
 #define WOBJ_DIRTY_STATE   1      /* frame/quality/position changed (its save record exists: patch it) */
 #define WOBJ_DIRTY_DROPPED 2      /* placed on the map from the pack: its record is a CARRIED one (relocate it) */

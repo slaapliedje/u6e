@@ -77,7 +77,7 @@ The dream machine (the panel's case 4, md_use.md §3ak; the dream levers 2 and 3
 - **A dream teleporter (461)**: status & 0xe5 = 0: the plain kind: all temporaries removed and the move for scenes
   (md_levels.md §5) to (its quality, its quantity) on this level, in the mode of its frame; when an obelisk (292)
   stands north of the party it flashes first: drawn as a red outline (mode 2, md_screen.md §2a) on the view, shown,
-  and held 0.1 s (238,300 counts). Otherwise the special kind (§5).
+  and held 0.1 s (238,300 counts); built 2026-12-11. Otherwise the special kind (§5).
 - **462**: quality not 0: actor 0's whole object word becomes 319 for a female Avatar, 318 for a male one (frame 0);
   quality 0: actor 0's original word back (the far table of originals, entry 0).
 - **465**: its quality's low three bits, when not the turn already: the turn := that, sound 50, `You feel dizzy...`.
@@ -306,6 +306,6 @@ for a picture (SHOT.REQ).
 
 ## Status
 2026-12-11: built (§1-§11), `make check-md-use` passes; the panel seen in a dump (colour 7, the dream tiles, the
-berries, `HP:`). Not built (md_deviations.md): the obelisk turning before a plain teleporter, the metal woman's actor-5 talk (§2 panel), the body's
+berries, `HP:`). Not built (md_deviations.md): the metal woman's actor-5 talk (§2 panel), the body's
 contents for the raised horse trader (57), the members kept in DOS's party list while dreaming (the engine shows
 a party of one to the talk scripts too). NOT YET compared with DOS on screen.

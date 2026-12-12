@@ -87,7 +87,11 @@ DOS's effects go to whichever one driver CONFIG.SE names (rules/se_sound_effects
 | The tremor is rolled once per turn the party spends, and each of its frames is held 20 ms | se_sound_effects.md §5a | DOS rolls at each refresh of the view (about 50 call sites, no match in our engine) and shows the frames as fast as the view copies, about a frame on a period PC |
 
 ## Not yet as DOS (to build)
-None. (The song fades, the last row, were built 2026-12-11: formats/se_music.md §4.2.)
+| What DOS does | Where | Ours meanwhile |
+|---|---|---|
+| Actors in view are drawn as outlines by their status: an invisible member, a protected or charmed actor cyan, a cursed one or one in Motazz's frenzy blue, Spector, Huitlapacti and Zipactriotl shimmering until the Avatar's talk flag 0x04 | se_screen.md §2a | Drawn whole, as any actor |
+
+(The song fades were built 2026-12-11: formats/se_music.md §4.2.)
 
 ## Waiting on other items
 Read in DOS, not yet built, listed in the rule specs: SE's levels (item 11: the rope, the hole in the

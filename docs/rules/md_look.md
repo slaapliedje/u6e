@@ -16,7 +16,8 @@ Implemented in render/gamedemo.c (`md_look`, `md_look_pack`, `md_counted`, `md_g
 
 As SE (se_look.md §1): the cursor's tile; darkness says `You see darkness.`; an invisible thing (object status
 0x02) or an ignored one (tileflags3 0x10) gives the map tile instead, with its article, and off the map window
-`nothing!`. Looking at a thing that is counted (§4) with a count of 0 makes its count 1 first.
+`nothing!`. (The engine, 2026-12-11: an invisible thing or actor gives way to what is under it, as an ignored one
+does.) Looking at a thing that is counted (§4) with a count of 0 makes its count 1 first.
 
 ## 2. L)ook (0x4ed4)
 

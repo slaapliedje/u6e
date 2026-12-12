@@ -39,6 +39,18 @@ crosshair is drawn there.
 SCREEN.LZC's frame covers the window's outer half: the visible part is **x 8-167, y 16-159** (half of
 column 0 and of column 10 show; row 0 and row 10 do not). The frame stays drawn over the rest every frame.
 
+### 2a. Outlined actors (the view builder 0xdbb8; the VGA library SYSTEM.LZC item 0, entry +0x42)
+As Martian Dreams' (md_screen.md §2a): a drawing mode in the tile word's top bits draws only the tile's colour-0
+pixels, mode 1 (0x800) in colour 11, mode 2 (0x1000) in 12, mode 3 (0x1800) in 9, the rest left as it was. SE's view
+builder picks them from the object status byte (DS:0x329c) and, for actors (0-255), the actor flags (DS:0x6cf0):
+- Status 0x02 (invisible): a thing is not drawn at all; an actor only when it is in the party (flag 0x80), in mode 1.
+- Then, for actors, each later test winning: protected (flag 0x01) mode 1; cursed (status 0x40) mode 3; charmed
+  (status 0x04) mode 1; status 0x80 (Motazz's frenzy, se_ai.md §1) mode 3; and Spector (47), Huitlapacti (31) and
+  Zipactriotl (55), while the Avatar's talk flag 0x04 (DS:0x6efd) is clear, mode 3 or mode 1 at random (2b57:1f(1, 0))
+  each time the view is built, so they shimmer.
+- An evil actor (flag 0x20) would be mode 2 while a countdown at DS:0x27fb runs, but nothing ever sets that byte
+  (it is the second of two minute counters at DS:0x27fa; only the first is ever given a value): never seen.
+
 ## 3. The top border: sky and eyes
 Read from GAME.EXE (0x28e06), which builds the border's top strip (x 0-175, y 0-15) from tiles each time and
 copies it to the screen; t is the minute of the day.

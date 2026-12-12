@@ -48,8 +48,6 @@ back at each slip's site.
 
 | What DOS does | Where | Ours meanwhile |
 |---|---|---|
-| A plain dream teleporter with an obelisk (292) north of the party flashes the obelisk first: a red outline for 0.1 s | md_dream.md §4a, md_screen.md §2a | No flash |
-| Things in view are drawn as outlines by their status: invisible (0x02) red, status 0x01 blue while the acting member has eaten the berry of sensitivity to objects, a charmed actor cyan | md_screen.md §2a | Drawn as usual |
 | The metal woman in the dream machine: when actor 0's kind is 5, actor 5's flag 0x04 and a talk with actor 5 before actor 6's | md_dream.md §2, md_use.md §3ak | Actor 6's talk only |
 | The raised horse trader (event 57) gets what his body holds (readied when its status had 0x40) | md_dream.md §11 | The body's contents are deleted |
 | While dreaming, the members stay in the party list after actor 0 (DOS makes actor 0 the acting slot) | md_dream.md §1 | The party is actor 0 alone; the members wait aside (a talk script sees a party of one) |

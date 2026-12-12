@@ -554,6 +554,15 @@ static int            g_inlen;
 /* object verbs + inventory (look / get / use) */
 #define MAXWOBJ 12000
 static wobj_t         g_wobj[MAXWOBJ];      /* mutable world objects (alive flag)   */
+/* the theft bit of `owned`; only a program that carries MD keeps another bit there (WOBJ_INVIS) */
+#define OWNED(v)  (HAS_MD ? ((v)&WOBJ_OWNED) : (v))
+#define UNOWN(v)  do{ if(HAS_MD) (v)&=(uint8_t)~WOBJ_OWNED; else (v)=0; }while(0)
+static uint8_t        g_outline;            /* draw_cell: only the tile's colour-0 pixels, in this colour (MD's outlined things,
+                                             * md_screen.md §2a); 0 = drawn as usual */
+static uint8_t        g_md_see_b, g_md_see_c; /* MD: the acting member's berry counts B and C are above 0 (md_screen.md §2a) */
+static int16_t        g_md_flash=-1;        /* MD: the object flashing as a red outline (the obelisk, md_dream.md §4a) */
+static uint8_t        g_md_flash_seen;      /* (a test hook: the flash was drawn) */
+static uint16_t       g_outline_n; static uint8_t g_outline_last;   /* (test hooks: outlined cells drawn, the last colour) */
 static uint8_t        g_wtemp[MAXWOBJ/8];    /* bit set = created at runtime (no save record): freed, never reconciled */
 static objworld_t     g_ow;
 static const char    *g_looktbl[2048];     /* tile -> name (into the pack's blob)  */
@@ -4544,12 +4553,47 @@ int g_planar_verify = 0;                        /* gate the INV2/idle-light c2p 
  * (matching Nuvie's drawTopTile): <0 = draw regardless (actors); 0 = LOWER pass,
  * only non-foreground tiles; 1 = TOP pass, only Foreground/toptile tiles. The
  * Foreground decision is PER TILE (tileflags2 bit4), not per object. */
+/* MD: an actor's outline colour by its status (md_screen.md §2a), each later test winning: invisible red (12),
+ * freezing (status 0x01) blue (9) while the acting member has berry B, charmed cyan (11); 0 = drawn as usual */
+static int md_actor_outline(int a)
+{   int c=0; if(a<0||a>=U6_MAX_ACTORS) return 0;
+    if(g_ainvis[a]) c=12;
+    if(g_md_freeze[a] && g_md_see_b) c=9;
+    if(g_charm[a]) c=11;
+    return c; }
+/* MD: the acting member's berries B and C (md_screen.md §2a) for this view; a change redraws the whole view */
+static int use_actor(void);
+static void md_view_berries(void)
+{   int a=use_actor(), b=0, c=0;
+    if(a>=0&&a<16){ b=(g_md_berry[a][0]>>4)!=0; c=(g_md_berry[a][1]&0x0f)!=0; }
+    if(b!=g_md_see_b||c!=g_md_see_c){ g_md_see_b=(uint8_t)b; g_md_see_c=(uint8_t)c; g_tmp_valid=0; g_dm_valid=0; } }
+/* MD's outlined thing (md_screen.md §2a): only the tile's colour-0 pixels (its black edging), in g_outline's colour,
+ * lit as the cell is; everything else shows what is under it */
+static void draw_cell_outline(uint8_t*tmp,int T,int cvx,int cvy,int tile)
+{   const uint8_t*s=tile_px(tile); uint8_t ol[256]; int col=g_outline, Lc=0;
+    g_outline_n++; g_outline_last=(uint8_t)col;
+    if(g_predim && g_dim_smooth){ int vis=g_predim_vis[cvy*VT+cvx];
+        for(int r=0;r<16;r++){ int Y=cvy*16+r; uint8_t*dr=tmp+Y*T+cvx*16; const uint8_t*sr=s+r*16;
+            for(int c=0;c<16;c++) if(!sr[c]){ int Lp=vis?smooth_lp(cvx*16+c,Y,g_predim_light):0; dr[c]=g_darklut[Lp>>4][col]; } }
+        return; }
+    if(g_predim){ int cc=cvy*VT+cvx; Lc=g_predim_vis[cc]?g_predim_light[cc]:0; }
+    { uint8_t v=g_predim?g_darklut[Lc>>4][col]:(uint8_t)col; for(int k=0;k<256;k++) ol[k]=s[k]?TILE_TRANSPARENT:v; }
+#ifdef HAVE_RDR_ST
+    if(g_predim && g_native_planar){ int32_t pk=0x20000000|((int32_t)col<<17)|((int32_t)tile<<4)|(Lc>>4);   /* (apart from dim_tile's and dim_tile_d's keys) */
+        if(g_planar_static) rdr_pstatic_blit(pk,ol,cvx,cvy);
+        else if(!g_pd_dyngate || g_pd_dyngate[cvy*VT+cvx]) rdr_pdyn_cell(pk,ol,cvx,cvy); }
+#endif
+    if((!g_predim || g_chunky_dyn) && !g_planar_static)
+        for(int r=0;r<16;r++){ uint8_t*d=tmp+(cvy*16+r)*T+cvx*16; const uint8_t*o=ol+r*16;
+            for(int c=0;c<16;c++) if(o[c]!=TILE_TRANSPARENT) d[c]=o[c]; }
+}
 static void draw_cell(uint8_t*tmp,int T,int cvx,int cvy,int tile,int pass)
 {
     if(cvx<0||cvy<0||cvx>=VT||cvy>=VT||tile<0||tile>=2048) return;
     if(cvx<g_clip_x0||cvx>=g_clip_x1||cvy<g_clip_y0||cvy>=g_clip_y1) return;  /* band clip (incremental recompose) */
     if(g_pd_objgate && !g_pd_objgate[cvy*VT+cvx]) return;   /* incremental static objects: skip already-shifted clean cells */
     if(pass>=0 && ((g_tflags[tile]>>4)&1)!=pass) return;   /* tile belongs to other pass */
+    if(HAS_MD && g_outline){ draw_cell_outline(tmp,T,cvx,cvy,tile); return; }
     const uint8_t*src=0;
     if(g_predim && g_dim_smooth){                          /* SMOOTH-PREDIM: per-pixel bilinear dim-at-draw (chunky) */
         int cc=cvy*VT+cvx, vis=g_predim_vis[cc];           /* invisible cell -> black (Lp forced 0), matches ph3 vr test */
@@ -4870,6 +4914,7 @@ uint32_t g_phase[4]; static uint32_t g_pht;
  * so an anchor just off the right/bottom edge still has an in-view cell. draw_multi->draw_cell clips
  * the off-view anchor, drawing only the in-view bleed. (Without this the edge object vanishes on a
  * fresh build but persists in the scroll cache — the mode==11 dx=-1 mismatch.) */
+static int md_status1(int i);
 static void draw_view_objects(uint8_t*tmp,int T,int32_t left,int32_t top,int pass){
     /* pass 1 (foreground, redrawn every frame OVER actors) scans the sparse foreground-only index; the
      * lower pass (0) must still visit every object (it draws their non-foreground cells). */
@@ -4904,7 +4949,13 @@ static void draw_view_objects(uint8_t*tmp,int T,int32_t left,int32_t top,int pas
 #endif
                 { int dt=obj_tile(o), ot=(int)o->tile;             /* size + extra cells from the object's own tile when the anchor is a substituted frame */
                   int raw=(ot==TILE_SUNDIAL || (ot>=0&&ot<2048&&g_anim_idx[ot]>=0))?ot:dt;
-                  draw_multi(tmp,T,(int)vx,(int)vy,dt,raw,pass); }
+                  if(HAS_MD && IS_MD){ int ol=0;                   /* MD: hidden and outlined things (md_screen.md §2a) */
+                      if(o->owned&WOBJ_INVIS){ if(!g_md_see_c) continue; ol=12; }
+                      if(g_md_see_b && md_status1(bidx[k])) ol=9;
+                      g_outline=(uint8_t)ol; draw_multi(tmp,T,(int)vx,(int)vy,dt,raw,pass);
+                      if(bidx[k]==g_md_flash && !ol){ g_outline=12; draw_multi(tmp,T,(int)vx,(int)vy,dt,raw,pass); g_md_flash_seen=1; }   /* the obelisk: its edges red on top */
+                      g_outline=0; }
+                  else draw_multi(tmp,T,(int)vx,(int)vy,dt,raw,pass); }
             }
             if(bx==bx1) break;
         }
@@ -5529,6 +5580,7 @@ static void compose_map(const world_t*w)
 #endif
     g_view_has_anim=0;                              /* set by anim_tile/obj_tile if any in view */
     int32_t left=VPX(w)-VT/2, top=VPY(w)-VT/2;
+    if(IS_MD) md_view_berries();
     /* DIM-AT-DRAW (PREDIM): compute the per-cell light FIRST, then every tile/sprite draw sources its
      * pre-dimmed variant (draw_cell -> dim_tile) — the whole composite dims for free, actors included. */
     int predim = (g_light_style==LSTY_PREDIM || g_light_style==LSTY_PREDIM_DITHER || g_light_style==LSTY_SMOOTH_PREDIM);
@@ -5654,7 +5706,7 @@ static void compose_map(const world_t*w)
     }
     for(int i=0;i<U6_MAX_ACTORS;i++){
         if(i==1) continue;
-        if(g_ainvis[i]) continue;                    /* Invisibility: not drawn until Reveal / it wears off */
+        if(g_ainvis[i] && !(IS_MD && (g_md_see_c || is_party_member(i)))) continue;   /* Invisibility: not drawn until Reveal / it wears off (MD: berry C or one of the party sees it, md_screen.md §2a) */
         int ax,ay; if(!actor_pos(i,&ax,&ay)) continue;
         int32_t vx=((int32_t)ax-left)&(U6_SURFACE_TILES-1);
         int32_t vy=((int32_t)ay-top )&(U6_SURFACE_TILES-1);
@@ -5662,7 +5714,7 @@ static void compose_map(const world_t*w)
 #ifdef BENCH
         g_ph1_nact++;
 #endif
-        { int nt=npc_tile(i); draw_multi(tmp,T,(int)vx,(int)vy,anim_tile(nt),nt,-1); }} /* <=VT: a multi-tile
+        { int nt=npc_tile(i); if(IS_MD) g_outline=(uint8_t)md_actor_outline(i); draw_multi(tmp,T,(int)vx,(int)vy,anim_tile(nt),nt,-1); if(IS_MD) g_outline=0; }} /* <=VT: a multi-tile
                                               NPC anchored 1 cell off the right/bottom edge bleeds in (see
                                               draw_view_objects); draw_multi clips the off-view anchor */
     }
@@ -5673,7 +5725,7 @@ static void compose_map(const world_t*w)
       else { int aon=g_wko.avatar; at=(aon&&g_basetile)?(g_basetile[aon*2]|(g_basetile[aon*2+1]<<8)):0;
              if(at>0){ int b, tpd=npc_base_fc(at,&b);       /* his facing and gait, as npc_tile gives the others (it was always frame 0: north) */
                  if(tpd>=4) at=b+g_facing[1]*tpd+(g_amoved[1]?1+(g_walkf[1]&1):0); else if(tpd>=2) at=b+g_facing[1]*tpd+(g_walkf[1]&1); } }
-      if(at>0 && at<2048) draw_multi(tmp,T,VT/2-g_cam_dx,VT/2-g_cam_dy,at,at,-1); }
+      if(at>0 && at<2048){ if(IS_MD) g_outline=(uint8_t)md_actor_outline(1); draw_multi(tmp,T,VT/2-g_cam_dx,VT/2-g_cam_dy,at,at,-1); if(IS_MD) g_outline=0; } }
     SUB_ADD(g_ph1_actors);
     SUB_T(); draw_view_objects(tmp,T,left,top,1); SUB_ADD(g_ph1_fg);   /* foreground (pass 1) objects */
     if(g_veh_kind==431&&!g_avatar_hide){ static const int8_t RX_[4]={0,-1,0,1}, RY_[4]={1,0,-1,0}; int rvx=VT/2+RX_[g_veh_face&3], rvy=VT/2+RY_[g_veh_face&3];   /* the horse's other half */
@@ -9540,6 +9592,11 @@ static int use_under(int tx,int ty,int skip)
 {   for(int j=g_ow.nobjs-1;j>=0;j--){ const wobj_t*o=&g_wobj[j];
         if(j!=skip && o->alive && o->x==(uint16_t)tx && o->y==(uint16_t)ty && !(g_tflags3 && (g_tflags3[o->tile]&0x10))) return j; }
     return -1; }
+/* the next thing below object j on the tile that is not ignored; -1 = none */
+static int use_under_below(int tx,int ty,int j)
+{   for(j--;j>=0;j--){ const wobj_t*o=&g_wobj[j];
+        if(o->alive && o->x==(uint16_t)tx && o->y==(uint16_t)ty && !(g_tflags3 && (g_tflags3[o->tile]&0x10))) return j; }
+    return -1; }
 /* the first thing not ignored and not a dead actor's remains (an actor gives way to what is under it, se_look.md §5) */
 static int se_under(int tx,int ty)
 {   for(int j=g_ow.nobjs-1;j>=0;j--){ const wobj_t*o=&g_wobj[j];
@@ -10489,11 +10546,12 @@ static void present_cursor(void)
  * overscan). Triggered only when SHOT.REQ is staged on C:\ (absent in normal play).
  * Format (big-endian, written by the 68000): magic 'U6SH', u16 w, u16 h, then
  * 256*3 bytes RGB6 palette, then w*h index bytes (row-major, top-down). */
+static const char *g_shot_name="SHOT.DAT";
 static void dump_shot(void)
 {
     int32_t rl=0; void *req=TEST_REQ("SHOT.REQ",&rl);
     if(!req) return;                                   /* sentinel absent: no-op */
-    plat_file f=plat_fcreate("SHOT.DAT");
+    plat_file f=plat_fcreate(g_shot_name);
     if(f==PLAT_BADFILE) return;
     const int W=320, H=200;
     uint8_t hdr[8]={ 'U','6','S','H', (uint8_t)(W>>8),(uint8_t)W, (uint8_t)(H>>8),(uint8_t)H };
@@ -14704,7 +14762,7 @@ static int32_t level_decode(const uint8_t *d, int32_t n, int level, int reset_pa
                 o->x      = contained ? 0 : tmp[i].x;
                 o->y      = contained ? 0 : tmp[i].y;
                 o->qty    = tmp[i].quantity;
-                o->quality= tmp[i].quality; o->owned=(uint8_t)!(tmp[i].status&1);
+                o->quality= tmp[i].quality; o->owned=(uint8_t)((!(tmp[i].status&1)) | (IS_MD ? tmp[i].status&WOBJ_INVIS : 0));   /* MD: the invisible bit rides along */
                 o->parent = np; o->origin = WOBJ_PARENT_NONE;
                 o->alive  = (uint8_t)!contained;
                 o->dirty  = 0; }
@@ -14894,8 +14952,8 @@ static int theft_counts(const world_t*w,int idx){ return g_gl->theft ? g_gl->the
 static int u6_theft_counts(const world_t*w,int idx)
 {
     if(w->level!=0) return 0;
-    if(g_wobj[idx].owned) return 1;
-    for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].owned && g_wobj[j].parent!=WOBJ_PARENT_NONE && obj_in_tree(j,idx)) return 1;
+    if(OWNED(g_wobj[idx].owned)) return 1;
+    for(int j=0;j<g_ow.nobjs;j++) if(OWNED(g_wobj[j].owned) && g_wobj[j].parent!=WOBJ_PARENT_NONE && obj_in_tree(j,idx)) return 1;
     return 0; }
 static int theft_neutral(int i){ return g_atile[i]!=0xffff && !is_party_member(i) && g_ahp[i]>0 && !actor_hostile(i) && (int)g_actz[i]==g_cur_level; }
 static void theft_alarm(const world_t*w){
@@ -14908,8 +14966,8 @@ static void theft_alarm(const world_t*w){
         if(wt<0x80) wt_apply(i,0x13); else if(wt>0x86) wt_apply(i,0x9b); } }
 static void theft_done(world_t*w,int idx){
     sfx_play(13,0);
-    g_wobj[idx].owned=0;
-    for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].owned && g_wobj[j].parent!=WOBJ_PARENT_NONE && obj_in_tree(j,idx)) g_wobj[j].owned=0;
+    UNOWN(g_wobj[idx].owned);
+    for(int j=0;j<g_ow.nobjs;j++) if(OWNED(g_wobj[j].owned) && g_wobj[j].parent!=WOBJ_PARENT_NONE && obj_in_tree(j,idx)) UNOWN(g_wobj[j].owned);
     g_cg.karma=(int16_t)(g_cg.karma>1?g_cg.karma-1:0);
     int seen=0;
     for(int i=2;i<224 && !seen;i++){ int x,y; if(!theft_neutral(i) || !actor_pos(i,&x,&y)) continue;
@@ -17929,6 +17987,8 @@ static int md_look(world_t*w,int dx,int dy)
       if(vx>=0&&vx<VT&&vy>=0&&vy<VT&&!pl[vy*VT+vx]){ msgcat(n,"darkness."); return 0; } }
     int id=(dx||dy)?npc_at(w,tx,ty):(veh_aboard()?-1:use_actor());
     int idx=use_under(tx,ty,-1);
+    if(id>1 && g_ainvis[id]) id=-1;                                     /* an invisible one is not seen (md_look.md §1) */
+    while(idx>=0 && (g_wobj[idx].owned&WOBJ_INVIS)) idx=use_under_below(tx,ty,idx);   /* (use_under takes the top one: the highest index) */
     if(id>=0){
         if(id<=1){ msgcat(n,"Yourself"); return 1; }
         if(is_party_member(id)) actor_name(id,nm,sizeof nm);
@@ -20693,6 +20753,11 @@ static int md_obj_status(int i)
 {   for(int k=0;k<g_mdd_nt;k++) if(g_mdd_tst[k].i==i) return g_mdd_tst[k].st;
     { int32_t c; int k; if(!is_temp_obj(i) && g_wobj[i].dirty!=WOBJ_DIRTY_NEW && rec_locate(i,&c,&k,0)) return g_savetmpl[c+2+k*8]; }
     return 0; }
+/* status bit 0x01 of a thing (md_screen.md §2a): a temporary one's own, else the record's (the engine's `owned` bit) */
+static int md_status1(int i)
+{   if(i<0||i>=(int)g_ow.nobjs) return 0;
+    if(is_temp_obj(i)) return md_obj_status(i)&1;
+    return !(g_wobj[i].owned&WOBJ_OWNED); }
 static void md_obj_set_status(int i,int st)
 {   for(int k=0;k<g_mdd_nt;k++) if(g_mdd_tst[k].i==i){ g_mdd_tst[k].st=(uint8_t)st; return; }
     if(g_mdd_nt<8){ g_mdd_tst[g_mdd_nt].i=(int16_t)i; g_mdd_tst[g_mdd_nt].st=(uint8_t)st; g_mdd_nt++; } }
@@ -20914,6 +20979,9 @@ static int md_dream_step(world_t*w)
         case 461: { int st=md_obj_status(i)&0xe5;
                 if(st==0xa5 && g_ahp[1]<=4) return 0;
                 if(st) return md_dream_special(w,i,st);
+                { int ob=obj_idx_at(X,(Y-1)&255,292);       /* an obelisk north of the party flashes first: its edges red, 0.1 s (md_dream.md §4a) */
+                  if(ob>=0){ g_md_flash=(int16_t)ob; g_tmp_valid=0; g_dm_valid=0; g_md_flash_seen=0; compose_map(w); present_map(); md_pause(100);
+                      g_md_flash=-1; g_tmp_valid=0; g_dm_valid=0; } }
                 { int tx=o->quality, ty=o->qty&0xff, mode=se_frame(i); md_temps_clear(); md_dream_move(w,tx,ty,mode); }
                 return 1; }
         case 462: q=o->quality;
@@ -23209,7 +23277,7 @@ int main(int argc, char **argv)
             g_wobj[i].x=(uint16_t)((o[0]<<8)|o[1]); g_wobj[i].y=(uint16_t)((o[2]<<8)|o[3]);
             g_wobj[i].tile=(uint16_t)((o[4]<<8)|o[5]); g_wobj[i].obj_n=(uint16_t)((o[6]<<8)|o[7]);
             g_wobj[i].qty=(uint16_t)((o[8]<<8)|o[9]); g_wobj[i].quality=o[11];  /* key id on locks/keys */
-            g_wobj[i].owned=(uint8_t)!(o[10]&1);                   /* usecode_use.md (Theft) */
+            g_wobj[i].owned=(uint8_t)((!(o[10]&1)) | (IS_MD ? o[10]&WOBJ_INVIS : 0));   /* usecode_use.md (Theft); MD: the invisible bit */
             g_wobj[i].parent=(uint16_t)((o[12]<<8)|o[13]);
             g_wobj[i].origin=WOBJ_PARENT_NONE;                     /* set when SPILLED (save locator) */
             g_wobj[i].alive=(g_wobj[i].parent==WOBJ_PARENT_NONE);  /* contained: off-map until spilled */
@@ -25852,6 +25920,25 @@ int main(int argc, char **argv)
                     dbg_num("MD sfx ambient=", f[0]==22 && f[1]==-1 && f[2]==24);
                     #undef MDV
                     MD_POWER=pw; w.px=spx; w.py=spy; g_mdfx_amb=-1; g_mdfx_cur=-1; MDU(227,0,0); }
+                {   int a=use_actor(), t, sv0=a<16?g_md_berry[a][0]:0, sv1=a<16?g_md_berry[a][1]:0, okh, okc, okb, okk, okl, okf, ob;   /* outlined things (md_screen.md §2a) */
+                    int tx=(int)((w.px+1)&1023), ty=(int)w.py; uint8_t sc=g_charm[1];
+                    #define MDOL() do{ g_outline_n=0; g_outline_last=0; g_md_flash_seen=0; g_tmp_valid=0; g_dm_valid=0; compose_map(&w); }while(0)
+                    t=temp_obj_new(86,0,tx,ty,0); if(t>=0) g_wobj[t].owned|=WOBJ_INVIS; build_blocked();
+                    if(a<16){ g_md_berry[a][0]=0; g_md_berry[a][1]=0; }
+                    MDOL(); okh=t>=0 && g_outline_n==0;
+                    if(a<16) g_md_berry[a][1]=1; MDOL(); okc=g_outline_n>0 && g_outline_last==12;
+                    g_msg[0]=0; (void)md_look(&w,1,0); okl=strstr(g_msg,"crate")==0;
+                    { int32_t rl_=0; if(TEST_REQ("SHOT.REQ",&rl_)){ g_charm[1]=1; MDOL(); present_map(); g_shot_name="SHOTOL.DAT"; dump_shot(); g_shot_name="SHOT.DAT"; g_charm[1]=sc; } }   /* a picture: the crate red, the Avatar cyan */
+                    if(t>=0){ g_wobj[t].owned&=(uint8_t)~WOBJ_INVIS; md_obj_set_status(t,0x01); }
+                    if(a<16){ g_md_berry[a][1]=0; g_md_berry[a][0]=0x10; } MDOL(); okb=g_outline_n>0 && g_outline_last==9;
+                    if(a<16) g_md_berry[a][0]=0; g_charm[1]=1; MDOL(); okk=g_outline_n>0 && g_outline_last==11; g_charm[1]=sc;
+                    if(t>=0) obj_destroy(t);
+                    ob=temp_obj_new(292,3,tx,ty,0); build_blocked(); g_md_flash=(int16_t)ob; MDOL(); okf=ob>=0 && g_md_flash_seen && g_outline_last==12; g_md_flash=-1;
+                    if(ob>=0) obj_destroy(ob);
+                    if(a<16){ g_md_berry[a][0]=(uint8_t)sv0; g_md_berry[a][1]=(uint8_t)sv1; } build_blocked(); MDOL();
+                    #undef MDOL
+                    dbg_num("MD invisible thing hidden=", okh); dbg_num("MD berry C shows it red=", okc); dbg_num("MD look skips the invisible=", okl);
+                    dbg_num("MD berry B blue=", okb); dbg_num("MD charmed cyan=", okk); dbg_num("MD obelisk flash=", okf); }
                 MDU(181,2,0); (void)md_use_map(g); dbg_num("MD use gate=", se_frame(g)==1 && g_wobj[g].x==(uint16_t)((ox+1)&1023));
                 MDU(69,0,0); (void)md_use_map(g); dbg_num("MD use can't be used=", strstr(g_msg,"pitchfork can't be used.")!=0);
                 MDU(267,0,0); (void)md_use_map(g); dbg_num("MD use shovel asks On=", g_next_verb=='X' && g_se_on==SEON_MD); g_next_verb=0; g_se_on=0;
