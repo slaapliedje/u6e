@@ -51,6 +51,10 @@ builder picks them from the object status byte (DS:0x329c) and, for actors (0-25
 - An evil actor (flag 0x20) would be mode 2 while a countdown at DS:0x27fb runs, but nothing ever sets that byte
   (it is the second of two minute counters at DS:0x27fa; only the first is ever given a value): never seen.
 
+As built (2026-12-11), with Martian Dreams' drawing (md_screen.md §2a). The shimmer's coin is the view's own, not the
+game's dice, since our view is built more often than DOS's and drawing must not change play. Test hooks: `SE outline
+none`, `SE outline protected cyan`, `SE outline cursed blue`, `SE outline frenzy blue`.
+
 ## 3. The top border: sky and eyes
 Read from GAME.EXE (0x28e06), which builds the border's top strip (x 0-175, y 0-15) from tiles each time and
 copies it to the screen; t is the minute of the day.

@@ -4561,6 +4561,21 @@ static int md_actor_outline(int a)
     if(g_md_freeze[a] && g_md_see_b) c=9;
     if(g_charm[a]) c=11;
     return c; }
+/* SE: an actor's outline colour (se_screen.md §2a), each later test winning: an invisible member, protected (Aphazz)
+ * cyan (11); cursed blue (9); charmed cyan; Motazz's frenzy blue; Spector, Huitlapacti and Zipactriotl blue or cyan at
+ * random each time the view is built until the Avatar's talk flag 0x04. (The coin is the view's own, not the game's
+ * dice: our view is built more often than DOS's, and drawing must not change play.) */
+static uint16_t g_shim=1;
+static int se_actor_outline(int a)
+{   int c=0; if(a<0||a>=U6_MAX_ACTORS) return 0;
+    if(g_ainvis[a]) c=11;
+    if(g_se_prot[a]) c=11;
+    if(g_curse[a]) c=9;
+    if(g_charm[a]) c=11;
+    if(g_se_wild[a]) c=9;
+    if((a==31||a==47||a==55) && !(g_cg.talk_flags[1]&0x04)){ g_shim=(uint16_t)(g_shim*25173u+13849u); c=(g_shim&0x100)?9:11; }
+    return c; }
+static int actor_outline(int a){ return IS_MD?md_actor_outline(a):IS_SE?se_actor_outline(a):0; }
 /* MD: the acting member's berries B and C (md_screen.md §2a) for this view; a change redraws the whole view */
 static int use_actor(void);
 static void md_view_berries(void)
@@ -4593,7 +4608,7 @@ static void draw_cell(uint8_t*tmp,int T,int cvx,int cvy,int tile,int pass)
     if(cvx<g_clip_x0||cvx>=g_clip_x1||cvy<g_clip_y0||cvy>=g_clip_y1) return;  /* band clip (incremental recompose) */
     if(g_pd_objgate && !g_pd_objgate[cvy*VT+cvx]) return;   /* incremental static objects: skip already-shifted clean cells */
     if(pass>=0 && ((g_tflags[tile]>>4)&1)!=pass) return;   /* tile belongs to other pass */
-    if(HAS_MD && g_outline){ draw_cell_outline(tmp,T,cvx,cvy,tile); return; }
+    if((HAS_MD||HAS_SE) && g_outline){ draw_cell_outline(tmp,T,cvx,cvy,tile); return; }
     const uint8_t*src=0;
     if(g_predim && g_dim_smooth){                          /* SMOOTH-PREDIM: per-pixel bilinear dim-at-draw (chunky) */
         int cc=cvy*VT+cvx, vis=g_predim_vis[cc];           /* invisible cell -> black (Lp forced 0), matches ph3 vr test */
@@ -5706,7 +5721,7 @@ static void compose_map(const world_t*w)
     }
     for(int i=0;i<U6_MAX_ACTORS;i++){
         if(i==1) continue;
-        if(g_ainvis[i] && !(IS_MD && (g_md_see_c || is_party_member(i)))) continue;   /* Invisibility: not drawn until Reveal / it wears off (MD: berry C or one of the party sees it, md_screen.md §2a) */
+        if(g_ainvis[i] && !((IS_MD && g_md_see_c) || ((IS_MD||IS_SE) && is_party_member(i)))) continue;   /* Invisibility: not drawn until Reveal / it wears off (MD: berry C or one of the party sees it, md_screen.md §2a) */
         int ax,ay; if(!actor_pos(i,&ax,&ay)) continue;
         int32_t vx=((int32_t)ax-left)&(U6_SURFACE_TILES-1);
         int32_t vy=((int32_t)ay-top )&(U6_SURFACE_TILES-1);
@@ -5714,7 +5729,7 @@ static void compose_map(const world_t*w)
 #ifdef BENCH
         g_ph1_nact++;
 #endif
-        { int nt=npc_tile(i); if(IS_MD) g_outline=(uint8_t)md_actor_outline(i); draw_multi(tmp,T,(int)vx,(int)vy,anim_tile(nt),nt,-1); if(IS_MD) g_outline=0; }} /* <=VT: a multi-tile
+        { int nt=npc_tile(i); if(IS_MD||IS_SE) g_outline=(uint8_t)actor_outline(i); draw_multi(tmp,T,(int)vx,(int)vy,anim_tile(nt),nt,-1); if(IS_MD||IS_SE) g_outline=0; }} /* <=VT: a multi-tile
                                               NPC anchored 1 cell off the right/bottom edge bleeds in (see
                                               draw_view_objects); draw_multi clips the off-view anchor */
     }
@@ -5725,7 +5740,7 @@ static void compose_map(const world_t*w)
       else { int aon=g_wko.avatar; at=(aon&&g_basetile)?(g_basetile[aon*2]|(g_basetile[aon*2+1]<<8)):0;
              if(at>0){ int b, tpd=npc_base_fc(at,&b);       /* his facing and gait, as npc_tile gives the others (it was always frame 0: north) */
                  if(tpd>=4) at=b+g_facing[1]*tpd+(g_amoved[1]?1+(g_walkf[1]&1):0); else if(tpd>=2) at=b+g_facing[1]*tpd+(g_walkf[1]&1); } }
-      if(at>0 && at<2048){ if(IS_MD) g_outline=(uint8_t)md_actor_outline(1); draw_multi(tmp,T,VT/2-g_cam_dx,VT/2-g_cam_dy,at,at,-1); if(IS_MD) g_outline=0; } }
+      if(at>0 && at<2048){ if(IS_MD||IS_SE) g_outline=(uint8_t)actor_outline(1); draw_multi(tmp,T,VT/2-g_cam_dx,VT/2-g_cam_dy,at,at,-1); if(IS_MD||IS_SE) g_outline=0; } }
     SUB_ADD(g_ph1_actors);
     SUB_T(); draw_view_objects(tmp,T,left,top,1); SUB_ADD(g_ph1_fg);   /* foreground (pass 1) objects */
     if(g_veh_kind==431&&!g_avatar_hide){ static const int8_t RX_[4]={0,-1,0,1}, RY_[4]={1,0,-1,0}; int rvx=VT/2+RX_[g_veh_face&3], rvy=VT/2+RY_[g_veh_face&3];   /* the horse's other half */
@@ -27545,6 +27560,15 @@ int main(int argc, char **argv)
               obj_destroy(o_); o_=persist_obj_new(188,1,ex,ey,0); { int c=persist_obj_new(72,0,ex,ey,0); if(c>=0){ g_wobj[c].alive=0; g_wobj[c].parent=(uint16_t)o_; } } build_blocked();
               g_msg[0]=0; (void)do_look(&w,ddx,ddy); dbg_num("SE look shut crate=", strstr(g_msg,"crate.")!=0 && strstr(g_msg,"Searching")==0);
               obj_destroy(o_); build_blocked(); g_msg[0]=0; (void)do_look(&w,ddx,ddy); dbg_num("SE look map=", strncmp(g_msg,"You see ",8)==0 && strstr(g_msg,"Searching")==0);
+              {   uint8_t sp=g_se_prot[1], sc=g_curse[1], sw=g_se_wild[1], sk=g_charm[1]; int ok0, okp, okc, okw;   /* outlines (se_screen.md §2a) */
+                  #define SEOL() do{ g_outline_n=0; g_outline_last=0; g_tmp_valid=0; g_dm_valid=0; compose_map(&w); }while(0)
+                  g_se_prot[1]=0; g_curse[1]=0; g_se_wild[1]=0; g_charm[1]=0; SEOL(); ok0=g_outline_n==0;
+                  g_se_prot[1]=1; SEOL(); okp=g_outline_n>0 && g_outline_last==11;
+                  g_curse[1]=3; SEOL(); okc=g_outline_n>0 && g_outline_last==9;
+                  g_curse[1]=0; g_se_prot[1]=0; g_se_wild[1]=1; SEOL(); okw=g_outline_n>0 && g_outline_last==9;
+                  g_se_prot[1]=sp; g_curse[1]=sc; g_se_wild[1]=sw; g_charm[1]=sk; SEOL();
+                  #undef SEOL
+                  dbg_num("SE outline none=", ok0); dbg_num("SE outline protected cyan=", okp); dbg_num("SE outline cursed blue=", okc); dbg_num("SE outline frenzy blue=", okw); }
               o_=persist_obj_new(249,0,ex,ey,0); { int c=persist_obj_new(72,0,ex,ey,0); if(c>=0){ g_wobj[c].qty=2; g_wobj[c].alive=0; g_wobj[c].parent=(uint16_t)o_; } } build_blocked();
               { int b0=objworld_count(&g_ow,249), s0=g_astr[1]; g_astr[1]=250; g_msg[0]=0; (void)do_verb(&w,'G',ddx,ddy); int k=use_under(ex,ey,-1);
                 dbg_num("SE get body=", strstr(g_msg,"Searching the body, you find 2 diamonds.")!=0 && objworld_count(&g_ow,249)==b0+1 && k>=0 && g_wobj[k].obj_n==72);
