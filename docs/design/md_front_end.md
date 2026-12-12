@@ -622,7 +622,7 @@ counts, about 12.4, 7.5, 13.5, 7.6, 6.5 + 6.2 and 11.5 s.
   "Takedamage", "Givedam"), then the opening's and the introduction's notes on channels 1-8.
 
 ## 9. Not built yet (order of work)
-1. The coils' crackle and the blast's sound; a song's fade (a cut in ours, for SE too); SUPERTM's exact rule for a
+1. The coils' crackle and the blast's sound; SUPERTM's exact rule for a
    turned shape's pixels (5a), which the introduction, the opening and the ending also use.
 2. GAME.EXE's scenes in play (MIDGAME1-D) and the game's songs (MUSIC.LZC on MIDI out and the PSG, as SE's); the
    morning tune after a rest (md_rest.md). (Built 2026-12-11, md_scenes.md.)

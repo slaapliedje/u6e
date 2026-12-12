@@ -27,6 +27,8 @@ void sesfx_stop_handle(int handle);               /* §3.6 stop one (by handle),
 void sesfx_stop_all(void);                        /* §3.6 stop-all */
 void sesfx_tick(void);                            /* the 60 Hz tick, after the song's events (§3.4) */
 int  sesfx_sounding(void);                        /* any effect slot in use */
+void sesfx_music_master(int m);                   /* (interrupt level) the song's master volume, 0x100 = unity: its
+                                                     volumes (controller 7) again, scaled (formats/se_music.md §3.6, §4.2) */
 void sesfx_forget(void);                          /* everything was silenced outside (song stop): clear the slots
                                                    * and the ownership without output; call with the interrupt off */
 

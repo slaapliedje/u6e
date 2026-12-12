@@ -322,6 +322,8 @@ static uint8_t *g_fxbank;  static int32_t g_fxn, g_fxsongs;  static const uint8_
 static int8_t   g_fxlut[256];       /* sample -> sample at the playing song's balance (plat_dma_fx_song) */
 static int32_t g_mix_to = -1;       /* ring offset the mixing has reached (-1 = restart at the play position) */
 static uint16_t g_fx_age;
+static volatile int16_t g_mgain = 256;   /* the song's level (plat_dma_music_gain): the music in the ring is scaled as it is mixed ahead */
+void plat_dma_music_gain(int g){ g_mgain = (int16_t)(g < 0 ? 0 : g > 256 ? 256 : g); }
 
 static uint32_t be32(const uint8_t *b){ return ((uint32_t)b[0]<<24)|((uint32_t)b[1]<<16)|((uint32_t)b[2]<<8)|b[3]; }
 int plat_dma_fx_load(const char *path)
@@ -386,7 +388,8 @@ void plat_dma_fx_stop(int handle)
 /* mix ahead of the DMA: up to LEAD samples past the play position (~25 ms; the interrupt comes every ~4 ms) */
 void plat_dma_fx_isr(void)
 {
-    if(!g_playing || !g_fxbank) return;
+    int gain = g_mgain;
+    if(!g_playing || (!g_fxbank && gain >= 256)) return;
     volatile uint8_t *r = (volatile uint8_t *)0xFFFF8900UL;
     uint32_t a = ((uint32_t)r[0x09]<<16) | ((uint32_t)r[0x0B]<<8) | r[0x0D];
     int32_t cur = (int32_t)(a - (uint32_t)g_ring), RS = (int32_t)g_ring_size;
@@ -395,6 +398,10 @@ void plat_dma_fx_isr(void)
     int32_t ahead = g_mix_to < 0 ? -1 : g_mix_to - cur; if(ahead < 0 && g_mix_to >= 0) ahead += RS;
     if(g_mix_to < 0 || ahead > RS/2){ g_mix_to = cur; ahead = 0; }     /* (re)start, or the play position overtook us */
     int32_t cnt = lead - ahead; if(cnt <= 0) return;
+    if(gain < 256){ int32_t pos = g_mix_to, left = cnt;            /* a fade: the song's samples ahead, scaled first */
+        while(left > 0){ int32_t run = RS - pos; if(run > left) run = left;
+            int8_t *d = (int8_t *)g_ring + pos; for(int32_t j=0;j<run;j++) d[j] = (int8_t)((d[j] * gain) >> 8);
+            pos += run; if(pos >= RS) pos = 0; left -= run; } }
     for(int k=0;k<FXV;k++){
         volatile fxv_t *vp = &g_fxv[k]; const int8_t *p = vp->p; if(!p) continue;
         int32_t i = vp->i, n = vp->n, pos = g_mix_to, left = cnt; int fade = vp->fade;
@@ -413,6 +420,7 @@ void plat_dma_fx_isr(void)
 
 void plat_dma_music_stop(void){
     for(int k=0;k<FXV;k++) g_fxv[k].p = 0;
+    g_mgain = 256;
     g_mix_to = -1;
     if(g_playing){
         if(g_is_falcon){

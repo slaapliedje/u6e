@@ -7,7 +7,7 @@ register is deviations.md.
 > Provenance
 > - Derived from: reading SE's GAME.EXE. The rule specs named in each row cite the routines read.
 > - Validated by: `make check-se-use` checks each fix below.
-> - Last updated: 2026-11-27 (slip 30 confirmed by the user; slip 31, the menu's song, the user's choice)
+> - Last updated: 2026-12-11 (the song fades built: no row left to build)
 
 ## Fixed by the user's choice (2026-11-12; slips 22-28 2026-11-13): DOS's own slips we don't copy
 
@@ -87,9 +87,7 @@ DOS's effects go to whichever one driver CONFIG.SE names (rules/se_sound_effects
 | The tremor is rolled once per turn the party spends, and each of its frames is held 20 ms | se_sound_effects.md §5a | DOS rolls at each refresh of the view (about 50 call sites, no match in our engine) and shows the frames as fast as the view copies, about a frame on a period PC |
 
 ## Not yet as DOS (to build)
-| What DOS does | Where | Ours meanwhile |
-|---|---|---|
-| A song gives way to the next with a fade (15-120 ticks: the place's songs, combat's, the front end's) | formats/se_music.md §4.2-4.3 | Cut at once, the next started (MD's front end does the same: md_deviations.md) |
+None. (The song fades, the last row, were built 2026-12-11: formats/se_music.md §4.2.)
 
 ## Waiting on other items
 Read in DOS, not yet built, listed in the rule specs: SE's levels (item 11: the rope, the hole in the

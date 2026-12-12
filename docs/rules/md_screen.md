@@ -74,8 +74,9 @@ Each view of the top box first fills it and draws two corner tiles over the fram
   ending at x 303.
 - **The HP's colour** (GAME.EXE 0x20773; the colour table DS:0x810): poisoned palette 4; else freezing 15; else
   under 10 HP 12; else gasping for air 9; else (not the Avatar) status-2 flag 0x80 1; else black. GAME.EXE also
-  tests paralysis (13) first, but every later branch overwrites the colour, so it never shows (a slip whose
-  intent is not clear: md_deviations.md, open; we do as DOS).
+  tests paralysis (13) first, but every later branch overwrites the colour, so it never shows. SLIP (intent
+  built, the user's call 2026-12-11; md_deviations.md slip 25): the engine shows paralysis in 13 before the
+  other tests. DOS branch: never shown.
 - **Status page** (GAME.EXE 0x20b61): the name centred on text row 0 (column (17 - length)/2); the face routine's
   picture with x 185, y 16 (§5: the backdrop at (186,18), the face at (185,18)); from column 10, rows 1-8:
   `STR:`, `DEX:`, `INT:` (values in column 14), `HP:` and the HP in 3 places coloured as in the list, `HM:` and the

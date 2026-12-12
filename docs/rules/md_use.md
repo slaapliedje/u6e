@@ -359,7 +359,8 @@ sound 31, `The drill's power is connected.` (`Aargh!` if no object is free.)
   is fastened.`
 - DOS then tests for a cabinet of quality 4, to set actor 116's talk flag 0x08 (and, with its flag 0x01, actor
   96's flag 0x04), as two other repairs set 116's 0x04 and 0x10; but it tests the panel's old quality (1), so
-  this never happens. An open question for the user (md_deviations.md, open 1); the engine does as DOS.
+  this never happens. SLIP (intent built, the user's call 2026-12-11; md_deviations.md slip 22): the engine sets
+  them when the cabinet's quality is 4. DOS branch: never.
 
 ### 3y. The track (rule 7: the sledge hammer 52 On the replacement track 404 To the broken track 405; handler 0x5b649)
 Sound 32, `Which section of rail needs fixing -` (so, as DOS prints it after both targets), the replacement
@@ -373,7 +374,8 @@ track is gone and the broken track becomes a track (414) in the same frame.
 - The Avatar without rubber gloves (38) readied: a flash on the Avatar (7d1:126d) and a wound of 0 to half
   the most hit points (7d1:1d64); then, if actor 2 is within 5 tiles (2f83:2a), actor 2's flag 0x04 set and
   actor 2's conversation held, after which DOS leaves actor 2 only flag 0x04 (`and 4`: the rest of the
-  flags are lost; an open question, md_deviations.md open 2).
+  flags are lost). SLIP (intent built, the user's call 2026-12-11; md_deviations.md slip 23): the engine clears
+  0x04 again and keeps the rest, as the member's talk above puts its 0x10 back. DOS branch: `and 4`.
 - Else: sound 31, the spool used up, the surface power on (md_power.md §2c) and its scene (2f75:48, item 13h).
 
 ### 3aa. Words on what a thing is for (rules 9 and 64; handler 0x5bbfe)

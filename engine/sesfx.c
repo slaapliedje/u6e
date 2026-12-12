@@ -17,6 +17,8 @@ static const music_backend_t *g_mo, *g_fo;
 static uint8_t own[16];                 /* 0 nobody, 1 the music, 2 an effect */
 static uint8_t prio[16];
 static int16_t mprog[16], mvol[16], mpan[16], lastprog[16];   /* the music's remembered program, volume, pan; last program sent */
+static uint16_t mmaster = 256;          /* the song's master volume (0x100 = unity): its controller 7 is scaled by it */
+static int mv(int v){ return mmaster>=256 ? v : (int)(((uint32_t)v*mmaster)>>8); }
 static uint8_t fl[8], nf, ul[8], nu;    /* the free and used lists (channels 1-8), oldest first */
 
 typedef struct { uint8_t used, ch, key, vol, pan, prio; int16_t handle, left; const sesfx_desc_t *st; } slot_t;
@@ -35,7 +37,7 @@ static void to_free(int c){ lremove(ul,&nu,c); lremove(fl,&nf,c); fl[nf++]=(uint
 
 void sesfx_init(const music_backend_t *mo, const music_backend_t *fo)
 {
-    g_mo=mo; g_fo=fo; nf=nu=0; qh=qt=0;
+    g_mo=mo; g_fo=fo; nf=nu=0; qh=qt=0; mmaster=256;
     for(int c=0;c<16;c++){ own[c]=0; prio[c]=0; mprog[c]=mvol[c]=mpan[c]=lastprog[c]=-1; }
     for(int c=1;c<=8;c++) fl[nf++]=(uint8_t)c;
     for(int i=0;i<32;i++) sl[i].used=0; ns=0;
@@ -54,7 +56,7 @@ static int claim(int c)
     if(own[c]==2) return 0;
     if(own[c]==0){ cut_music(c);
         if(mprog[c]>=0 && lastprog[c]!=mprog[c] && g_mo->program){ g_mo->program(c,mprog[c]); lastprog[c]=mprog[c]; }
-        if(mvol[c]>=0) ctl(g_mo,c,7,mvol[c]);
+        if(mvol[c]>=0) ctl(g_mo,c,7,mv(mvol[c]));
         if(mpan[c]>=0) ctl(g_mo,c,10,mpan[c]);
         own[c]=1; }
     to_used(c,0);
@@ -64,7 +66,10 @@ static void g_program(int c,int p){ int k=claim(c); mprog[c&15]=(int16_t)p; if(k
 static void g_on(int c,int n,int v){ if(claim(c)) g_mo->note_on(c,n,v); }
 static void g_off(int c,int n){ if(claim(c)) g_mo->note_off(c,n); }
 static void g_control(int c,int cc,int v){ if(cc==7) mvol[c&15]=(int16_t)v; else if(cc==10) mpan[c&15]=(int16_t)v;
-    if(claim(c)) ctl(g_mo,c,cc,v); }
+    if(claim(c)) ctl(g_mo,c,cc,cc==7?mv(v):v); }
+void sesfx_music_master(int m)
+{   mmaster=(uint16_t)(m<0?0:m>256?256:m);
+    for(int c=1;c<16;c++) if(mvol[c]>=0 && (c>8 || own[c]==1)) ctl(g_mo,c,7,mv(mvol[c])); }   /* (the channels the music holds; 10 always) */
 static void g_bend(int c,int l,int m){ if(claim(c) && g_mo->bend) g_mo->bend(c,l,m); }
 static void g_reset(void)
 {   if(g_mo->control){ for(int c=0;c<16;c++) if(own[c]!=2) g_mo->control(c,123,0); }

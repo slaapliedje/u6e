@@ -13,7 +13,7 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md items 4 and 6
 > - Tools        : objdump -m i8086; LOOK.LZC for the names
 > - Validated by : `make combattest` (the tables and the rolls), `make check-se-use` (readying)
 > - Confidence   : probable (read, not yet seen running)
-> - Last updated : 2026-11-13
+> - Last updated : 2026-12-11
 
 ## 1. Readying (0xf404)
 
@@ -139,6 +139,12 @@ What it uses (the attacker's pack):
 - **A lit torch on a web** makes a fire (242) on the web's tile (0xa5d:0xeb6, status 0x20).
 - **Otherwise** (0x1b234): a weapon of damage d from 2 to 254 rolls 1-d; the defender's armour class a,
   when over 0, takes 1-a off. Nothing left: `<Name> grazed.`. Otherwise the blow lands.
+- **Combat forced** (0x1b2d7, before the wound): a blow that lands, from an attacker with actor flag 0x20
+  (hostile) on a defender with flag 0x80 (a party member), while the party is not in combat (DS:0x2860 = 0)
+  and no one acts alone (DS:0x2861 = 0xff), starts combat (0x1dac8): combat mode on; each party member
+  without flag 0x04 (DS:0x329c) takes the combat worktype; the combat icons (tiles 0x177, 0x178 at 64,0 and
+  80,0); its song: fade to 7 over 15 ticks, wait for 7, queue 8 (formats/se_music.md §5.3). Built
+  2026-12-11.
 - A creature with flag 0x40 poisons with a blow that lands, 1 time in 4, unless the defender is
   protected (actor status 0x01, as U6's protection) or immune (0x1810d: an actor whose own kind is
   the tyrannosaurus 294 or an apatosaurus 286/287, and actors 11, 25, 31, 33, 35, 47 and 55):

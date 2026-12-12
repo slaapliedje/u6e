@@ -38,8 +38,9 @@ each (DS:0x189e by song). The song playing is DS:0x16da (-1 none).
 
 ## 2. Playing a song (0x1fc44)
 Only with music on (DS:0xd6). Song -1: a fade over 60 ticks, then none. With none playing: the song starts at once.
-Another song playing: a crossfade over 60 ticks to the new one. The same song: started again only when it has
-ended (DS:0x2e23). The engine cuts where DOS fades (as SE's).
+Another song playing: a fade over 60 ticks (2710:1a8e: the song playing fades out, then the new one starts at
+full volume; not a crossfade), the song number the new one's from the call on. The same song: started again only
+when it has ended (DS:0x2e23). The fade itself is SE's (formats/se_music.md §4.2); built 2026-12-11.
 
 "Then" below is DOS's queue (0x2710:0x1afa): the second song starts when the first ends.
 
@@ -50,7 +51,7 @@ start, every level change, after the scenes, after the sound comes on (§3g), an
 (0x138fe): so day and night change songs on the hour, and a song that has ended starts again.
 
 **b. Combat begun (combat on, 0x7ecb, calls 0x1ffe5):** the tide set to 0. On the surface: song 6, then 8.
-Levels 2 and 3: song 13; other levels: 14 (each by the crossfade). **Forced** (0xd9bf, combat on when a foe
+Levels 2 and 3: song 13; other levels: 14 (each by the fade, 2710:1a8e with 60). **Forced** (0xd9bf, combat on when a foe
 attacks the party, md_ai.md; SE's 0x1dac8): the same with 7 in place of 6.
 
 **c. The tide (DS:0x6be):** when an actor dies in combat mode (0x9300): a party member sets it to -1; a hostile
@@ -61,7 +62,7 @@ at once, then 8.
 
 **d. Combat over (0x80f7 calls 0x1fe6a with the tide, then the tide is 0):** below the surface the place's song.
 On the surface: tide below 0: song 11 at once, then the place's song; above 0: 12, then the place's song; 0: the
-crossfade to the place's song.
+fade over 60 to the place's song (0x1fefc).
 
 **e. The morning tune (0x1fd5e, flag):** with the flag, or on the surface from 5:00 to 11:59: song 4 at once, then
 0. Its callers: waking after the night in the tent (md_rest.md §9), a member waking from the dream machine's
@@ -73,8 +74,17 @@ song. Called by the talk events 53, 55, 101, 102, 104 and at 0x16c61.
 **g. Sound off and on (0x14661):** off: song -1. On: in combat song 8 and the tide check (§3c); else the place's
 song.
 
-**h. The scenes** (md_scenes.md): Raxachk's and Kansas's stop the song first (-1); the second dream starts 15;
-the ending 12; the first dream plays 3 at its second scene. After the others the place's song.
+**h. The scenes** (md_scenes.md): Raxachk's and Kansas's fade the song out first (-1); the second dream starts 15;
+the ending 12; the first dream plays 3 at its second scene (all through §2). After the others the place's song.
+
+**i. A level change** (0x15da9, md_levels.md §2 step 3): song -1 after the place update, before the gather; the
+place's song when the party has arrived.
+
+**j. The leader's fall** (0x2027f, md_combat.md §3m): the song fades out over 90 ticks (2710:14a6), the words,
+the dark; then song 11 at once and the place's song behind it, the song number the place's.
+
+**k. The front end** (MARTIAN.EXE 0x118fc, design/md_front_end.md §5g): a fade out over n ticks (120 where it
+is called) that returns at once; the next picture is shown while the song fades.
 
 ## 4. Per-game deltas
 SE (formats/se_music.md §5.2): the surface's song is 0 or 1 at random, not by the hour, and the hour never
@@ -83,10 +93,11 @@ fights below; SE's foe sets the tide only while it is 0. U6 plays its own groups
 
 ## 5. Test hooks
 `make check-md-use`: `MD song day night` (the place's song by the hour), `MD song combat below` (13 on level 2),
-`MD song tide` (a party member's death in combat: 9 then 8).
+`MD song tide` (a party member's death in combat: 9 then 8), `MD song fades` (another song: the PSG's volume
+falls over 60 ticks, then the new song at full volume), `MD song fades out` (-1: faded, then stopped).
 
 ## 6. Open
-- Falling unconscious and dying (the death routine's music), the sound effects' guard.
+- The sound effects' guard.
 - 0x16c61's caller (what restarts the level's song there).
 
 ## Status

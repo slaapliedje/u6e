@@ -322,7 +322,7 @@ static int g_scene, g_scene_n, g_scene_i, g_scene_pg, g_scene_pw, g_scene_ph; st
 static void (*g_scene_done)(void); static char g_scene_txt[256]; static uint8_t *g_scene_pic; static int32_t g_cmid_off, g_sefe_off; static int g_cmid_n;
 static void se_scene_start(int f,const uint8_t *faces,int n,void (*done)(void)); struct world; static void se_ending(struct world*w); static void se_scene_key(void); static void se_aiela_after(void);
 static void se_actor_xy(int a,int*x,int*y); static int se_actor_z(int a);
-static void se_song_now(int n); static void se_song_then(int n,int next); static void se_song_queue(int n,int back); static int se_place_song(int level,int fixed1); static int g_se_cur; static int g_music_group; static int g_se_tide; static void md_scene(int f,void (*then)(void));   /* (MD's scenes: md_scenes.md) */
+static int g_md_forced; static void se_song_now(int n); static void se_song_then(int n,int next); static void se_song_queue(int n,int back); static void se_fade_to(int n,int ticks,int then); static void se_wait_song(int n); static void se_play(int n); static void md_song(int n); static int se_place_song(int level,int fixed1); static int g_se_cur; static int g_music_group; static int g_se_tide; static void md_scene(int f,void (*then)(void));   /* (MD's scenes: md_scenes.md) */
 static int cmid_item(int f,int it,int *w,int *h,uint8_t *buf,int32_t cap); struct world; static int se_level_change(struct world*w,int idx); static void se_eggs_update(const struct world *w, int teleport);   /* SE's dream (rules/se_rest.md §6): its text, the dreamer awaiting an answer */
 static const uint8_t *se_face(int fi); static void se_bkg_draw(int i,int x,int y); static int se_backdrop(int a); static void clib_parse(const uint8_t *ap,const uint8_t *end); static void clib_find(int32_t sz);
 static void *load_prefix_at(const char *path,int32_t off,int32_t len);
@@ -1104,7 +1104,8 @@ static void intro_caption_page(int gp);           /* fwd: parchment + page gp (d
  * played only its first 2.6 s over and over — the front-end waited on a bare vsync_pump() and never
  * pumped, so the hardware just re-looped the primed ring. XBIOS Vsync (#37). */
 static void se_shadow_pump(void);   /* fwd: SE's sequencer kept beside DMA sound (music_play_se) */
-static void vsync_pump(void){ Vsync(); plat_dma_music_pump(); se_shadow_pump(); }
+static void se_fade_idle(void);     /* fwd: a fade out that has ended stops its song (se_fade_to) */
+static void vsync_pump(void){ Vsync(); plat_dma_music_pump(); se_shadow_pump(); se_fade_idle(); }
 static void music_cycle_pref(void);        /* fwd: F1 music-source cycle (music manager) */
 static void music_stones(void); static void music_resume_area(int level); static void music_update_area(int level);   /* fwd: R)est and the midnight gate (st_music.md §5) */
 static const char *music_pref_label(void); /* fwd: its label */
@@ -8090,7 +8091,7 @@ static int md_scene_load(void)
             if(!g_scene_pic || cmid_item(g_scene,it,&w,&h,g_scene_pic,160*144)!=2){ if(g_scene==14) g_md_map_q=-1; return 0; }   /* no picture: the play ends */
             g_scene_pw=w; g_scene_ph=h; g_scene_shown=1;
             if(g_scene<14) (void)md_scene_over(g_scene,g_scene_i*5+5);
-            if(g_md_sc_dream && g_scene_i==1) se_song_now(3); }
+            if(g_md_sc_dream && g_scene_i==1) md_song(3); }
         if(g_scene==14){ if(g_scene_pg==0){ strcpy(g_scene_txt,"Press any key..."); return 1; } }
         else while(g_scene_pg<3){ int w=0,h=0;
             if(cmid_item(g_scene,g_scene_i*5+1+g_scene_pg,&w,&h,(uint8_t*)g_scene_txt,(int32_t)sizeof g_scene_txt-1)==1
@@ -8118,8 +8119,8 @@ static void se_scene_finish(void)
 /* play MIDGAME`f`: n scenes, faces[k] the face over scene k (0 none); done runs after the last */
 static void music_play_song(const char *base); static void music_resume_area(int level);
 static void se_scene_start(int f,const uint8_t *faces,int n,void (*done)(void))
-{   if(IS_MD){ if(f==9||f==13) music_stop_all(); else if(f==11) se_song_now(15); }   /* MD: Raxachk's and the stay's stop the song, the second dream's 15 */
-    else { static const uint8_t SONG[5]={14,15,16,17,12}; if(f>=1&&f<=5) se_song_now(SONG[f-1]); }   /* each routine's song first */
+{   if(IS_MD){ if(f==9||f==13) md_song(-1); else if(f==11) md_song(15); }   /* MD (0x1fc44): Raxachk's and the stay's fade the song out, the second dream's 15 */
+    else { static const uint8_t SONG[5]={14,15,16,17,12}; if(f>=1&&f<=5) se_play(SONG[f-1]); }   /* each routine's song first (play: a 1 s fade) */
     g_scene_shown=0; g_scene=f; g_scene_n=n; g_scene_i=0; g_scene_pg=0; g_scene_done=done;
     for(int k=0;k<4;k++) g_scene_face[k]=(uint8_t)(faces&&k<n?faces[k]:0);
     if(!se_scene_load()) se_scene_finish(); }
@@ -10208,9 +10209,10 @@ static void md_talk_panel(int a,const char*nm)
     if(nm) ui_text(se_plate_x(nm),104,nm,C_BLACK); }
 /* the member's kind facing south (GAME.EXE 0x1b153 with direction 4) */
 static int md_fig(int on){ return basetile(on)+((on>=0x157&&on<=0x166)?8:0); }
-/* the HP's colour (GAME.EXE 0x20773): the paralysis test's 13 never shows (every later branch overwrites it) */
+/* the HP's colour (GAME.EXE 0x20773): paralysis 13 first (MD slip 25: in DOS every later branch overwrites it) */
 static uint8_t md_hp_col(int a)
 {   if(a<0||a>=U6_MAX_ACTORS) return C_BLACK;
+    if(!g_dos_slips && g_paralyze[a]) return 13;
     if(g_poison[a]) return 4;
     if(g_md_freeze[a]) return 15;
     if(g_ahp[a]<10) return 12;
@@ -10778,6 +10780,8 @@ static void actor_hit(int att,int def,int wm,int wobj)
     wake_struck(def); hit_flash(def);
     note_striker(att,def);
     if(dmg<=0){ int n=msg_tail(); n=msg_name(n,def); msgcat(n," grazed."); glass_shatters(att,wobj); return; }
+    if(IS_SE && !g_combat_mode && !g_solo_on && att>=1 && att<U6_MAX_ACTORS && (g_align_hostile[att]||g_hostile[att]) && (def==1||is_party_member(def))){
+        g_combat_mode=1; g_show_inv=0; g_md_forced=1; }                 /* SE: a foe's blow forces combat (0x1b2d7, 0x1dac8); song 7 */
     if(!g_ahp[def]&&(def==1||is_party_member(def))) return;
     if(att==1||is_party_member(att)) person_struck(att,def);
     if(def!=1&&!is_party_member(def)&&att>=1) struck_by(def,att);
@@ -14268,7 +14272,7 @@ static void se_rest_finish(world_t*w)
         if(b>=0 && b<g_ow.nobjs && g_wobj[b].obj_n==246) g_wobj[b].alive=0;
         g_se_blanket[p]=-1; g_pts[a]=(int8_t)g_adex[a]; }
     g_resting=0; g_rest_turns=0; build_blocked();
-    if(g_hour>=5 && g_hour<=11 && w->level==0){ se_song_then(4,1); g_music_group=100; }   /* the morning wake-up (0x2724f): 4, then 1 */
+    if(g_hour>=5 && g_hour<=11 && w->level==0){ se_fade_to(4,60,-1); se_wait_song(4); se_song_queue(1,0); g_music_group=100; }   /* the morning wake-up (0x2724f): 4 over 60, waited for, then 1 */
     else music_resume_area(w->level);
 }
 /* §6: the level test; a level up asks the dream's question */
@@ -15308,6 +15312,7 @@ static int md_level_change(world_t*w,int idx)
     uint16_t px0=w->px, py0=w->py;
     if(g_combat_mode) g_combat_mode=0;                                   /* (0x7fd4: combat ends) */
     w->px=(uint16_t)bx; w->py=(uint16_t)by;                              /* the party's place: the object's own */
+    md_song(-1);                                                         /* the song fades out (0x1fc44 with -1, md_levels.md step 3) */
     struct { uint16_t x,y; uint8_t z; } was[MAXPARTY];
     for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor; was[p].x=g_actx[i]; was[p].y=g_acty[i]; was[p].z=g_actz[i]; }
     md_gather(w,mode);
@@ -15930,9 +15935,23 @@ static volatile int g_psg_fx;   /* SE's sound effects have voice C (the speaker'
 static int32_t pe_rate(int r){ if(r<=0) return 0; if(r>=15) return PE_SILENT; return (int32_t)10 << (r-1); }   /* (96*256*16.67/39280 = 10.4) */
 /* OPL2 attack: 0 to full in 2.83 s at rate 1, halving per rate step; in 60 Hz ticks (0 = at once) */
 static int pe_atk_ticks(int r){ if(r<=0) return -1; return 170>>(r-1); }
+/* ---- a song's fade (formats/se_music.md §4.2: GAME.EXE 0x2cfe0 and 0x2ca2d, MD's 2710:1a8e and 2710:14a6, MARTIAN.EXE's
+ * 0x118fc): each 60 Hz tick the level falls by 0x8000/n from 0x7fff and the song's master volume is (level>>8) x 0x100 >> 7,
+ * its volumes scaled by it; past 0 the song stops, and the next one, if any, starts at full volume. A fade asked for while
+ * one runs goes on from its level (the player's 0x2b60 is set only when no fade runs). ---- */
+#if HAS_SE || HAS_MD
+#define FD_VOL volatile
+#else
+#define FD_VOL                                   /* (U6's program alone never uses them: the compiler drops them) */
+#endif
+static FD_VOL int16_t g_fd_step, g_fd_level;     /* (the interrupt's) the level's step a tick (0 = no fade), the level */
+static FD_VOL uint8_t g_fd_over;                 /* the fade has ended: the main program stops the song and starts the next */
+static int g_fd_song=-1, g_fd_then=-1;           /* the song after the fade (-1: none) and the one queued behind it */
+static FD_VOL uint16_t g_psg_master=256;         /* the PSG's share of the master volume: a voice's volume is scaled by it */
 static int psg_vol_of(int v){
     int32_t q = g_psgv[v].att / (3*256);
-    int vol = g_psgv[v].base - (int)q; return vol<0?0:vol;
+    int vol = g_psgv[v].base - (int)q; if(vol<0) vol=0;
+    return (!(HAS_SE||HAS_MD) || g_psg_master>=256) ? vol : (int)(((unsigned)vol*g_psg_master)>>8);
 }
 static int psg_find(int ch){ for(int v=0;v<3;v++) if(g_psgv[v].ch==ch) return v; return -1; }
 static void psg_be_program(int ch,int prog){ (void)ch;(void)prog; }
@@ -16098,6 +16117,7 @@ static void music_play_seq(const char *mfile, const music_backend_t *be, int kin
 static void music_stop_all(void){
     plat_timer_stop();
     g_music_on = 0; g_smf_on = 0; g_se_shadow = 0; g_psg_env = 0;
+    if(HAS_SE||HAS_MD){ g_fd_step = 0; g_fd_over = 0; g_fd_song = g_fd_then = -1; g_psg_master = 256; }   /* (a fade goes with its song) */
     g_se_dmafx=0;
     if((HAS_SE||HAS_MD) && g_sefx_live){ g_sefx_live=0; sesfx_forget(); sespk_be.reset(); if(g_psg_fx){ g_psg_fx=0; plat_psg_silence(); } }
     if(g_st_on){ g_st_on = 0; plat_psg_silence(); }
@@ -16141,11 +16161,26 @@ static void se_fx_out(void)
     if(f || sesfx_sounding()){ if(!g_psg_fx){ g_psg_fx=1; if(g_psgv[2].ch>=0){ plat_psg_voice_off(2); g_psgv[2].ch=-1; g_psgv[2].note=-1; } }
         plat_psg_tone(2, f?(int)(125000L/f):0, 13); }   /* (2 MHz / 16 / f) */
     else if(g_psg_fx){ plat_psg_tone(2,0,0); g_psg_fx=0; } }
+/* (interrupt level) the song's master volume, 0x100 = unity, on the output playing it: MIDI OUT's controller 7, the PSG's
+ * voices, the DMA stream's samples */
+static void music_master(int m)
+{   if(g_music_be_kind==3) sesfx_music_master(m);
+    else if(g_music_be_kind==2){ int nv=g_psg_fx?2:3; g_psg_master=(uint16_t)m;
+        for(int v=0;v<nv;v++) if(g_psgv[v].ch>=0) plat_psg_volume(v,psg_vol_of(v)); }
+    if(g_se_shadow) plat_dma_music_gain(m); }
+static void se_fade_tick(void)       /* (interrupt level, 60 Hz) a step of the fade */
+{   int32_t l;
+    if((!HAS_SE && !HAS_MD) || !g_fd_step) return;
+    if(!g_smf.playing){ g_fd_step=0; g_fd_over=1; return; }         /* (a song that has ended does not fade: the next comes at once) */
+    l=(int32_t)g_fd_level+g_fd_step;
+    if(l<0){ g_fd_step=0; g_fd_level=0; music_master(0); g_fd_over=1; return; }
+    g_fd_level=(int16_t)l; music_master((int)((l>>8)<<1)); }      /* ((level>>8) x 0x100 >> 7) */
 static void se_isr_tick(void)
 {   if(g_se_dmafx) plat_dma_fx_isr();   /* (240 Hz: ~4 ms of mixing ahead each time) */
-    else { sespk_run(32); se_fx_out(); }
+    else { sespk_run(32); se_fx_out(); if(g_se_shadow) plat_dma_fx_isr(); }   /* (DMA sound without its effects: a fade's scaling) */
     if(++g_se_isr_n>=4){ g_se_isr_n=0;
         if(g_smf_on && !g_se_shadow) smf_tick(&g_smf);
+        se_fade_tick();
         sesfx_tick(); }
     if(g_music_be_kind==3) plat_midi_drain(12); }   /* (the transmit interrupt sends them; without the hook, 12 bytes a tick, waiting: ~3.8 ms of the 4.2) */
 static void se_spk_load(void)
@@ -16400,14 +16435,52 @@ static const char *music_group_pick(int g){
     }
 }
 /* SE's song changes (formats/se_music.md §4.2, §5.3): now, then a follow-on at the current song's exit point or end, with
- * an interlude returning to the song it cut. (DOS fades over 15-120 ticks between them; we cut.) */
+ * an interlude returning to the song it cut; the fades between them (se_fade_to) */
 static int g_se_cur=-1, g_se_next=-1, g_se_ret=-1;
 static uint8_t g_song_log[8]; static int g_song_logn;   /* the last songs started (the tests read them) */
-static void se_song_now(int n){ if(!HAS_SE && !HAS_MD) return; if(g_song_logn<8) g_song_log[g_song_logn++]=(uint8_t)n; char b[5]={'S','E',(char)('0'+n/10),(char)('0'+n%10),0}; g_se_next=g_se_ret=-1; g_se_cur=n; music_play_song(b); }
+static void se_song_start(int n){ char b[5]={'S','E',(char)('0'+n/10),(char)('0'+n%10),0}; g_se_next=g_se_ret=-1; g_se_cur=n; music_play_song(b); }
+static void se_song_log(int n){ if(g_song_logn<8) g_song_log[g_song_logn++]=(uint8_t)n; }
+static void se_song_now(int n){ if(!HAS_SE && !HAS_MD) return; se_song_log(n); se_song_start(n); }   /* "play now" (0x2cfb4) */
+/* "fade to" (0x2cfe0; n < 0: "fade out", 0x2ca2d): the song playing fades over `ticks` 60 Hz ticks, then n starts, with
+ * `then` queued behind it (-1: none). With nothing playing, or 0 ticks, at once. The song number is n's from now on. */
+static void se_fade_to(int n,int ticks,int then)
+{   if(!HAS_SE && !HAS_MD) return;
+    if(n>=0) se_song_log(n);
+    if(!(g_smf_on && g_smf.playing) || ticks<=0){
+        if(n>=0){ se_song_start(n); if(then>=0){ g_smf.ending=1; g_se_next=then; } }
+        else { music_stop_all(); g_se_cur=-1; }
+        return; }
+    g_se_next=g_se_ret=-1; g_smf.ending=0; g_se_cur=n; g_fd_song=n; g_fd_then=then; g_fd_over=0;
+    if(!g_fd_step) g_fd_level=0x7fff;
+    g_fd_step=(int16_t)-(0x8000/ticks); }
+/* the fade's end (se_fade_tick): its song stops; the next, if any, starts (main program: it reads the pack) */
+static void se_fade_poll(void)
+{   int n, t;
+    if((!HAS_SE && !HAS_MD) || !g_fd_over) return;
+    n=g_fd_song; t=g_fd_then; g_fd_over=0; g_fd_song=g_fd_then=-1;
+    if(n<0){ music_stop_all(); return; }
+    se_song_start(n); if(t>=0){ g_smf.ending=1; g_se_next=t; } }
+static void se_fade_idle(void){ if((HAS_SE||HAS_MD) && g_fd_over && g_fd_song<0) se_fade_poll(); }
+/* GAME.EXE's wait for song n (formats/se_music.md §4.3): up to 100 x 0.13 s, until n's number (its type-3 event, n + 1)
+ * has played; the game waits meanwhile */
+static void se_wait_song(int n)
+{   uint32_t t0=plat_ticks_200hz();
+    if(!HAS_SE && !HAS_MD) return;
+    while(plat_ticks_200hz()-t0<2600){
+        if(!g_smf_on && !g_fd_step && !g_fd_over) return;            /* (no music) */
+        if(!g_fd_step && !g_fd_over && g_se_cur==n && g_smf.now==n+1) return;
+        vsync_pump(); se_fade_poll(); } }
+/* GAME.EXE's play (0x271a0): -1 fades out over 60; a song starts at once when the one playing has passed no number (songs
+ * 13-17) or none plays, else the one playing fades over 60 and it follows. No test for the same song: it starts again. */
+static void se_play(int n)
+{   if(!HAS_SE && !HAS_MD) return;
+    if(n<0){ se_fade_to(-1,60,-1); return; }
+    if(!(g_smf_on && g_smf.playing) || g_smf.now==0) se_song_now(n); else se_fade_to(n,60,-1); }
 static void se_song_then(int n,int next){ se_song_now(n); g_smf.ending=1; g_se_next=next; }
 static void se_song_queue(int n,int back){ if(!g_smf_on||!g_smf.playing){ se_song_now(n); return; } g_se_ret=back?g_se_cur:-1; g_se_next=n; g_smf.ending=1; }
 static void se_song_poll(void)
-{   if(g_se_next<0 || (g_smf_on && g_smf.playing)) return;
+{   se_fade_poll();
+    if(g_se_next<0 || (g_smf_on && g_smf.playing)) return;
     int n=g_se_next, r=g_se_ret; se_song_now(n); if(r>=0){ g_se_next=r; g_smf.ending=1; } }
 /* the place's song: level 3 song 3, below 2, else 0 or 1 at random (or 1, after a fall: 0x27566) */
 static int se_place_song(int level,int fixed1)
@@ -16416,13 +16489,19 @@ static int se_place_song(int level,int fixed1)
 /* MD's songs (rules/md_music.md): the place's (§3a), started only when another plays or it has ended (0x1fc44) */
 static int g_md_forced, g_md_song_hour=-1;
 static int md_place_song(int level){ return (level==2||level==3)?3:level>0?2:g_combat_mode?8:(g_hour>=6&&g_hour<=17)?0:1; }
-static void md_song(int n){ if(n!=g_se_cur || !(g_smf_on&&g_smf.playing)) se_song_now(n); }
+/* MD's play (0x1fc44): -1 fades out over 60 (the song number -1); with the number -1 at once; another song fades over 60
+ * and n follows; the same song again only once it has ended */
+static void md_song(int n)
+{   if(n<0){ se_fade_to(-1,60,-1); return; }
+    if(g_se_cur<0) se_song_now(n);
+    else if(n!=g_se_cur) se_fade_to(n,60,-1);
+    else if(!(g_smf_on&&g_smf.playing)) se_song_now(n); }
 /* the morning tune (0x1fd5e, §3e): with the flag, or on the surface 5:00-11:59: 4 at once, then 0 */
 static void md_morning(int flag,int level){ if(flag || (level==0 && g_hour>=5 && g_hour<=11)){ se_song_then(4,0); g_music_group=md_place_song(level); g_md_song_hour=g_hour; } }
 static void md_music_update(int level)
 {   int pl=md_place_song(level), cb=level==0?8:(level==2||level==3)?13:14, g=g_combat_mode?200+cb:pl, was=g_music_group;
     if(g!=was){ g_music_group=g; g_md_song_hour=g_hour;
-        if(g>=200 && was>=0 && was<200){ g_se_tide=0; if(level==0) se_song_then(g_md_forced?7:6,8); else se_song_now(cb); }   /* combat begun (§3b) */
+        if(g>=200 && was>=0 && was<200){ g_se_tide=0; if(level==0) se_song_then(g_md_forced?7:6,8); else se_fade_to(cb,60,-1); }   /* combat begun (§3b): below, faded over 60 */
         else if(was>=200 && g<200){ if(level==0 && g_se_tide) se_song_then(g_se_tide<0?11:12,pl); else md_song(pl); g_se_tide=0; }   /* over (§3d) */
         else md_song(pl); }                                                 /* a level, the hour's day or night, after a scene */
     else if(g_hour!=g_md_song_hour){ g_md_song_hour=g_hour; if(g<200) md_song(pl); }   /* each hour: an ended song again */
@@ -16435,9 +16514,12 @@ static void music_update_area(int level){
     if(IS_SE){                 /* SE (GAME.EXE 0x27201): level 3 song 3, other levels below 2, combat 8, else 0 or 1 */
         int g = g_combat_mode ? 8 : level==3 ? 3 : level>0 ? 2 : 100;
         if(g != g_music_group){ int was=g_music_group; g_music_group = g;
-            if(g==8 && was>=0){ g_se_tide=0; se_song_then(6,8); }            /* combat begun (0x1822a): 6, then 8 */
-            else if(was==8 && g_se_tide){ se_song_then(g_se_tide<0?11:12,se_place_song(level,0)); g_se_tide=0; }   /* combat over (0x1833b) */
-            else se_song_now(g==100?se_place_song(level,0):g); }
+            if(g==8 && was>=0){ int sg=g_md_forced?7:6; g_md_forced=0; g_se_tide=0;   /* combat begun (0x1822a) or forced (0x1dac8): */
+                se_fade_to(sg,15,-1); se_wait_song(sg); se_song_queue(8,0); }   /* 6 or 7 over 15 ticks, waited for, then 8 */
+            else if(was==8 && g_se_tide){ int sg=g_se_tide<0?11:12; g_se_tide=0;   /* combat over (0x1833b): 11 or 12 over 30, then */
+                se_fade_to(sg,30,-1); se_wait_song(sg); se_song_queue(se_place_song(level,0),0); }   /* the place's song */
+            else if(was==8) se_fade_to(se_place_song(level,0),120,-1);   /* over, the tide 0: the place's song over 120 */
+            else se_play(g==100?se_place_song(level,0):g); }                /* the place's song (0x27201) */
         if(g==8 && (g_se_tide==1||g_se_tide==-1)){ if(g_se_cur==8) se_song_queue(g_se_tide<0?9:10,1); g_se_tide*=2; }   /* the tide turns (0x2746e) */
         se_song_poll();
         return; }
@@ -16453,7 +16535,7 @@ static void music_stones(void){ if(!g_music_forced) music_play_song("STONES"); }
 /* Ctrl-Z: sound off and on */
 static void music_sound_toggle(int level){
     g_sound_off=!g_sound_off;
-    if(g_sound_off){ music_stop_all(); se_sfx_stop_all(); }       /* SE 0x570e: the effects stop too */
+    if(g_sound_off){ if(IS_SE||IS_MD) se_fade_to(-1,60,-1); else music_stop_all(); se_sfx_stop_all(); }   /* SE 0x570e, MD 0x14661: the song fades over 60 (play -1), the effects stop */
     else if(g_music_forced){ char b[16]; int i=0; while(g_music_cur[i]){ b[i]=g_music_cur[i]; i++; } b[i]=0; music_play_song(b); }
     else if(IS_MD && g_combat_mode){ se_song_now(8); g_music_group=200+(level==0?8:(level==2||level==3)?13:14); g_md_song_hour=g_hour; }   /* MD: in combat 8 (0x14661) */
     else music_resume_area(level);
@@ -17551,7 +17633,7 @@ static void draw_status(const world_t*w,uint8_t col);
 static void present_frame(void);
 static void se_avatar_death(world_t*w)
 {
-    music_stop_all();                                                         /* (0x27566): the music fades; 11 below, then the place's song (the surface's 1) */
+    se_fade_to(-1,90,-1);                                                     /* (0x27566): the song fades over 90; 11 below, then the place's song (the surface's 1) */
     if(g_se_rider[1]) (void)se_dismount(w,1);                     /* off the turtle where it fell, when there is shore */
     msgcat(0,"\nOvercome by your wounds, you fall unconscious..... "); draw_status(w,C_BLACK); present_frame();
     view_dissolve(w,1);
@@ -17563,9 +17645,10 @@ static void se_avatar_death(world_t*w)
         g_aexp[a]=(uint16_t)(((uint32_t)g_aexp[a]*3u)/4u); }
     g_combat_mode=0; g_pending_verb=0; g_show_inv=0; if(g_talking) end_talk();
     memset(g_dragged,0,sizeof g_dragged);
+    se_song_now(11); se_wait_song(11); se_song_queue(se_place_song(w->level,1),0);   /* 11 at once, waited for, then the place's song */
     { int n=msg_tail(); msgcat(n,"\n....You awaken in Intanya's hut, feeling restored."); }
     se_sfx(13);                                                   /* 0x9923 (8cb:0xc73), after the words */
-    sync_party_hp(); build_blocked(); se_song_then(11,se_place_song(w->level,1)); g_music_group=w->level==3?3:w->level>0?2:100; }
+    sync_party_hp(); build_blocked(); g_music_group=w->level==3?3:w->level>0?2:100; }
 /* what a shot uses up or leaves where it ended (0x19b5a) */
 static void se_shot_spend(const world_t*w,int att,int wobj,int sx,int sy,int lx,int ly,int id)
 {   int am=weapon_ammo(wobj), pack=(se_party_side(att)||!kit_actor(att)); (void)sx; (void)sy;
@@ -18197,7 +18280,7 @@ static int md_h_spit(int n){ msgcat(n,g_md_gasp[use_actor()]?"Your mouth is too 
 /* the Grand Finale's question (0x5ea93): a key after each paragraph, then Y or N. N: MIDGAMED and play goes on (0x564f7);
  * Y: the ending (0x56548) */
 static int g_md_fin;
-static int g_md_won; static void md_ending(world_t*w); static void md_finale(void){ se_song_now(12); g_md_won=1; g_game_over=1; }   /* 0x56548: song 12, then MARTIAN.EXE "!" (the ending, md_front_end.md §5h) */
+static int g_md_won; static void md_ending(world_t*w); static void md_finale(void){ md_song(12); g_md_won=1; g_game_over=1; }   /* 0x56548: song 12, then MARTIAN.EXE "!" (the ending, md_front_end.md §5h) */
 static void md_finale_key(int a)
 {   if(g_md_fin==1){ msgcat(msg_end(),"Afterwards, you will exit to DOS. You will be able to resume play from your last saved game.\n\n"); g_md_fin=2; return; }
     if(g_md_fin==2){ msgcat(msg_end(),"Would you like to see the Grand Finale now? If so, press Y. To resume play now, hit N: (Y N)\n"); g_md_fin=3; return; }
@@ -18270,11 +18353,11 @@ static void md_wake(world_t*w,int mine)
     sync_party_hp(); build_blocked(); view_dissolve(w,0);
     se_talk_open(18); }                                                 /* actor 18 talks (2f83:34) */
 static void md_avatar_death(world_t*w)
-{   int mine=(g_cg.talk_flags[70]&0x08)!=0, n;
-    md_song_fade();                                                     /* (DOS fades it over 90 ticks) */
+{   int mine=(g_cg.talk_flags[70]&0x08)!=0, n, md_cur=g_se_cur;
+    se_fade_to(-1,90,-1); g_se_cur=md_cur;                              /* (2710:14a6 with 90: the song number stays) */
     msgcat(0,"\nOvercome by your wounds, you fall unconscious..... "); draw_status(w,C_BLACK); present_frame();
     view_dissolve(w,1);
-    md_song(md_place_song(w->level));
+    { int pl=md_place_song(w->level); se_song_then(11,pl); g_se_cur=pl; }   /* 11 at once, then the place's song, its number kept */
     if(!(g_cg.talk_flags[16]&0x10)){                                    /* the capsule's door not yet open: DOS quits to DOS */
         music_stop_all();
         n=msg_end(); msgcat(n,"\nYour character cannot be resurrected before the capsule door is open.\nPlease try again!");
@@ -18695,7 +18778,8 @@ static int md_h_panel(int n){   /* rule 6 (§3x) */
     cq=g_wobj[c].quality; ok=!cq?!k:(cq<=3&&!k)?se_frame(p)==cq-1:cq==k;
     if(!ok){ msgcat(n,"This cabinet requires a different type of panel."); sfx_play(5,0); return 0; }
     g_wobj[p].quality=(uint8_t)(q-1); md_keep(p); sfx_play(31,0); msgcat(n,"The panel is fastened.");
-    return 1; }   /* (DOS's flags for the cabinet of quality 4 never come: md_deviations.md open 1) */
+    if(!g_dos_slips && cq==4){ g_cg.talk_flags[116]|=0x08; if(g_cg.talk_flags[116]&0x01) g_cg.talk_flags[96]|=0x04; }   /* MD slip 22: DOS tests the panel's old quality, so never */
+    return 1; }
 static int md_h_track(int n){   /* rule 7 (§3y) */
     int b=g_mdu.to_idx, br=g_mdu.to_row;
     sfx_play(32,0); msgcat(n,"Which section of rail needs fixing -");
@@ -18709,7 +18793,7 @@ static int md_h_cable(int n){   /* rule 8 (§3z) */
     if(!has_readied(1,38)){ const world_t*w=g_wp; int ax, ay;
         se_flash((int)w->px,(int)w->py); actor_wound(0,1,se_rand(0,g_amaxhp[1]/2),0);
         if(actor_pos(2,&ax,&ay) && md_wrap(ax-(int)w->px)>-5 && md_wrap(ax-(int)w->px)<5 && md_wrap(ay-(int)w->py)>-5 && md_wrap(ay-(int)w->py)<5 && tile_seen(w,md_wrap(ax-(int)w->px),md_wrap(ay-(int)w->py)))
-            return md_talk_flagged(2,2,0x04,0x04);                          /* DOS keeps only 0x04 after (md_deviations.md open 2) */
+            return md_talk_flagged(2,2,0x04,g_dos_slips?0x04:0xff&~0x04);   /* MD slip 23: DOS keeps only 0x04 after (`and 4`) */
         return 0; }
     sfx_play(31,0); mdth_take(g_mdu.on_idx,g_mdu.on_row,g_mdu.on_ra,g_mdu.on_rs,0,0);
     MD_POWER|=0x10; md_surface_power(); md_scene(3,0); return 1; }                       /* then the scene 2f75:48 */
@@ -19909,7 +19993,7 @@ static int md_m60(const world_t*w,int att,int tx,int ty)
     if(f>=0){ int by=(g_dos_slips?ty:ly)+dy, wx=lx, wy=ly;                          /* slip 10: DOS takes the crosshair's y */
         sfx_play(8,0); sfx_play(6,0); missile_fly(w,ax,ay,wx,wy,0x10b,&lx,&ly); fx_clear(w); sfx_play(11,0);
         (void)persist_obj_new(182,f,wx,wy,0); (void)persist_obj_new(218,0,(wx+dx)&M,by&M,0); sfx_play(26,0); build_blocked(); }
-    if(reached) return 1;                                                         /* open question 3: as DOS */
+    if(reached && (g_dos_slips || f>=0)) return 1;                                /* MD slip 24: DOS fires only when the flight was stopped (a wall broken at the aim is the shot) */
     sfx_play(8,0); sfx_play(6,0);
     g_fly_crystal=1; missile_fly(w,ax,ay,tx,ty,0x10b,&lx,&ly); g_fly_crystal=0; fx_clear(w);
     id=actor_on(w,lx,ly);
@@ -21559,7 +21643,7 @@ static int se_film(void)
 out:
     rdr_flip_end(); g_fi_flip=0;
     plat_chip_reset(mk);
-    if(!ok){ music_stop_all(); clear_bb(0); rdr_present_doubled(LH); }        /* a key: DOS fades the song out over 200 ticks (0x3c0d) */
+    if(!ok){ se_fade_to(-1,200,-1); clear_bb(0); rdr_present_doubled(LH); }  /* a key: the song fades out over 200 ticks (0x3c0d) */
     { int d; while((d=plat_input_raw())){ (void)d; } }
     return ok; }
 /* SE's menu (SAVAGE.EXE 0x4a37; se_front_end.md §menu): the screen (CREATE.LZC item 0, shape 0) and four plates at x 85,
@@ -21579,8 +21663,8 @@ static int se_run_menu(int from_intro)
     rdr_set_palette(pal,256);
     /* Song 18 goes on from a film that ran to its end. After a skip the menu would be silent: 0x4a82 starts song 0 only
      * when DS:0x353e is 0xffff, which nothing sets (formats/se_music.md §5.4). Slip 31: song 0 starts then instead. */
-    if(!from_intro && !g_dos_slips) music_play_song("SE00");
-    for(;;){
+    if(!from_intro && !g_dos_slips){ if((HAS_SE||HAS_MD) && (g_fd_step||g_fd_over)) g_fd_song=0; else music_play_song("SE00"); }   /* (after the film's fade) */
+    for(;;){ se_fade_poll();
         if(dirty){ if(dis && old) for(int y=0;y<LH;y++) memcpy(old+(int32_t)y*LW,ROW(y),LW);
             clear_bb(0); sefe_draw(lib,len,0,0,0,tmp,64000);
             for(int k=0;k<n;k++) sefe_draw(lib,len,k==sel?(pressed==k?(FR[k]-1)/2+11:FR[k]+1):FR[k],85,Y[k],tmp,64000);
@@ -21776,10 +21860,9 @@ static int md_save_has_char(void)
  * in colour 15 until a key); the rolls high 24-26, middle 22-24, low 18-22; the interview; g_cc_* for md_cc_apply.
  * 1 = made */
 /* MARTIAN.EXE's songs (md_front_end.md §5g): MDD_MUS item n, the pack's (6, 20 + n); played as DOS's "play now" (the
- * last one stopped first). DOS fades a song out over 120 ticks where md_song_fade is called; ours cuts it (open row in
- * rules/md_deviations.md) */
+ * last one stopped first). md_song_fade fades it out over 120 ticks, as DOS's 0x118fc, and returns at once */
 static void md_fe_song(int n){ int k=20+n; char b[5]={'S','E',(char)('0'+k/10),(char)('0'+k%10),0}; music_play_song(b); }
-static void md_song_fade(void){ music_stop_all(); }
+static void md_song_fade(void){ se_fade_to(-1,120,-1); }   /* (0x118fc with 120: it returns at once; the fade goes on) */
 /* 0x11f74: until the song playing has passed its end or its loop jump (the player's mark); no keys read meanwhile */
 static void md_song_end_wait(void)
 {   while(g_smf_on && g_smf.playing && !g_smf.jumped){ plat_dma_music_pump(); se_shadow_pump(); vsync_pump(); } }
@@ -25839,7 +25922,23 @@ int main(int argc, char **argv)
                     if(c>=0) g_wobj[c].quality=5;
                     MDU(458,0,1); MDLIVE2(); g_wobj[g].qty=0; MDTOOL(135); MDON(g,-1); ok=ok && strstr(g_msg,"This cabinet requires a different type of panel.")!=0;
                     if(c>=0) obj_destroy(c); build_blocked();
-                    dbg_num("MD use panel=", ok); pack_take(a,135,999);
+                    dbg_num("MD use panel=", ok);
+                    { int f116=g_cg.talk_flags[116], f96=g_cg.talk_flags[96], sl2=g_dos_slips, ok4;   /* MD slip 22: the cabinet of quality 4, both branches */
+                      c=temp_obj_new(457,0,ox,oy,0); if(c>=0) g_wobj[c].quality=4;
+                      g_dos_slips=1; g_cg.talk_flags[116]=0x01; g_cg.talk_flags[96]=0;
+                      MDU(458,0,1); MDLIVE2(); g_wobj[g].qty=4; MDTOOL(135); MDON(g,-1);
+                      ok4=c>=0 && strstr(g_msg,"The panel is fastened.")!=0 && g_cg.talk_flags[116]==0x01 && g_cg.talk_flags[96]==0;
+                      g_dos_slips=0; g_cg.talk_flags[116]=0x01; g_cg.talk_flags[96]=0;
+                      MDU(458,0,1); MDLIVE2(); g_wobj[g].qty=4; MDTOOL(135); MDON(g,-1);
+                      ok4=ok4 && strstr(g_msg,"The panel is fastened.")!=0 && g_cg.talk_flags[116]==0x09 && g_cg.talk_flags[96]==0x04;
+                      dbg_num("MD use panel cabinet 4 flags=", ok4);
+                      if(c>=0) obj_destroy(c); build_blocked(); g_dos_slips=sl2; g_cg.talk_flags[116]=(uint8_t)f116; g_cg.talk_flags[96]=(uint8_t)f96; }
+                    { int sl2=g_dos_slips, pz=g_paralyze[1], po=g_poison[1], fz=g_md_freeze[1], gs=g_md_gasp[1], hp=g_ahp[1], c1, c0;   /* MD slip 25: paralysis's HP colour */
+                      g_ahp[1]=50; g_poison[1]=0; g_md_freeze[1]=0; g_md_gasp[1]=0; g_paralyze[1]=3;
+                      g_dos_slips=1; c1=md_hp_col(1); g_dos_slips=0; c0=md_hp_col(1);
+                      dbg_num("MD paralysis HP colour=", c1==C_BLACK && c0==13);
+                      g_dos_slips=sl2; g_paralyze[1]=(uint8_t)pz; g_poison[1]=(uint8_t)po; g_md_freeze[1]=(uint8_t)fz; g_md_gasp[1]=(uint8_t)gs; g_ahp[1]=(uint8_t)hp; }
+                    pack_take(a,135,999);
                     pack_take(a,52,999); pack_new(a,52,0,1); pack_take(a,404,999); pack_new(a,404,0,1);
                     MDU(405,1,0); MDLIVE2(); MDTOOL(52); MDON(-1,md_pack_find(a,404)); if(g_se_on==SEON_MDTO) (void)md_use_target(g,-1,-1);
                     dbg_num("MD use track=", strstr(g_msg,"Which section of rail needs fixing -")!=0 && g_wobj[g].obj_n==414 && se_frame(g)==1 && md_pack_find(a,404)<0);
@@ -26281,8 +26380,10 @@ int main(int argc, char **argv)
                         if(!ok){ dbg_num("MD M60 dbg 182=", o182>=0); dbg_num("MD M60 dbg 218=", o218>=0); dbg_num("MD M60 dbg hp=", g_ahp[T]); dbg_num("MD M60 dbg tf145=", g_tflags[145]); dbg_num("MD M60 dbg tf86=", g_tflags[86]); }
                         if(o182>=0) obj_destroy(o182); if(o218>=0) obj_destroy(o218);
                         g_actx[T]=84; g_acty[T]=139; g_ahp[T]=255; g_msg[0]=0; build_blocked();
-                        (void)md_m60(&w,A,84,139);
-                        dbg_num("MD M60 open target as DOS=", g_ahp[T]==255 && obj_idx_at(84,139,182)<0);
+                        { int sl2=g_dos_slips; g_dos_slips=1; (void)md_m60(&w,A,84,139);                  /* MD slip 24: both branches */
+                          dbg_num("MD M60 open target as DOS=", g_ahp[T]==255 && obj_idx_at(84,139,182)<0);
+                          g_dos_slips=0; g_ahp[T]=255; g_msg[0]=0; (void)md_m60(&w,A,84,139);
+                          dbg_num("MD M60 open target fires=", (g_ahp[T]<255 || strstr(g_msg,"grazed")!=0) && obj_idx_at(84,139,182)<0); g_dos_slips=sl2; }
                         for(int k=0;k<2;k++){ g_actx[id2[k]]=(uint16_t)sx[k]; g_acty[id2[k]]=(uint16_t)sy[k]; g_actz[id2[k]]=(uint8_t)sz[k]; g_ahp[id2[k]]=(uint8_t)sh[k]; g_atile[id2[k]]=(uint16_t)st[k]; }
                         g_hostile[T]=(uint8_t)hst; g_alert[T]=(uint8_t)alr; g_align_hostile[T]=(uint8_t)ahs; build_blocked(); g_msg[0]=0; }
                       else dbg_num("MD M60 breaks the wall and hits=", 0); }
@@ -26616,6 +26717,20 @@ int main(int argc, char **argv)
                   g_se_tide=-1; g_song_logn=0; md_music_update(0); ok3=ok3 && g_song_logn>=1 && g_song_log[0]==9 && g_se_tide==-2;
                   g_combat_mode=0; g_song_logn=0; md_music_update(0); ok3=ok3 && g_song_logn>=1 && g_song_log[0]==11 && g_se_tide==0;
                   dbg_num("MD song tide=", ok3);
+                  { int okf, mid=-1, pr=g_music_pref, so=g_sound_off; uint32_t t0;   /* the fade (md_music.md §2, on the PSG): another song */
+                    g_music_pref=3; g_sound_off=0; g_combat_mode=0; g_hour=12;      /* fades over 60, then starts at full volume; -1 fades out */
+                    se_song_now(0); for(int k=0;k<5;k++) vsync_pump();
+                    okf=g_smf_on && g_smf.playing && g_se_cur==0;
+                    md_song(2); okf=okf && g_fd_step && g_se_cur==2;
+                    t0=plat_ticks_200hz(); while(plat_ticks_200hz()-t0<100) vsync_pump();
+                    mid=g_psg_master; okf=okf && mid>0 && mid<256 && g_smf.playing;
+                    t0=plat_ticks_200hz(); while(plat_ticks_200hz()-t0<300 && (g_fd_step||g_fd_over)){ vsync_pump(); se_song_poll(); }
+                    okf=okf && !g_fd_step && !g_fd_over && g_smf_on && g_smf.playing && g_se_cur==2 && g_psg_master==256;
+                    dbg_num("MD song fades=", okf); if(!okf){ dbg_num("MD song fades dbg mid=", mid); dbg_num("MD song fades dbg cur=", g_se_cur); }
+                    md_song(-1); okf=g_se_cur==-1 && g_fd_step;
+                    t0=plat_ticks_200hz(); while(plat_ticks_200hz()-t0<300 && (g_fd_step||g_fd_over)) vsync_pump();
+                    dbg_num("MD song fades out=", okf && !g_smf_on && !g_fd_step && !g_fd_over);
+                    g_music_pref=pr; g_sound_off=so; }
                   g_hour=h0; g_combat_mode=cm; (void)lv; g_music_group=-1; g_se_next=-1; }
                 /* the dream world (rules/md_dream.md §12) */
                 { int np0=g_nparty, ax0=w.px, ay0=w.py, lv0=w.level, k=0, ok, t, nr0, dd, mm, yy;
@@ -27472,6 +27587,22 @@ int main(int argc, char **argv)
                       if(ok){ ddx=DX4[d]; ddy=DY4[d]; sx=bx; sy=by; } } }
               dbg_num("SE combat spot found=", ddx||ddy);
               if(ddx||ddy) teleport_party(&w,sx,sy);
+              { int f=-1, hp=g_ahp[1], ac=g_aac[1], ho, ah, so=g_solo_on, ok;   /* a foe's blow forces combat (0x1b2d7, 0x1dac8): song 7 over 15 */
+                for(int i=10;i<200 && f<0;i++) if(g_atile[i]!=0xffff && g_ahp[i] && !is_party_member(i)) f=i;
+                if(f>=0){ ho=g_hostile[f]; ah=g_align_hostile[f];
+                    g_combat_mode=0; g_solo_on=0; g_md_forced=0; g_hostile[f]=1; g_ahp[1]=255; g_aac[1]=0; g_msg[0]=0;
+                    music_update_area(w.level); actor_hit(f,1,200,0);
+                    ok=g_combat_mode==1 && g_md_forced==1;
+                    dbg_num("SE combat forced=", ok);
+                    g_song_logn=0; music_update_area(w.level);
+                    dbg_num("SE combat forced song 7=", g_song_logn>=1 && g_song_log[0]==7 && !g_md_forced && !g_fd_step && !g_fd_over);
+                    dbg_num("SE combat forced song playing=", g_smf_on && g_smf.playing && g_se_cur==7 && g_smf.now==8);
+                    g_combat_mode=0; g_song_logn=0; music_update_area(w.level);
+                    dbg_num("SE combat over fades to the place=", g_song_logn>=1 && (g_song_log[0]==0||g_song_log[0]==1) && (!g_smf_on || g_fd_step));
+                    { uint32_t t0=plat_ticks_200hz(); while(plat_ticks_200hz()-t0<500 && (g_fd_step||g_fd_over)){ vsync_pump(); se_song_poll(); } }
+                    dbg_num("SE combat over place playing=", !g_smf_on || (g_smf.playing && !g_fd_step && g_psg_master==256 && (g_se_cur==0||g_se_cur==1)));
+                    g_hostile[f]=(uint8_t)ho; g_align_hostile[f]=(uint8_t)ah; g_ahp[1]=(uint8_t)hp; g_aac[1]=(uint8_t)ac; g_solo_on=so; sync_party_hp(); g_msg[0]=0; }
+                else dbg_num("SE combat forced=", 0); }
               if(ddx||ddy){ int x1=(sx+ddx)&M, y1=(sy+ddy)&M, x3=(sx+3*ddx)&M, y3=(sy+3*ddy)&M;
                 SE_ARM(31); r=do_attack(&w,2*ddx,2*ddy);
                 dbg_num("SE combat out of arrows=", r==0 && strstr(g_msg,"Out of arrows!")!=0);

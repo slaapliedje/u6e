@@ -289,7 +289,8 @@ The player's A)ttack with the M60 does not take the blow (3c) but this, which re
    (crystal walls) breaks: sounds 8 and 6, the bullets (tile 0x10b) fly there, sound 11; a crystal wall 182 is
    put there (frame 0, 1, 2, 3 by those tiles) and broken crystal (218) one tile beyond, away from the
    attacker (slip 10); sound 26; the view is worked out again.
-5. If the flight got to the aim, that is all (open question 3). Otherwise: sounds 8 and 6; while the bullets
+5. If the flight got to the aim, that is all in DOS (SLIP, intent built, the user's call 2026-12-11;
+   md_deviations.md slip 24: the engine goes on to fire unless a wall broke at the aim in step 4). Otherwise: sounds 8 and 6; while the bullets
    fly from the attacker to the aim the tiles 0x90-0x97 lose their missile boundary (tile flag 0x20); the
    first actor reached, if any and not the attacker: sound 11; Raxachk (actor 102): it flashes, a pause, a
    scene (2f75:66: md_scenes.md routine 9), you wake (2f5f:2a; md_dream.md §8) and actor 70's talk flag 0x08; anyone else is
@@ -304,7 +305,8 @@ When the acting slot (DS:0x167a) is 16 (a value only set outside play; not read 
 1. With the music on (DS:0xd6), the song fades over 90 ticks (2710:14a6 with 0x5a).
 2. `\nOvercome by your wounds, you fall unconscious..... \n` (the overlay strings' 0x6e). The screen goes dark
    (120e:18b4, e1a:11d2; probable: SE's fade).
-3. With the music on, the place's song (0x1fd00, md_music.md §2a) for where the party fell.
+3. With the music on (0x2027f), song 11 at once, then the place's song (0x1fd00, md_music.md §3a) for where the
+   party fell, queued behind it; the song number becomes the place's.
 4. **Too early to wake:** while actor 16's talk flag 0x10 is clear (it is set in actor 16's conversation and opens
    the way to prying the capsule's hatch, md_use.md rule 18), DOS stops the music, its timer and sound, goes back
    to text mode, prints `Your character cannot be resurrected before the capsule door is open.` and `Please try

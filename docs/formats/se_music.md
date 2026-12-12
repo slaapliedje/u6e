@@ -22,7 +22,7 @@ Tracked in: /docs/INDEX.md  ·  Milestone: M9 (SE/MD) on the M10 audio backends
 > - Confidence   : SMF dialect + 0xFE events + player rules = confirmed from the code and checked on the
 >                  data; song choice = confirmed for the code paths named, probable for the game meaning
 >                  of a few flags; FM bank layout = probable (main fields confirmed, effect bytes not decoded)
-> - Last updated : 2026-11-22
+> - Last updated : 2026-12-11 (the fades and forced combat built)
 
 ## 1. Overview
 Savage Empire's music is **18 + 2 Standard MIDI Files** (format 1, 480 ticks per quarter note) kept
@@ -184,7 +184,12 @@ and 19 are only loaded by SAVAGE.EXE (§5.3). The 0xFE type-3 number in songs 0-
 | mute (on/off) | 0x2d0d5 | the output gate of §3.6 |
 
 The fade sets master volume to `(level>>8) × base >> 7` each tick, with `level` stepping from 0x7FFF
-down by 0x8000/n, and re-sends controller 7 on the held channels 2-10.
+down by 0x8000/n, and re-sends controller 7 on the held channels 2-10. `level` is set to 0x7FFF only when
+no fade runs: a fade asked for during another goes on from the level reached, at its own step. Past 0 the
+song stops (controller 123 on the held channels) and the master volume is back at its base; the next tick
+starts the waiting song with play now. A song that has ended does not fade: the waiting one starts at once.
+Ours (2026-12-11) does the same at 60 Hz on every output: MIDI OUT re-sends controller 7 scaled, the
+PSG scales its voices' volumes, DMA music scales the samples just ahead of the effects' mix.
 
 ### 4.3 GAME.EXE's own wrapper (segment 0x2701)
 - **play(song)** (0x271a0): does nothing when music is off (DS:0xd4 = 0). song −1 → fade out over 60
@@ -461,7 +466,6 @@ the PSG until an AdLib render exists. Played: the menu and creation and the endi
 15, 16, 17, 12, the places (level 3 song 3, other levels 2, combat 8, else 0 or 1 at random). The same day: the queue
 (the current song ends at its next exit point or its end, then the next; an interlude returns to the song it
 cut), combat begun 6 then 8, the tide's 9 / 10 (only over 8), combat over 11 / 12 then the place's song,
-falling unconscious 11 then 1, the morning wake-up 4 then 1, the "You hear something" interlude 5. Our
-choices: no fades (DOS fades 15-120 ticks); combat is only begun by the player in u6e, so song 7 (combat forced
-by a hostile's blow) is not played. Not yet: the intro's 18 and 19, the AdLib bank render, a listen against
-DOS.
+falling unconscious 11 then 1, the morning wake-up 4 then 1, the "You hear something" interlude 5. Built
+2026-12-11: the fades of §4.2 and the waits of §4.3 wherever §5.3 has them, and combat forced (song 7:
+rules/se_combat.md §3c). Not yet: the intro's 18 and 19, the AdLib bank render, a listen against DOS.

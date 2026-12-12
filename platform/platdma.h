@@ -52,6 +52,8 @@ void plat_dma_fx_play(int n, int handle);         /* start effect n; a voice wit
 void plat_dma_fx_stop(int handle);                /* fade out the voice of handle (-1 = every voice)    */
 void plat_dma_fx_song(int n);                     /* the effects' balance against song n's (-1: as rendered) */
 void plat_dma_fx_isr(void);                       /* mix ahead: supervisor mode (an interrupt handler)  */
+void plat_dma_music_gain(int g);                  /* the song's level, 0x100 = as recorded (a fade); applied by
+                                                     plat_dma_fx_isr as it mixes ahead, so it must be called then */
 int  plat_dma_fx_sounding(void);
 
 #endif /* U6E_PLATDMA_H */

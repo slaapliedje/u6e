@@ -109,7 +109,8 @@ list once SE's seams exist.
       introduction and the ending. For an 8 MHz 68000: the film's frame clock, the holds ready the next scene's moving
       pictures, About on the same clock, a folded c2p table (performance.md 2026-12-11). On a 4 MB plain ST (player's
       build) the ending plays whole in about DOS's time per scene, 1,087 KB free at the save template.
-      Next: SUPERTM's turn rule, the song fades.
+      2026-12-11: the song fades DONE (front end, play, the fall; SE's too, with its combat forced). Next:
+      SUPERTM's turn rule.
     - 13i. **Saves.** MD's objlist layout and slots. 2026-12-09: the layout read (formats/objlist.md §4b: SE's, array for array); the engine now loads and saves MD's talk flags, combat modes, levels and globals (clock, date) at MD's places, not U6's (it had read the clock and talk flags from U6's offsets and written U6's fields into an MD table). The slots are still to do.
       2026-12-11: the slots are ours, as U6's and SE's: DOS MD keeps one save (`savegame\\`; S)ave says `Saving...`,
       Ctrl-R asks `Restore game?`), and the engine's slot page with 8 slots and two older copies each serves all three
