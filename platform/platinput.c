@@ -242,6 +242,7 @@ static uint32_t pad_read(void)
     for (int col = 0; col < 4; col++) {
         *matrix = (uint16_t)~(0x11 << col);
         uint16_t rows = (uint16_t)~*matrix, but = (uint16_t)~*buttons;
+        if (!(rows & 0xFF00) && !(but & 0x0F)) continue;       /* (nothing held in this column: no walk, which a 68000 feels every frame) */
         for (int port = 0; port < 2; port++) {
             unsigned these = (unsigned)(rows >> (8 + port * 4));
             for (int row = 0; row < 4; row++) if (these & (1u << row)) bits |= pad_rows[col][row];

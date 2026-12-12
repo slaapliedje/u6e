@@ -41,6 +41,7 @@
 #include "oplsynth.h"          /* M10: OPL2 software FM synth (for the -DBENCH throughput probe) */
 #include "portdither.h"
 #include "portlines.h"          /* ST/STE: 4 colours of its own on every portrait row (palette_lowcolor.md "Portrait line colours") */         /* ST/STE: ordered dithering of portraits (palette_lowcolor.md "Portrait dithering") */
+#include "mul16.h"             /* 16-bit multiplies that stay one 68000 instruction */
 #include "firstrun.h"          /* first start: DOS files -> CONVERT.TOS (docs/design/first_boot_convert.md) */
 #include <osbind.h>
 
@@ -21128,8 +21129,11 @@ static int sef_w(unsigned char c){ return g_sef?g_sef[4+c]:0; }
 static int sef_textw(const char*t,int n){ int w=0; for(int i=0;i<n&&t[i];i++) w+=sef_w((unsigned char)t[i]); return w; }
 static void sef_glyph(int x,int y,unsigned char c,uint8_t col)
 {   if(!g_sef) return; int w=g_sef[4+c], h=g_sef[0]; int32_t g=g_sef[260+c]|(g_sef[516+c]<<8); uint8_t tr=g_sef[3];
-    for(int r=0;r<h;r++) for(int k=0;k<w;k++){ int32_t o=g+(int32_t)r*w+k;
-        if(o<g_sef_len && g_sef[o]!=tr && x+k>=0 && x+k<LW && y+r>=0 && y+r<LH) ROW(y+r)[x+k]=col; } }
+    int k0=x<0?-x:0, k1=x+w>LW?LW-x:w, r0=y<0?-y:0, r1=y+h>LH?LH-y:h;   /* (clipped once a glyph, not tested a pixel: a 68000 feels it) */
+    if(k0>=k1 || r0>=r1) return;
+    int32_t room=g_sef_len-g; if(room<(int32_t)mulu16((uint16_t)r1,(uint16_t)w)){ r1=room<=0?0:(int)(room/w); if(r0>=r1) return; }   /* (rows past the font's end) */
+    const uint8_t *s=g_sef+g+mulu16((uint16_t)r0,(uint16_t)w); uint8_t *d=ROW(y+r0)+x;
+    for(int r=r0;r<r1;r++,s+=w,d+=g_W) for(int k=k0;k<k1;k++) if(s[k]!=tr) d[k]=col; }
 /* the text box: x 177-306 from y 32, 8 px a line, words wrapped (0x78e:0x252) */
 static int g_tbx, g_tby;
 static const uint8_t *g_cr_box; static int32_t g_cr_box_len; static uint8_t *g_cr_tmp;
@@ -21313,8 +21317,9 @@ static int fi_fade(const uint8_t *a,const uint8_t *b)
 {   int steps=0; for(int i=0;i<768;i++){ int d=a[i]-b[i]; if(d<0) d=-d; if(d>steps) steps=d; }
     uint8_t p[768]; uint32_t t0=plat_ticks_200hz(); int k=0, last=-1;
     while(k<steps){ k=(int)((plat_ticks_200hz()-t0)*70/200); if(k>steps) k=steps;
-        if(k!=last){ for(int i=0;i<768;i++) p[i]=(uint8_t)(a[i]+((b[i]-a[i])*k)/steps);
-            rdr_set_palette(p,256); if(rdr_palette_deferred()) rdr_present_doubled(LH); last=k;    /* (Falcon truecolor: shown at a present) */
+        if(k!=last){ if(!g_fi_lc_on){ for(int i=0;i<768;i++) p[i]=(uint8_t)(a[i]+((b[i]-a[i])*k)/steps);   /* (the ST shows only its 16: */
+                rdr_set_palette(p,256); if(rdr_palette_deferred()) rdr_present_doubled(LH); }   /* no 768 divisions a step there) */
+            last=k;                                                         /* (Falcon truecolor: shown at a present) */
             if(g_fi_lc_on){ uint8_t lv[48]; int fa=a!=g_black768, fb=b!=g_black768;
                 for(int i=0;i<48;i++){ int va=fa?g_fi_lc[i]:0, vb=fb?g_fi_lc[i]:0; lv[i]=(uint8_t)(va+((vb-va)*k+steps/2)/steps); }
                 rdr_set_lowcolor(lv,NULL); } }
@@ -21427,7 +21432,7 @@ static void origin_fx(int grp,int palk)
       else g_ofx_globe=0; }
     rng_seed(&g_crng, plat_ticks_200hz());
     { int d; while((d=plat_input_raw())){ (void)d; } }
-    if(grp==0) se_lc(0,1);
+    se_lc(0,1);                                                     /* (SE's or MD's opening: group (7, 0) of the game's pack) */
     clear_bb(0); rdr_set_palette(g_black768,256); rdr_present_doubled(LH);
     music_play_song("SE19");                                                 /* song 19, before the fade (0x705f) */
     rdr_flip_begin(); g_fi_flip=1;
@@ -21794,7 +21799,7 @@ static int md_run_create(void)
     for(int k=0;k<7 && ok;k++) ok=mdfe_cut(i2,l2,k,&g_mdc_hand[k],tmp);
     if(ok){ rng_seed(&g_crng, plat_ticks_200hz());
         int hi=mdfe_rand(24,26), mid=mdfe_rand(22,24), lo=mdfe_rand(18,22), st[3]={lo,lo,lo};
-        md_fe_song(7);                                          /* (0x867e) */
+        md_fe_song(7); se_lc(3,0);                              /* (0x867e; the ST's 16 at once, §7a) */
         g_cc_name[0]=0; mdc_tree(st,hi,mid); md_song_fade();     /* (0x9252) */
         g_cc_str=st[0]; g_cc_dex=st[1]; g_cc_int=st[2]; g_cc_done=1; }
     plat_chip_reset(mk); g_sef=0; g_mdc_txt=0; return ok; }
@@ -21923,14 +21928,17 @@ static int mds_opaque(const uint8_t *lib,int32_t len,int sh,uint32_t key,int w,i
     int o=sum==(int32_t)w*h;
     if(g_mds_on<64){ g_mds_ok[g_mds_on]=key; g_mds_oq[g_mds_on]=(uint8_t)o; g_mds_on++; }
     return o; }
-static uint32_t g_mds_seen[128];
-static int mds_seen(uint32_t key){ for(int k=0;k<g_mds_sn;k++) if(g_mds_seen[k]==key) return 1; if(g_mds_sn<128) g_mds_seen[g_mds_sn++]=key; return 0; }
-/* shape sh of library (f,it) at (x,y) less its hot spot, into the picture view (rows 24 to g_mds_vb): the first time
- * drawn straight from its blocks, as DOS draws (u6shape_draw: a block's 255 is a colour, as MARTIAN.EXE shows it);
- * from the second, from the kept copy */
+static uint32_t g_mds_seen[128]; static uint8_t g_mds_sc[128];
+/* how many times key was drawn before (this draw counted) */
+static int mds_seen(uint32_t key){ for(int k=0;k<g_mds_sn;k++) if(g_mds_seen[k]==key){ int c=g_mds_sc[k]; if(c<255) g_mds_sc[k]=(uint8_t)(c+1); return c; }
+    if(g_mds_sn<128){ g_mds_seen[g_mds_sn]=key; g_mds_sc[g_mds_sn++]=1; } return 0; }
+/* shape sh of library (f,it) at (x,y) less its hot spot, into the picture view (rows 24 to g_mds_vb): drawn straight
+ * from its blocks, as DOS draws (u6shape_draw: a block's 255 is a colour, as MARTIAN.EXE shows it), until its third
+ * draw, then from the kept copy (a still drawn twice is not worth keeping: an 8 MHz 68000 takes about a second to keep
+ * a large one; a hold readies a scene's moving pictures, mds_hold) */
 static void mds_put(int f,int it,int sh,int x,int y)
 {   uint32_t key=MDS_KEY(1,f,it,sh); const mds_pic *p=mds_pic_find(f,it,sh); mds_pic t;
-    if(!p && mds_seen(key)){ p=mds_pic_get(f,it,sh,&t); if(p==&t) p=NULL; }    /* (not kept: drawn straight) */
+    if(!p && mds_seen(key)>=2){ p=mds_pic_get(f,it,sh,&t); if(p==&t) p=NULL; }    /* (not kept: drawn straight) */
     if(!p){ int32_t len; const uint8_t *lib=mds_lib(f,it,&len); int w,h,hx=0,hy=0;
         if(!lib||!u6shape_size(lib,len,sh,&w,&h)) return;
         u6shape_hotspot(lib,len,sh,&hx,&hy);
@@ -21942,9 +21950,10 @@ static void mds_put(int f,int it,int sh,int x,int y)
     mds_note(key,x,y,0,0,dx,dy,dx+p->w,dy+p->h);
     mds_cover(dx,dy,dx+p->w,dy+p->h,p->opaque);
     if(x0>=x1||y0>=y1) return;
-    if(p->opaque){ for(int r=y0;r<y1;r++) memcpy(ROW(r)+x0,p->px+(int32_t)(r-dy)*p->w+(x0-dx),(size_t)(x1-x0)); return; }
-    for(int r=y0;r<y1;r++){ int sy=r-dy; const uint16_t *q=p->run+p->run[sy], *e=p->run+p->run[sy+1];
-        const uint8_t *s=p->px+(int32_t)sy*p->w; uint8_t *o=ROW(r)+dx;
+    const uint8_t *s0=p->px+mulu16((uint16_t)(y0-dy),(uint16_t)p->w); uint8_t *o0=ROW(y0);   /* (stepped a row at a time: no multiply a row) */
+    if(p->opaque){ for(int r=y0;r<y1;r++,s0+=p->w,o0+=g_W) memcpy(o0+x0,s0+(x0-dx),(size_t)(x1-x0)); return; }
+    for(int r=y0;r<y1;r++,s0+=p->w,o0+=g_W){ int sy=r-dy; const uint16_t *q=p->run+p->run[sy], *e=p->run+p->run[sy+1];
+        const uint8_t *s=s0; uint8_t *o=o0+dx;
         for(;q<e;q+=2){ int a=q[0], b=a+q[1]; if(dx+a<x0) a=x0-dx; if(dx+b>x1) b=x1-dx;
             int n=b-a; if(n>16) memcpy(o+a,s+a,(size_t)n); else { uint8_t *d=o+a; const uint8_t *z=s+a; while(n-->0) *d++=*z++; } } } }
 /* SUPERTM's turned shape (item 0 entry 1), not yet read pixel for pixel (md_front_end.md §9): ours turns the shape about
@@ -21973,7 +21982,7 @@ static void mds_turn(int f,int it,int sh,int x,int y,int deg,int scale)
     for(int dy=by0-1;dy<=by1+1;dy++){ int py=y+dy; if(py<24||py>=152) continue; uint8_t *row=ROW(py)+x;
         int32_t u=(int32_t)ax*ux+(int32_t)dy*uy+0x8000, v=(int32_t)ax*vx+(int32_t)dy*vy+0x8000;   /* (rounded: the closer fit) */
         for(int dx=ax;dx<=bx;dx++,u+=ux,v+=vx){ int sx=(int)(u>>16)-p->x, sy=(int)(v>>16)-p->y;   /* (the box's pixel) */
-            if((unsigned)sx<(unsigned)p->w && (unsigned)sy<(unsigned)p->h){ uint8_t c=p->px[(int32_t)sy*p->w+sx]; if(c!=FE_TRANSP) row[dx]=c; } } } }
+            if((unsigned)sx<(unsigned)p->w && (unsigned)sy<(unsigned)p->h){ uint8_t c=p->px[mulu16((uint16_t)sy,(uint16_t)p->w)+sx]; if(c!=FE_TRANSP) row[dx]=c; } } } }
 /* a filled ellipse of radius 1 x 1 (TM entry 21): the centre and its four neighbours, into the picture view */
 static void mds_dot(int x,int y,uint8_t col)
 {   static const int8_t D[5][2]={{0,0},{-1,0},{1,0},{0,-1},{0,1}};
@@ -22004,19 +22013,24 @@ static void mds_show(void)
  * fall due while the screen is being shown are taken together, and every step is taken. Where a palette shows only
  * when the screen is copied again (the Falcon's true colour), the whole screen is: the introduction's logos and cards
  * fill rows 0-23.) */
+static uint8_t g_mds_lv0[48], g_mds_lv1[48];                 /* the ST: the screen's 16 from and to (§7a) */
+static void mds_lv(int done,int D)
+{   uint8_t lv[48]; for(int i=0;i<48;i++){ int a=g_mds_lv0[i], b=g_mds_lv1[i]; lv[i]=(uint8_t)(D>0?a+((b-a)*done+(b>a?D/2:-(D/2)))/D:b); }
+    rdr_set_lowcolor(lv,NULL); }
 static void mds_walk(uint8_t a[768],const uint8_t b[768],const uint8_t use[256])
 {   static int acc[768], st[768]; int D=0;
-    for(int i=0;i<768;i++){ int d=b[i]-a[i]; st[i]=d<0?-1:1; if(d<0)d=-d; if(use[i/3] && d>D) D=d; }
+    for(int c=0,i=0;c<256;c++) for(int j=0;j<3;j++,i++){ int d=b[i]-a[i]; st[i]=d<0?-1:1; if(d<0)d=-d; if(use[c] && d>D) D=d; }   /* (no i/3: a 68000 divides in a library call) */
     for(int i=0;i<768;i++) acc[i]=D/2;
     uint32_t t0=plat_ticks_200hz(); int done=0;
     for(;;){ int k=(int)((plat_ticks_200hz()-t0)*70/200); if(k>D) k=D;
         int changed=0;
-        for(;done<k;done++) for(int i=0;i<768;i++){ if(!use[i/3]) continue; int d=b[i]-a[i]; if(d<0)d=-d;
-            acc[i]+=d; if(acc[i]>D){ acc[i]-=D; a[i]=(uint8_t)(a[i]+st[i]); changed=1; } }
-        if(changed){ rdr_set_palette(a,256); if(rdr_palette_deferred()) rdr_present_doubled(LH); }
+        for(;done<k;done++) for(int c=0,i=0;c<256;c++,i+=3){ if(!use[c]) continue;
+            for(int j=i;j<i+3;j++){ int d=b[j]-a[j]; if(d<0)d=-d;
+                acc[j]+=d; if(acc[j]>D){ acc[j]-=D; a[j]=(uint8_t)(a[j]+st[j]); changed=1; } } }
+        if(changed){ rdr_set_palette(a,256); if(rdr_palette_deferred()) rdr_present_doubled(LH); if(g_fi_lc_on) mds_lv(done,D); }
         if(done>=D && (int32_t)(plat_ticks_200hz()-t0)*70>=(int32_t)(D+1)*200) break;
         vsync_pump(); }
-    rdr_set_palette(b,256); if(rdr_palette_deferred()) rdr_present_doubled(LH); }
+    rdr_set_palette(b,256); if(rdr_palette_deferred()) rdr_present_doubled(LH); if(g_fi_lc_on) mds_lv(D,D); }
 static void mds_used(uint8_t use[256]){ memset(use,0,256); for(int y=0;y<LH;y++){ const uint8_t *r=ROW(y); for(int x=0;x<LW;x++) use[r[x]]=1; } }
 /* fade in (0x55db): the frame's colours set to the colour of the screen's top-left pixel, the frame shown, then each
  * stepped to its own value */
@@ -22026,15 +22040,19 @@ static void mds_fade_in(void)
     mds_used(use); memcpy(p,g_mds_pal,768);
     uint8_t s0=g_mds_pal[3*g_mds_tl], s1=g_mds_pal[3*g_mds_tl+1], s2=g_mds_pal[3*g_mds_tl+2];
     for(int c=0;c<256;c++) if(use[c]){ p[3*c]=s0; p[3*c+1]=s1; p[3*c+2]=s2; }
-    rdr_set_palette(p,256); g_mds_full=1; mds_show();
+    rdr_set_palette(p,256);
+    if(g_fi_lc_on){ int z=g_fi_lc[48+g_mds_tl]; for(int i=0;i<16;i++) memcpy(g_mds_lv0+3*i,g_fi_lc+3*z,3);   /* (the ST, §7a) */
+        memcpy(g_mds_lv1,g_fi_lc,48); rdr_set_lowcolor(g_mds_lv0,g_fi_lc+48); }
+    g_mds_full=1; mds_show();
     mds_walk(p,g_mds_pal,use); }
 /* fade out (0x55a5): the screen's colours stepped to colour 0's value, the screen cleared, the palette put back */
 static void mds_fade_out(void)
 {   uint8_t use[256], p[768], t[768]; mds_used(use); memcpy(p,g_mds_pal,768); memcpy(t,g_mds_pal,768);
     for(int c=0;c<256;c++) if(use[c]){ t[3*c]=g_mds_pal[0]; t[3*c+1]=g_mds_pal[1]; t[3*c+2]=g_mds_pal[2]; }
+    if(g_fi_lc_on){ int z=g_fi_lc[48]; memcpy(g_mds_lv0,g_fi_lc,48); for(int i=0;i<16;i++) memcpy(g_mds_lv1+3*i,g_fi_lc+3*z,3); }
     mds_walk(p,t,use);
     mds_clear(); for(int y=0;y<24;y++) memset(ROW(y),0,LW);    /* (the whole screen: the introduction's cards fill it) */
-    g_mds_dn=0; g_mds_full=1; mds_show(); rdr_set_palette(g_mds_pal,256);
+    g_mds_dn=0; g_mds_full=1; mds_show(); rdr_set_palette(g_mds_pal,256); se_lc_show();
     if(rdr_palette_deferred()) rdr_present_doubled(LH); }
 /* the wait (0x5610 with a time): pieces of min(left, 240) ms, 250 taken off each time, the keys looked at between pieces;
  * then -1 for Esc, Ctrl-E, Ctrl-Q or Alt-X, 1 for any other key, 0 for none. (Ours: the last 25 ms of a piece are
@@ -22054,7 +22072,7 @@ static int mds_wait(int ms)
 #define MDS_W(ms) do{ int r_=mds_wait(ms); if(r_<0) return -1; }while(0)
 static int mds_scene1(void)
 {   static const uint8_t COL[15]={0,14,14,2,14,2,9,9,2,9,2,14,2,2,14};
-    g_mds_txt=0;
+    g_mds_txt=0; se_lc_load(4);
     mds_clear(); mds_put(MDS_1,0,0,0,24); mds_put(MDS_1,0,1,0,24); mds_put(MDS_1,1,0,240,151); mds_line(1,COL[1]);
     mds_fade_in(); mds_poll(); g_mds_qn=0;                     /* (the keys that came meanwhile are dropped, 0x9361) */
     md_fe_song(8);                                              /* (0x938a) */
@@ -22083,11 +22101,11 @@ static int mds_scene1(void)
 /* scene 2, the map and the walk to Tesla's lab (no lines) */
 static int mds_scene2(void)
 {   static const uint8_t P[13][2]={{190,80},{180,82},{170,84},{162,81},{154,75},{145,73},{135,73},{125,74},{115,76},{105,78},{95,81},{86,86},{0,0}};
-    mds_clear(); mds_put(MDS_2,0,0,0,24); mds_fade_in();
+    se_lc_load(5); mds_clear(); mds_put(MDS_2,0,0,0,24); mds_fade_in();
     int r=mds_wait(1000); if(r<0) return -1;
     for(int i=0;i<13 && !r;i++){ mds_dot(P[i][0],P[i][1]-5,9); mds_show(); r=mds_wait(400); if(r<0) return -1; }
     if(!r) MDS_W(2000);
-    mds_fade_out();
+    mds_fade_out(); se_lc_load(6);
     r=0; for(int i=0;i<95 && !r;i++){ mds_clear(); mds_put(MDS_2,1,0,0,24); mds_put(MDS_2,3,i%12,4*i-15,148);
         mds_put(MDS_2,4,(i+4)%12,4*i-45,149); mds_put(MDS_2,2,0,0,24);
         if(i) mds_show(); else mds_fade_in();
@@ -22100,7 +22118,7 @@ static void mds_room3(int a,int b,int gi,int gs,int k)
 static int mds_scene3(void)
 {   static const int16_t T[10][5]={{1,2,0,0,1000},{1,2,0,1,4000},{2,14,0,1,4000},{3,2,0,2,4000},{4,2,-1,0,4000},{5,14,-2,0,4000},
         {6,2,-1,0,4000},{7,14,1,3,4000},{8,2,1,2,4000},{9,14,0,2,4000}};
-    g_mds_txt=1;
+    g_mds_txt=1; se_lc_load(7);
     for(int s=0;s<7;s++){ mds_clear();
         if(T[s][2]<0) mds_put(MDS_3,4,-T[s][2]-1,0,24); else mds_room3(T[s][2],T[s][3],-1,0,0);
         mds_line(T[s][0],T[s][1]);
@@ -22119,7 +22137,7 @@ static int mds_scene3(void)
 /* scene 4, Tesla's lab in 1895 (SCENETXT 2); line n's colour DS:0x1ad + 2n */
 static const uint8_t MDS_C4[27]={4,6,7,7,14,2,2,7,4,4,7,9,7,4,7,4,7,2,7,7,7,7,7,11,2,7,7};
 static int mds_scene4(void)
-{   g_mds_txt=2;
+{   g_mds_txt=2; se_lc_load(8);
     for(int L=1;L<=2;L++){ int r=0;
         for(int i=0;i<21 && !r;i++){ int f=10-(i>10?i-10:10-i); mds_clear(); mds_put(MDS_4A,0,0,0,24); mds_put(MDS_4A,6,f>5?5:f,187,125);
             if(i>4 && i<16) mds_put(MDS_4B,2,i%10,32,24);      /* (DOS crackles here, 0x10951: MD's sounds are not built) */
@@ -22203,14 +22221,18 @@ static void md_run_about(const uint8_t pal[768])
         int xr=(wmax+16)&~15; if(xr>LW) xr=LW;                     /* (ours: only the lines' columns are shown again) */
         mds_pic t0,t1; const mds_pic *m0, *m1;
         md_fe_song(8);                                              /* (0xc979, MARS read: before the drawing) */
-        clear_bb(0);
+        se_lc_load(2); clear_bb(0);
         if((m0=mds_pic_get(14,0,0,&t0))) blit_indexed_clip(m0->px,m0->w,m0->h,m0->x,24+m0->y,0,0,LW,LH);
         if((m1=mds_pic_get(14,0,1,&t1))) blit_indexed_clip(m1->px,m1->w,m1->h,m1->x,24+m1->y,0,0,LW,LH);
         mds_fade_in(); mds_poll(); g_mds_qn=0;                      /* (then the waiting keys are dropped, 0xc9ca) */
         m0=mds_pic_get(14,0,0,&t0);
-        int end=0;
+        int end=0, F=(n+9)*14; uint32_t c0=plat_ticks_200hz();
         for(int d=0; d<n+9 && !end; d++)
             for(int a=0;a<14 && !end;a++){
+                /* (ours: DOS draws every frame, a retrace and 10 ms apart; a frame that falls more than one of those
+                 * (24 ms) behind is skipped, the last drawn, as the film's clock, §7: an 8 MHz ST takes 0.7 s a frame
+                 * and would take a quarter of an hour over the 1274) */
+                int fi=d*14+a; if(fi>0 && fi<F-1 && (int32_t)(plat_ticks_200hz()-c0)*5>=(fi+1)*24) continue;
                 if(m0) blit_indexed_clip(m0->px,m0->w,m0->h,m0->x,24+m0->y,0,0,LW,LH);
                 for(int i=0;i<10;i++){ int k=d+i-9; if(k<0||k>=n) continue;
                     mdfe_line(txt,tl,k,b,(int)sizeof b);
@@ -22219,7 +22241,7 @@ static void md_run_about(const uint8_t pal[768])
                 for(int y=152;y<=162;y++) memset(ROW(y)+11,0,230);
                 vsync_pump(); rdr_present_rect_doubled(0,24,xr,129,LH);
                 int r=mds_wait(10);
-                if(r<0) end=1; else if(r>0) d+=4; }
+                if(r<0) end=1; else if(r>0){ d+=4; c0-=(uint32_t)(4*14*24/5); } }   /* (the clock moved on with the lines) */
         if(!end){ md_song_fade(); mds_fade_out(); }              /* (0xcb41) */
         mds_drop(); }
     plat_chip_reset(mk); g_sef=0; g_mds_tmp=0; g_mds_n=0;
@@ -22227,42 +22249,57 @@ static void md_run_about(const uint8_t pal[768])
 /* ---- MD's ending (MARTIAN.EXE 0x5c84-0x675d; md_front_end.md §5h): six scenes from ENDGAME (the pack's group 25) and
  * MOONGATE item 1 with SCENETXT item 3's lines in colour 4; A = the Avatar's picture. 0 = played, -1 = ended by Esc ---- */
 enum { MDE_E=25 };
+static int mdi_due(int j,int n); static int mdi_next(int j,int n,int ms);   /* (the introduction's run clock, §7) */
 #define MDE_W(ms) do{ int r_=mds_wait(ms); if(r_<0) return -1; }while(0)
+/* a hold that readies the next scene (ours: DOS frees the pictures and reads the next scene's after the hold, at once
+ * on a 386; an 8 MHz 68000 takes a second or more to decode and keep a large picture, which stalled the next scene's
+ * first frames). The frame shown stays on the screen and the hold is as long as DOS's. */
+typedef struct { int8_t f, it; int16_t sh; } mds_ref;
+static int mds_hold(int ms,const mds_ref *k,int n)
+{   uint32_t t0=plat_ticks_200hz(); mds_drop();
+    for(int i=0;i<n;i++){ mds_pic t; mds_pic_get(k[i].f,k[i].it,k[i].sh,&t); mds_poll(); }
+    int el=(int)(plat_ticks_200hz()-t0)*5; return mds_wait(ms>el?ms-el:0); }
+#define MDE_H(ms,k) do{ int r_=mds_hold(ms,k,(int)(sizeof k/sizeof k[0])); if(r_<0) return -1; }while(0)
 static int md_end_film(int A)
 {   int r;
-    g_mds_txt=3;
+    g_mds_txt=3; se_lc_load(20);                                   /* (the ST: each scene's 16, md_front_end.md §7a) */
     for(int i=0;i<2;i++){ mds_clear(); mds_put(MDE_E,0,0,0,24); mds_put(MDE_E,0,A,155,151); mds_line(i,4);       /* 1, the phlogistonite */
         if(i){ vsync_pump(); mds_show(); } else mds_fade_in();
-        MDE_W(6000); }
-    mds_drop();
-    r=0; for(int i=-1;i<40 && !r;i++){ mds_clear(); mds_put(MDE_E,1,0,(i+2)%5-2,(i+3)%4+23);                   /* 2, the launch: the ground shakes */
+        if(!i) MDE_W(6000); else { static const mds_ref K[]={{MDE_E,1,0},{MDE_E,1,1},{MDE_E,1,2},{MDE_E,1,3},{MDE_E,1,4},
+            {MDE_E,1,5},{MDE_E,1,6},{MDE_E,1,7},{MDE_E,1,8},{MDE_E,2,0},{MDE_E,2,1},{MDE_E,2,2},{MDE_E,2,3}}; MDE_H(6000,K); } }
+            /* (the launch's ground, ship and flames, and the splash-down's: its hold, 2 s, is too short to ready them) */
+    se_lc_load(21);
+    r=0; for(int i=-1;i<40 && !r;i++){ if(!mdi_due(i+1,41)) continue; mds_clear(); mds_put(MDE_E,1,0,(i+2)%5-2,(i+3)%4+23);                   /* 2, the launch: the ground shakes */
         if(i>=0 && i<=12){ mds_turn(MDE_E,1,1,105+2*i*i/3,112-i*i,0,16+2*i*i); mds_put(MDE_E,1,i/2+2,105,112); }
         mds_line(2,4);
         if(i>=0){ vsync_pump(); mds_show(); } else mds_fade_in();
-        r=mds_wait(100); if(r<0) return -1; }
+        r=mdi_next(i+1,41,100); if(r<0) return -1; }
     if(!r) MDE_W(2000);
-    mds_drop();
-    r=0; for(int k=0;k<10 && !r;k++) for(int i=0;i<4 && !r;i++){ int d=2-i;                                    /* 3, the splash-down */
+    se_lc_load(22);                                                 /* (the pictures kept: the splash-down's were readied) */
+    r=0; for(int k=0;k<10 && !r;k++) for(int i=0;i<4 && !r;i++){ int d=2-i; if(!mdi_due(4*k+i,40)) continue;                                    /* 3, the splash-down */
         mds_clear(); mds_put(MDE_E,2,0,0,24); mds_put(MDE_E,2,(d<0?-d:d)+1,170,150); mds_line(k<=4?3:4,4);
         if(k||i){ vsync_pump(); mds_show(); } else mds_fade_in();
-        r=mds_wait(300); if(r<0) return -1; }
-    mds_drop();
+        r=mdi_next(4*k+i,40,300); if(r<0) return -1; }
+    mds_drop(); se_lc_load(23);
     mds_clear(); mds_put(MDE_E,3,0,0,24); mds_put(MDE_E,3,A,190,151); mds_line(5,4); mds_fade_in();              /* 4, the heroes */
-    MDE_W(6000); mds_fade_out(); mds_drop();
-    r=0; for(int i=0;i<80 && !r;i++){ mds_clear();                                                            /* 5, the photograph */
+    { const mds_ref K[]={{MDE_E,4,0},{MDE_E,4,(int16_t)A},{MDE_E,4,3},{MDE_E,4,4},{MDS_G,1,0},{MDS_G,1,1},{MDS_G,1,2},{MDS_G,1,3},
+        {MDS_G,1,4},{MDS_G,1,5},{MDS_G,1,6},{MDS_G,1,7},{MDE_E,5,0},{MDE_E,6,0}}; MDE_H(6000,K); }   /* (the photograph's; the dust's ground and cloud) */
+    mds_fade_out(); se_lc_load(24);
+    r=0; for(int i=0;i<80 && !r;i++){ int j=i<40?i:i-41, n=i<40?40:39; if(i!=40 && !mdi_due(j,n)) continue; mds_clear();   /* (the clock again after the flash) */                                                            /* 5, the photograph */
         if(i==40){ mds_put(MDE_E,4,5,0,24); mds_show(); mds_fade_out(); r=mds_wait(10); if(r<0) return -1; continue; }
         mds_put(MDE_E,4,0,0,24); mds_put(MDS_G,1,i%8,35,135); mds_put(MDE_E,4,A,195,151);
         mds_put(MDE_E,4,(i>=38&&i<=42)?4:3,75,151); mds_line(i<=39?6:7,4);
         vsync_pump(); if(i>0 && i!=41){ vsync_pump(); mds_show(); } else mds_fade_in();
-        r=mds_wait(100); if(r<0) return -1; }
-    mds_fade_out(); mds_drop();
+        r=mdi_next(j,n,100); if(r<0) return -1; }
+    mds_fade_out(); se_lc_load(25);                                 /* (the pictures kept: the dust's were readied) */
     r=0; for(int i=0;i<63 && !r;i++){ static const int16_t X0[5]={340,420,500,580,660}; static const int8_t V[5]={10,20,30,30,20};   /* 6, the dust */
+        if(!mdi_due(i,63)) continue;
         mds_clear(); mds_put(MDE_E,5,0,0,24); mds_put(MDE_E,7,i/8<4?i/8:4,240,140);
         if(i<56) mds_put(MDE_E,8,i>50?i-50:0,0,140);
         for(int k=0;k<5;k++){ int q=tv_rand(0,9), rr=tv_rand(0,19); mds_put(MDE_E,6,0,X0[k]-V[k]*i-rr,24-q); }   /* (0xe59f: both ends included) */
         mds_line(i<=61?8:9,4);
         if(i){ vsync_pump(); mds_show(); } else mds_fade_in();
-        r=mds_wait(50); if(r<0) return -1; }
+        r=mdi_next(i,63,50); if(r<0) return -1; }
     if(!r) MDE_W(6000);
     md_song_fade(); mds_fade_out(); return 0; }
 #undef MDE_W
@@ -22270,7 +22307,7 @@ static int md_end_film(int A)
 static void md_ending(world_t*w)
 {   rdr_caps rc; uint8_t pal[768]; int32_t fl=0; (void)w;
     if(!g_md_won) return;
-    rdr_get_caps(&rc); if(rc.colors<256 || !sefe_palette(0,pal)) return;   /* (the front end on the ST: md_front_end.md §9) */
+    rdr_get_caps(&rc); if((rc.colors<256 && !se_lc_have()) || !sefe_palette(0,pal)) return;   /* (the ST: its 16s, md_front_end.md §7a) */
     int A=actor_objn(1)==0x157?1:2;                          /* (DOS reads it from the saved objlist, 0x402) */
     clear_bb(0); rdr_set_palette(pal,256); rdr_present_doubled(LH);
     plat_mark mk=plat_chip_mark();
@@ -22298,12 +22335,15 @@ static void mdi_song(int n)
 static void mdi_whole(int f,int it,int x,int y,int song)
 {   int32_t len; const uint8_t *lib=mds_lib(f,it,&len);
     clear_bb(0); g_mds_need=0; g_mds_dn=0; g_mds_ln=-1;
+    se_lc_load(f==MDI_C?13:9+it);                              /* (the ST: the logos' or the cards' 16, §7a) */
     if(lib) u6shape_draw(lib,len,0,ROW(0),g_W,x,y,0,0,LW,LH);
     if(song>=0) mdi_song(song);
     mds_fade_in(); }
 /* card n: the screen white (colour 15), then the card faded in from it; 3000 */
 static int mdi_card(int n)
-{   mds_drop(); vsync_pump(); clear_bb(15); rdr_present_doubled(LH); g_mds_tl=15;
+{   mds_drop(); vsync_pump(); clear_bb(15);
+    if(se_lc_load(13)){ uint8_t lv[48]; int z=g_fi_lc[48+15]; for(int i=0;i<16;i++) memcpy(lv+3*i,g_fi_lc+3*z,3); rdr_set_lowcolor(lv,g_fi_lc+48); }
+    rdr_present_doubled(LH); g_mds_tl=15;
     mdi_whole(MDI_C,n,0,0,-1); return mds_wait(3000); }
 /* a run's clock (ours, md_front_end.md §7): frame j of a run is due at its first frame's showing + j (w + 1000/70) ms,
  * w the run's wait (a fast PC's frame: the wait and a 70 Hz retrace). A frame whose next is already due is skipped
@@ -22326,7 +22366,7 @@ static int mdi_parts(void)
     mdi_whole(MDI_L,0,0,0,0); mds_poll(); g_mds_qn=0; MDI_W(4000);   /* (the waiting keys dropped) */
     mdi_whole(MDI_L,1,0,0,-1); MDI_W(4000);
     mdi_whole(MDI_L,2,15,0,1); MDI_W(3000);
-    mds_drop(); clear_bb(0); r=0;                                /* the fair */
+    mds_drop(); clear_bb(0); r=0; se_lc_load(12);                /* the fair */
     for(int i=0;i<10 && !r;i++){ if(!mdi_due(i,10)) continue;
         mdi_frame(); mds_put(MDI_F,0,0,0,24); mds_put(MDI_F,1,0,0,24); mds_put(MDI_F,2,i%5,0,24);
         mds_put(MDI_F,3,0,190,24); mds_put(MDI_F,4,0,240,24); mds_put(MDI_F,5,0,0,24); mdi_out(!i); MDI_RUN2(i,10,50); }
@@ -22336,32 +22376,32 @@ static int mdi_parts(void)
         mds_put(MDI_F,5,0,-3*i,24); mds_put(MDI_F,5,1,320-3*i,24); mdi_out(0); MDI_RUN2(i,80,50); }
     if(!r) MDI_W(1000);
     if(mdi_card(0)<0) return -1;
-    mds_drop(); clear_bb(0); r=0;                                /* Lowell */
+    mds_drop(); clear_bb(0); r=0; se_lc_load(14);                /* Lowell */
     for(int i=1;i<=20 && !r;i++){ if(!mdi_due(i-1,20)) continue;
         mdi_frame(); mds_put(MDI_W,0,0,0,24); mds_put(MDI_W,0,i,0,24); mdi_out(i==1); MDI_RUN2(i-1,20,50); }
     if(mdi_card(1)<0) return -1;
-    mds_drop(); clear_bb(0); r=0;                                /* the fuse */
+    mds_drop(); clear_bb(0); r=0; se_lc_load(15);                /* the fuse */
     for(int i=1;i<=28 && !r;i++){ if(!mdi_due(i-1,28)) continue;
         mdi_frame(); mds_put(MDI_U,0,0,0,24); mds_put(MDI_U,0,i,0,24); if(i==1) mdi_song(2); mdi_out(i==1); MDI_RUN2(i-1,28,50); }
     if(mdi_card(2)<0) return -1;
-    mds_drop(); clear_bb(0); r=0;                                /* the blast (DOS's boom at i = 1: MD's sounds are not built) */
+    mds_drop(); clear_bb(0); r=0; se_lc_load(16);                /* the blast (DOS's boom at i = 1: MD's sounds are not built) */
     for(int i=0;i<20 && !r;i++){ if(!mdi_due(i,20)) continue;
         mdi_frame(); mds_put(MDI_F,0,0,0,24); mds_put(MDI_F,1,0,-80,24); mds_put(MDI_F,1,1,240,24);
         mds_put(MDI_F,3,0,30,24); mds_put(MDI_F,4,0,80,24);
         if(i>0 && i<11) mds_put(MDI_H,0,i-1,80,24); else if(i>10) mds_put(MDI_H,1,i-11,80,24);
         if(!i) mdi_song(3); mdi_out(!i); MDI_RUN2(i,20,75); }
     if(mdi_card(3)<0) return -1;
-    mds_drop(); clear_bb(0); r=0;                                /* the flight */
+    mds_drop(); clear_bb(0); r=0; se_lc_load(17);                /* the flight */
     for(int i=0;i<12 && !r;i++){ int q=i*i; if(!mdi_due(i,12)) continue;
         mdi_frame(); mds_put(MDI_T,0,0,0,24); mds_turn(MDI_T,1,0,270-4*q,140-2*q,0,4*q); if(!i) mdi_song(4); mdi_out(!i); MDI_RUN2(i,12,5); }
-    mds_drop(); clear_bb(0); r=0;                                /* the cabin */
+    mds_drop(); clear_bb(0); r=0; se_lc_load(18);                /* the cabin */
     for(int i=0;i<30 && !r;i++){ if(!mdi_due(i,30)) continue;
         mdi_frame(); mds_put(MDI_B,0,0,0,24); mds_put(MDI_B,1,(i+2)%15,116,28); mds_put(MDI_B,1,i%15,222,53);
         mds_turn(MDI_B,3,0,64*i-900,16*i-150,(32*i)%360,256); mds_turn(MDI_B,4,0,32*i+62,(i<=6?8*i:4*i)+15,(16*i)%360,256);
         mds_turn(MDI_B,5,0,32*i-150,8*i,(32*i)%360,256); mds_turn(MDI_B,6,0,32*i-500,4*i,(16*i)%360,256);
         mds_turn(MDI_B,2,0,-4*i,2*i*i+50,0,256+64*i); if(!i) mdi_song(5); mdi_out(!i); MDI_RUN2(i,30,5); }
     if(mdi_card(4)<0) return -1;
-    mds_drop(); clear_bb(0); g_mds_vb=153;                       /* Mars (its 129th row on row 152) and the glint */
+    mds_drop(); clear_bb(0); g_mds_vb=153; se_lc_load(19);                       /* Mars (its 129th row on row 152) and the glint */
     mdi_frame(); mds_put(MDI_M,0,0,0,24); mds_put(MDI_M,0,1,0,24); mdi_song(6); mdi_out(1); MDI_W(80);
     r=0;
     for(int a=-1;a<2 && !r;a++){
@@ -22406,7 +22446,7 @@ static void md_run_menu(void)
     { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }
     for(;;){
         if(dirty){ clear_bb(0); sefe_draw(lib,len,0,0,0,tmp,64000); sefe_draw(lib,len,2,26,Y[sel],tmp,64000);
-            if(first){ memcpy(g_mds_pal,pal,768); g_mds_tl=tl0; g_mds_full=1; g_mds_need=0; mds_fade_in(); first=0; }   /* (the first time, faded in: 0x5a4f) */
+            if(first){ memcpy(g_mds_pal,pal,768); g_mds_tl=tl0; g_mds_full=1; g_mds_need=0; se_lc_load(1); mds_fade_in(); first=0; }   /* (the first time, faded in: 0x5a4f; the ST: §7a) */
             else rdr_present_doubled(LH);
             dirty=0; drawn=plat_ticks_200hz(); }
         int key=plat_input_raw(), act=-1;
@@ -22420,20 +22460,20 @@ static void md_run_menu(void)
         if(act==4){ plat_chip_reset(mk); md_run_intro(pal); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
-            rdr_set_palette(pal,256); dirty=1; }
+            rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
         else if(act==0){ plat_chip_reset(mk); md_run_story(pal); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
-            rdr_set_palette(pal,256); dirty=1; }
+            rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
         else if(act==1){ plat_chip_reset(mk); md_run_create(); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
-            rdr_set_palette(pal,256); dirty=1; }
+            rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
         else if(act==2){ plat_chip_reset(mk); return; }
         else if(act==3){ plat_chip_reset(mk); md_run_about(pal); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
-            rdr_set_palette(pal,256); dirty=1; }
+            rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
         if(!dirty) vsync_pump(); } }
 /* item `it` of scene file `f` in the pack's CMID block (SE: MIDGAME1-5; MD: MIDGAME1-D and MDMAP as 14): its kind (1 text,
  * 2 picture, 3 MD's two-shape second picture), size, and its place in the open file; 0 = none */
@@ -22805,8 +22845,10 @@ int main(int argc, char **argv)
         fe_group_free(0);                               /* streamed: FREE the front-end region before the core loads */
         if(!g_fe_res){ g_font=NULL; g_fset=NULL; g_basepal=NULL; }   /* header pointers stay valid (static), but the core re-sets these */
     } else if (sz_fe>0) Cconws("  U6FE.PAK is not a v2 pack (rebuild: make world) - front-end skipped\r\n");
-    else if (g_sefe_off && !memcmp(g_pack_magic,"MDWT",4)){ int32_t ml=0; rdr_caps rc; rdr_get_caps(&rc);   /* MD: MARTIAN.EXE's (md_front_end.md); 256 colours for now */
-        if(rc.colors>=256 && plat_load_file("MENU.REQ",1,&ml)){ g_menu_ran=1; md_run_menu(); g_menu_journey=1; fe_leave_black(); } }
+    else if (g_sefe_off && !memcmp(g_pack_magic,"MDWT",4)){ int32_t ml=0; rdr_caps rc; rdr_get_caps(&rc);   /* MD: MARTIAN.EXE's (md_front_end.md; the ST with its 16s, §7a) */
+        if((rc.colors>=256 || se_lc_have()) && plat_load_file("MENU.REQ",1,&ml)){ g_menu_ran=1; md_run_menu(); g_menu_journey=1;
+            if(g_fi_lc_on){ rdr_set_lowcolor(g_black16,NULL); g_fi_lc_on=0; }
+            fe_leave_black(); } }
     else if (g_sefe_off){ int32_t ml=0; rdr_caps rc; rdr_get_caps(&rc);        /* SE: its own front end from the pack (se_front_end.md) */
         if((rc.colors>=256 || se_lc_have()) && plat_load_file("MENU.REQ",1,&ml)){ g_menu_ran=1;
             origin_fx(0,2);                                                    /* the intro first (0x4161): Origin FX, then the film */
@@ -28933,12 +28975,16 @@ int main(int argc, char **argv)
     int prev_btn=0;
     uint32_t last_anim=plat_ticks_200hz(), last_cyc=last_anim, last_tcur=last_anim;  /* 200Hz-clock cadence (loop-rate independent) */
     g_verb_pts=0;                                    /* a test hook's leftovers */
-    while(g_md_halt){ int cw0=g_cw; g_cw=0; md_halt_screen(ink); present_frame();   /* GAME.EXE 0x3c3e: a key, then MARTIAN.EXE again (md_front_end.md); no pointer shown yet */
+    while(HAS_MD && g_md_halt){ int cw0=g_cw; g_cw=0; md_halt_screen(ink); present_frame();   /* GAME.EXE 0x3c3e: a key, then MARTIAN.EXE again (md_front_end.md); no pointer shown yet */
         { int d; while((d=plat_input_raw())){ (void)d; } }
         {   uint32_t t0=plat_ticks_200hz();
             while(!plat_input_raw()){ if(plat_ticks_200hz()-t0>=33){ t0+=33; g_tcur_frame++; tcur_glyph(); present_frame(); } vsync_pump(); } }
         g_tcur_x=-1; g_cw=cw0;
+        rdr_set_ste_mode(0);                                            /* (the front end's 16s are 3-bit) */
         md_run_menu(); fe_leave_black(); rdr_set_palette(g_basepal,256); g_msg[0]=0; g_msg_append=0;   /* (a fresh MARTIAN.EXE: its opening too) */
+        rdr_set_ste_mode(g_is_ste);
+        if(g_fi_lc_on){ g_fi_lc_on=0; if(g_have_lowcolor){ rdr_set_lowcolor(LCPAL(g_lc_pal, g_lc_pal4), g_lc_lut);   /* (the ST: the game's 16 and bands back) */
+            if(g_lcx_nb>=2) rdr_set_lowcolor_bands(g_lcx_nb, g_lcx_y0, LCPAL(g_lcx_pal, g_lcx_pal4), g_lcx_lut); } }
         if(g_cc_done){ apply_chargen(); if(do_save(&w)){ g_msg[0]=0; g_msg_append=0; } } else if(save_exists(g_save_slot,0)) (void)load_game(&w);
         g_md_halt=g_savetmpl && !g_savetmpl[g_objlist_off+0x1d28]; }
     for (;;) {                                       /* interactive; holds frame for capture */
@@ -29323,7 +29369,7 @@ int main(int argc, char **argv)
          * (map-only present, or idle) rely on the explicit Vsync here. */
         if (g_bot){ int b=bot_is_busy();                 /* report once the keys are handled and nothing runs on its own */
             if(!b && (g_bot_keys!=g_bot_rep || g_bot_busy)){ bot_report(&w); g_bot_rep=g_bot_keys; } g_bot_busy=b; }
-        if (g_game_over && !g_scene){ if(g_gl->ending) g_gl->ending(&w); break; }   /* (SE's moonstone: after its scene) */   /* the Codex has vanished: the ending (docs/design/ending.md) */
+        if (g_game_over && !g_scene){ if(g_gl->ending){ if(!IS_U6) rdr_set_ste_mode(0); g_gl->ending(&w); } break; }   /* (SE's and MD's 16s are 3-bit: the STE's 4-bit mode off) */   /* (SE's moonstone: after its scene) */   /* the Codex has vanished: the ending (docs/design/ending.md) */
 
         if (redraw){ if(g_peer_on) draw_peer(&w); present_frame(); }   /* full present (Vsyncs internally); the gem's view over the map */
         else { if (moved||anim_redraw) present_map();           /* map window (walk / tile anim) */

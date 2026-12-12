@@ -315,7 +315,10 @@ The menu's fourth item: the credits scrolling up over Mars.
   colour 6 and then at (12, 14i - a + 25) in colour 14; rows 12-23 and 152-162 of x 11-240 filled with colour 0 (TM
   entry 18: a filled rectangle, both corners included, clipped to the surface); the start of the next retrace
   (0xf2ae: port 0x3DA bit 3); shown; a wait of 10 ms (5a's wait). So the lines rise one pixel a frame, 14 frames a
-  line, inside the picture.
+  line, inside the picture. (Ours: a frame that falls more than 24 ms a frame behind, a retrace and the wait, is
+  skipped, the last always drawn, as the film's clock, §7; a key's four lines move the clock with them. DOS draws all
+  1274 frames however long they take: 47 s on the 386 we recorded, and on an 8 MHz ST, 0.7 s a frame, about a quarter
+  of an hour. Behind that pace, the 1274 take about 31 s; a machine ahead of it draws every frame at its own pace, as DOS.)
 - The wait's answer: -1 (Esc, Ctrl-E, Ctrl-Q, Alt-X) ends About at once, back to the menu, no fade; 1 (any other key)
   moves d on by 4 at once, within the same run of 14.
 - After the last line has gone: About's song is faded (120) and the screen faded out (5a). The menu is then drawn
@@ -530,6 +533,58 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening and the introduc
   for the save template (405 KB and 322 KB free at it); the dev build, with its test hooks, does not (73 KB on the
   4 MB Falcon, under the template's 94 KB).
 
+## 7a. The ST (16 colours)
+As SE's front end on the ST (design/se_front_end.md "The ST"): each screen shows in 16 colours of its own, chosen on
+the host from the pictures the screen draws under its palette (palette_lowcolor.md's method: a weighted median cut,
+snapped to the ST's 3-bit levels), with colour 0 kept exact and moved to register 0 (the ST's border). mkworld writes
+them as the front-end block's group (7, k), 48 + 256 bytes each (the 16 levels, then the 256 -> 16 table); MD's
+numbering leaves group 7 free. Every screen counts colour 0 at 1/100 of the rest, and the words' colours each at 1/40,
+so each keeps a slot. A picture counted "x16" with its uncovered pixels as colour 0 is a screen's background; frames
+and moving parts count x8.
+
+| k | screen | counted |
+|---|---|---|
+| 0 | the Origin opening (STRAX.PAL) | TITLE as SE's opening (its sky and Mars x16, the logo x32, the frames x8) |
+| 1 | the menu | MDMENU 0; the words' colour 15 (the refusal) |
+| 2 | About | MARS 0 shapes 0-1; the credits' 6 and 14 |
+| 3 | Create Character | CREATE 0, 1 (x16), 2 (x8); 4, 6 and 14 |
+| 4 | the story's scene 1 | SCENE1 0, 5, 7 (x16), the rest x8; 2, 9 and 14 |
+| 5 | scene 2's map | SCENE2 0; 9 (the dots) |
+| 6 | scene 2's walk | SCENE2 1-2 (x16), 3-4 (x8) |
+| 7 | scene 3 | SCENE3 0, 4 (x16), 1-3 and MOONGATE 1, 2, 4 (x8); 2 and 14 |
+| 8 | scene 4 | SCENE4A 0, 7-9 (x16), the rest of 4A, SCENE4B 0-2 and MOONGATE 0, 1, 3, 5 (x8); 2, 4, 6, 7, 9, 11 and 14 |
+| 9-11 | the logos | LOGOS 0, 1, 2 |
+| 12 | the fair | FAIR 0 (x16), 1-5 (x8) |
+| 13 | the cards | CREDITS 0-5; 15 (the white they come from) |
+| 14 | Lowell | LOWELL 0: shape 0 (x16), its frames (x8) |
+| 15 | the fuse | FUSE 0 likewise |
+| 16 | the blast | FAIR 0 (x16), 1, 3, 4 and FLASH 0-1 (x8) |
+| 17 | the flight | FLIGHT 0 (x16), 1 (x8) |
+| 18 | the cabin | CABIN 0 (x16), 1-6 (x8) |
+| 19 | Mars | MARS 0 shapes 0-3 |
+| 20-25 | the ending's scenes 1-6 | ENDGAME 0, 1, 2, 3, 4 with MOONGATE 1 (x8), 5 with 6-8 (x8); 4 |
+
+The engine reads a screen's 16 as it opens. A fade in sets all 16 to the colour of the screen's top-left pixel and
+the table with it, shows the frame, then moves each of the 16 to its level over the time the VGA's fade takes (the
+cards: from white); a fade out moves them to colour 0's level. Where DOS shows a screen without a fade (the menu
+again after an action, Create Character), its 16 are set at once.
+
+On an 8 MHz 68000 a frame of the film takes 0.15-0.4 s to draw and show, where DOS's come every 64-314 ms. The film
+keeps DOS's clock (§7: a frame that falls late is skipped), so a scene lasts about as long as DOS's and its movement is
+coarser. Ours, to keep it so:
+- A picture is drawn straight from its blocks until its third draw, then from a kept copy; keeping one costs a decode
+  and three walks of its blocks, over a second for a scene's ground. The holds before the animated scenes ready the
+  pictures that move (`mds_hold`): scene 1's last 6 s those of the launch and the splash-down (whose own hold, 2 s, is
+  too short), the heroes' 6 s the photograph's and the dust's ground and cloud. Those scenes' pictures are kept until
+  the next scene is readied. The hold is no longer than DOS's when the readying fits in it.
+- The film's captions are drawn with each glyph clipped once, and a one-palette screen goes to the ST's planes
+  through a table folded with its 256 -> 16 table (performance.md, 2026-12-11).
+- About (from the menu and after the film) keeps the same clock (§5d): about 31 s on the ST, not a quarter of an hour.
+
+Measured on an emulated STE (US TOS, 60 Hz), black to black, the next scene's first frame included: scenes 1-6
+14.4, 8.9, 15.8, 8.7, 9.1 + 7.9 (the photograph, the flash between) and 13.0 s; DOS's, from the waits and frame
+counts, about 12.4, 7.5, 13.5, 7.6, 6.5 + 6.2 and 11.5 s.
+
 ## 8. Checked against DOS (pixel by pixel, the 320x200 screens)
 - The menu with Run Introduction lit and with Create Character lit: identical.
 - Creation's first three pages (narration, narration, Freud's greeting): identical.
@@ -572,7 +627,7 @@ prompt, no mouse pointer. A fresh MARTIAN.EXE plays its opening and the introduc
 2. GAME.EXE's scenes in play (MIDGAME1-D) and the game's songs (MUSIC.LZC on MIDI out and the PSG, as SE's); the
    morning tune after a rest (md_rest.md). (Built 2026-12-11, md_scenes.md.)
 3. The ending: built 2026-12-11 (§5h).
-4. The front end on the ST (16 colours): today it runs only with 256 colours (the ending too).
+4. The front end on the ST (16 colours): built 2026-12-11 (§7a).
 5. The save written at creation rather than at play start (§7).
 
 ## Status

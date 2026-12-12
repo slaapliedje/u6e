@@ -21,6 +21,8 @@ static uint8_t fl[8], nf, ul[8], nu;    /* the free and used lists (channels 1-8
 
 typedef struct { uint8_t used, ch, key, vol, pan, prio; int16_t handle, left; const sesfx_desc_t *st; } slot_t;
 static slot_t sl[32];
+static uint8_t ns;                      /* the slots in use (sesfx_sounding and the tick, 240 times a second, need no walk) */
+static void slot_off(slot_t *s){ if(s->used){ s->used=0; ns--; } }
 
 #define NQ 16
 typedef struct { const sesfx_desc_t *d; int16_t vol, pan, handle, prio; } req_t;   /* d = 0: stop (handle < 0: all) */
@@ -36,13 +38,13 @@ void sesfx_init(const music_backend_t *mo, const music_backend_t *fo)
     g_mo=mo; g_fo=fo; nf=nu=0; qh=qt=0;
     for(int c=0;c<16;c++){ own[c]=0; prio[c]=0; mprog[c]=mvol[c]=mpan[c]=lastprog[c]=-1; }
     for(int c=1;c<=8;c++) fl[nf++]=(uint8_t)c;
-    for(int i=0;i<32;i++) sl[i].used=0;
+    for(int i=0;i<32;i++) sl[i].used=0; ns=0;
 }
 void sesfx_forget(void)
-{   for(int i=0;i<32;i++) sl[i].used=0;
+{   for(int i=0;i<32;i++) sl[i].used=0; ns=0;
     for(int c=0;c<16;c++){ if(own[c]==2) own[c]=0; lastprog[c]=-1; }
     nf=nu=0; for(int c=1;c<=8;c++) fl[nf++]=(uint8_t)c; qh=qt; }
-int sesfx_sounding(void){ for(int i=0;i<32;i++) if(sl[i].used) return 1; return 0; }
+int sesfx_sounding(void){ return ns!=0; }
 
 /* ---- the music's side (se_music.md §3.6, se_sound_effects.md §3.3): claim, drop while an effect has it ---- */
 static void cut_music(int c){ if(g_mo->control) g_mo->control(c,123,0); else g_mo->note_off(c,0); }   /* (the PSG fold has no controllers: its note off frees the channel's voice) */
@@ -77,7 +79,7 @@ static int alloc(int p)
     else for(int i=0;i<nu;i++) if(prio[ul[i]]<=p){ c=ul[i]; break; }
     if(c<0) return -1;
     to_used(c,p);
-    for(int i=0;i<32;i++) if(sl[i].used && sl[i].ch==c) sl[i].used=0;   /* (an effect that had it is dropped, no note off) */
+    for(int i=0;i<32;i++) if(sl[i].used && sl[i].ch==c) slot_off(&sl[i]);   /* (an effect that had it is dropped, no note off) */
     return c; }
 static void release(int c){ ctl(g_fo,c,123,0); own[c]=0; to_free(c); }
 static void hand_back(int c)
@@ -89,7 +91,7 @@ static void hand_back(int c)
 static void step_start(slot_t *s)
 {
     int c=s->ch;
-    if(!s->st->prog1){ release(c); s->used=0; return; }
+    if(!s->st->prog1){ release(c); slot_off(s); return; }
     if(own[c]!=2){ if(own[c]==1 && g_fo!=g_mo) cut_music(c);   /* (on the PSG the music's part is a voice of its own) */
         ctl(g_fo,c,123,0); own[c]=2; }
     int p=s->st->prog1-1;
@@ -107,12 +109,12 @@ static void start(const req_t *r)
     else { for(int k=0;k<32;k++) if(!sl[k].used){ i=k; break; }
            if(i<0) return;
            c=alloc(r->prio); if(c<0) return; }
-    slot_t *s=&sl[i]; s->used=1; s->ch=(uint8_t)c; s->vol=(uint8_t)r->vol; s->pan=(uint8_t)r->pan;
+    slot_t *s=&sl[i]; if(!s->used){ s->used=1; ns++; } s->ch=(uint8_t)c; s->vol=(uint8_t)r->vol; s->pan=(uint8_t)r->pan;
     s->handle=r->handle; s->prio=(uint8_t)r->prio; s->st=r->d;
     step_start(s);
 }
 static void stop(int handle)
-{   for(int i=0;i<32;i++) if(sl[i].used && (handle<0 || sl[i].handle==handle)){ int c=sl[i].ch; sl[i].used=0;
+{   for(int i=0;i<32;i++) if(sl[i].used && (handle<0 || sl[i].handle==handle)){ int c=sl[i].ch; slot_off(&sl[i]);
         if(own[c]==2) hand_back(c); }
     if(handle<0) for(int c=1;c<=8;c++) if(own[c]==2) hand_back(c); }
 
@@ -127,6 +129,7 @@ void sesfx_tick(void)
 {
     if(!g_fo) return;
     while(qt!=qh){ const req_t *r=&q[qt]; if(r->d) start(r); else stop(r->handle); qt=(uint8_t)((qt+1)%NQ); }
+    if(!ns) return;                                            /* (no slot in use: a 68000 is spared the walk) */
     for(int i=0;i<32;i++){ slot_t *s=&sl[i]; if(!s->used || (s->st->flags&0x04)) continue;
         if(--s->left>0) continue;
         g_fo->note_off(s->ch,s->key);
@@ -134,7 +137,7 @@ void sesfx_tick(void)
             if(s->key!=g){ s->key=(uint8_t)(s->key<g?s->key+1:s->key-1); g_fo->note_on(s->ch,s->key,s->st->vel); s->left=(int16_t)s->st->dur; continue; }
             if(s->st->flags&0x08){ s->key=s->st->key; g_fo->note_on(s->ch,s->key,s->st->vel); s->left=(int16_t)s->st->dur; continue; } }
         if(s->st->flags&0x01){ s->st++; step_start(s); }
-        else { release(s->ch); s->used=0; } }
+        else { release(s->ch); slot_off(s); } }
 }
 
 /* ---- the PC speaker (§4.3): one voice; records of 16 words, run in 1/7680 s ticks ---- */

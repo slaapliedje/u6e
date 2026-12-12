@@ -104,6 +104,12 @@ list once SE's seams exist.
       is won (the slippers' Y, the talk's action 9). Recorded against DOS in DOSBox-X: the same scenes, words and
       order, the stills identical; on a stock 4 MB TT (player's build) every picture loads. `MD finale wins` test.
       Next: SUPERTM's turn rule, the front end on the ST.
+      2026-12-11: the front end on the ST (md_front_end.md §7a): 16 colours a screen chosen on the host (the pack's
+      group 7, 26 screens), the fades in 16 colours; the opening, menu, About, Create Character, the story, the
+      introduction and the ending. For an 8 MHz 68000: the film's frame clock, the holds ready the next scene's moving
+      pictures, About on the same clock, a folded c2p table (performance.md 2026-12-11). On a 4 MB plain ST (player's
+      build) the ending plays whole in about DOS's time per scene, 1,087 KB free at the save template.
+      Next: SUPERTM's turn rule, the song fades.
     - 13i. **Saves.** MD's objlist layout and slots. 2026-12-09: the layout read (formats/objlist.md §4b: SE's, array for array); the engine now loads and saves MD's talk flags, combat modes, levels and globals (clock, date) at MD's places, not U6's (it had read the clock and talk flags from U6's offsets and written U6's fields into an MD table). The slots are still to do.
       2026-12-11: the slots are ours, as U6's and SE's: DOS MD keeps one save (`savegame\\`; S)ave says `Saving...`,
       Ctrl-R asks `Restore game?`), and the engine's slot page with 8 slots and two older copies each serves all three

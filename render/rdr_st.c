@@ -147,6 +147,14 @@ static short     g_old_pal[16];          /* the desktop's colours, put back on e
  * byte-identical hand-asm c2p4_lut_asm (render/c2p_st.s) — rdr_c2p_selftest() diffs them.
  * Kept compiled (used) as the correctness oracle + selftest source. */
 extern void c2p4_lut_asm(const uint8_t *src, const uint8_t *lut, uint16_t *dst, int ngroups);
+/* g_lut folded through the spread table (render/c2p_st.s): c2p4_comb_asm takes 48 cycles a pixel, not 62. Only for g_lut
+ * (the one-palette screens: the front ends, the endings, the plain game screen); a band's or a portrait's LUT keeps
+ * c2p4_lut_asm, since rows change LUT within a present and a refold (256 entries) would cost more than it saves. */
+extern void c2p4_comb_asm(const uint8_t *src, const uint32_t *comb, uint16_t *dst, int ngroups);
+extern const uint32_t c2p_spread[256];
+extern uint16_t g_c2p_slow;
+static uint32_t *g_comb;              /* 256 longs, taken when this backend starts (the TT/Falcon program links it too) */
+static uint8_t  g_comb_ok;            /* g_comb holds g_lut folded (cleared where g_lut is written) */
 __attribute__((unused))
 static void c2p4_lut(const uint8_t *src, const uint8_t *lut, uint16_t *dst, int ngroups)
 {
@@ -176,6 +184,8 @@ bool rdr_init(const platform_caps_t *caps)
      * base ST plat_alloc_fast falls back to ST-RAM. g_screen MUST be chip (shifter DMA). */
     g_back   = (uint8_t *)plat_alloc_fast(ST_BACK_BYTES);
     if (!g_back) g_back = (uint8_t *)plat_alloc_chip(ST_BACK_BYTES);
+    if (!g_c2p_slow && !g_comb){ g_comb = (uint32_t *)plat_alloc_fast(256 * sizeof(uint32_t));   /* optional: without it c2p4_lut_asm */
+        if (!g_comb) g_comb = (uint32_t *)plat_alloc_chip(256 * sizeof(uint32_t)); g_comb_ok = 0; }
     g_screen = (uint8_t *)plat_alloc_chip(ST_SCREEN_BYTES);   /* chip RAM, 256-byte aligned */
     if (!g_back || !g_screen) return false;
     g_vis = g_screen;
@@ -191,6 +201,7 @@ bool rdr_init(const platform_caps_t *caps)
     /* identity-ish default remap + a grey ramp, until rdr_set_lowcolor supplies the real
      * U6WW palette/LUT (so a present before that isn't total garbage). */
     for (int i = 0; i < 256; i++) g_lut[i] = (uint8_t)(i & 0x0F);
+    g_comb_ok = 0;
     for (int i = 0; i < 16;  i++){ unsigned v=(unsigned)(i*7/15); g_stpal[i]=(uint16_t)((v<<8)|(v<<4)|v); }
     for (int i = 0; i < STH; i++) g_row_lut[i] = g_lut;   /* single band until bands installed */
 
@@ -248,7 +259,7 @@ void rdr_set_palette(const uint8_t *rgb6, int n) { (void)rgb6; (void)n; }
 static void planar_mark_dirty(void);   /* defined with the planar block; LUT change -> planar caches stale */
 void rdr_set_lowcolor(const uint8_t *pal16, const uint8_t *lut256)
 {
-    if (lut256){ memcpy(g_lut, lut256, 256); planar_mark_dirty(); }  /* new 256->16 LUT invalidates planar */
+    if (lut256){ memcpy(g_lut, lut256, 256); planar_mark_dirty(); g_comb_ok = 0; }  /* new 256->16 LUT invalidates planar */
     if (pal16) {
         for (int i = 0; i < 16; i++)
             g_stpal[i] = st_reg(pal16[i*3+0], pal16[i*3+1], pal16[i*3+2]);
@@ -585,17 +596,24 @@ void rdr_debug_info(uint32_t out[12])
 
 /* c2p groups [g0, g0+gn) of row y; the portrait line-colour groups of the portrait's rows go through
  * g_pl_lut. src and dst point at group g0 of the row. */
+static void c2p_run(const uint8_t *src, const uint8_t *lut, uint16_t *dst, int gn)
+{
+    if (lut == g_lut && g_comb) {
+        if (!g_comb_ok) { for (int i = 0; i < 256; i++) g_comb[i] = c2p_spread[g_lut[i]]; g_comb_ok = 1; }
+        c2p4_comb_asm(src, g_comb, dst, gn);
+    } else c2p4_lut_asm(src, lut, dst, gn);
+}
 static void c2p_seg(int y, const uint8_t *src, const uint8_t *lut, uint16_t *dst, int g0, int gn)
 {
     int n = g_pl_n;
     if (n && y >= g_pl_y0 && y < g_pl_y0 + n && g0 < g_pl_g1 && g0 + gn > g_pl_g0) {
         int a = g0 > g_pl_g0 ? g0 : g_pl_g0, b = (g0 + gn < g_pl_g1) ? g0 + gn : g_pl_g1;
-        if (a > g0) c2p4_lut_asm(src, lut, dst, a - g0);
+        if (a > g0) c2p_run(src, lut, dst, a - g0);
         c2p4_lut_asm(src + (a - g0)*16, g_pl_lut, dst + (a - g0)*4, b - a);
-        if (g0 + gn > b) c2p4_lut_asm(src + (b - g0)*16, lut, dst + (b - g0)*4, g0 + gn - b);
+        if (g0 + gn > b) c2p_run(src + (b - g0)*16, lut, dst + (b - g0)*4, g0 + gn - b);
         return;
     }
-    c2p4_lut_asm(src, lut, dst, gn);
+    c2p_run(src, lut, dst, gn);
 }
 
 static void pcur_guard(int x0, int y0, int x1, int y1);   /* (below) the pointer off the screen only where a present writes */
@@ -1487,7 +1505,9 @@ int rdr_c2p_selftest(void)
     {   uint8_t lut[256]; uint32_t r = 12345;          /* a LUT with high bits set too (both ignore them) */
         for (int i = 0; i < 256; i++) { r = r*1103515245UL + 12345UL; lut[i] = (uint8_t)(r >> 16); src[i] = (uint8_t)(r >> 8); }
         c2p4_lut(src, lut, a, 16); c2p4_lut_asm(src, lut, b, 16);
-        for (int i = 0; i < 64; i++) if (a[i] != b[i]) diff++; }
+        for (int i = 0; i < 64; i++) if (a[i] != b[i]) diff++;
+        if (!g_c2p_slow) { uint32_t comb[256]; for (int i = 0; i < 256; i++) comb[i] = c2p_spread[lut[i]];   /* the folded table */
+            c2p4_comb_asm(src, comb, b, 16); for (int i = 0; i < 64; i++) if (a[i] != b[i]) diff++; } }
     return diff;
 }
 

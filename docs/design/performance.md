@@ -1008,3 +1008,25 @@ A tester on an 8 MHz Mega STe found the main menu "still a bit slow" (2026-11-19
 - **Menu highlight on the ST**: all the text drawn in index 14; the five option rows are Timer-B bands whose 16
   differ only in 14's slot (docs/design/palette_lowcolor.md). A move redraws nothing: it is immediate. Used only
   when nothing else in those rows, nor the pointer, maps to that slot; otherwise the redraw above.
+
+## 2026-12-11 — Martian Dreams' ending on an 8 MHz ST: readied pictures, a folded c2p table, clipped glyphs
+Measured on an emulated STE and a 4 MB plain ST (US TOS 2.06: 60 Hz, so frames/60), profiled with Hatari's CPU
+profiler (`profile addresses` between two VBL breakpoints, summed per function).
+- **A scene's first frames stalled while its pictures were kept** (md_front_end.md §7a): a kept copy costs a decode
+  (`u6shape_decode`, 4.6 M cycles for the launch's ground) and three walks of its blocks (box, rows, runs: 0.9 M each).
+  The launch's first frame took 2.3 s, 54% of it that. Now the holds before the animated scenes ready the moving
+  pictures (`mds_hold`), and a picture is kept at its third draw, not its second (scene 1's still, drawn twice, took
+  1.9 s to keep for nothing).
+- **The captions**: `sef_glyph` tested four bounds a pixel, 18% of the splash-down; now clipped once a glyph.
+- **SE's effects' check** (`sesfx_sounding`, from the 240 Hz timer): its early return tested the channel list, which
+  the music fills, so it walked its 32 slots whenever a song played (5%); now a count of the slots in use.
+- **c2p**: where a present has a single 256 -> 16 table (`g_lut`: the front ends and endings, the game screen without
+  bands), that table is folded into the spread table (`comb[c] = spread[lut[c]]`, 1 KB taken when the ST backend
+  starts, refolded when `g_lut` is written) and `c2p4_comb_asm` drops the LUT byte a pixel: 48 cycles, not 62. A band's
+  or a portrait's table keeps `c2p4_lut_asm` (rows change table within a present; a refold costs more than it saves).
+  The 68060 path is unchanged. Five held frames of the ending compared before and after: identical. Cost: +490 bytes
+  of code in every program that links the ST backend (the TT/Falcon program included), the table only on ST machines.
+
+The ending's scenes, black to black with the next scene's first frame (s): before 16.3, 10.6, 15.8, 8.6, 10.2 + 8.3,
+13.3; after 14.4, 8.9, 15.8, 8.7, 9.1 + 7.9, 13.0 (DOS about 12.4, 7.5, 13.5, 7.6, 6.5 + 6.2, 11.5). The same on a
+4 MB plain ST with the player's build (1,087 KB free at the save template; every picture kept).

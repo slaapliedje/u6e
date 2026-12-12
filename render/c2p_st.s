@@ -25,6 +25,8 @@
 
 	.data
 	.even
+	.globl	_c2p_spread
+_c2p_spread:
 c2p_spread:
 	.set	cv,0
 	.rept	256
@@ -65,6 +67,42 @@ _c2p4_lut_asm:
 	moveq	#0,%d1
 	.rept	8
 	C2PPIX
+	.endr
+	movep.l	%d1,1(%a2)		| pixels 8-15: the low bytes
+	addq.l	#8,%a2
+	subq.l	#1,%d4
+	bne.w	0b
+8:	movem.l	(%sp)+,%d2-%d4/%a2-%a4
+	rts
+
+| void c2p4_comb_asm(const uint8_t *src, const uint32_t *comb, uint16_t *dst, long ngroups): the same, through a
+| table already folded (comb[c] = c2p_spread[lut[c]], built by rdr_st.c): no LUT byte a pixel, 48 cycles not 62.
+| Not for the 68060 (movep): rdr_st.c calls it only when g_c2p_slow is 0.
+	.macro	C2PCOMB
+	moveq	#0,%d0
+	move.b	(%a0)+,%d0		| raw pixel
+	add.w	%d0,%d0
+	add.w	%d0,%d0			| x4: a long index
+	add.l	%d1,%d1			| the earlier pixels one bit up
+	or.l	(%a3,%d0.w),%d1		| this pixel at bit 0 of each plane byte
+	.endm
+
+	.globl	_c2p4_comb_asm
+_c2p4_comb_asm:
+	movem.l	%d2-%d4/%a2-%a4,-(%sp)
+	move.l	28(%sp),%a0		| a0 = src
+	move.l	32(%sp),%a3		| a3 = the folded table
+	move.l	36(%sp),%a2		| a2 = dst
+	move.l	40(%sp),%d4		| d4 = ngroups
+	ble.w	8f
+0:	moveq	#0,%d1
+	.rept	8
+	C2PCOMB
+	.endr
+	movep.l	%d1,0(%a2)		| pixels 0-7: the high bytes of planes 0..3
+	moveq	#0,%d1
+	.rept	8
+	C2PCOMB
 	.endr
 	movep.l	%d1,1(%a2)		| pixels 8-15: the low bytes
 	addq.l	#8,%a2

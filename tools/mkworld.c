@@ -1941,7 +1941,8 @@ static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
  * MARTIAN.EXE does), 2 unused. Groups: (0, k) MDMENU.LZC, (1, k) CREATE.LZC, (2, k) SCENETXT.LZC, as stored; (4, 0)
  * FONTS.LZC unpacked (the WOU font, fonts.md); the story's (8-13, k) SCENE1, SCENE2, SCENE3, SCENE4A, SCENE4B, MOONGATE;
  * About's (14, 0) MARS; the introduction's (15-22, k) LOGOS, FAIR, CREDITS, LOWELL, FUSE, FLASH, FLIGHT, CABIN; the
- * Origin opening's (23, 0-12) TITLE; the ending's (25, 0-8) ENDGAME (§5h). The songs, unpacked MIDI files, as SE's in group 6 (formats/se_music.md): (6, 0-15)
+ * Origin opening's (23, 0-12) TITLE; the ending's (25, 0-8) ENDGAME (§5h); the ST's 16 for each screen, (7, 0-25)
+ * (§7a). The songs, unpacked MIDI files, as SE's in group 6 (formats/se_music.md): (6, 0-15)
  * MUSIC.LZC's (the game's), (6, 19) STRX_MUS.LZC item 0 (the opening's: the same file as SE's song 19), (6, 20-31)
  * MDD_MUS.LZC's items 0-11 (the front end's). MD.TIM items 0 (the MT-32's timbres and patches) and 2 (the PC speaker's
  * records) as stored, as (24, 0) and (24, 2) (SE's are group 8, which is SCENE1 here): SAVAGE.TIM's layout. Written
@@ -1975,12 +1976,69 @@ static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
             int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item); if(n<=0) continue;
             fwrite(item,1,(size_t)n,out); gf[ng]=SL[f].f; gi[ng]=(uint8_t)(SL[f].at+k); gl[ng]=n; ng++; }
         free(b); }
+    {   /* the ST's 16 colours for each screen (design/md_front_end.md §7a): group (7, k) as SE's, [16 x {r,g,b}
+         * 3-bit][256 lut], quantised from the pictures the screen shows under its palette. A part: screen k, the pack
+         * group g its item is in, the item, shapes lo-hi, weight a pixel, bg = its uncovered pixels count as colour 0 */
+        typedef struct { int8_t k, g, it; uint8_t lo, hi, w16, bg; } part_t;
+        static const part_t P[]={
+            {0,23,0,0,0,16,1},{0,23,12,0,0,16,0},{0,23,1,0,12,8,0},{0,23,2,0,15,8,0},{0,23,0,1,3,32,0},{0,23,11,0,23,16,0},
+            {0,23,3,0,20,8,0},{0,23,4,0,20,8,0},{0,23,5,0,20,8,0},{0,23,6,0,20,8,0},{0,23,7,0,20,8,0},{0,23,8,0,20,8,0},
+            {0,23,9,0,20,8,0},{0,23,10,0,20,8,0},                                         /* 0 the Origin opening (SE's parts) */
+            {1,0,0,0,255,16,1},                                                            /* 1 the menu */
+            {2,14,0,0,1,16,1},                                                             /* 2 About */
+            {3,1,0,0,255,16,1},{3,1,1,0,255,16,0},{3,1,2,0,255,8,0},                       /* 3 Create Character */
+            {4,8,0,0,1,16,1},{4,8,1,0,255,8,0},{4,8,2,0,255,8,0},{4,8,3,0,255,8,0},{4,8,4,0,255,8,0},
+            {4,8,5,0,1,16,1},{4,8,6,0,255,8,0},{4,8,7,0,255,16,1},{4,8,8,0,255,8,0},       /* 4 the story's scene 1 */
+            {5,9,0,0,255,16,1},                                                            /* 5 scene 2's map */
+            {6,9,1,0,255,16,1},{6,9,2,0,255,16,0},{6,9,3,0,255,8,0},{6,9,4,0,255,8,0},     /* 6 scene 2's walk */
+            {7,10,0,0,255,16,1},{7,10,1,0,255,8,0},{7,10,2,0,255,8,0},{7,10,3,0,255,8,0},{7,10,4,0,255,16,1},
+            {7,13,1,0,255,8,0},{7,13,2,0,255,8,0},{7,13,4,0,255,8,0},                      /* 7 scene 3 */
+            {8,11,0,0,255,16,1},{8,11,1,0,255,8,0},{8,11,2,0,255,8,0},{8,11,3,0,255,8,0},{8,11,4,0,255,8,0},
+            {8,11,5,0,255,8,0},{8,11,6,0,255,8,0},{8,11,7,0,255,16,1},{8,11,8,0,255,16,1},{8,11,9,0,255,16,1},
+            {8,12,0,0,255,8,0},{8,12,1,0,255,8,0},{8,12,2,0,255,8,0},
+            {8,13,0,0,255,8,0},{8,13,1,0,255,8,0},{8,13,3,0,255,8,0},{8,13,5,0,255,8,0},   /* 8 scene 4 */
+            {9,15,0,0,0,16,1},{10,15,1,0,0,16,1},{11,15,2,0,0,16,1},                       /* 9-11 the logos */
+            {12,16,0,0,255,16,1},{12,16,1,0,255,8,0},{12,16,2,0,255,8,0},{12,16,3,0,255,8,0},{12,16,4,0,255,8,0},
+            {12,16,5,0,255,8,0},                                                           /* 12 the fair */
+            {13,17,0,0,0,16,1},{13,17,1,0,0,16,1},{13,17,2,0,0,16,1},{13,17,3,0,0,16,1},{13,17,4,0,0,16,1},
+            {13,17,5,0,0,16,1},                                                            /* 13 the cards */
+            {14,18,0,0,0,16,1},{14,18,0,1,255,8,0},                                        /* 14 Lowell */
+            {15,19,0,0,0,16,1},{15,19,0,1,255,8,0},                                        /* 15 the fuse */
+            {16,16,0,0,255,16,1},{16,16,1,0,255,8,0},{16,16,3,0,255,8,0},{16,16,4,0,255,8,0},
+            {16,20,0,0,255,8,0},{16,20,1,0,255,8,0},                                       /* 16 the blast */
+            {17,21,0,0,255,16,1},{17,21,1,0,255,8,0},                                      /* 17 the flight */
+            {18,22,0,0,255,16,1},{18,22,1,0,255,8,0},{18,22,2,0,255,8,0},{18,22,3,0,255,8,0},{18,22,4,0,255,8,0},
+            {18,22,5,0,255,8,0},{18,22,6,0,255,8,0},                                       /* 18 the cabin */
+            {19,14,0,0,3,16,1},                                                            /* 19 Mars */
+            {20,25,0,0,255,16,1},{21,25,1,0,255,16,1},{22,25,2,0,255,16,1},{23,25,3,0,255,16,1},
+            {24,25,4,0,255,16,1},{24,13,1,0,255,8,0},
+            {25,25,5,0,255,16,1},{25,25,6,0,255,8,0},{25,25,7,0,255,8,0},{25,25,8,0,255,8,0} };   /* 20-25 the ending */
+        static const uint8_t TXT[26][8]={{0},{15},{6,14},{4,6,14,15},{2,9,14},{9},{0},{2,14},{2,4,6,7,9,11,14},
+            {0},{0},{0},{0},{15},{0},{0},{0},{0},{0},{0},{4},{4},{4},{4},{4},{4}};   /* the words' colours, each kept a slot */
+        static long fq[256]; static uint8_t px[64000];
+        for(int k=0;k<26 && ng<FE_ROOM;k++){ memset(fq,0,sizeof fq);
+            for(size_t pi=0;pi<sizeof P/sizeof P[0];pi++){ const part_t *q=&P[pi]; if(q->k!=k) continue;
+                const char *fn=NULL; for(int f=0;f<21;f++) if(FL[f].f==q->g) fn=FL[f].fn;
+                long fl; uint8_t *bf=fn?slurp(dir,fn,&fl):NULL; u6lzc_t lc; int32_t n=0;
+                if(bf && u6lzc_open(&lc,bf,(int32_t)fl,marker)) n=u6lzc_read(&lc,q->it,item,(int32_t)sizeof item);
+                free(bf); if(n<=0) continue;
+                int cntsh=u6shape_count(item,n);
+                for(int sh=q->lo; sh<=q->hi && sh<cntsh; sh++){ int w,h; if(!u6shape_decode(item,n,sh,&w,&h,px,(int32_t)sizeof px)) continue;
+                    for(long i=0;i<(long)w*h;i++){ int c=px[i]; if(c==U6SHAPE_TRANSPARENT){ if(q->bg) fq[0]+=q->w16; } else fq[c]+=q->w16; } } }
+            { long t=0; for(int i=0;i<256;i++) t+=fq[i];
+              for(int j=0;j<8 && TXT[k][j];j++) fq[TXT[k][j]]+=t/40;      /* the words' colours keep a slot */
+              fq[0]+=t/100+1; }                                             /* colour 0 (the cleared screen, the border) kept exact */
+            uint8_t lcb[48+256]; build_lc_freq(pal+(k?0:768),fq,0,0,lcb);  /* (the opening: STRAX.PAL; the rest MD_TITLE.PAL) */
+            {   int z=lcb[48];                                              /* and in register 0: the ST's border is colour 0 */
+                if(z){ for(int c=0;c<3;c++){ uint8_t t=lcb[z*3+c]; lcb[z*3+c]=lcb[c]; lcb[c]=t; }
+                    for(int i=0;i<256;i++){ if(lcb[48+i]==z) lcb[48+i]=0; else if(lcb[48+i]==0) lcb[48+i]=(uint8_t)z; } } }
+            fwrite(lcb,1,sizeof lcb,out); gf[ng]=7; gi[ng]=(uint8_t)k; gl[ng]=(int32_t)sizeof lcb; ng++; } }
     long end=ftell(out);
     fseek(out,cnt,SEEK_SET); fputc(ng,out);
     for(int k=0;k<ng;k++){ fputc(gf[k],out); fputc(gi[k],out); be32(out,(unsigned long)gl[k]); }
     fseek(out,end,SEEK_SET);
     long L=end-start; be32(out,(unsigned long)L); fwrite("CFEE",1,4,out);
-    printf("  +CSFE: MD_TITLE/STRAX.PAL + MDMENU/CREATE/SCENETXT/FONTS/SCENE1-4B/MOONGATE/MARS + the introduction's 8 LZCs + TITLE + ENDGAME + the songs + MD.TIM -> %d items (%ld B)\n",ng,L);
+    printf("  +CSFE: MD_TITLE/STRAX.PAL + MDMENU/CREATE/SCENETXT/FONTS/SCENE1-4B/MOONGATE/MARS + the introduction's 8 LZCs + TITLE + ENDGAME + the songs + MD.TIM + the ST's 16s -> %d items (%ld B)\n",ng,L);
     return L;
 }
 /* MD's scenes in play (rules/md_scenes.md): MIDGAME1-9, A-D.LZC (files 1-13) and MDMAP.LZC (file 14), in SE's CMID

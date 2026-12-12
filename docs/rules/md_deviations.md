@@ -66,4 +66,3 @@ back at each slip's site.
 | Falling before the capsule's door is open, DOS quits to the DOS prompt and leaves its two lines on the text screen | md_combat.md §3m | The lines in the message area; a key ends the game and returns to the desktop (which would cover DOS's text at once) |
 | Waking also clears a table of 64 words (DS:-0x462a), opens a window (2238:0, 2238:49) and runs the time routine with no minutes (120e:a47) | md_combat.md §3m | Not read; not done |
 | The ending draws the Avatar's face as the saved objlist gives actor 1's shape, and skips the film (straight to About) when the objlist cannot be read | design/md_front_end.md §5h | Actor 1's shape as it is in play (the same once a game is saved); the film always plays |
-| The front end, the ending included, on a 16-colour machine | design/md_front_end.md §9 | The ST skips the ending's film and About; the game returns to the desktop |
