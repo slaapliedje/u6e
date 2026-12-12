@@ -130,5 +130,5 @@ down with the party).
 
 ## Status
 2026-12-11: §1-§5 built (the step, the list, the gather and the arrival with the dissolve and the chamber's flash,
-what travels along); 2026-12-11: §6 built with the dream world (md_dream.md); the obelisk's turning is not
-(md_deviations.md).
+what travels along); 2026-12-11: §6 built with the dream world (md_dream.md), the obelisk's flash
+included (md_dream.md §4a).

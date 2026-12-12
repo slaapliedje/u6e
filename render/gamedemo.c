@@ -817,6 +817,7 @@ static int g_md_ctx=-1, g_md_cty=-1, g_md_far;   /* g_md_far: the picker's dista
 #define SEON_OFFER 16                                       /* the totems' offering (0x12ef7, se_invoke.md) */
 static int g_se_on;                                       /* SE's "On " prompt (se_use.md §5): which handler asks */
 static void md_time_now(int m); static void md_combat_seen(void);   /* MD's time routine away from the clock (md_rest.md §10) */
+static uint8_t g_md_kill;                  /* MD: DS:0xf15, a needed (1) or historical (2) figure dead: S)ave refuses until a load (md_save.md) */
 static int md_seed_at(int tx,int ty); static int se_on_map(world_t*w,int dx,int dy); static int se_on_pack(world_t*w,int row); static int md_use_target(int idx,int row,int act); static int md_use_target_at(int idx,int row,int act,int ra,int rs); static int se_under(int tx,int ty);
 static int            g_fx_on;             /* one-tile overlay drawn over everything: a cannonball in flight / a burst (cannons.md §1) */
 #define TILE_TARGET_CURSOR 365               /* the A)ttack crosshair (combat.md §6b) */
@@ -15593,6 +15594,7 @@ static int load_game(world_t *w)
     md_power_load();                                              /* MD's machines, canals and lamps as the flags say (md_power.md §2e) */
     if(IS_MD) md_dream_resume(w);                                 /* saved in a dream (md_dream.md §1) */
     msgcat(0, "Game restored.");
+    g_md_kill=0;                                                  /* MD: a load clears DS:0xf15 (0x22796; md_save.md §1) */
     md_time_now(0);                                               /* MD: the time routine (0x22810; md_rest.md §10) */
     return 1;
 }
@@ -20029,6 +20031,21 @@ static void md_death_words(int a)
 /* the experience for a death (§3j): evil and chaotic victims only */
 static int md_kill_exp(int v){ return (align_of(v)&0x20) ? monster_exp_se(actor_objn(v)) : 0; }
 /* what a death does besides its remains (0x92fe; §3j): the story, the blood; 1 = no remains (its things go with it) */
+/* md_save.md §1: a needed (1) or a historical (2) figure's death (DS:0xf15, 0x9700) */
+static void md_kill_mark(int id)
+{   if(id==54||id==59||id==18||id==26||id==32) g_md_kill=1;
+    else if((id>=10&&id<=28)||(id>=34&&id<=52)||(id>=55&&id<=58)||id==61||id==62||id==66||id==70) g_md_kill=2; }
+/* md_save.md §2: why S)ave refuses, or 0 */
+static const char* md_save_refusal(void)
+{   if(g_md_kill==1) return "You have killed someone whose help you need to win the game!";
+    if(g_md_kill==2) return "One of the important historical figures you were here to rescue is dead!";
+    if(g_combat_mode) return "Not while in combat mode!";
+    return 0; }
+/* S)ave's refusals: MD's (md_save.md §2), SE's aboard the raft and in combat (se_save.md); U6 has none */
+static const char* save_refusal(void)
+{   if(IS_MD) return md_save_refusal();
+    if(IS_SE){ if(g_veh_kind==237) return "Not while aboard ship!"; if(g_combat_mode) return "Not in combat mode!"; }
+    return 0; }
 static int md_dying(int id,int temp)
 {   int x,y, fr, on=actor_objn(id); (void)temp;
     if(g_combat_mode){ if(id==1||is_party_member(id)) g_se_tide=-1;           /* the tide (0x93bb; md_music.md §3c) */
@@ -20038,6 +20055,7 @@ static int md_dying(int id,int temp)
     if(on==373) for(int j=192;j<U6_MAX_ACTORS;j++) if(g_temp[j]&&g_atile[j]!=0xffff&&g_md_link[j]==id){ g_md_xexp+=md_kill_exp(j); md_gone(j); }   /* the maw takes its tentacles */
     if(id==54||id==59){ g_cg.talk_flags[59]|=0x02; for(int a=51;a<=62;a++) if(a!=id && g_atile[a]!=0xffff && !g_adead[a]){ g_align_hostile[a]=1; g_achaos[a]=0; g_agood[a]=0; g_wt_force[a]=8; } }
     if(id==18||id==26){ int n=msg_tail(); msgcat(n,"You have killed someone whose help you need to win the game!"); }
+    md_kill_mark(id);                                                         /* S)ave refuses until a load (md_save.md) */
     if(id==91) g_cg.talk_flags[91]|=0x10;
     md_dream_count(id,on);                                                    /* a dream's fight (md_dream.md §7) */
     if(actor_where(id,&x,&y)) md_blood(x,y,md_rowf(id));
@@ -26093,7 +26111,7 @@ int main(int argc, char **argv)
                     memcpy(g_party,sp,sizeof sp); g_nparty=sn; memcpy(g_cg.in_party,ip,sizeof ip); g_away[5]=0; g_away[6]=0;
                     g_cg.talk_flags[5]=(uint8_t)f5; g_cg.talk_flags[6]=(uint8_t)f6; g_actx[6]=x6; g_acty[6]=y6; g_actz[6]=z6; g_amoved[6]=1; build_blocked();
                     dbg_num("MD metal woman alone=", okm); dbg_num("MD metal woman full party=", ok5); }
-                {   int x91=g_actx[91], y91=g_acty[91], z91=g_actz[91], t91=g_atile[91], h91=g_ahp[91], k0=g_cg.karma, f91=g_cg.talk_flags[91], al91=align_of(91), okd=0, oks=0, es1=0, es0=0, okr=0, bi=-1, gi=-1, ri=-1, sl;   /* the horse trader (md_dream.md §11, 57) */
+                {   int x91=g_actx[91], y91=g_acty[91], z91=g_actz[91], t91=g_atile[91], h91=g_ahp[91], k0=g_cg.karma, f91=g_cg.talk_flags[91], al91=align_of(91), okd=0, oks=0, es1=0, es0=0, kl=0, okr=0, bi=-1, gi=-1, ri=-1, sl;   /* the horse trader (md_dream.md §11, 57) */
                     uint16_t rd[EQ_NSLOTS]; memcpy(rd,g_aready[91],sizeof rd);
                     npc_pack(91); for(int s2=0;s2<EQ_NSLOTS;s2++) g_aready[91][s2]=0;
                     sl=equip_ready(g_aready[91],42); if(sl>=0){ g_md_q[91][sl]=7; g_md_n[91][sl]=6; }
@@ -26103,7 +26121,7 @@ int main(int argc, char **argv)
                     for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==341 && g_wobj[j].quality==91 && g_wobj[j].x==10 && g_wobj[j].y==30) bi=j;
                     for(int j=0;bi>=0&&j<(int)g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)bi && g_wobj[j].dirty!=WOBJ_DIRTY_DESTROYED){ if(g_wobj[j].obj_n==42) gi=j; if(g_wobj[j].obj_n==132) ri=j; }
                     okd=sl>=0 && bi>=0 && gi>=0 && ri>=0 && (g_wobj[gi].owned&WOBJ_WASREADY) && !(g_wobj[ri].owned&WOBJ_WASREADY) && g_wobj[gi].quality==7 && g_wobj[gi].qty==6;
-                    { int had=save_exists(g_save_slot,0), sv=do_save(&w), ld=sv?load_game(&w):0; bi=gi=ri=-1;   /* the mark goes through the save */
+                    { int had=save_exists(g_save_slot,0), sv=do_save(&w), ld; g_md_kill=2; ld=sv?load_game(&w):0; kl=ld && !g_md_kill; g_md_kill=0; bi=gi=ri=-1;   /* the mark goes through the save; a load clears DS:0xf15 */
                       es1=md_end_shape()==(actor_objn(1)==0x157?1:2);                       /* the ending's shape, from the save (md_front_end.md §5h) */
                       if(!had) for(int c=0;c<SAVE_COPIES;c++){ char sp_[12]; save_path(sp_,g_save_slot,c); (void)plat_fdelete(sp_); }   /* (no save left behind) */
                       es0=had || md_end_shape()==0;
@@ -26117,7 +26135,18 @@ int main(int argc, char **argv)
                     for(int i=g_ow.ninv-1;i>=0;i--) if(g_ow.inv[i].owner==91){ for(int k=i;k<g_ow.ninv-1;k++) g_ow.inv[k]=g_ow.inv[k+1]; g_ow.ninv--; }
                     memcpy(g_aready[91],rd,sizeof rd); g_actx[91]=(uint16_t)x91; g_acty[91]=(uint16_t)y91; g_actz[91]=(uint8_t)z91; g_atile[91]=(uint16_t)t91; g_ahp[91]=(uint8_t)h91;
                     g_amoved[91]=1; g_cg.karma=(int16_t)k0; g_cg.talk_flags[91]=(uint8_t)f91; md_set_align(91,al91); build_blocked();
-                    dbg_num("MD horse trader marked=", okd); dbg_num("MD horse trader saved=", oks); dbg_num("MD ending shape=", es1 && es0); dbg_num("MD horse trader gear=", okr); }
+                    dbg_num("MD horse trader marked=", okd); dbg_num("MD horse trader saved=", oks); dbg_num("MD ending shape=", es1 && es0); dbg_num("MD save load clears=", kl);
+                    { int k0=g_md_kill, cm=g_combat_mode, ok;                           /* S)ave's refusals (md_save.md) */
+                      g_combat_mode=0; g_md_kill=0; md_kill_mark(18); ok=g_md_kill==1; g_md_kill=0; md_kill_mark(32); ok=ok&&g_md_kill==1; g_md_kill=0; md_kill_mark(54); ok=ok&&g_md_kill==1;
+                      ok=ok && md_save_refusal() && !strcmp(md_save_refusal(),"You have killed someone whose help you need to win the game!");
+                      dbg_num("MD save refused needed=", ok);
+                      g_md_kill=0; md_kill_mark(12); ok=g_md_kill==2; g_md_kill=0; md_kill_mark(19); ok=ok&&g_md_kill==2; g_md_kill=0; md_kill_mark(70); ok=ok&&g_md_kill==2;
+                      g_md_kill=0; md_kill_mark(5); md_kill_mark(29); md_kill_mark(33); md_kill_mark(53); md_kill_mark(60); md_kill_mark(91); ok=ok&&g_md_kill==0;
+                      g_md_kill=2; ok=ok && md_save_refusal() && !strcmp(md_save_refusal(),"One of the important historical figures you were here to rescue is dead!");
+                      dbg_num("MD save refused historical=", ok);
+                      g_md_kill=0; g_combat_mode=1; ok=md_save_refusal() && !strcmp(md_save_refusal(),"Not while in combat mode!"); g_combat_mode=0; ok=ok && !md_save_refusal();
+                      dbg_num("MD save refused combat=", ok);
+                      g_md_kill=(uint8_t)k0; g_combat_mode=cm; } dbg_num("MD horse trader gear=", okr); }
                 MDU(181,2,0); (void)md_use_map(g); dbg_num("MD use gate=", se_frame(g)==1 && g_wobj[g].x==(uint16_t)((ox+1)&1023));
                 MDU(69,0,0); (void)md_use_map(g); dbg_num("MD use can't be used=", strstr(g_msg,"pitchfork can't be used.")!=0);
                 MDU(267,0,0); (void)md_use_map(g); dbg_num("MD use shovel asks On=", g_next_verb=='X' && g_se_on==SEON_MD); g_next_verb=0; g_se_on=0;
@@ -27762,6 +27791,10 @@ int main(int argc, char **argv)
               if(jg>=0){ g_hostile[jg]=1; g_achaos[jg]=0; g_agood[jg]=0; g_msg[0]=0; (void)do_rest(&w); dbg_num("SE rest foes=", strcmp(g_msg,"Rest\nNot while foes are near!")==0 && !g_pending_verb);
                   g_hostile[jg]=0; g_align_hostile[jg]=0; g_achaos[jg]=0; g_actx[jg]=(uint16_t)(((int)w.px+3)&M); build_blocked(); g_msg[0]=0; (void)do_rest(&w);
                   dbg_num("SE rest noise=", strcmp(g_msg,"Rest\nIt's too noisy to sleep here!")==0); g_atile[jg]=0xffff; g_temp[jg]=0; build_blocked(); }
+              { int vk=g_veh_kind, cm=g_combat_mode, ok; const char*r_;                     /* S)ave's refusals (se_save.md) */
+                g_combat_mode=0; g_veh_kind=237; r_=save_refusal(); dbg_num("SE save refused raft=", r_ && !strcmp(r_,"Not while aboard ship!"));
+                g_veh_kind=0; g_combat_mode=1; r_=save_refusal(); ok=r_ && !strcmp(r_,"Not in combat mode!"); g_combat_mode=0; ok=ok && !save_refusal();
+                dbg_num("SE save refused combat=", ok); g_veh_kind=vk; g_combat_mode=cm; }
               { int vk=g_veh_kind; g_veh_kind=237; g_msg[0]=0; (void)do_rest(&w); dbg_num("SE rest raft=", strcmp(g_msg,"Rest\nNot while aboard ship!")==0); g_veh_kind=vk; }
               g_hour=20; g_msg[0]=0; (void)do_rest(&w); int ok=strcmp(g_msg,"Rest\nRest until sunrise? ")==0 && g_pending_verb=='R' && g_rest_stage==3;
               (void)rest_key(&w,'n'); ok=ok && g_rest_stage==4 && strstr(g_msg,"sunrise? N\nHow many hours? ")!=0; (void)rest_key(&w,'x');
@@ -29755,7 +29788,9 @@ int main(int argc, char **argv)
                     if(IS_MD){ if(g_sfx_on) md_fx_resume(); else se_sfx_stop_all(); } }   /* (MD's looped effect goes with them) */   /* Ctrl-X: the effects, a setting (sound_effects.md) */
                 else if (a==0x16){ msgcat(0,"Version 4.5"); redraw=1; }                                          /* Ctrl-V: the rules it follows */
                 else if (a==0x11||a==0x05){ g_show_inv=0; msgcat(0,"Exit to the desktop?"); g_pending_verb='Q'; redraw=1; }   /* Ctrl-Q, Ctrl-E */
-                else if (a==0x13){ g_show_inv=0; g_pending_verb=0; save_index_load(); g_save_menu=1; g_save_copy=0; save_detail(); redraw=1; }   /* Ctrl-S */
+                else if (a==0x13){ g_show_inv=0; g_pending_verb=0;   /* Ctrl-S */
+                    if(save_refusal()){ msgcat(0,save_refusal()); redraw=1; }
+                    else { save_index_load(); g_save_menu=1; g_save_copy=0; save_detail(); redraw=1; } }
                 else if (a=='a'||a=='A') { arm_attack(); compose_cursor(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }  /* A)ttack: the crosshair (combat.md §6b) */
                 else if (a=='c'||a=='C') { open_cast_menu(); redraw=1; }                              /* C)ast: open the spell menu */
                 else if ((a=='b'||a=='B') && g_veh_kind && g_veh_kind!=431) { msgcat(0,"Not while aboard ship!"); redraw=1; }
@@ -29768,7 +29803,8 @@ int main(int argc, char **argv)
                 else if (a=='u'||a=='U') { g_pending_verb='U'; g_msg[0]=0; g_show_inv=0; g_tcur_dx=g_tcur_dy=0; compose_cursor(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
                 else if (a==' ') { msgcat(0,"Pass!"); if(player_pass(&w)){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } redraw=1; }   /* pass a turn (a raft/balloon drifts) */
                 else if (a=='s'||a=='S'||a==0x12) { g_show_inv=0; g_pending_verb=0;   /* S)ave, Ctrl-R: the slot page (save_load.md §2b) */
-                    save_index_load(); g_save_menu=(a==0x12)?2:1; g_save_copy=0; save_detail(); redraw=1; }
+                    if(a!=0x12 && save_refusal()){ msgcat(0,save_refusal()); redraw=1; }   /* MD's and SE's refusals (md_save.md §2, se_save.md) */
+                    else { save_index_load(); g_save_menu=(a==0x12)?2:1; g_save_copy=0; save_detail(); redraw=1; } }
                 else if (a==0x1a) { g_show_inv=0; music_sound_toggle(w.level); redraw=1; }             /* Ctrl-Z: sound (st_music.md §5) */
                 else if (a=='r'||a=='R') { g_show_inv=0; do_rest(&w);                /* R)est: restore HP+mana */
                     compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }

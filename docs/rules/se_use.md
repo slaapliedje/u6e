@@ -636,7 +636,8 @@ object of an actor kind with a quality names that actor). In order:
    0x80 (bits 0x60 cleared first), its object word is 237 in frame 3, its hit points (objlist 0xe00) the raft's
    quantity, its worktype 2; each member goes into it (0xa5d:0x1edb, mode 0x10); actor 0 is put at the end of the
    party list (0xfe0 + count, the name row copied from row 0) and becomes the one who moves (DS:0x27f2 = count).
-   **The save** (the engine): aboard, S)ave writes actor 0 that way (object, place, hit points, status, worktype,
+   **The save** (the engine): DOS's S)ave refuses aboard (`Not while aboard ship!`, se_save.md), and so does
+   ours; a save made aboard by other means (the tests) writes actor 0 that way (object, place, hit points, status, worktype,
    the list entry) and leaves the raft object out; landed, actor 0's object is cleared. A load that finds actor 0
    as 237 in the party makes the raft again where it is and boards it. How DOS writes the members inside actor 0
    is not read (its container code); the engine saves them at the raft's tile.

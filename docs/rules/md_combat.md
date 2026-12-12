@@ -241,9 +241,9 @@ temporary thing (status 0x20) at frame 0-2.
   with it, adding their experience; on level 3 the hole at (0x87,0x17) closes (1d2) and the thing 0xe0 is laid
   at (0x7f,0x18) (`Aargh!` when it cannot be), actor 102's talk flags 0x22, and its talk.
 - **The story:** actor 54 or 59: actor 59's talk flag 0x02, and actors 51-62 turn evil and attack (worktype 8).
-  Actor 18 or 26: `You have killed someone whose help you need to win the game!`; actors 10-15, 16-28, 32,
-  34-52, 55-58, 61, 62, 66 and 70 are the historical figures (DS:0xf15 2: `One of the important historical
-  figures you were here to rescue is dead...`, md_deviations open). Actor 91: its talk flag 0x10.
+  Actor 18 or 26: `You have killed someone whose help you need to win the game!`. DS:0xf15 := 1 for actors 54,
+  59, 18, 26 and 32 (needed), 2 for the historical figures 10-17, 19-25, 27, 28, 34-52, 55-58, 61, 62, 66 and
+  70: S)ave refuses until a load (md_save.md). Actor 91: its talk flag 0x10.
 - **A member** leaves the party (the list closes up).
 - **Remains** (0x83d1): the actor itself turns into them where it lies: 342-357 (the people) a body (341) at
   frame (kind - 342); 361-369 a dead plantellope (337) at frame (kind - 361); 359, 360 a dead sextelleger (338) at
@@ -276,7 +276,7 @@ Waiting:
   back to its combat worktype, the first able member taken in hand, the panel's combat sign; it waits for
   MD's combat-mode switch, item 13g); 7d1:5db2 (read: the canal worm 379 `Gulp!`s, sound 0x24, what lies
   there, and its swallowing is animated; with the creatures' behaviour), the pitcher's actor-84 check, and
-  what DS:0xf15 (a needed or historical figure dead) does later;
+  (DS:0xf15: md_save.md);
 - MD's own sounds: the numbers above play the engine's U6 set until MD's are read.
 
 ### 3l. The M60 machine gun (313; 7d1:5fef, called from the player's A)ttack at 0xb06c)
@@ -352,8 +352,9 @@ shut down (the desktop's screen back), it clears the TOS text screen, prints DOS
 program waits for a key before it returns, because the GEM desktop would cover them at once (test `MD death
 capsule shut`). Actor 1 leaves no body in the engine (it keeps
 its things), so step 5.2 for actor 1 is its hit points, the dead flag and its picture; the dead members are those
-the engine holds as lost party members (their bodies raise them, `md_revive`, and they join again). Steps 5.5,
-5.7 and 5.10 have no engine counterpart yet (md_deviations.md).
+the engine holds as lost party members (their bodies raise them, `md_revive`, and they join again). Steps 5.5
+and 5.7 change nothing a player sees (the bolt routine fills its list before each use; the mouse pointer), so the
+engine has none; 5.10 is the time routine with no minutes after the move (built 2026-12-11, md_rest.md §10).
 
 **Test hook:** `make check-md-use`: `MD death capsule shut` (the flag clear: the two lines, the game ends),
 `MD death member lies dead` (a member's death leaves it lost), `MD death wakes at the capsule` (a week on, 07:00, at

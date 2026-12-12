@@ -155,7 +155,12 @@ list once SE's seams exist.
       U6's speaker effects; the powered doors never opened as people came near (md_use.md §3c), so they stayed
       shut; the door lever played the wrong sound. DOS's slip 26 (the looped effect's record read from a dead
       stack).
-    - 13k. **Register.** MD's own deviations list, worked to zero (rules/md_deviations.md).
+    - 13k. **Register.** MD's own deviations list, worked to zero (rules/md_deviations.md). 2026-12-11: DONE: no
+      "not yet as DOS" rows left; the last closed were the time routine's sweep, the metal woman's full party,
+      the horse trader's belongings, dreamstuff's wild bit, the capsule fall's quit, the ending's Avatar picture
+      and the dream's party list (shown equivalent: md_dream.md §1). Found on the way and built: S)ave's refusals
+      after a needed or historical figure's death and in combat (md_save.md), and SE's aboard the raft and in
+      combat (se_save.md). Slips 27-29 built as intended.
 
 ## Status
 - 2026-11-06: list written. Item 1 done: SE and MD boot from full packs (Kurak hut with the
