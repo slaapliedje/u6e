@@ -35,6 +35,10 @@ The whole game is playable from the intro to the ending:
 Speed (idle frame rate, measured in Hatari): about **13 fps on a stock TT** and **11 fps on a
 stock Falcon**, both with no Fast RAM.
 
+**Savage Empire and Martian Dreams** run on the same engine, each from its own programs: every
+rule found in their DOS games is built, from the intro and character creation to the ending, but
+neither has been played from start to finish yet ([docs/design/se_md_checklist.md](docs/design/se_md_checklist.md)).
+
 What is still rough is listed under [Known issues](#known-issues). This is a **test release**:
 expect bugs, and please report them (see [Reporting bugs](#reporting-bugs)).
 
@@ -54,17 +58,23 @@ when RAM is short.
 
 ### From a release (no PC needed)
 
-The release zip holds the programs and `CONVERT.TOS`, and no game data.
+The release zip holds the programs and `CONVERT.TOS`, and no game data, in one folder per game:
+`ULTIMA6`, `SAVAGE` and `MARTIAN`.
 
-1. Make a folder on your hard drive or CF card, with about 13 MB free.
+1. Make a folder on your hard drive or CF card, with about 14 MB free.
 2. Copy every file from your DOS `ULTIMA6` folder into it, then the program for your machine (see
-   the table above) and `CONVERT.TOS`.
+   the table above) and `CONVERT.TOS` from the zip's `ULTIMA6` folder.
    Or, for Ultima VI from the Atari ST floppies: copy every file from all the disks, with their
    `SAVEGAME` folder, to a folder named `ST` inside it. The ST's own colours and YM music then
    come with it, and the DOS version's music does not.
 3. Run the program from the desktop. The first time, it offers to convert your files and says how
    long that takes: about 8 minutes on an 8 MHz ST, 1 to 2 minutes on a stock TT or Falcon. It then
    starts the game ([docs/design/first_boot_convert.md](docs/design/first_boot_convert.md)).
+
+Savage Empire and Martian Dreams install the same way, each in its own folder with its DOS files
+and the programs from the zip's `SAVAGE` or `MARTIAN` folder. Their conversions need about 3.7 MB
+and 5.6 MB besides the DOS files, and take 2 to 3 minutes on an ST, under half a minute on a TT or
+Falcon.
 
 Skip to [Controls](#3-controls).
 
@@ -123,7 +133,8 @@ cancels; with nothing to cancel, it asks whether to quit. The mouse works on the
 
 - Where u6e knowingly behaves differently from the original (for example, a summoned creature
   does not stay once the party leaves), the difference is listed in [docs/rules/deviations.md](docs/rules/deviations.md).
-- The Savage Empire and Martian Dreams boot and can be walked, but are not playable yet.
+- Savage Empire and Martian Dreams can be played, but neither has been played from start to
+  finish yet: expect bugs there, and please report them.
 - Transfer a Character has been tried with real ST and DOS saves from Ultima IV and V, made by
   the games themselves, but only with new characters: a veteran's high level, or the all-zero
   karma of a real Avatar, has only been tried with test files.

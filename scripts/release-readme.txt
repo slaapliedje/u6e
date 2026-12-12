@@ -2,12 +2,13 @@ u6e - Ultima VI for the Atari ST, TT and Falcon
 Version @VER@ - TEST RELEASE
 
 A new engine for Ultima VI: The False Prophet, playable from the intro
-to the ending. You need your own copy of the DOS game (GOG sells it).
-This package contains no game data.
+to the ending. It also runs Savage Empire and Martian Dreams. You need
+your own copy of the DOS games (GOG sells them). This package contains
+no game data.
 
 INSTALL
-  1. Make a folder on your hard drive or CF card, with about 13 MB free:
-     10 MB for the DOS files and 3.5 MB for the conversion.
+  1. Make a folder on your hard drive or CF card, with about 14 MB free:
+     10 MB for the DOS files and 4 MB for the conversion.
   2. Copy every file from your DOS ULTIMA6 folder into it.
   3. Copy the program for your machine and CONVERT.TOS into it, from
      the ULTIMA6 folder of this package:
@@ -19,11 +20,14 @@ INSTALL
      Each game has its own programs, so that none carries the others'
      code: the SAVAGE folder holds Savage Empire's, the MARTIAN folder
      Martian Dreams'. Install those the same way, each game in its own
-     folder with its DOS files.
+     folder with its DOS files. Their conversions need about 3.7 MB
+     (Savage Empire) and 5.6 MB (Martian Dreams) besides the DOS files.
 
   4. Run the program from the desktop. The first time, it offers to
      convert your files and says how long that takes: about 8 minutes
-     on an ST, 1 to 2 minutes on a TT or Falcon. It then starts the game.
+     on an ST, 1 to 2 minutes on a TT or Falcon (Savage Empire and
+     Martian Dreams: 2 to 3 minutes on an ST, under half a minute on a
+     TT or Falcon). It then starts the game.
 
 PLAY
   Arrow keys walk. The first letter of a command starts it:
@@ -91,8 +95,9 @@ KNOWN LIMITS
     memory, so a cutscene can tear.
   - MagiC on a 4 MB ST leaves too little memory for the game: start
     the ST without MagiC.
-  - Savage Empire and Martian Dreams convert and can be walked around,
-    but are not playable yet.
+  - Savage Empire and Martian Dreams can be played: every rule found
+    in the DOS games is built, but neither has been played from start
+    to finish yet. Expect bugs there, and please report them.
 
 BUGS
   Please say which machine or emulator, which program, what you did and

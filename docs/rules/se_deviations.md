@@ -90,6 +90,6 @@ DOS's effects go to whichever one driver CONFIG.SE names (rules/se_sound_effects
 None. (The song fades and the outlined actors were built 2026-12-11: formats/se_music.md §4.2, se_screen.md §2a.)
 
 ## Waiting on other items
-Read in DOS, not yet built, listed in the rule specs: SE's levels (item 11: the rope, the hole in the
-ceiling, the trap doors, the drum's scene), combat (item 6: the totems, the bell, fire's harm, a
-SE's creature table for the turtle's other numbers).
+None. (2026-12-12: the list here had gone stale. The rope and the hole in the ceiling (se_use.md §1, se_levels.md),
+the trap doors (se_use.md §5d, se_levels.md §2), the drum's scene (se_scenes.md §3), the totems, the bell,
+fire's harm and SE's creature table with the turtle (se_combat.md) are all built.)
