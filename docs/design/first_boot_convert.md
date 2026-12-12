@@ -203,6 +203,18 @@ What changed:
 Emulated 2 MB ST (TOS 1.04): the whole conversion runs in 270 s with byte-identical packs. A
 1 MB ST runs out of memory, as expected: it has less free RAM than the 1.2 MB needed.
 
+**2026-12-11, the statics came back.** The SE and MD front-end writers added since (`convert_bkgrnd`,
+`convert_mdbkg`, `convert_sefe`, `convert_mdfe`, `convert_midgame`, `convert_mdmid`, `lzc_shape`) kept
+their canvases and item buffers as function statics: 2.34 MB of BSS, held for the whole run. The last
+180 KB of it (MD's scenes in play) tipped three conversions of the release check over: Martian Dreams on
+a 4 MB ST and a 4 MB TT, Savage Empire on a 4 MB ST. The tileset's block (`comb`, about 500 KB) did not
+fit, its `malloc` was not checked, and the copy into it wrote to address 0: a bus error on the TT, the
+converter gone on the ST, the log ending at "== Tiles". Those buffers are heap blocks again, allocated
+when their writer runs and freed when it returns: BSS 2,396,048 -> 235,320 bytes, the four packs
+byte-identical on the host. `slurp` and the tileset block now stop with "out of memory" instead of
+writing through a null pointer, and the `CONVERT.TOS` rule in the Makefile refuses a build with more
+than 256 KB of static buffers.
+
 ## 3. Design (built 2026-11-02)
 
 - **CONVERT.TOS** (`tools/convert.c`, `make convert`): mksave, nuviesave and mkworld linked into one

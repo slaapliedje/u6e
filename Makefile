@@ -916,6 +916,11 @@ $(BUILD)/CONVERT.TOS: $(CONVERT_SRC) $(foreach t,$(CONVERT_TOOLS),tools/$(t).c) 
 	  -Dmain=$${t}_main -c tools/$$t.c -o $(BUILD)/obj_cv/$$t.o || exit 1; done
 	$(CC) -m68000 -std=gnu11 -O2 -Wall $(WSTYLE) -Iplatform -Idataformats -Itools -Iengine -o $@ \
 	  $(foreach t,$(CONVERT_TOOLS),$(BUILD)/obj_cv/$(t).o) $(CONVERT_SRC) -lm
+	@# its static buffers stay small: a big function static is held for the whole run, and on a 4 MB machine
+	@# the tileset's block did not fit (first_boot_convert.md §2b, 2026-12-11). Allocate per use instead.
+	@b=`$(CROSS)size $@ | awk 'NR==2{print $$3}'`; if [ "$$b" -gt 262144 ]; then \
+	  echo "CONVERT.TOS: $$b bytes of static buffers, over 256 KB: make the big statics heap blocks (first_boot_convert.md 2b)"; \
+	  rm -f $@; exit 1; fi
 convert: $(BUILD)/CONVERT.TOS
 
 # ---- TT single-backend build: the 256-colour TT backend (rdr_tt.c, 8-plane c2p) alone (the unified

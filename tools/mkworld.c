@@ -65,7 +65,9 @@ static uint8_t *slurp(const char *d, const char *name, long *n)
     char p[1024]; snprintf(p, sizeof p, "%s/%s", d, name);
     FILE *f = fopen(p, "rb"); if (!f) { printf("cannot read %s\n", p); exit(2); }
     fseek(f, 0, SEEK_END); *n = ftell(f); fseek(f, 0, SEEK_SET);
-    uint8_t *b = malloc((size_t)*n); fread(b, 1, (size_t)*n, f); fclose(f); return b;
+    uint8_t *b = malloc((size_t)*n);
+    if (!b && *n > 0) { printf("out of memory (%s, %ld bytes)\n", name, *n); exit(2); }
+    fread(b, 1, (size_t)*n, f); fclose(f); return b;
 }
 /* the size of <d>/<name>, or -1; and a read of it into a buffer the caller sized, so a file can
  * land at an offset inside a bigger block without a second copy (the Atari-side converter's
@@ -932,16 +934,17 @@ static int extract_books(const char *dir, FILE *f)   /* writes [u16 nbook][nbook
  * game text: extracted at BUILD time, NEVER committed. Same record as extract_books. */
 static int extract_books_lzc(const char *dir, const char *file, uint8_t marker, FILE *f)
 {
-    long n; uint8_t *d = slurp(dir, file, &n); u6lzc_t lc; static uint8_t item[65536], out[BOOK_LEN];
+    long n; uint8_t *d = slurp(dir, file, &n); u6lzc_t lc; static uint8_t out[BOOK_LEN];
     if(!d || !u6lzc_open(&lc, d, (int32_t)n, marker)){ free(d); be16(f,0); return 0; }
+    uint8_t *item = scratch(65536, 0);
     int cnt = u6lzc_count(&lc); if(cnt>BOOK_MAX) cnt=BOOK_MAX;
     be16(f,(unsigned)cnt);
     for(int i=0;i<cnt;i++){
-        int32_t sz = u6lzc_read(&lc, i, item, (int32_t)sizeof item), t=0, last=0;
+        int32_t sz = u6lzc_read(&lc, i, item, 65536), t=0, last=0;
         for(int32_t k=0;k<sz && t<BOOK_LEN-1;k++){ if(item[k]==13) continue; if(!item[k]) break; out[t++]=item[k]; if(item[k]==10) last=t; }
         be16(f,(unsigned)last); if(last) fwrite(out,1,(size_t)last,f);
     }
-    free(d);
+    free(item); free(d);
     return cnt;
 }
 
@@ -1760,9 +1763,9 @@ static int convert_bkgrnd(const char *dir, uint8_t marker, FILE *out)
     u6lzc_t lc;
     if (!b || !u6lzc_open(&lc, b, (int32_t)fl, marker)){ printf("BKGRND.LZC: not an .LZC\n"); free(b); return 0; }
     int ni = u6lzc_count(&lc); if (ni > 32) ni = 32;
-    static uint8_t px[32][160*120]; int W[32], H[32]; long tot = 0;
+    uint8_t (*px)[160*120] = (uint8_t (*)[160*120])scratch(32 * sizeof *px, 0), *item = scratch(65536, 0); int W[32], H[32]; long tot = 0;
     for (int it = 0; it < ni; it++){
-        static uint8_t item[65536]; int32_t sz = u6lzc_read(&lc, it, item, (int32_t)sizeof item);   /* stored or packed */
+        int32_t sz = u6lzc_read(&lc, it, item, 65536);   /* stored or packed */
         W[it] = H[it] = 0;
         if (sz <= 0 || !u6shape_decode(item, sz, 0, &W[it], &H[it], px[it], (int32_t)sizeof px[it])){ W[it] = H[it] = 0; }
         tot += (long)W[it] * H[it]; }
@@ -1770,7 +1773,7 @@ static int convert_bkgrnd(const char *dir, uint8_t marker, FILE *out)
     for (int it = 0; it < ni; it++){ be16(out, (unsigned)W[it]); be16(out, (unsigned)H[it]); }
     for (int it = 0; it < ni; it++) fwrite(px[it], 1, (size_t)W[it] * H[it], out);
     printf("  +CBKG: BKGRND.LZC -> %d pictures (%ld B)\n", ni, tot);
-    free(b); return ni;
+    free(px); free(item); free(b); return ni;
 }
 
 /* shape `shape` of item `item` of an .LZC shape library, decoded into px (255 = see-through); 0 if absent */
@@ -1778,17 +1781,17 @@ static int lzc_shape(const char *dir, const char *name, uint8_t marker, int item
 {
     long fl; uint8_t *b = slurp(dir, name, &fl); u6lzc_t lc; *w = *h = 0;
     if (!b || !u6lzc_open(&lc, b, (int32_t)fl, marker) || item >= u6lzc_count(&lc)){ free(b); return 0; }
-    static uint8_t it[65536]; int32_t sz = u6lzc_read(&lc, item, it, (int32_t)sizeof it);
+    uint8_t *it = scratch(65536, 0); int32_t sz = u6lzc_read(&lc, item, it, 65536);
     int ok = sz > 0 && u6shape_decode(it, sz, shape, w, h, px, cap);
     if (!ok) *w = *h = 0;
-    free(b); return ok;
+    free(it); free(b); return ok;
 }
 
 /* MD's portrait frame, backdrops and paper dolls (rules/md_screen.md §1, §4, §5) in SE's CBKG layout: item 0 the
  * portrait frame (MDSCREEN item 1), 1-8 MDBACK's eight backdrops, 9 on MDINV's dolls (shape 0 of each item). */
 static int convert_mdbkg(const char *dir, uint8_t marker, FILE *out)
 {
-    enum { NMAX = 32 }; static uint8_t px[NMAX][128*120]; int W[NMAX], H[NMAX], ni = 0; long tot = 0;
+    enum { NMAX = 32 }; uint8_t (*px)[128*120] = (uint8_t (*)[128*120])scratch(NMAX * sizeof *px, 0); int W[NMAX], H[NMAX], ni = 0; long tot = 0;
     lzc_shape(dir, "MDSCREEN.LZC", marker, 1, 0, &W[ni], &H[ni], px[ni], (int32_t)sizeof px[0]); ni++;
     for (int k = 0; k < 8; k++, ni++) lzc_shape(dir, "MDBACK.LZC", marker, k, 0, &W[ni], &H[ni], px[ni], (int32_t)sizeof px[0]);
     { long fl; uint8_t *b = slurp(dir, "MDINV.LZC", &fl); u6lzc_t lc; int nd = 0;
@@ -1799,7 +1802,7 @@ static int convert_mdbkg(const char *dir, uint8_t marker, FILE *out)
     for (int it = 0; it < ni; it++){ be16(out, (unsigned)W[it]); be16(out, (unsigned)H[it]); tot += (long)W[it] * H[it]; }
     for (int it = 0; it < ni; it++) fwrite(px[it], 1, (size_t)W[it] * H[it], out);
     printf("  +CBKG: MDSCREEN/MDBACK/MDINV -> %d pictures (%ld B)\n", ni, tot);
-    return ni;
+    free(px); return ni;
 }
 
 /* SE's scenes in play (rules/se_scenes.md): MIDGAME1-5.LZC, four items a scene (three text pages, then a one-shape
@@ -1809,7 +1812,7 @@ static int convert_mdbkg(const char *dir, uint8_t marker, FILE *out)
  * short of it and the engine reads a scene from the disk when it plays. */
 static long convert_midgame(const char *dir, uint8_t marker, FILE *out)
 {
-    static uint8_t px[160*144], item[65536]; int nit[5]; long tot=0, start=ftell(out);
+    uint8_t *px = scratch(160*144, 0), *item = scratch(65536, 0); int nit[5]; long tot=0, start=ftell(out);
     u6lzc_t lc[5]; uint8_t *buf[5];
     for(int f=0;f<5;f++){ char nm[16]; long fl; snprintf(nm,sizeof nm,"MIDGAME%d.LZC",f+1); nit[f]=0;
         buf[f]=slurp(dir,nm,&fl);
@@ -1820,8 +1823,8 @@ static long convert_midgame(const char *dir, uint8_t marker, FILE *out)
     for(int f=0;f<5;f++){ fputc(nit[f],out); hdr[f]=ftell(out); for(int k=0;k<nit[f]*9;k++) fputc(0,out); }   /* filled in below */
     static uint8_t ent[5][16][9];
     for(int f=0;f<5;f++) for(int it=0;it<nit[f];it++){
-        int32_t sz=u6lzc_read(&lc[f],it,item,(int32_t)sizeof item), n=0; int k=0, w=0, h=0;
-        if(sz>0 && (it&3)==3){ if(u6shape_decode(item,sz,0,&w,&h,px,(int32_t)sizeof px)){ k=2; n=(int32_t)w*h; fwrite(px,1,(size_t)n,out); } else w=h=0; }
+        int32_t sz=u6lzc_read(&lc[f],it,item,65536), n=0; int k=0, w=0, h=0;
+        if(sz>0 && (it&3)==3){ if(u6shape_decode(item,sz,0,&w,&h,px,160*144)){ k=2; n=(int32_t)w*h; fwrite(px,1,(size_t)n,out); } else w=h=0; }
         else if(sz>0){ while(n<sz && item[n]) n++; fwrite(item,1,(size_t)n,out); fputc(0,out); n++; k=1; }
         uint8_t *e=ent[f][it]; e[0]=(uint8_t)k; e[1]=(uint8_t)(w>>8); e[2]=(uint8_t)w; e[3]=(uint8_t)(h>>8); e[4]=(uint8_t)h;
         e[5]=(uint8_t)(n>>24); e[6]=(uint8_t)(n>>16); e[7]=(uint8_t)(n>>8); e[8]=(uint8_t)n; tot+=n; }
@@ -1830,7 +1833,7 @@ static long convert_midgame(const char *dir, uint8_t marker, FILE *out)
     fseek(out,end,SEEK_SET);
     long L=end-start; be32(out,(unsigned long)L); fwrite("CMDE",1,4,out);
     printf("  +CMID: MIDGAME1-5.LZC -> %d+%d+%d+%d+%d items (%ld B)\n",nit[0],nit[1],nit[2],nit[3],nit[4],tot);
-    return L;
+    free(px); free(item); return L;
 }
 
 /* SE's front end (docs/design/se_front_end.md): SAVAGE.PAL's three palettes (6-bit, 3 x 768) and the items of TITLE,
@@ -1843,10 +1846,10 @@ static long convert_midgame(const char *dir, uint8_t marker, FILE *out)
 static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
 {
     static const char *FN[4]={"TITLE.LZC","INTRO.LZC","CREATE.LZC","ENDGAME.LZC"};
-    static uint8_t item[230000]; uint8_t pal[3*768]; long start=ftell(out);   /* (the largest, INTRO 1, is 223844) */
+    uint8_t *item = scratch(230000, 0); uint8_t pal[3*768]; long start=ftell(out);   /* (the largest, INTRO 1, is 223844) */
     memset(pal,0,sizeof pal);
     {   long fl; uint8_t *b=slurp(dir,"SAVAGE.PAL",&fl); u6lzc_t lc;
-        if(b && u6lzc_open(&lc,b,(int32_t)fl,marker)){ int32_t n=u6lzc_read(&lc,0,item,(int32_t)sizeof item);
+        if(b && u6lzc_open(&lc,b,(int32_t)fl,marker)){ int32_t n=u6lzc_read(&lc,0,item,230000);
             for(int i=0;i<3*768 && i<n;i++) pal[i]=(uint8_t)(item[i]>>2); }
         else printf("SAVAGE.PAL: missing\n");
         free(b); }
@@ -1856,23 +1859,23 @@ static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
     for(int f=0;f<4;f++){ long fl; uint8_t *b=slurp(dir,FN[f],&fl); u6lzc_t lc;
         if(!b || !u6lzc_open(&lc,b,(int32_t)fl,marker)){ printf("%s: missing\n",FN[f]); free(b); continue; }
         int ni=u6lzc_count(&lc);
-        for(int it=0;it<ni && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item); if(n<=0) continue;
+        for(int it=0;it<ni && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,230000); if(n<=0) continue;
             fwrite(item,1,(size_t)n,out); gf[ng]=(uint8_t)f; gi[ng]=(uint8_t)it; gl[ng]=n; ng++; }
         free(b); }
     {   long fl; uint8_t *b=slurp(dir,"SAVAGE.FNT",&fl); u6lzc_t lc;   /* the cutscene font (fonts.md, WOU), unpacked: group (4, 0) */
-        if(b && u6lzc_open(&lc,b,(int32_t)fl,marker) && ng<FE_ROOM){ int32_t n=u6lzc_read(&lc,0,item,(int32_t)sizeof item);
+        if(b && u6lzc_open(&lc,b,(int32_t)fl,marker) && ng<FE_ROOM){ int32_t n=u6lzc_read(&lc,0,item,230000);
             if(n>0){ fwrite(item,1,(size_t)n,out); gf[ng]=4; gi[ng]=0; gl[ng]=n; ng++; } }
         else printf("SAVAGE.FNT: missing\n");
         free(b); }
     {   long fl; uint8_t *b=slurp(dir,"MUSIC.LZC",&fl); u6lzc_t lc;          /* the songs, unpacked MIDI files: groups (6, 0-19) (formats/se_music.md) */
         if(b && u6lzc_open(&lc,b,(int32_t)fl,marker)){ int ni=u6lzc_count(&lc);
-            for(int it=0;it<ni && it<20 && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item);
+            for(int it=0;it<ni && it<20 && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,230000);
                 if(n>0){ fwrite(item,1,(size_t)n,out); gf[ng]=6; gi[ng]=(uint8_t)it; gl[ng]=n; ng++; } } }
         else printf("MUSIC.LZC: missing\n");
         free(b); }
     {   long fl; uint8_t *b=slurp(dir,"SAVAGE.TIM",&fl); u6lzc_t lc;       /* the sound effects' data (rules/se_sound_effects.md): groups (8, 0) the MT-32 */
         if(b && u6lzc_open(&lc,b,(int32_t)fl,marker)){                      /* timbres and patches, (8, 2) the PC speaker's records, as stored */
-            for(int it=0;it<=2 && ng<FE_ROOM;it+=2){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item);
+            for(int it=0;it<=2 && ng<FE_ROOM;it+=2){ int32_t n=u6lzc_read(&lc,it,item,230000);
                 if(n>0){ fwrite(item,1,(size_t)n,out); gf[ng]=8; gi[ng]=(uint8_t)it; gl[ng]=n; ng++; } } }
         else printf("SAVAGE.TIM: missing\n");
         free(b); }
@@ -1908,16 +1911,16 @@ static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
             {1,{{2,1,2,2,16,1},{2,1,0,1,16,0},{2,4,2,2,16,0},{2,2,0,5,8,0},{2,3,0,19,4,0}},1},                  /* 6 character creation */
             {1,{{2,5,0,0,16,1},{2,5,1,10,16,0}},1},                                                             /* 7 the story so far */
             {1,{{3,0,0,0,16,1}},1},{1,{{3,0,1,1,16,1}},1},{1,{{3,0,2,2,16,1}},1},{1,{{3,0,3,3,16,1}},1},{1,{{3,0,4,4,16,1}},1} };  /* 8-12 the ending */
-        static long fq[256]; static uint8_t px[64000];
+        static long fq[256]; uint8_t *px = scratch(64000, 0);
         for(int k=0;k<13 && ng<FE_ROOM;k++){ memset(fq,0,sizeof fq);
             for(int pi=0;pi<6+8;pi++){ part_t q;
                 if(pi<6) q=SCR[k].p[pi]; else if(k==0){ q.f=0; q.it=(int8_t)(3+pi-6); q.lo=0; q.hi=20; q.w16=8; q.bg=0; } else break;   /* (TITLE 3-10) */
                 if(!q.w16) continue;
                 long fl; uint8_t *bf=slurp(dir,FN[(int)q.f],&fl); u6lzc_t lc; int32_t n=0;
-                if(bf && u6lzc_open(&lc,bf,(int32_t)fl,marker)) n=u6lzc_read(&lc,q.it,item,(int32_t)sizeof item);
+                if(bf && u6lzc_open(&lc,bf,(int32_t)fl,marker)) n=u6lzc_read(&lc,q.it,item,230000);
                 free(bf); if(n<=0) continue;
                 int cntsh=u6shape_count(item,n);
-                for(int sh=q.lo; sh<=q.hi && sh<cntsh; sh++){ int w,h; if(!u6shape_decode(item,n,sh,&w,&h,px,(int32_t)sizeof px)) continue;
+                for(int sh=q.lo; sh<=q.hi && sh<cntsh; sh++){ int w,h; if(!u6shape_decode(item,n,sh,&w,&h,px,64000)) continue;
                     for(long i=0;i<(long)w*h;i++){ int c=px[i]; if(c==U6SHAPE_TRANSPARENT){ if(q.bg) fq[0]+=q.w16; } else fq[c]+=q.w16; } } }
             { long t=0; for(int i=0;i<256;i++) t+=fq[i];
               if(SCR[k].blue) fq[1]+=t/40;                                  /* the text box's arrow (colour 1) keeps a slot */
@@ -1926,14 +1929,14 @@ static long convert_sefe(const char *dir, uint8_t marker, FILE *out)
             {   int z=lcb[48];                                              /* and in register 0: the ST's border is colour 0 */
                 if(z){ for(int c=0;c<3;c++){ uint8_t t=lcb[z*3+c]; lcb[z*3+c]=lcb[c]; lcb[c]=t; }
                     for(int i=0;i<256;i++){ if(lcb[48+i]==z) lcb[48+i]=0; else if(lcb[48+i]==0) lcb[48+i]=(uint8_t)z; } } }
-            fwrite(lcb,1,sizeof lcb,out); gf[ng]=7; gi[ng]=(uint8_t)k; gl[ng]=(int32_t)sizeof lcb; ng++; } }
+            fwrite(lcb,1,sizeof lcb,out); gf[ng]=7; gi[ng]=(uint8_t)k; gl[ng]=(int32_t)sizeof lcb; ng++; } free(px); }
     long end=ftell(out);
     fseek(out,cnt,SEEK_SET); fputc(ng,out);
     for(int k=0;k<ng;k++){ fputc(gf[k],out); fputc(gi[k],out); be32(out,(unsigned long)gl[k]); }
     fseek(out,end,SEEK_SET);
     long L=end-start; be32(out,(unsigned long)L); fwrite("CFEE",1,4,out);
     printf("  +CSFE: SAVAGE.PAL + TITLE/INTRO/CREATE/ENDGAME.LZC -> %d items (%ld B)\n",ng,L);
-    (void)hdr; return L;
+    (void)hdr; free(item); return L;
 }
 
 /* MD's front end (docs/design/md_front_end.md "The pack"): the same CSFE block as SE's, its own numbering. Palettes:
@@ -1955,7 +1958,7 @@ static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
         {"FLASH.LZC",20},{"FLIGHT.LZC",21},{"CABIN.LZC",22},{"TITLE.LZC",23},{"ENDGAME.LZC",25}};
     static const struct { const char *fn; int first, n, at; uint8_t f; } SL[4]={{"MUSIC.LZC",0,16,0,6},{"STRX_MUS.LZC",0,1,19,6},
         {"MDD_MUS.LZC",0,12,20,6},{"MD.TIM",0,3,0,24}};      /* (MD.TIM: items 0 and 2 only, below) */
-    static uint8_t item[300000]; uint8_t pal[3*768]; long start=ftell(out);
+    uint8_t *item = scratch(300000, 0); uint8_t pal[3*768]; long start=ftell(out);
     memset(pal,0,sizeof pal);
     for(int k=0;k<2;k++){ long fl; uint8_t *b=slurp(dir,k?"STRAX.PAL":"MD_TITLE.PAL",&fl);
         if(b && fl>=0x30+768) for(int i=0;i<768;i++) pal[k*768+i]=(uint8_t)(b[0x30+i]>>2);
@@ -1967,13 +1970,13 @@ static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
     for(int f=0;f<21;f++){ long fl; uint8_t *b=slurp(dir,FL[f].fn,&fl); u6lzc_t lc;
         if(!b || !u6lzc_open(&lc,b,(int32_t)fl,marker)){ printf("%s: missing\n",FL[f].fn); free(b); continue; }
         int ni=u6lzc_count(&lc);
-        for(int it=0;it<ni && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item); if(n<=0) continue;
+        for(int it=0;it<ni && ng<FE_ROOM;it++){ int32_t n=u6lzc_read(&lc,it,item,300000); if(n<=0) continue;
             fwrite(item,1,(size_t)n,out); gf[ng]=FL[f].f; gi[ng]=(uint8_t)it; gl[ng]=n; ng++; }
         free(b); }
     for(int f=0;f<4;f++){ long fl; uint8_t *b=slurp(dir,SL[f].fn,&fl); u6lzc_t lc;   /* the songs and MD.TIM */
         if(!b || !u6lzc_open(&lc,b,(int32_t)fl,marker)){ printf("%s: missing\n",SL[f].fn); free(b); continue; }
         for(int k=0;k<SL[f].n && ng<FE_ROOM;k++){ int it=SL[f].first+k; if(SL[f].f==24 && it==1) continue;
-            int32_t n=u6lzc_read(&lc,it,item,(int32_t)sizeof item); if(n<=0) continue;
+            int32_t n=u6lzc_read(&lc,it,item,300000); if(n<=0) continue;
             fwrite(item,1,(size_t)n,out); gf[ng]=SL[f].f; gi[ng]=(uint8_t)(SL[f].at+k); gl[ng]=n; ng++; }
         free(b); }
     {   /* the ST's 16 colours for each screen (design/md_front_end.md §7a): group (7, k) as SE's, [16 x {r,g,b}
@@ -2015,15 +2018,15 @@ static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
             {25,25,5,0,255,16,1},{25,25,6,0,255,8,0},{25,25,7,0,255,8,0},{25,25,8,0,255,8,0} };   /* 20-25 the ending */
         static const uint8_t TXT[26][8]={{0},{15},{6,14},{4,6,14,15},{2,9,14},{9},{0},{2,14},{2,4,6,7,9,11,14},
             {0},{0},{0},{0},{15},{0},{0},{0},{0},{0},{0},{4},{4},{4},{4},{4},{4}};   /* the words' colours, each kept a slot */
-        static long fq[256]; static uint8_t px[64000];
+        static long fq[256]; uint8_t *px = scratch(64000, 0);
         for(int k=0;k<26 && ng<FE_ROOM;k++){ memset(fq,0,sizeof fq);
             for(size_t pi=0;pi<sizeof P/sizeof P[0];pi++){ const part_t *q=&P[pi]; if(q->k!=k) continue;
                 const char *fn=NULL; for(int f=0;f<21;f++) if(FL[f].f==q->g) fn=FL[f].fn;
                 long fl; uint8_t *bf=fn?slurp(dir,fn,&fl):NULL; u6lzc_t lc; int32_t n=0;
-                if(bf && u6lzc_open(&lc,bf,(int32_t)fl,marker)) n=u6lzc_read(&lc,q->it,item,(int32_t)sizeof item);
+                if(bf && u6lzc_open(&lc,bf,(int32_t)fl,marker)) n=u6lzc_read(&lc,q->it,item,300000);
                 free(bf); if(n<=0) continue;
                 int cntsh=u6shape_count(item,n);
-                for(int sh=q->lo; sh<=q->hi && sh<cntsh; sh++){ int w,h; if(!u6shape_decode(item,n,sh,&w,&h,px,(int32_t)sizeof px)) continue;
+                for(int sh=q->lo; sh<=q->hi && sh<cntsh; sh++){ int w,h; if(!u6shape_decode(item,n,sh,&w,&h,px,64000)) continue;
                     for(long i=0;i<(long)w*h;i++){ int c=px[i]; if(c==U6SHAPE_TRANSPARENT){ if(q->bg) fq[0]+=q->w16; } else fq[c]+=q->w16; } } }
             { long t=0; for(int i=0;i<256;i++) t+=fq[i];
               for(int j=0;j<8 && TXT[k][j];j++) fq[TXT[k][j]]+=t/40;      /* the words' colours keep a slot */
@@ -2032,14 +2035,14 @@ static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
             {   int z=lcb[48];                                              /* and in register 0: the ST's border is colour 0 */
                 if(z){ for(int c=0;c<3;c++){ uint8_t t=lcb[z*3+c]; lcb[z*3+c]=lcb[c]; lcb[c]=t; }
                     for(int i=0;i<256;i++){ if(lcb[48+i]==z) lcb[48+i]=0; else if(lcb[48+i]==0) lcb[48+i]=(uint8_t)z; } } }
-            fwrite(lcb,1,sizeof lcb,out); gf[ng]=7; gi[ng]=(uint8_t)k; gl[ng]=(int32_t)sizeof lcb; ng++; } }
+            fwrite(lcb,1,sizeof lcb,out); gf[ng]=7; gi[ng]=(uint8_t)k; gl[ng]=(int32_t)sizeof lcb; ng++; } free(px); }
     long end=ftell(out);
     fseek(out,cnt,SEEK_SET); fputc(ng,out);
     for(int k=0;k<ng;k++){ fputc(gf[k],out); fputc(gi[k],out); be32(out,(unsigned long)gl[k]); }
     fseek(out,end,SEEK_SET);
     long L=end-start; be32(out,(unsigned long)L); fwrite("CFEE",1,4,out);
     printf("  +CSFE: MD_TITLE/STRAX.PAL + MDMENU/CREATE/SCENETXT/FONTS/SCENE1-4B/MOONGATE/MARS + the introduction's 8 LZCs + TITLE + ENDGAME + the songs + MD.TIM + the ST's 16s -> %d items (%ld B)\n",ng,L);
-    return L;
+    free(item); return L;
 }
 /* MD's scenes in play (rules/md_scenes.md): MIDGAME1-9, A-D.LZC (files 1-13) and MDMAP.LZC (file 14), in SE's CMID
  * layout. MD's scene is five items: three pages, the picture (item 5s+4) and an optional second picture (item 5s+5),
@@ -2048,7 +2051,7 @@ static long convert_mdfe(const char *dir, uint8_t marker, FILE *out)
 static long convert_mdmid(const char *dir, uint8_t marker, FILE *out)
 {
     enum { NF=14 };
-    static uint8_t px[2*(4+160*144)], item[65536]; static uint8_t ent[NF][16][9]; int nit[NF]; long tot=0, start=ftell(out);
+    uint8_t *px = scratch(2*(4+160*144), 0), *item = scratch(65536, 0); static uint8_t ent[NF][16][9]; int nit[NF]; long tot=0, start=ftell(out);
     u6lzc_t lc[NF]; uint8_t *buf[NF]; long hdr[NF];
     for(int f=0;f<NF;f++){ char nm[16]; long fl; nit[f]=0;
         if(f<13) snprintf(nm,sizeof nm,"MIDGAME%c.LZC","123456789ABCD"[f]); else snprintf(nm,sizeof nm,"MDMAP.LZC");
@@ -2058,7 +2061,7 @@ static long convert_mdmid(const char *dir, uint8_t marker, FILE *out)
     fwrite("CMID",1,4,out); fputc(NF,out);
     for(int f=0;f<NF;f++){ fputc(nit[f],out); hdr[f]=ftell(out); for(int k=0;k<nit[f]*9;k++) fputc(0,out); }   /* filled in below */
     for(int f=0;f<NF;f++) for(int it=0;it<nit[f];it++){
-        int32_t sz=u6lzc_read(&lc[f],it,item,(int32_t)sizeof item), n=0; int k=0, w=0, h=0;
+        int32_t sz=u6lzc_read(&lc[f],it,item,65536), n=0; int k=0, w=0, h=0;
         int pic=f==13 || (it>0 && it%5==4), two=f<13 && it>0 && it%5==0;
         cv_tick();
         if(sz>0 && pic){ if(u6shape_decode(item,sz,0,&w,&h,px,160*144)){ k=2; n=(int32_t)w*h; fwrite(px,1,(size_t)n,out); } else w=h=0; }
@@ -2076,7 +2079,7 @@ static long convert_mdmid(const char *dir, uint8_t marker, FILE *out)
     fseek(out,end,SEEK_SET);
     long L=end-start; be32(out,(unsigned long)L); fwrite("CMDE",1,4,out);
     printf("  +CMID: MIDGAME1-D.LZC + MDMAP.LZC -> %ld B\n",tot);
-    return L;
+    free(px); free(item); return L;
 }
 
 /* Decode the SE/MD portrait library (`FACES.LZC` / `MDFACES.LZC`) and stream a
@@ -2515,7 +2518,7 @@ int main(int argc, char **argv)
         if (!mtc){ printf("MAPTILES.VGA decode failed\n"); return 2; } }
     on=fsize_in(dir,"OBJTILES.VGA"); if(on<0){ printf("cannot read %s/OBJTILES.VGA\n",dir); exit(2); }
     int32_t comb_len = musz + (int32_t)on;
-    uint8_t *comb = malloc(comb_len);
+    uint8_t *comb = scratch((size_t)comb_len, 0);
     if (u6) u6lzw_decompress(mtc, (int32_t)tn, comb, musz); else memcpy(comb, mtc, (size_t)musz);
     free(mtc);
     slurp_into(dir, "OBJTILES.VGA", comb + musz, on);
