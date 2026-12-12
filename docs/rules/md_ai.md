@@ -130,7 +130,7 @@ Pays 5. In the dream of the minotaur (DS:0x16d4 = 68) a minotaur (398) with this
 (a coin; 0xf289, 4, 1) and goes on, or stops there. It steps in a random direction (0-7), then strikes everything on
 its new tile but itself and those who take no harm (0x7d85): a wound (md_combat.md §3g) of 1-10 plus 1-10. The step
 (0x19301) asks the usual test (0x10a4f), which has no exception for it, so it never steps onto an actor: what it
-wounds is the things lying on its tile. (The engine pauses where DOS shakes the screen: md_deviations.md.)
+wounds is the things lying on its tile. The shake is SE's tremor with MD's effect 0 (md_sound_effects.md §4).
 
 ### 9c. 0x14: the oxy leech (0xcdc2)
 No foe: it pays 5. A foe not within 1 (either way): it walks at it and pays 5. Within 1: when the foe carries oxium

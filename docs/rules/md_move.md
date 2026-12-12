@@ -24,7 +24,8 @@ Implemented in render/gamedemo.c (`md_drop_ok`, `md_dropped`, `md_store`, `md_ta
 5. An actor on the place: `That is not possible.` Out of the line of sight (range 8): `Blocked!`
 6. **A tile that swallows** (0x5b65: map tile flags 1 with bits 0x01 and 0x02, deep water, and nothing on it
    whose tile has flag 0x02 or 0x04): the thing flies there and is gone (the plank, 395, is not swallowed but
-   placed); a sound by the ground it fell into.
+   placed); a sound by the ground it fell into: the splash for a working canal or a water tile 1-4 with the canals'
+   water, else the crash (md_sound_effects.md §4).
 7. Else the place must be one it can stand on (0x5ac5), a surface (0x5913: a thing there whose tile has flag
    0x02), or a container there that takes it (§2); else `That is not possible.` The tracking motor (314) and
    the tiffany lens (206) must go onto a surface: else `The <name> cannot be dropped on the ground.`

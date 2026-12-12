@@ -486,8 +486,9 @@ static int md_in_dream(void); static int md_str(int a); static int md_dex(int a)
 static uint8_t        g_md_dizzy;              /* MD: dizziness in hours (objlist 0x1d05, DS:0x1686; md_use.md §3af) */
 static uint8_t        g_md_berry[16][2];       /* MD: the berry counts of actors 0-15 (objlist 0x1d2f, DS:0x16b0; md_use.md §3af) */
 /* MD's dream world (rules/md_dream.md §1): dreaming (objlist 0x1d29 bit 0x10), the area (0x1d53), the respawn (0x1d03),
- * the foe count (0x1d22), the kept worktype (0x1d25), the wake date (0x1d4f); the belt count and the panel's colour are DOS's own */
-static struct { uint8_t on, panel_normal, rx, ry, foes, kept_wt, belt, wake_d, wake_m; uint16_t wake_y, area; } g_mdd;
+ * the foe count (0x1d22), the kept worktype (0x1d25), the wake date (0x1d4f); the panel's colour is DOS's own */
+static struct { uint8_t on, panel_normal, rx, ry, foes, kept_wt, wake_d, wake_m; uint16_t wake_y, area; } g_mdd;
+static uint8_t g_md_belt;   /* the belt count (DS:0x1e4a, md_dream.md §4a): not saved, 0 only at the start and at the cliff */
 static uint8_t md_pan(void){ return (g_mdd.on && !g_mdd.panel_normal)?7:220; }   /* the panels' colour (DS:0x81c), 7 in a dream (§3) */
 static int md_dt(int t)                                                            /* the panel's tiles in a dream (§3) */
 {   if(!g_mdd.on || g_mdd.panel_normal) return t;
@@ -3887,6 +3888,7 @@ static const world_t *g_wp;                                 /* the live world, f
 static int g_sfx_on=1, g_sound_off;
 static int g_sefx_live;            /* SE: the effect engine is fed by the timer (an SE song or its DMA shadow is set up) */
 static void se_sfx(int id);         /* SE's sound effects (rules/se_sound_effects.md), defined with the music */
+static void md_sfx(int n); static void md_fx_resume(void);   /* MD's (rules/md_sound_effects.md) */
 static int g_se_dmafx;                /* the effects are mixed into the DMA music (the AdLib's, SEFX.PCM) */
 static void se_sfx_stop_all(void);
 /* the PSG's registers answer in supervisor mode only: XBIOS 38 Supexec, a call at a time */
@@ -3910,7 +3912,7 @@ static int g_instr;                                     /* U)se on an instrument
 static int instrument_effect(int on){ return on==157?2:on==156?3:on==158?18:on==153?19:on==296?20:0; }
 static void sfx_play(int id,int arg)
 {
-    if(!g_sfx_on||g_sound_off||g_bot||IS_SE) return;   /* (SE's effects are se_sfx: no speaker beeps in its DOS) */
+    if(!g_sfx_on||g_sound_off||g_bot||IS_SE||IS_MD) return;   /* (SE's effects are se_sfx, MD's md_sfx: no speaker beeps in their DOS) */
     sfx_begin();
     switch(id){
     case 1: sfx_tone(arg); sfx_wait(); sfx_wait(); break;
@@ -7002,7 +7004,7 @@ static void md_event(int n)
     case 9: case 10: g_md_defer=n; break;                                                       /* the Grand Finale; Tekapesh's scene */
     case 1: { int c=0; for(int r=0;r<g_ow.ninv;r++){ invitem_t*v=&g_ow.inv[r]; int o=v->owner?v->owner:1;   /* Edison: the panels the party carries */
                   if(v->obj_n!=458 || (o!=1 && !is_party_member(o))) continue;
-                  c++; sfx_play(4,0); v->quality&=(uint8_t)~0x02; v->qty=4; }
+                  c++; md_sfx(4); v->quality&=(uint8_t)~0x02; v->qty=4; }
               if(c>=2) g_cg.talk_flags[57]|=0x08; else g_cg.talk_flags[57]&=(uint8_t)~0x08; } break;
     case 2: md_sc_kill(60); break;                                                              /* Jean dies (0x9300) */
     case 4: g_cg.talk_flags_hi[30]&=0x7f; g_cg.talk_flags_hi[24]&=0x7f; break;                   /* 30 and 24 come back (not moved) */
@@ -9130,8 +9132,9 @@ static int vehicle_try_move(world_t*w,int dx,int dy)
     return cost; }
 /* the Avatar spends pts (movement_turns.md §3b): a rider half, at least 1; the clock moves on and everyone else gets a share */
 static int g_se_quake_roll;
+static void md_view_turn(const world_t*w);
 static void turn_spend(world_t*w,int pts)
-{   pay(1,pts); sched_run(w); g_se_quake_roll=1; }
+{   pay(1,pts); sched_run(w); g_se_quake_roll=1; if(IS_MD) md_view_turn(w); }
 /* a command's cost, paid when it is over (Get 3, Drop 3, Move 5, Use 5, a spell 10 + 3 per circle) */
 static void verb_spend(world_t*w)
 {   int p=g_verb_pts; g_verb_pts=0; g_msg_append=1; turn_spend(w,p); g_msg_append=0; }
@@ -9141,7 +9144,7 @@ static int game_move_cost(const world_t*w,int dx,int dy)
     return g_walk_cost=c+diag; }
 static const RuleSet g_game_rules={game_move_cost};
 static void vehicle_turns(world_t*w,int cost)
-{   pay(1,cost); sched_run(w); g_se_quake_roll=1; }
+{   pay(1,cost); sched_run(w); g_se_quake_roll=1; if(IS_MD) md_view_turn(w); }
 
 /* is someone in the Avatar's way on (x,y)? Only party members give way, and the small creatures anyone
  * may share a tile with (movement_turns.md §2, DOS seen 2026-11-07) */
@@ -10745,7 +10748,7 @@ static void hit_flash(int a)
     { int vx=iabs_gl(x-(int)g_wp->px), vy=iabs_gl(y-(int)g_wp->py); if(vx>5||vy>5) return; }
     fx_show(g_wp,x,y,0x101,1); fx_clear(g_wp);
     if(IS_SE) se_sfx((a==1||is_party_member(a))?8:7);   /* SE 0x1a181: after the flash, 8 for one of the party */
-    if(IS_MD) sfx_play((a==1||is_party_member(a))?1:2,0); }   /* MD 0x8f7d: 1 for one of the party, else 2 (md_combat.md §3f) */
+    if(IS_MD) md_sfx((a==1||is_party_member(a))?1:2); }   /* MD 0x8f7d: 1 for one of the party, else 2 (md_combat.md §3f) */
 /* a blow wakes the struck, but not a deep sleeper (se_combat.md §3c) */
 static void wake_struck(int a){ if(!(g_on.deep_sleeper && actor_objn(a)==g_on.deep_sleeper)) g_asleep[a]=0; }
 /* the wound, whatever gave it (combat.md §3): at 0 "killed!", the experience, the remains; else what the blow does besides and how bad it looks */
@@ -15273,7 +15276,7 @@ static void md_gather(world_t*w,int mode)
                 there=g_actx[i]==lx&&g_acty[i]==ly; }
             if(there){ se_lv_frame(w);
                 if(i==1) g_avatar_hide=1; else g_actz[i]=6;                 /* off the map (level 6) */
-                if(mode==2){ int f=temp_obj_new(316,0,lx,ly,0); se_lv_frame(w); sfx_play(34,0); md_pause(250);
+                if(mode==2){ int f=temp_obj_new(316,0,lx,ly,0); se_lv_frame(w); md_sfx(34); md_pause(250);
                     if(f>=0) obj_destroy(f); se_lv_frame(w); }
                 else view_dissolve(w,0);                                     /* DS:0x80e: the next draw dissolves */
                 continue; }
@@ -16184,7 +16187,7 @@ static void se_isr_tick(void)
         sesfx_tick(); }
     if(g_music_be_kind==3) plat_midi_drain(12); }   /* (the transmit interrupt sends them; without the hook, 12 bytes a tick, waiting: ~3.8 ms of the 4.2) */
 static void se_spk_load(void)
-{ if(!HAS_SE && !HAS_MD) return;   static uint8_t it2[1024]; if(g_spk_have>=0) return;
+{ if(!HAS_SE && !HAS_MD) return;   static uint8_t it2[HAS_MD?1600:1024]; if(g_spk_have>=0) return;   /* (MD.TIM's item 2: 1345 bytes) */
     int32_t l=sefe_read_into(tim_grp(),2,it2,(int32_t)sizeof it2); g_spk_have=l>0 && sespk_load(it2,l); }
 /* the MT-32's effect sounds (se_music.md §7.2, se_sound_effects.md §4.1): each SAVAGE.TIM item-0 record's timbre into
  * timbre memory k (DT1 08 2k 00), then patch p-1 (05 ...) to memory timbre k, no key shift or fine tune, bend range 24.
@@ -16225,21 +16228,23 @@ static void se_tremor(int m,int n)
 #else
     enum{ pl=0 };
 #endif
+    uint8_t *sv=IS_SE?g_quake_sv:g_tmp_map;          /* (MD borrows the view's static cache, rebuilt after: no 23 KB of its own) */
+    _Static_assert(sizeof g_tmp_map>=sizeof g_quake_sv,"the shake's copy");
     if(g_tremor_dbg) dbg_num("TREMOR planar=",pl);
-    if(!pl) for(int y=0;y<H;y++) memcpy(g_quake_sv+y*W,ROW(Y0+y)+X0,(size_t)W);
+    if(!pl) for(int y=0;y<H;y++) memcpy(sv+y*W,ROW(Y0+y)+X0,(size_t)W);
     for(int f=0;f<n;f++){
-        se_sfx(1);
+        if(IS_MD) md_sfx(0); else se_sfx(1);                 /* (MD's shake, 0xf289: its effect 0) */
         int rx=se_rand(8-m,8+m)-8, ry=se_rand(16-m,16+m)-16;
 #ifdef HAVE_RDR_ST
         if(pl){ rdr_ppresent_offset(rx,ry); if(g_cw){ int ox,oy; cursor_pos(g_mx,g_my,&ox,&oy); rdr_pcursor_place(g_curpix,g_cw,g_ch,ox,oy); g_cur_onx=ox; g_cur_ony=oy; } }
         else
 #endif
-        { for(int y=1;y<H-1;y++) memcpy(ROW(Y0+y)+X0+1,g_quake_sv+(y+ry)*W+1+rx,(size_t)(W-2));
+        { for(int y=1;y<H-1;y++) memcpy(ROW(Y0+y)+X0+1,sv+(y+ry)*W+1+rx,(size_t)(W-2));
           present_map(); }
         { uint32_t t0=plat_ticks_200hz(); do vsync_pump(); while(plat_ticks_200hz()-t0<4); }
         if(g_tremor_dbg){ dbg_num("TREMOR dx=",rx); dbg_num("TREMOR dy=",ry); dbg_num("TREMOR sounding=",sesfx_sounding()); }
         se_sfx_stop_all(); }
-    if(!pl) for(int y=0;y<H;y++) memcpy(ROW(Y0+y)+X0,g_quake_sv+y*W,(size_t)W);
+    if(!pl){ for(int y=0;y<H;y++) memcpy(ROW(Y0+y)+X0,sv+y*W,(size_t)W); if(!IS_SE) (void)g_tmpdm_invalidate(); }
     present_map(); }
 static int g_tremors;                 /* (counted for the test hook) */
 /* the roll (§5a, GAME.EXE 0x4264, run at each refresh of the view; here once after each turn the party spends): on
@@ -16261,7 +16266,7 @@ static int music_play_se(int n,int use)
     sesfx_init(be, use==1 && !g_music_gm ? &g_midi_be : &sespk_be);   /* (General MIDI has no SE timbres: the effects take the speaker's way, our choice) */
     if(!smf_start(&g_smf,g_smf_buf,l,&sesfx_gate)) return 0;
     g_smf_on=1; g_music_be_kind=use==1?3:2; g_music_active=use==1?1:3;
-    g_se_isr_n=0; g_sefx_live=1; plat_timer_start(se_isr_tick, 240); return 1; }
+    g_se_isr_n=0; g_sefx_live=1; plat_timer_start(se_isr_tick, 240); md_fx_resume(); return 1; }
 /* SE's songs on DMA sound (tools/se2pcm.c renders them, the AdLib sound): the sequencer runs silently beside the
  * PCM, ticked from the frames the DMA has played, so the song's cues, its end and the queue's exit points
  * (se_song_queue) work as on MIDI and the PSG, tick for tick with what is heard */
@@ -16277,7 +16282,7 @@ static int music_play_se_dma(int n)
     g_se_dmafx=plat_dma_fx_count()>0;                         /* the AdLib's effects mixed into the stream (SEFX.PCM, loaded at boot) */
     if(g_se_dmafx) plat_dma_fx_song(n);                       /* at DOS's balance against this song (§7a) */
     se_spk_load(); sesfx_init(&g_null_be,&sespk_be);          /* else on the PSG, their sound the speaker's */
-    g_se_isr_n=0; g_sefx_live=1; plat_timer_start(se_isr_tick, 240); return 1; }
+    g_se_isr_n=0; g_sefx_live=1; plat_timer_start(se_isr_tick, 240); md_fx_resume(); return 1; }
 static void se_shadow_pump(void)
 { if(!HAS_SE && !HAS_MD) return;   if(!g_se_shadow || !g_smf_on) return;
     int32_t r=plat_dma_music_rate(); if(r<=0) return;
@@ -16508,6 +16513,68 @@ static void md_music_update(int level)
     g_md_forced=0;
     if(g>=200 && (g_se_tide==1||g_se_tide==-1)){ if(level==0) se_song_then(g_se_tide<0?9:10,8); g_se_tide*=2; }   /* the tide turns (§3c) */
     se_song_poll(); }
+/* ---- MD's sound effects (rules/md_sound_effects.md): its own table, in RAM because the crash changes record 14's key
+ * as DOS does (§4), the play call on handle 1 (§1), the looped effect on handle 2 (§2), the special sounds (§4) ---- */
+#define MF(p,k,v,d) { 0, p, k, v, d, 0, 0 }
+static sesfx_desc_t g_mdfx[56] = {
+    MF(0x04,48,127,60), MF(0x06,48,127,60), MF(0x07,48,127,60), MF(0x08,48,127,30), MF(0x02,48,127,30), MF(0x36,48,127,20),
+    MF(0x0b,48,96,30), MF(0x0c,48,127,60), MF(0x10,24,127,60), MF(0x1d,48,96,60), MF(0x61,48,127,20), MF(0x13,48,127,100),
+    MF(0x14,48,127,60), MF(0x15,48,127,60), { 0x02,0x16,48,127,25,0,0 }, MF(0x17,64,127,60), MF(0x18,48,96,90), MF(0x1b,48,96,60),
+    MF(0x38,48,127,90), MF(0x70,48,84,10), MF(0x29,48,64,10), MF(0x2a,48,96,60), MF(0x63,24,127,60), MF(0x37,48,127,10),
+    MF(0x2d,48,127,10), MF(0x2e,48,127,10), MF(0x2f,48,127,30), MF(0x30,48,127,60), MF(0x3c,48,127,60), MF(0x3d,48,127,60),
+    MF(0x3e,48,127,60), MF(0x3f,48,127,60), MF(0x40,48,127,60), MF(0x64,48,127,30), MF(0x65,48,127,23), MF(0x75,48,127,30),
+    MF(0x35,48,127,10), MF(0x6a,48,127,60), MF(0x6b,65,64,40), MF(0x6b,50,64,40), MF(0x6b,52,64,40), MF(0x6b,53,64,40),
+    MF(0x6b,55,64,40), MF(0x6b,57,64,40), MF(0x6b,58,64,40), MF(0x6b,60,64,40), MF(0x6b,62,64,40), MF(0x6b,64,64,40),
+    MF(0x74,24,127,100), MF(0x28,48,127,15), MF(0x6e,48,96,90), MF(0x6f,48,96,75), MF(0x52,48,96,60), MF(0x51,48,96,60),
+    MF(0x50,48,96,30), MF(0x58,48,96,30) };
+#undef MF
+static sesfx_desc_t g_mdfx_rep;                /* the looped effect's copy, with 0x08 (§2) */
+static int8_t g_mdfx_cur=-1, g_mdfx_amb=-1;    /* the looped effect (DS:0x189c); the view's last choice (DS:0x1610) */
+static uint8_t g_mdfx_log[8], g_mdfx_nlog;     /* (the test hooks: the effects asked for, sound on or not) */
+static void md_fx_note(int n){ g_mdfx_log[g_mdfx_nlog&7]=(uint8_t)n; g_mdfx_nlog++; }
+#define MDFX_AT(k) ((int)g_mdfx_log[(uint8_t)(g_mdfx_nlog-1-(k))&7])   /* (k-th last asked: 100 crash, 101 splash, 102 hiss, 103 tune) */
+static int md_fx_on(void){ return IS_MD && g_sfx_on && !g_sound_off && !g_bot; }   /* DOS's sound switch (DS:0x1687) */
+static void md_fx_put(const sesfx_desc_t*d,int pan,int h,int pr){ if(g_sefx_live) sesfx_play(d,127,pan,h,pr); }   /* (DOS's 0xff: full) */
+static void md_fx_loop(int n)                  /* 1fa9:9a5 (§2) */
+{   if(!md_fx_on() || n>=56 || n==g_mdfx_cur) return;
+    if(n==-2) n=g_mdfx_cur;
+    else { if(g_mdfx_cur>=0 && g_sefx_live) sesfx_stop_handle(2); g_mdfx_cur=-1; }
+    if(n<0) return;
+    g_mdfx_rep=g_mdfx[n]; g_mdfx_rep.flags|=0x08; g_mdfx_cur=(int8_t)n;
+    md_fx_put(&g_mdfx_rep,63,2,12); }
+/* a song (re)started: the effect engine starts empty, the looped effect goes on (DOS's runs beside every song) */
+static void md_fx_resume(void){ if(IS_MD && g_mdfx_cur>=0 && md_fx_on()) md_fx_put(&g_mdfx_rep,63,2,12); }
+static void md_sfx(int n)                      /* 1fa9:919 (§1) */
+{   if(!IS_MD || n<0 || n>=56) return;
+    md_fx_note(n);
+    if(!md_fx_on()) return;
+    md_fx_put(&g_mdfx[n],63,1,12);
+    if(n==13){ md_pause(200); md_fx_put(&g_mdfx[13],63,1,12); }
+    if(g_mdfx_cur>=0) md_fx_loop(-2); }
+static void md_sfx_crash(void)                 /* 1fa9:a8a */
+{   if(!IS_MD) return; md_fx_note(100); if(!md_fx_on()) return;
+    for(int k=0x2f;k<=0x60;k++){ g_mdfx[14].key=(uint8_t)k; md_fx_put(&g_mdfx[14],k,1,12); md_pause(25); }
+    md_fx_put(&g_mdfx[11],0x60,1,20); }
+static void md_sfx_splash(void)                /* 1fa9:be4 */
+{   if(!IS_MD) return; md_fx_note(101); if(!md_fx_on()) return;
+    g_mdfx[35].key=0x30; md_fx_put(&g_mdfx[35],63,1,12); }
+static void md_sfx_burst(void)                 /* 1fa9:afd, a powered door's hiss */
+{   if(!IS_MD) return; md_fx_note(102); if(!md_fx_on()) return;
+    for(int i=0;i<5;i++){ if(i) md_pause(20); md_fx_put(&g_mdfx[19],63,1,12); } }
+/* the organ's tune (1fa9:c15): the song faded out and a second's pause, 23 notes on record 38's sound, then stop-all
+ * and the place's song */
+static void md_sfx_tune(int level)
+{   static const uint8_t T[46]={28,12,26,12,28,24,0,12,28,12,26,12,24,12,23,12,21,12,20,24,21,24,0,24,
+                                52,12,50,12,52,24,0,12,52,12,50,12,48,12,47,12,45,12,44,24,45,24};
+    static sesfx_desc_t nt;
+    if(!IS_MD) return; md_fx_note(103); if(!md_fx_on()) return;
+    int mus=g_se_cur>=0;
+    if(mus){ md_song(-1); md_pause(1000); }
+    for(int i=0;i<46;i+=2){
+        if(T[i]){ nt=g_mdfx[38]; nt.key=T[i]; nt.dur=(uint16_t)(T[i+1]-1); md_fx_put(&nt,63,1,12); }
+        md_pause(T[i+1]*50/3); }                               /* (a length in 60ths of a second) */
+    se_sfx_stop_all();
+    if(mus) md_song(md_place_song(level)); }
 static void music_update_area(int level){
     if(g_music_forced) return;             /* a forced song (test hook / event) owns the music */
     if(IS_MD){ md_music_update(level); return; }
@@ -17895,13 +17962,13 @@ static int md_get(world_t*w,int dx,int dy)
     n=look_thing(n,on,g_wobj[idx].tile,q,0); n=msgcat(n,"\n");
     se_leader_pos(&hx,&hy);
     { int ddx=tx-hx, ddy=ty-hy; far=(ddx<-1||ddx>1||ddy<-1||ddy>1);   /* from afar: the far-reaching power, in sight within 8 (md_combat.md §5a) */
-      if(far && !md_far_lv(a)){ msgcat(n,"Out of range!"); sfx_play(5,0); return 0; }
-      if(far && (combat_dist(ddx,ddy)>8 || !missile_reaches(w,hx,hy,tx,ty))){ msgcat(n,"Blocked!"); sfx_play(5,0); return 0; } }
+      if(far && !md_far_lv(a)){ msgcat(n,"Out of range!"); md_sfx(5); return 0; }
+      if(far && (combat_dist(ddx,ddy)>8 || !missile_reaches(w,hx,hy,tx,ty))){ msgcat(n,"Blocked!"); md_sfx(5); return 0; } }
     int own=obj_weight10(on,md_counted(on)?q:1), wt=own+(on==341?0:look_held(idx,0));
     if(own>=255 || (own==0 && !on_list(MD_LIGHT_TAKEN,(int)(sizeof MD_LIGHT_TAKEN/sizeof*MD_LIGHT_TAKEN),on))){ msgcat(n,"That is not possible."); return 0; }
     if(carry_over(a,wt)){ msgcat(n,"\nThe total is too heavy."); return 0; }
     g_verb_pts=3;
-    if(far){ int lx,ly; sfx_play(50,0); missile_fly(w,tx,ty,hx,hy,g_wobj[idx].tile,&lx,&ly); fx_clear(w); }   /* it flies to the leader */
+    if(far){ int lx,ly; md_sfx(50); missile_fly(w,tx,ty,hx,hy,g_wobj[idx].tile,&lx,&ly); fx_clear(w); }   /* it flies to the leader */
     if((on==448||on==449) && !md_rad_safe(a)){
         g_poison[a]=1; n=msgcat(n,"OUCH. It is very hot.\n"); }
     if(on==341){ int any=0;
@@ -17920,6 +17987,12 @@ static int md_get(world_t*w,int dx,int dy)
     return 1; }
 /* MD's D)rop (md_move.md): deep water swallows, the tracking motor and the lens need a surface, the ice fills an
  * empty bucket, the radium burns, a devil pod thrown far bursts (not yet built: md_combat.md §3) */
+static int md_canal_tile(int t);
+/* the sound of a thing swallowed by a tile (D)rop 0x5f4c, M)ove 0x72a0; md_sound_effects.md §4): canal water that works,
+ * or a water tile 1-4 with the canals' water, splashes; anything else crashes */
+static void md_sfx_sink(const world_t*w,int x,int y)
+{   int t=world_tile(w,x,y)&0x7ff, c=g_cg.talk_flags[118];
+    if((md_canal_tile(t) && (c&0x60)==0x60) || (t>=1 && t<=4 && (c&0x20))) md_sfx_splash(); else md_sfx_crash(); }
 static int md_lost(const world_t*w,int x,int y){ int t=world_tile(w,x,y)&0x7ff; return (g_tflags1[t]&3)==3 && use_under(x,y,-1)<0; }
 static int md_holds(int ci){ int n=0; for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)ci && g_wobj[j].dirty!=WOBJ_DIRTY_DESTROYED) n++; return n; }
 static int md_takes(int ci,int on){   /* may container ci (a map object) take a thing of kind on (0x485a) */
@@ -17940,7 +18013,7 @@ static int md_dropped(world_t*w,int slot,int top,int far,int n)
     (void)far;
     if((on==448||on==449) && !md_rad_safe(a)){ g_poison[a]=1; n=msgcat(n,"\nOUCH. It is very hot."); }
     o->alive=0; lost=md_lost(w,x,y); o->alive=1;
-    if(lost){ se_destroy_all(slot); return 1; }
+    if(lost){ se_destroy_all(slot); md_sfx_sink(w,x,y); return 1; }
     if(on==256 && top>=0 && g_wobj[top].alive && g_wobj[top].obj_n==160 && se_frame(top)==0){   /* the ice melts into the bucket */
         obj_destroy(slot); g_wobj[top].tile=(uint16_t)(basetile(160)+2); build_blocked(); return 1; }
     if(top>=0 && g_wobj[top].alive && md_store(top,slot)){ contain_obj(slot,top); return 1; }
@@ -17983,7 +18056,7 @@ static int md_push_to(world_t*w,int dx,int dy)
         g_actx[id]=(uint16_t)tx; g_acty[id]=(uint16_t)ty; sched_run(w); return 1; }
     { wobj_t*o=&g_wobj[g_push_idx]; int ti, raise=-1; if(!o->alive){ msgcat(n,"nothing!"); return 0; }
       pay(lead,5);
-      if(md_lost(w,tx,ty) && on!=395){ se_destroy_all(g_push_idx); g_push_idx=-1; build_blocked(); sched_run(w); return 1; }   /* gone in the deep water (the plank floats) */
+      if(md_lost(w,tx,ty) && on!=395){ se_destroy_all(g_push_idx); g_push_idx=-1; md_sfx_sink(w,tx,ty); build_blocked(); sched_run(w); return 1; }   /* gone in the deep water (the plank floats) */
       ti=se_under(tx,ty);
       if((on==314||on==206) && !drop_surface(tx,ty)){ char dn[40]; obj_name(basetile(on),dn,sizeof dn); n=msgcat(n,"The "); n=msgcat(n,dn); msgcat(n," cannot be moved onto the ground."); return 0; }
       if(on==256 && ti>=0 && g_wobj[ti].obj_n==160 && se_frame(ti)==0){ obj_destroy(g_push_idx); g_push_idx=-1; g_wobj[ti].tile=(uint16_t)(basetile(160)+2); build_blocked(); sched_run(w); return 1; }
@@ -18074,7 +18147,7 @@ static int md_h_door(int idx,int n){
     if(idx<0) return 0;
     if(g_wobj[idx].quality&0x80){ msgcat(n,"It is locked."); return 0; }
     if(npc_at((world_t*)g_wp,g_wobj[idx].x,g_wobj[idx].y)>=0){ msgcat(n,"Blocked!"); return 0; }
-    sfx_play(49,0); g_wobj[idx].tile=(uint16_t)(basetile(g_wobj[idx].obj_n)+(se_frame(idx)^2)); build_blocked(); return 1; }
+    md_sfx(49); g_wobj[idx].tile=(uint16_t)(basetile(g_wobj[idx].obj_n)+(se_frame(idx)^2)); build_blocked(); return 1; }
 static int md_h_autodoor(int idx,int n){
     int on=g_wobj[idx].obj_n, q=g_wobj[idx].quality;
     n=msgcat(n,"It is automatic and can't be opened by hand.\n");
@@ -18115,7 +18188,7 @@ static int md_light_with(int lidx,int lrow,int lra,int lrs,int tidx,int trow,int
     if(trow>=0){                                                    /* in the pack: first into a hand of its carrier */
         int a=g_ow.inv[trow].owner?g_ow.inv[trow].owner:1, r=equip_ready(g_aready[a],ton);
         if(r>=0 && r!=EQ_ARM && r!=EQ_ARM2){ (void)equip_unready(g_aready[a],r); r=-1; }
-        if(r<0){ msgcat(n,"\nYour hands are full."); sfx_play(5,0); return 0; }
+        if(r<0){ msgcat(n,"\nYour hands are full."); md_sfx(5); return 0; }
         g_aseq[actor_real(a)][r]=++g_rseq;
         g_md_n[a][r]=0;
         if(ton==109){ g_aready_id[a][r]=0; g_md_q[a][r]=0; }          /* a torch off its stack is a new one, unburnt (1b09:12ee) */
@@ -18127,7 +18200,7 @@ static int md_light_with(int lidx,int lrow,int lra,int lrs,int tidx,int trow,int
     if(md_unlit(ton)){ int q=mdth_q(tidx,trow,tra,trs);
         if(!q){
             if(ton==115||ton==117){ int oil=md_pack_find(mdth_holder(tidx,trow,tra),124);   /* the lamp and the lantern burn oil */
-                if(oil<0){ msgcat(n,"\nThere is no fuel."); sfx_play(5,0); return 0; }
+                if(oil<0){ msgcat(n,"\nThere is no fuel."); md_sfx(5); return 0; }
                 mdth_take(-1,oil,-1,0,0,&lrow); }
             q=md_fresh(ton); }
         mdth_set(tidx,trow,tra,trs,ton+1,q); }
@@ -18137,7 +18210,7 @@ static int md_light_with(int lidx,int lrow,int lra,int lrs,int tidx,int trow,int
 static int md_h_light_self(int n){
     int a=use_actor(), lr=md_pack_find(a,108); if(lr<0) lr=md_pack_find(a,107);
     if(lr<0){ char nm[40]; obj_name(mdth_tile(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,-1),nm,sizeof nm);
-        n=msgcat(n,"\nNothing to light the "); n=msgcat(n,nm); msgcat(n," with."); sfx_play(5,0); return 0; }
+        n=msgcat(n,"\nNothing to light the "); n=msgcat(n,nm); msgcat(n," with."); md_sfx(5); return 0; }
     return md_light_with(-1,lr,-1,0,g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,n); }
 /* rule 63 (0x5f340): a burning light used on itself goes out; on another light, it is already lit */
 static int md_h_douse(int n){
@@ -18156,7 +18229,7 @@ static void md_pyre(const world_t*w,int x,int y){
     fx[0][0]=x; fy[0][0]=y;
     while(nf[g]){ nf[g^1]=0;
         for(int f=0;f<nf[g];f++){ int tx=fx[g][f], ty=fy[g][f], rub=0;
-            fx_show(w,tx,ty,basetile(133),4); fx_clear(w); sfx_play(9,0);
+            fx_show(w,tx,ty,basetile(133),4); fx_clear(w); md_sfx(9);
             for(int a=1;a<U6_MAX_ACTORS;a++){ int ax,ay;
                 if(a==1){ ax=(int)w->px; ay=(int)w->py; } else if(!actor_pos(a,&ax,&ay)) continue;
                 if(ax!=tx||ay!=ty||on_list(MD_NOBURN,7,actor_objn(a))) continue;
@@ -18177,12 +18250,12 @@ static int md_h_burn(int n){
         actor_wound(-1,mdth_holder(idx,row,ra),1+(int)rng_range(&g_crng,10),0);   /* in the pack: its carrier (DOS: actor 0; md_use.md §6) */
         mdth_take(idx,row,ra,rs,1,0); return 1; }
     if(on>=0 && on_list(MD_FLAMMABLE,15,on)){ char nm[40]; obj_name(mdth_tile(idx,row,ra,rs,-1),nm,sizeof nm);
-        n=msgcat(n,"\nYou incinerated the "); n=msgcat(n,nm); msgcat(n,"."); sfx_play(9,0); mdth_take(idx,row,ra,rs,1,0); return 1; }
-    msgcat(n,"It has no effect."); sfx_play(5,0); return 0; }
+        n=msgcat(n,"\nYou incinerated the "); n=msgcat(n,nm); msgcat(n,"."); md_sfx(9); mdth_take(idx,row,ra,rs,1,0); return 1; }
+    msgcat(n,"It has no effect."); md_sfx(5); return 0; }
 /* rule 30 (0x5f7ce): lamp oil into the oil lamp (255) or the lantern (180), unless it is nearly full already */
 static int md_h_oil(int n){
     int idx=g_mdu.on_idx, row=g_mdu.on_row, ra=g_mdu.on_ra, rs=g_mdu.on_rs, on=mdth_on(idx,row,ra,rs), q=mdth_q(idx,row,ra,rs);
-    if(((on==117||on==118) && q>=126) || ((on==115||on==116) && q>=178)){ msgcat(n,"\nIt's already full."); sfx_play(5,0); return 0; }
+    if(((on==117||on==118) && q>=126) || ((on==115||on==116) && q>=178)){ msgcat(n,"\nIt's already full."); md_sfx(5); return 0; }
     mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,0,&row);                 /* one can of oil is used */
     mdth_set(idx,row,ra,rs,on,(on==117||on==118)?180:255); return 1; }
 /* MD's reading window (md_use.md §3k): DOS's window 0xebe2, columns 2-19 and rows 3-18 of the screen (the map's
@@ -18240,7 +18313,7 @@ static void equip_to_member(int pi);
 static int md_h_ready(int n){
     int idx=g_mdu.idx, row=g_mdu.row, on=mdth_on(idx,row,g_mdu.ra,g_mdu.rs), a, si=g_show_inv, pv=g_pending_verb;
     if(g_mdu.ra>=0) return 1;                                         /* readied already */
-    if(idx>=0){ a=use_actor(); if(!se_take(idx,a)){ msgcat(n,"You are carrying too much already."); sfx_play(5,0); return 0; } row=md_pack_find(a,on); }
+    if(idx>=0){ a=use_actor(); if(!se_take(idx,a)){ msgcat(n,"You are carrying too much already."); md_sfx(5); return 0; } row=md_pack_find(a,on); }
     else a=g_ow.inv[row].owner?g_ow.inv[row].owner:1;
     if(row<0) return 0;
     { int k=msg_end(); if(k>0 && g_msg[k-1]=='\n') g_msg[k-1]=0; }     /* its "Ready-" line goes on the line after (msgcat's append) */
@@ -18264,7 +18337,7 @@ static int md_h_pour(int n){
     if(g_mdu.on_act<0 && on_list(MD_RUSTDOORS,6,g_mdu.on_n)){ int q=mdth_q(ti,tr,tra,trs);
         if(q<0xc0){ msgcat(n,"This door is not rusted."); return 0; }
         mdth_set(ti,tr,tra,trs,g_mdu.on_n,(q+0x80)&0xff);
-        msgcat(n,"The door is unstuck."); sfx_play(4,0);
+        msgcat(n,"The door is unstuck."); md_sfx(4);
         mdth_take(idx,row,ra,rs,0,0); return 1; }
     msgcat(n,"It has no effect."); return 0; }
 /* rule 68 (0x60c06): the manuscript On the mailbox frees Clemens (actor 87); rule 69 (0x60c33): the hand mirror,
@@ -18302,11 +18375,11 @@ static void mdth_set_fr(int idx,int row,int fr){
     else if(row>=0) g_ow.inv[row].tile=(uint16_t)(basetile(g_ow.inv[row].obj_n)+fr); }
 static int md_h_buckets(int n){
     int ui=g_mdu.idx, ur=g_mdu.row, ti=g_mdu.on_idx, tr=g_mdu.on_row, fu, ft, k;
-    if((ui>=0&&ui==ti)||(ur>=0&&ur==tr)){ msgcat(n,"\n\nAn item can't be placed inside itself!"); sfx_play(5,0); return 0; }
+    if((ui>=0&&ui==ti)||(ur>=0&&ur==tr)){ msgcat(n,"\n\nAn item can't be placed inside itself!"); md_sfx(5); return 0; }
     fu=mdth_fr(ui,ur); ft=mdth_fr(ti,tr);
     if(fu==0 && ft>0){ k=ui; ui=ti; ti=k; k=ur; ur=tr; tr=k; k=fu; fu=ft; ft=k; }   /* the full one pours */
-    if(ft>0){ msgcat(n,"There is already something in the bucket."); sfx_play(5,0); return 0; }
-    if(fu==0){ msgcat(n,"There is nothing in the bucket."); sfx_play(5,0); return 0; }
+    if(ft>0){ msgcat(n,"There is already something in the bucket."); md_sfx(5); return 0; }
+    if(fu==0){ msgcat(n,"There is nothing in the bucket."); md_sfx(5); return 0; }
     mdth_set_fr(ti,tr,fu); mdth_set_fr(ui,ur,0); return 1; }
 /* rule 74 (0x5ef47): the oxygenated air bottle On a body revives who it was (the revive routine 0x50500), On a
  * party member brings their hit points to their most; one bottle used either way */
@@ -18322,12 +18395,12 @@ static int md_h_air(int n){
     int idx=g_mdu.idx, row=g_mdu.row, ti=g_mdu.on_idx, ta=g_mdu.on_act, a=-1; char nm[40];
     if(g_mdu.on_n==341 && ti>=0){
         obj_name(g_wobj[ti].tile,nm,sizeof nm); a=md_revive(ti);
-        if(a<0){ n=msgcat(n,nm); msgcat(n," is beyond help."); sfx_play(5,0); }        /* the body's own name, bare (0x1f7e9) */
-        else { actor_name(a,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," is revived!"); sfx_play(4,0); } }
+        if(a<0){ n=msgcat(n,nm); msgcat(n," is beyond help."); md_sfx(5); }        /* the body's own name, bare (0x1f7e9) */
+        else { actor_name(a,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," is revived!"); md_sfx(4); } }
     else if(ta>=1 && ta<U6_MAX_ACTORS && (ta==1||is_party_member(ta))){       /* in the party (DS:0x6cba flag 0x80), the Avatar too */
-        actor_name(ta,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," is revived!"); sfx_play(4,0);
+        actor_name(ta,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," is revived!"); md_sfx(4);
         g_ahp[ta]=g_amaxhp[ta]; sync_party_hp(); }
-    else { n=msgcat(n,"The "); md_use_name(0,&n,ti,g_mdu.on_row,ta,g_mdu.on_ra,g_mdu.on_rs,-1,-1); msgcat(n," doesn't need oxygenated air."); sfx_play(5,0); return 0; }
+    else { n=msgcat(n,"The "); md_use_name(0,&n,ti,g_mdu.on_row,ta,g_mdu.on_ra,g_mdu.on_rs,-1,-1); msgcat(n," doesn't need oxygenated air."); md_sfx(5); return 0; }
     mdth_take(idx,row,g_mdu.ra,g_mdu.rs,0,0); return 1; }
 /* the leader falls in the waking world (0x20093 from 0x1a851) and wakes a week later (1534:c51; md_combat.md §3m) */
 static int md_avatar_max(void); static void md_song_fade(void);
@@ -18371,11 +18444,11 @@ static int md_h_play(int n){
     int idx=g_mdu.idx, row=g_mdu.row, ra=g_mdu.ra, rs=g_mdu.rs, on=mdth_on(idx,row,ra,rs);
     if(on==231){ on=g_mdu.on_n; idx=g_mdu.on_idx; row=g_mdu.on_row; ra=g_mdu.on_ra; rs=g_mdu.on_rs; }
     switch(on){
-    case 280: msgcat(n,"Ching!"); sfx_play(54,0); break;
-    case 281: msgcat(n,"Shing!"); sfx_play(53,0); break;
-    case 282: msgcat(n,"Thump! Thump!"); sfx_play(52,0); if(!g_bot) for(int i=0;i<40;i++) sfx_wait(); sfx_play(52,0); break;   /* the pause: 476,600 timer counts, 0.2 s */
-    case 283: msgcat(n,"Wheeeeze"); sfx_play(55,0); break;
-    case 298: msgcat(n,"GONG!!!!"); sfx_play(15,0); break;
+    case 280: msgcat(n,"Ching!"); md_sfx(54); break;
+    case 281: msgcat(n,"Shing!"); md_sfx(53); break;
+    case 282: msgcat(n,"Thump! Thump!"); md_sfx(52); if(!g_bot) for(int i=0;i<40;i++) sfx_wait(); md_sfx(52); break;   /* the pause: 476,600 timer counts, 0.2 s */
+    case 283: msgcat(n,"Wheeeeze"); md_sfx(55); break;
+    case 298: msgcat(n,"GONG!!!!"); md_sfx(15); break;
     default: n=msgcat(n,"You play the "); md_use_name(0,&n,idx,row,-1,ra,rs,-1,-1); msgcat(n,"."); }
     return 1; }
 /* ---- MD's power plant (md_power.md) and its levers (md_use.md §3u) ---- */
@@ -18439,7 +18512,8 @@ static void md_car_lands(const world_t*w,int idx,int fx,int fy)
     for(e=0;e<8;e++) if(((fx+MD_E8X[e])&M)==x && ((fy+MD_E8Y[e])&M)==y) break;
     if(e==8){ md_line("BOOM!!!"); return; }
     md_show_step();
-    if((MD_CANALS&0x60)==0x60){ md_line("Splash!!"); md_del_with(idx); build_blocked(); return; }
+    if((MD_CANALS&0x60)==0x60){ md_sfx_splash(); md_line("Splash!!"); md_del_with(idx); build_blocked(); return; }
+    md_sfx_crash();
     if(t==0x10||t==0x12){ x=(x+1)&M; y=(y+1)&M; } else if(t==0x11||t==0x13) y=(y+1)&M; else if(t==0x14||t==0x15) x=(x+1)&M;
     for(int k=0;k<8;k++){ int e2=(e+k)&7, nx=(x+MD_E8X[e2])&M, ny=(y+MD_E8Y[e2])&M, nt=world_tile(w,nx,ny);
         if((nt==0x16||nt==0x17) && !md_anyone_at(w,nx,ny) && md_obj_on(nx,ny,idx)<0){ int s=md_mk(416,0,nx,ny,0,0); if(s>=0) g_wobj[s].qty=1; break; } }
@@ -18465,7 +18539,7 @@ static int md_lead_step(world_t*w,int dx,int dy)
         build_blocked(); return 0; }
     md_obj_move(idx,tx,ty); build_blocked();
     if(on==410) md_car_lands(w,idx,ox,oy);
-    if(on==410){ sfx_play(12,0); if(obj_idx_at(tx,ty,419)>=0){ md_pause(100); sfx_play(13,0); } }
+    if(on==410){ md_sfx(12); if(obj_idx_at(tx,ty,419)>=0){ md_pause(100); md_sfx(13); } }
     return (!avatar_way_blocked(nx,ny) && world_try_move(w,dx,dy))?1:0; }
 /* the barges (segment 0x3ce, §4): once each time minutes pass */
 static uint16_t g_md_load[512];
@@ -18476,7 +18550,7 @@ static void md_barge_sweep(world_t*w)
     for(int i=0;i<(int)g_ow.nobjs&&nq<16;i++){ const wobj_t*o=&g_wobj[i];
         if(o->alive && o->parent==WOBJ_PARENT_NONE && o->obj_n==418 && MD_INWIN(o->x,o->y) && se_frame(i)<4) q[nq++]=i; }
     while(nq>0){ int c=q[--nq], qual, cx, cy, f, dx, dy, np=1, aboard=0, stop=0, out=0, nl=0, la[U6_MAX_ACTORS], nla=0, lead=0; int16_t parts[32];
-        if(!g_wobj[c].alive || g_wobj[c].obj_n!=418){ md_line("The barge creaks."); sfx_play(12,0); continue; }
+        if(!g_wobj[c].alive || g_wobj[c].obj_n!=418){ md_line("The barge creaks."); md_sfx(12); continue; }
         qual=g_wobj[c].quality; cx=g_wobj[c].x; cy=g_wobj[c].y; parts[0]=(int16_t)c;
         for(int j=0;j<(int)g_ow.nobjs&&np<32;j++){ const wobj_t*o=&g_wobj[j];
             if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->obj_n!=417||o->quality!=qual||!MD_INWIN(o->x,o->y)) continue;
@@ -18510,7 +18584,7 @@ static void md_barge_sweep(world_t*w)
         if(nl+nla+lead>=412) md_line("The barge is riding low in the water.");
         for(int p=0;p<np;p++){ int j=parts[p]; md_obj_move(j,(g_wobj[j].x+dx)&M,(g_wobj[j].y+dy)&M); }
         for(int k=nl-1;k>=0;k--){ int j=g_md_load[k], fx=g_wobj[j].x, fy=g_wobj[j].y;
-            if(g_wobj[j].obj_n==417||g_wobj[j].obj_n==418){ md_line("The barge shudders!"); sfx_play(12,0); continue; }
+            if(g_wobj[j].obj_n==417||g_wobj[j].obj_n==418){ md_line("The barge shudders!"); md_sfx(12); continue; }
             md_obj_move(j,(fx+dx)&M,(fy+dy)&M); if(g_wobj[j].obj_n==410){ build_blocked(); md_car_lands(w,j,fx,fy); } }
         for(int k=0;k<nla;k++){ int a=la[k]; g_actx[a]=(uint16_t)((g_actx[a]+dx)&M); g_acty[a]=(uint16_t)((g_acty[a]+dy)&M); }
         if(lead){ w->px=(uint16_t)((w->px+dx)&M); w->py=(uint16_t)((w->py+dy)&M); }
@@ -18670,21 +18744,66 @@ static int md_lever_doors(int li,int n){   /* kinds 1 and 2 (0x54496) */
     else { int on=g_wobj[door].obj_n, f=se_frame(door), t=on;
         if(g_dos_slips) t=g_ow.nobjs>0?g_wobj[g_ow.nobjs-1].obj_n:0;  /* slip 1: DOS tests the last object it looked at */
         if((t==227&&!(MD_POWER&0x04))||(t==179&&!(MD_POWER&0x10))){ msgcat(n,"the lever seems stuck."); return 0; }
-        md_set_fr(door,on,(f&2)+5); md_show_step(); sfx_play(49,0);    /* moving, the door's sound */
+        md_set_fr(door,on,(f&2)+5); md_show_step(); md_sfx_burst();    /* moving, the door's sound (1fa9:afd) */
         if(f<4){ md_set_fr(door,on,(f&2)+9); v=1; }
         else { md_set_fr(door,on,(f&2)+1); v=0;
             if(md_in_dream() && g_mdd.area==0x44 && !(g_cg.talk_flags[84]&0x40))     /* shut on the dreamed minotaur: Tiffany is freed (md_use.md §3u) */
                 for(int a=192;a<U6_MAX_ACTORS;a++){ int ax,ay; if(g_atile[a]==0xffff||actor_objn(a)!=398||(int)g_actz[a]!=(int)g_wp->level||!actor_where(a,&ax,&ay)) continue;
-                    if(ax>=55&&ay<=55){ sfx_play(49,0); for(int k=0;k<nl;k++) md_set_fr(lv[k],g_wobj[lv[k]].obj_n,v); build_blocked(); md_tiffany_freed(); return 1; } } }
-        sfx_play(49,0); }
+                    if(ax>=55&&ay<=55){ md_sfx_burst(); for(int k=0;k<nl;k++) md_set_fr(lv[k],g_wobj[lv[k]].obj_n,v); build_blocked(); md_tiffany_freed(); return 1; } } }
+        md_sfx_burst(); }
     for(int k=0;k<nl;k++) md_set_fr(lv[k],g_wobj[lv[k]].obj_n,v);
-    build_blocked(); sfx_play(17,0); return 1; }
+    build_blocked(); md_sfx(17); return 1; }
+/* ---- MD's view (the view builder 0x1eea8; here after each turn): the powered doors open and shut as people come near
+ * (md_use.md §3c), and the looped effect is chosen from what is in view (md_sound_effects.md §3) ---- */
+static int md_wrapd(int a,int b,int M){ int d=(a-b)&M; return d>M/2?M+1-d:d; }   /* 1534:1129 */
+static int md_on_view(const world_t*w,int j)            /* 1b99b: drawn in the 11 x 9 view (a wide or tall tile one past it) */
+{   int M=md_span(w)-1, ox=g_wobj[j].x, oy=g_wobj[j].y, f=g_tflags[g_wobj[j].tile&2047];
+    if(md_wrapd(ox,(int)w->px,M)<=5 && md_wrapd(oy,(int)w->py,M)<=4) return 1;
+    return ((f&0x80) && ox==(((int)w->px+6)&M)) || ((f&0x40) && oy==(((int)w->py+5)&M)); }
+static int md_view_objs(const world_t*w,int*out,int cap) /* the map objects from (x-5, y-5) to (x+6, y+6) */
+{   int M=md_span(w)-1, x0=((int)w->px-5)&M, y0=((int)w->py-5)&M, bx[2], by[2], nx=1, ny=1, n=0;
+    bx[0]=x0>>4; if(((((int)w->px+6)&M)>>4)!=bx[0]) bx[nx++]=(((int)w->px+6)&M)>>4;
+    by[0]=y0>>4; if(((((int)w->py+6)&M)>>4)!=by[0]) by[ny++]=(((int)w->py+6)&M)>>4;
+    for(int a=0;a<ny;a++) for(int c=0;c<nx;c++){ int b=(by[a]&(OBKT-1))*OBKT+(bx[c]&(OBKT-1));
+        for(int k=g_obkt_start[b];k<g_obkt_start[b+1] && n<cap;k++){ int j=g_obkt_idx[k]; const wobj_t*o=&g_wobj[j];
+            if(o->alive && ((o->x-x0)&M)<=11 && ((o->y-y0)&M)<=11) out[n++]=j; } }
+    return n; }
+/* a powered door (227 with the underground power, 179 with the surface power; not locked): someone on it opens it
+ * (frame 9/11, even out of view); otherwise, in view, someone beside it (either side of its facing) moves a shut
+ * one (5/7), and with nobody beside it an open one moves and a moving one shuts (1/3); each change hisses */
+static int md_door_auto(const world_t*w,int j)
+{   static const int8_t AX[3]={0,0,1}, AY[3]={-1,0,0}, BX[3]={0,0,-1}, BY[3]={1,0,0};   /* DS:0xae/0xb6, 0xb2/0xba by facing */
+    int M=md_span(w)-1, on=g_wobj[j].obj_n, x=g_wobj[j].x, y=g_wobj[j].y, f=se_frame(j), fc=f&2, near, to=-1;
+    if(actor_on(w,x,y)>=0){ if(f==fc+9) return 0; if(md_on_view(w,j)) md_sfx_burst(); md_set_fr(j,on,fc+9); return 1; }
+    near=actor_on(w,(x+AX[fc])&M,(y+AY[fc])&M)>=0 || actor_on(w,(x+BX[fc])&M,(y+BY[fc])&M)>=0;
+    if(f<4){ if(near) to=fc+5; } else if(f<8){ if(!near) to=fc+1; } else if(!near) to=fc+5;
+    if(to<0 || !md_on_view(w,j)) return 0;
+    md_sfx_burst(); md_set_fr(j,on,to); return 1; }
+static int g_md_view_dbg;                                 /* (test hook: doors changed by the last view) */
+static void md_view_turn(const world_t*w)
+{   static const uint16_t AO[9]={381,209,215,233,188,432,435,201,214};   /* DS:0x15f2 */
+    static const uint8_t AB[10]={0x25,0x18,0x15,0x56,0x57,0x57,0x57,0x94,0x94,0x38};   /* DS:0x1606: the effect, its condition */
+    static int js[200];
+    if(!IS_MD || !w) return;
+    int M=md_span(w)-1, n=md_view_objs(w,js,200), ch=0, eff=-1, best=99, d40=md_in_dream() && g_mdd.area==0x40, pw=MD_POWER;
+    if(d40) eff=37;
+    for(int k=0;k<n;k++){ int j=js[k], on=g_wobj[j].obj_n;
+        if(!d40) for(int r=0;AB[r]!=0x38;r++){ int b=AB[r];
+            if((!(pw&0x04) && b>=0x40) || ((pw&0x10) && b>=0xc4) || (!(pw&0x10) && b>=0x80 && b<0xc4)) break;
+            if(AO[r]!=on) continue;
+            { int dx=md_wrapd(g_wobj[j].x,(int)w->px,M), dy=md_wrapd(g_wobj[j].y,(int)w->py,M);
+              if(dx<best || dy<best){ eff=b&0x3f; best=dx<dy?dx:dy; } }
+            break; }
+        if(((on==227 && (pw&0x04)) || (on==179 && (pw&0x10))) && !(g_wobj[j].quality&0x80)) ch+=md_door_auto(w,j); }
+    g_md_view_dbg=ch;
+    if(ch) build_blocked();
+    if(eff!=g_mdfx_amb){ g_mdfx_amb=(int8_t)eff; md_fx_loop(eff); } }
 static void md_bridge_clear(int xa,int xb,int ya,int yb){
     for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j];
         if(o->alive && o->obj_n==195 && se_frame(j)!=0 && o->x>=xa && o->x<=xb && o->y>=ya && o->y<=yb) obj_destroy(j); } }
 static int md_bridge(int n){   /* kind 10, a drawbridge (overlay 81, 0x50750) */
     const world_t*w=g_wp; int li=g_mdu.idx, num=g_wobj[li].qty&0xff, lv[2], nl=0, mk=-1, nm=0, x0=1023, y0=1023, x1=0, y1=0, len, ns, found=0;
-    if(!(MD_POWER&0x10)){ msgcat(n,"There doesn't seem to be any power for the machinery."); sfx_play(5,0); return 0; }
+    if(!(MD_POWER&0x10)){ msgcat(n,"There doesn't seem to be any power for the machinery."); md_sfx(5); return 0; }
     for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; if(!o->alive) continue;
         if(o->obj_n==196 && o->quality==10 && (o->qty&0xff)==num && nl<2){ lv[nl++]=j; continue; }
         if(o->quality==num && o->obj_n==195 && se_frame(j)==0 && nm<5){ if(mk<0) mk=j; nm++;   /* its markers */
@@ -18694,12 +18813,12 @@ static int md_bridge(int n){   /* kind 10, a drawbridge (overlay 81, 0x50750) */
     if(ns){ y0-=len; y1--; } else { x0-=len; x1--; }
     for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j];   /* what lies in the bridge's box */
         if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x<x0||o->x>x1||o->y<y0||o->y>y1) continue;
-        if(o->obj_n==195) found=1; else { msgcat(n,"The bridge doesn't move."); sfx_play(5,0); return 0; } }
+        if(o->obj_n==195) found=1; else { msgcat(n,"The bridge doesn't move."); md_sfx(5); return 0; } }
     for(int a=1;a<U6_MAX_ACTORS;a++){ int ax=w->px, ay=w->py;          /* people too (the box holds the actors) */
         if(a>1 && !actor_pos(a,&ax,&ay)) continue;
-        if(ax>=x0&&ax<=x1&&ay>=y0&&ay<=y1){ msgcat(n,"The bridge doesn't move."); sfx_play(5,0); return 0; } }
+        if(ax>=x0&&ax<=x1&&ay>=y0&&ay<=y1){ msgcat(n,"The bridge doesn't move."); md_sfx(5); return 0; } }
     for(int k=0;k<nl;k++) md_set_fr(lv[k],196,1-found);
-    sfx_play(18,0);
+    md_sfx(18);
     if(found){                                                           /* out: it retracts from the far end */
         if(ns){ md_bridge_clear(x0,x1,y0,y0); for(int y=y0+1;y<=y1;y++){ md_show_step(); md_bridge_clear(x0,x1,y,y); } }
         else { md_bridge_clear(x0,x0,y0,y1); for(int x=x0+1;x<=x1;x++){ md_show_step(); md_bridge_clear(x,x,y0,y1); } }
@@ -18709,7 +18828,7 @@ static int md_bridge(int n){   /* kind 10, a drawbridge (overlay 81, 0x50750) */
         else for(int x=x1;x>=x0;x--){ for(int y=y1;y>=y0;y--) (void)persist_obj_new(195,y==y1?2:1,x,y,num); md_show_step(); }
         msgcat(n,"The drawbridge slides out to cross the canal."); }
     build_blocked(); return 1; }
-static void md_lever_click(void){ sfx_play(17,0); }
+static void md_lever_click(void){ md_sfx(17); }
 static int md_lens_align(int n);
 static int md_coal(world_t*w,int n){   /* the coal lever with the power off (0x50473) */
     msgcat(n,"The coal begins moving down the belt."); MD_POWER|=0x04; MD_COAL|=0x08; md_power_on(); md_conveyor(w,0); return 1; }
@@ -18732,12 +18851,12 @@ static int md_lever_plant(int li,int n){   /* kind 20, the power plant's levers 
             se_look_set(6,basetile(354)+(g_atile[6]-basetile(357))); g_cg.talk_flags[6]|=0x02; md_scene(8,0); break;   /* the scene 2f75:61 */
     default: msgcat(n,"The lever doesn't do anything!"); return 0; }
     md_set_fr(li,g_wobj[li].obj_n,se_frame(li)^1); build_blocked();
-    if(g_scene && !g_md_sc_then) g_md_sc_then=md_lever_click; else sfx_play(17,0);   /* the click after a scene the lever started */
+    if(g_scene && !g_md_sc_then) g_md_sc_then=md_lever_click; else md_sfx(17);   /* the click after a scene the lever started */
     return 1; }
 static int md_lever_dream(int li,int n){   /* kind 21 (0x54976) */
     switch(g_wobj[li].qty&0xff){
     case 1: if(g_md_turn){ msgcat(n,"The world returns to normal."); g_md_turn=0; } else { msgcat(n,"You feel a strange disorientation."); g_md_turn=4; }
-            md_set_fr(li,g_wobj[li].obj_n,g_md_turn?1:0); build_blocked(); sfx_play(17,0); return 1;
+            md_set_fr(li,g_wobj[li].obj_n,g_md_turn?1:0); build_blocked(); md_sfx(17); return 1;
     case 2: (void)n; md_dream_enter((world_t*)g_wp,0,use_actor(),0); return 1;   /* the acting member dreams (2f5f:20) */
     case 3: md_dream_enter((world_t*)g_wp,0,1,1); return 1;                    /* the second dream (2f5f:34) */
     default: msgcat(n,"Strangely, the lever does nothing at all!"); return 0; } }
@@ -18758,31 +18877,31 @@ static void md_talk_done(void){ if(g_md_tf_a>=0){ g_cg.talk_flags[g_md_tf_a]&=(u
 static int md_h_switchbar(int n){   /* rule 4 (§3v) */
     int s=g_mdu.on_idx, r=g_mdu.on_row, q=s>=0?g_wobj[s].quality:r>=0?g_ow.inv[r].quality:0, t=-1;
     if(q==1){ if(s>=0) t=obj_idx_at((g_wobj[s].x-1)&1023,(g_wobj[s].y-1)&1023,413);
-        if(t<0){ msgcat(n,"This switch cannot be fixed."); sfx_play(5,0); return 0; }
-        md_set_fr(s,411,se_frame(t)); g_wobj[s].quality=0; build_blocked(); sfx_play(31,0); msgcat(n,"The switch is fastened."); return 1; }
+        if(t<0){ msgcat(n,"This switch cannot be fixed."); md_sfx(5); return 0; }
+        md_set_fr(s,411,se_frame(t)); g_wobj[s].quality=0; build_blocked(); md_sfx(31); msgcat(n,"The switch is fastened."); return 1; }
     if(s>=0){ g_wobj[s].quality=1; md_keep(s); } else if(r>=0) g_ow.inv[r].quality=1;
-    sfx_play(31,0); msgcat(n,"The switch is loose."); return 1; }
+    md_sfx(31); msgcat(n,"The switch is loose."); return 1; }
 static int md_h_drill(int n){   /* rule 5 (§3w) */
     int d=g_mdu.on_idx, c=d>=0?obj_idx_at(g_wobj[d].x,g_wobj[d].y,439):-1, m;
     if(c<0){ msgcat(n,"The drill must be installed onto a drill cart."); return 0; }
     m=persist_obj_new(441,1,g_wobj[d].x,g_wobj[d].y,0); if(m<0){ msgcat(n,"Aargh!"); return 0; }
-    obj_destroy(d); obj_destroy(c); build_blocked(); sfx_play(31,0); msgcat(n,"The drill's power is connected."); return 1; }
+    obj_destroy(d); obj_destroy(c); build_blocked(); md_sfx(31); msgcat(n,"The drill's power is connected."); return 1; }
 static int md_h_panel(int n){   /* rule 6 (§3x) */
     int p=g_mdu.on_idx, q, k, c, cq, ok;
     if(p<0||g_wobj[p].parent!=WOBJ_PARENT_NONE){ msgcat(n,"It has no effect."); return 0; }   /* in a pack or a container */
     q=g_wobj[p].quality; k=g_wobj[p].qty&0xff;
-    if(!q){ g_wobj[p].quality=1; md_keep(p); sfx_play(31,0); msgcat(n,"The panel is loose."); return 1; }
-    if(q&2){ msgcat(n,"It must be repaired first."); sfx_play(5,0); return 0; }
+    if(!q){ g_wobj[p].quality=1; md_keep(p); md_sfx(31); msgcat(n,"The panel is loose."); return 1; }
+    if(q&2){ msgcat(n,"It must be repaired first."); md_sfx(5); return 0; }
     c=obj_idx_at(g_wobj[p].x,g_wobj[p].y,457);
-    if(c<0){ msgcat(n,"Panels are only installed onto cabinets."); sfx_play(5,0); return 0; }
+    if(c<0){ msgcat(n,"Panels are only installed onto cabinets."); md_sfx(5); return 0; }
     cq=g_wobj[c].quality; ok=!cq?!k:(cq<=3&&!k)?se_frame(p)==cq-1:cq==k;
-    if(!ok){ msgcat(n,"This cabinet requires a different type of panel."); sfx_play(5,0); return 0; }
-    g_wobj[p].quality=(uint8_t)(q-1); md_keep(p); sfx_play(31,0); msgcat(n,"The panel is fastened.");
+    if(!ok){ msgcat(n,"This cabinet requires a different type of panel."); md_sfx(5); return 0; }
+    g_wobj[p].quality=(uint8_t)(q-1); md_keep(p); md_sfx(31); msgcat(n,"The panel is fastened.");
     if(!g_dos_slips && cq==4){ g_cg.talk_flags[116]|=0x08; if(g_cg.talk_flags[116]&0x01) g_cg.talk_flags[96]|=0x04; }   /* MD slip 22: DOS tests the panel's old quality, so never */
     return 1; }
 static int md_h_track(int n){   /* rule 7 (§3y) */
     int b=g_mdu.to_idx, br=g_mdu.to_row;
-    sfx_play(32,0); msgcat(n,"Which section of rail needs fixing -");
+    md_sfx(32); msgcat(n,"Which section of rail needs fixing -");
     if(b>=0) md_set_fr(b,414,se_frame(b));
     else if(br>=0){ int f=(int)g_ow.inv[br].tile-basetile(g_ow.inv[br].obj_n); g_ow.inv[br].obj_n=414; g_ow.inv[br].tile=(uint16_t)(basetile(414)+f); }
     mdth_take(g_mdu.on_idx,g_mdu.on_row,g_mdu.on_ra,g_mdu.on_rs,0,0); build_blocked(); return 1; }
@@ -18795,7 +18914,7 @@ static int md_h_cable(int n){   /* rule 8 (§3z) */
         if(actor_pos(2,&ax,&ay) && md_wrap(ax-(int)w->px)>-5 && md_wrap(ax-(int)w->px)<5 && md_wrap(ay-(int)w->py)>-5 && md_wrap(ay-(int)w->py)<5 && tile_seen(w,md_wrap(ax-(int)w->px),md_wrap(ay-(int)w->py)))
             return md_talk_flagged(2,2,0x04,g_dos_slips?0x04:0xff&~0x04);   /* MD slip 23: DOS keeps only 0x04 after (`and 4`) */
         return 0; }
-    sfx_play(31,0); mdth_take(g_mdu.on_idx,g_mdu.on_row,g_mdu.on_ra,g_mdu.on_rs,0,0);
+    md_sfx(31); mdth_take(g_mdu.on_idx,g_mdu.on_row,g_mdu.on_ra,g_mdu.on_rs,0,0);
     MD_POWER|=0x10; md_surface_power(); md_scene(3,0); return 1; }                       /* then the scene 2f75:48 */
 static int md_h_hint(int n){   /* rules 9 and 64 (0x5bbfe): a word on the thing used */
     int on=mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs); const char*t="It has no effect.";
@@ -18835,7 +18954,7 @@ static int md_h_dig(int n){   /* rule 11 (0x5bf45) */
     h=persist_obj_new(k==1?257:255,0,x,y,0); build_blocked();
     if(md_pile_place(a,&px,&py)) p=persist_obj_new(k==1?258:256,0,px,py,0);
     if(p<0){ msgcat(n,"You can't dig here."); if(h>=0) obj_destroy(h); build_blocked(); return 0; }
-    build_blocked(); sfx_play(27,0); return 1; }
+    build_blocked(); md_sfx(27); return 1; }
 static int md_h_unearth(int n){   /* rule 10 (0x5bd1c) */
     int a=use_actor(), s=g_mdu.on_idx, px, py, h, first=1, x, y;
     if(s<0){ msgcat(n,"It has no effect."); return 0; }
@@ -18848,53 +18967,53 @@ static int md_h_unearth(int n){   /* rule 10 (0x5bd1c) */
         else if(!first) obj_destroy(j);
         first=0; }
     if(g_wobj[s].tile!=basetile(251)) n=msgcat(n,"You uprooted the pod plant.");
-    sfx_play(27,0); obj_destroy(s); build_blocked(); return 1; }
+    md_sfx(27); obj_destroy(s); build_blocked(); return 1; }
 static int md_pile_move(int p,int n){   /* rule 12 (0x5c345); 0 = refused */
     int x, y, ox=g_wobj[p].x, oy=g_wobj[p].y;
-    if(!md_to_xy(&x,&y) || (g_tflags1[world_tile(g_wp,x,y)]&2)){ msgcat(n,"That is not possible."); sfx_play(5,0); return 0; }
-    if(md_obj_any(x,y)>=0){ sfx_play(5,0); return 0; }                    /* (nothing said) */
-    sfx_play(27,0); md_obj_move(p,x,y); g_wobj[p].tile=(uint16_t)basetile(g_wobj[p].obj_n); build_blocked();
+    if(!md_to_xy(&x,&y) || (g_tflags1[world_tile(g_wp,x,y)]&2)){ msgcat(n,"That is not possible."); md_sfx(5); return 0; }
+    if(md_obj_any(x,y)>=0){ md_sfx(5); return 0; }                    /* (nothing said) */
+    md_sfx(27); md_obj_move(p,x,y); g_wobj[p].tile=(uint16_t)basetile(g_wobj[p].obj_n); build_blocked();
     md_search_hole(ox,oy); return 1; }
 static int md_load_kind(int on){ return on==442?2:on==443?3:on==444?4:1; }
 static int md_load(int p,int c,int n){   /* rule 13 (0x5c13f): pile p into the wheelbarrow or rail car c; 0 = refused */
     int k=md_load_kind(g_wobj[p].obj_n), on=g_wobj[c].obj_n, q=g_wobj[c].qty&0xff, fr; char nm[40];
     obj_name(g_wobj[p].tile,nm,sizeof nm);
-    if(q==(on==268?1:7)){ msgcat(n,"There is no more room."); sfx_play(5,0); return 0; }
-    if(on==410 && q && g_wobj[c].quality!=k){ msgcat(n,"You can't mix different things in the same load!"); sfx_play(5,0); return 0; }
+    if(q==(on==268?1:7)){ msgcat(n,"There is no more room."); md_sfx(5); return 0; }
+    if(on==410 && q && g_wobj[c].quality!=k){ msgcat(n,"You can't mix different things in the same load!"); md_sfx(5); return 0; }
     q=on==268?1:q+1; g_wobj[c].qty=(uint16_t)q; g_wobj[c].quality=(uint8_t)k;
     if(on==410){ fr=(((int)g_wobj[c].tile-basetile(410))&1)+(q==7?4:2); g_wobj[c].tile=(uint16_t)(basetile(410)+fr); }
-    md_keep(c); sfx_play(27,0);
+    md_keep(c); md_sfx(27);
     n=msgcat(n,"You put the "); n=msgcat(n,nm); msgcat(n,on==268?" into the wheelbarrow.":" into the rail car.");
     obj_destroy(p); build_blocked(); return 1; }
 static int md_furnace(int p,int f,int n){   /* rule 16 (0x5c729) */
     int coal=g_wobj[p].obj_n==444, fr=(int)g_wobj[f].tile-basetile(233);
-    sfx_play(27,0); obj_destroy(p); build_blocked();
+    md_sfx(27); obj_destroy(p); build_blocked();
     if(!coal) msgcat(n,"It has no effect."); else if(fr<4) (void)md_coal((world_t*)g_wp,n);   /* a cold furnace starts the coal (md_power.md 2e) */
     return 1; }
 static int md_fill(int p,int h,int n){   /* rule 62 (0x5c2bc); 0 = refused */
     if(md_holds(h)){ (void)md_search(h,n); return 0; }
     md_search_hole(g_wobj[p].x,g_wobj[p].y);
-    obj_destroy(p); obj_destroy(h); build_blocked(); sfx_play(27,0); sfx_play(27,0); msgcat(msg_end(),"You filled in the hole."); return 1; }
+    obj_destroy(p); obj_destroy(h); build_blocked(); md_sfx(27); md_sfx(27); msgcat(msg_end(),"You filled in the hole."); return 1; }
 static int md_bury(int p,int n){   /* rule 15 (0x5c421); 0 = refused */
     int t=g_mdu.to_idx, x=0, y=0, h, cnt=0, seed=0, ox=g_wobj[p].x, oy=g_wobj[p].y; char nm[40];
     if(md_to_none()) return md_pile_move(p,n);
-    if(g_mdu.to_act>=0){ sfx_play(5,0); msgcat(n,"`Don't bury people on Mars!"); return 0; }
+    if(g_mdu.to_act>=0){ md_sfx(5); msgcat(n,"`Don't bury people on Mars!"); return 0; }
     if((t>=0&&t==g_mdu.idx)||(g_mdu.to_row>=0&&g_mdu.to_row==g_mdu.row)||(g_mdu.to_ra>=0&&g_mdu.to_ra==g_mdu.ra&&g_mdu.to_rs==g_mdu.rs)){
-        sfx_play(5,0); msgcat(n,"You can't bury something using itself!"); return 0; }
+        md_sfx(5); msgcat(n,"You can't bury something using itself!"); return 0; }
     if(t<0) h=-1; else { x=g_wobj[t].x; y=g_wobj[t].y;
-        if(obj_idx_at(x,y,258)>=0||obj_idx_at(x,y,251)>=0){ sfx_play(5,0); msgcat(n,"You can't pile any more dirt there."); return 0; }
+        if(obj_idx_at(x,y,258)>=0||obj_idx_at(x,y,251)>=0){ md_sfx(5); msgcat(n,"You can't pile any more dirt there."); return 0; }
         h=obj_idx_at(x,y,257); }
     if(h<0){ obj_name(mdth_tile(t,g_mdu.to_row,g_mdu.to_ra,g_mdu.to_rs,-1),nm,sizeof nm);
         n=msgcat(n,"You must bury the "); n=msgcat(n,nm); msgcat(n," in a hole."); return 0; }
-    sfx_play(27,0);
+    md_sfx(27);
     #define MD_ABOVE(j_) (g_wobj[j_].alive && (j_)!=h && (j_)!=p && g_wobj[j_].x==x && g_wobj[j_].y==y && ((j_)>h || !(g_tflags3&&(g_tflags3[g_wobj[j_].tile]&0x10))))
-    if(npc_at(g_wp,x,y)>=0 || ((int)g_wp->px==x && (int)g_wp->py==y)){ sfx_play(5,0); msgcat(n,"`Don't bury people on Mars!"); return 0; }
-    for(int j=g_ow.nobjs-1;j>=0;j--) if(MD_ABOVE(j)){ cnt++; if(g_wobj[j].obj_n==252 && seed++){ sfx_play(5,0); msgcat(n,"You can't bury anything here."); return 0; } }
+    if(npc_at(g_wp,x,y)>=0 || ((int)g_wp->px==x && (int)g_wp->py==y)){ md_sfx(5); msgcat(n,"`Don't bury people on Mars!"); return 0; }
+    for(int j=g_ow.nobjs-1;j>=0;j--) if(MD_ABOVE(j)){ cnt++; if(g_wobj[j].obj_n==252 && seed++){ md_sfx(5); msgcat(n,"You can't bury anything here."); return 0; } }
     for(int j=g_ow.nobjs-1;j>=0;j--) if(MD_ABOVE(j) && !(g_tflags3&&(g_tflags3[g_wobj[j].tile]&0x10))){
         if(md_holds(h)>=16){ n=msgcat(n,"Aargh!"); (void)md_search(h,n); return 0; }
         contain_obj(j,h); }
     #undef MD_ABOVE
-    md_obj_move(p,x,y); g_wobj[p].tile=(uint16_t)basetile(258); sfx_play(27,0);
+    md_obj_move(p,x,y); g_wobj[p].tile=(uint16_t)basetile(258); md_sfx(27);
     if(seed){ md_set_fr(p,251,0); n=msgcat(n,"You planted the Martian seed."); }
     else n=msgcat(n,cnt==1?"It is covered with dirt.":"They have been covered with dirt.");
     build_blocked(); md_search_hole(ox,oy); return 1; }
@@ -18908,9 +19027,9 @@ static int md_shovel_to(int p,int n){   /* the pile follows the shovel's rule fo
 static int md_unload(int n){   /* rule 14 (0x5c783) */
     int c=g_mdu.on_idx, k, p, q, fr;
     if(c<0){ msgcat(n,"It has no effect."); return 0; }
-    if(!(g_wobj[c].qty&0xff)){ msgcat(n,"There is nothing to unload."); sfx_play(5,0); return 0; }
+    if(!(g_wobj[c].qty&0xff)){ msgcat(n,"There is nothing to unload."); md_sfx(5); return 0; }
     k=g_wobj[c].quality; p=persist_obj_new(k==2?442:k==3?443:k==4?444:258,0,g_wobj[c].x,g_wobj[c].y,0);
-    if(p<0){ msgcat(n,"Aargh!"); sfx_play(5,0); return 0; }
+    if(p<0){ msgcat(n,"Aargh!"); md_sfx(5); return 0; }
     build_blocked();
     if(!md_shovel_to(p,n)){ if(g_wobj[p].alive) obj_destroy(p); build_blocked(); return 0; }
     q=(g_wobj[c].qty&0xff)-1; g_wobj[c].qty=(uint16_t)q;
@@ -18942,8 +19061,8 @@ static void md_pack_add_in(int own,int on,int qty,int in){   /* things into a pa
         v->owner=(uint8_t)own; v->in=(uint16_t)in; } }
 static int md_h_pry(int n){   /* rules 17 and 22 (0x5b7c9) */
     int c=g_mdu.on_idx, r=g_mdu.on_row, fr=mdth_frame(c,r), tool=mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs);
-    if(fr==2){ mdth_set_frame(c,r,1); sfx_play(31,0); msgcat(n,"You pried the nails out of the crate."); return 1; }
-    if(fr==1 && tool==273){ mdth_set_frame(c,r,2); sfx_play(32,0); msgcat(n,"You nail the crate shut."); return 1; }
+    if(fr==2){ mdth_set_frame(c,r,1); md_sfx(31); msgcat(n,"You pried the nails out of the crate."); return 1; }
+    if(fr==1 && tool==273){ mdth_set_frame(c,r,2); md_sfx(32); msgcat(n,"You nail the crate shut."); return 1; }
     msgcat(n,"It has no effect."); return 0; }
 static void md_hatch_talk(void){ g_cg.talk_flags[18]|=0x48; se_talk_open(18); }
 static int md_h_hatch(int n){   /* rule 18 (0x5b867) */
@@ -18956,7 +19075,7 @@ static int md_h_hatch(int n){   /* rule 18 (0x5b867) */
 static int md_h_geode(int n){   /* rule 21 (0x5bafc) */
     int g=g_mdu.on_idx, r=g_mdu.on_row, q;
     if(mdth_frame(g,r)!=0){ msgcat(n,"It has no effect."); return 0; }
-    sfx_play(32,0); mdth_set_frame(g,r,1); q=se_rand(1,50); q+=se_rand(1,50);
+    md_sfx(32); mdth_set_frame(g,r,1); q=se_rand(1,50); q+=se_rand(1,50);
     if(g>=0){ int b=persist_obj_new(131,0,g_wobj[g].x,g_wobj[g].y,0); if(b>=0) g_wobj[b].qty=(uint16_t)q; build_blocked(); }
     else if(r>=0) md_pack_add_in(g_ow.inv[r].owner?g_ow.inv[r].owner:1,131,q,g_ow.inv[r].in);
     return 1; }
@@ -18975,8 +19094,8 @@ static int md_h_potash(int n){   /* rule 37 (0x602d5) */
     case 3: bit=1; t="You pour the nitrogen compound onto the mound."; break;
     case 1: bit=2; t="You pour the phosphorous solution onto the mound."; break;
     case 0: bit=4; t="You pour the potash mixture onto the mound."; break;
-    case 2: n=msgcat(n,"The seed is destroyed by acid."); sfx_play(5,0); obj_destroy(s); md_set_fr(c,258,se_frame(c)); b=0; break;
-    case 4: n=msgcat(n,"The seed is poisoned by oil."); sfx_play(5,0); g_wobj[s].tile=(uint16_t)(basetile(252)+1); g_wobj[s].quality=0; g_wobj[s].qty=0; md_keep(s); b=0; break;
+    case 2: n=msgcat(n,"The seed is destroyed by acid."); md_sfx(5); obj_destroy(s); md_set_fr(c,258,se_frame(c)); b=0; break;
+    case 4: n=msgcat(n,"The seed is poisoned by oil."); md_sfx(5); g_wobj[s].tile=(uint16_t)(basetile(252)+1); g_wobj[s].quality=0; g_wobj[s].qty=0; md_keep(s); b=0; break;
     default: n=msgcat(n,"It has no effect."); }
     if(bit){ if(b&bit) n=msgcat(n,"It has no effect."); else { n=msgcat(n,t); b|=bit; } }
     g_wobj[c].quality=(uint8_t)b; md_keep(c); mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,0,0);
@@ -18991,7 +19110,7 @@ static int md_h_sextant(int n){   /* rule 33 (0x5e4c9) */
     if(la>0) lc[0]='S'; else if(!la) lc[0]=' ';
     if(lo==180||lo==-180||!lo) gc[0]=' '; else if(lo<0) gc[0]='E';
     lo=180-(lo<0?-lo:lo); la=la<0?-la:la;
-    sfx_play(4,0);
+    md_sfx(4);
     n=msgcat(n,"You are somewhere near \nLat:"); n=msgcat_int(n,la); n=msgcat(n," "); n=msgcat(n,lc);
     n=msgcat(n,"\nLong:"); n=msgcat_int(n,lo); n=msgcat(n," "); msgcat(n,gc); return 1; }
 
@@ -19009,9 +19128,9 @@ static int md_h_spyglass(int n){   /* rule 32 (0x5fd5b) */
 /* ---- the switch bar turned, the bucket (md_use.md §3ae) ---- */
 static int md_h_turn(int n){   /* rule 31 (0x5f8a2) */
     int b=g_mdu.idx, x, y, t, rc, fr, m=g_wp->level?255:1023;
-    if(b<0){ msgcat(n,"It has no effect."); sfx_play(5,0); return 0; }
+    if(b<0){ msgcat(n,"It has no effect."); md_sfx(5); return 0; }
     x=(g_wobj[b].x-1)&m; y=(g_wobj[b].y-1)&m; t=obj_idx_at(x,y,413); rc=obj_idx_at(x,y,410);
-    if(t<0){ msgcat(n,"It has no effect."); sfx_play(5,0); return 0; }
+    if(t<0){ msgcat(n,"It has no effect."); md_sfx(5); return 0; }
     fr=se_frame(b)?0:1; md_set_fr(b,411,fr);
     if(g_wobj[b].quality==1){ msgcat(n,"It turns loosely."); build_blocked(); return 1; }
     md_set_fr(t,413,fr); if(rc>=0) md_set_fr(rc,410,se_frame(rc)^1);
@@ -19026,22 +19145,22 @@ static int md_h_bucket(int n){   /* rule 42 (0x5ff82) */
     if(ground && x>=0 && (MD_CANALS&0x20)){ int t=world_tile(g_wp,x,y);
         if((t>=1&&t<=4) || ((MD_CANALS&0x40) && md_canal_tile(t))){ msgcat(n,"`You fill the bucket with water."); mdth_set_frame(bi,br,1); return 1; } }
     if(on==274 && (fr || !g_dos_slips)){ msgcat(n,"`You fill the bucket with water."); mdth_set_frame(bi,br,1); return 1; }   /* DOS: only when not empty (md_deviations.md 4) */
-    if(!fr){ msgcat(n,"There is nothing in the bucket."); sfx_play(5,0); return 0; }
-    if(ground){ n=msgcat(n,"The "); md_use_name(0,&n,-1,-1,-1,-1,-1,x,y); msgcat(n," is all wet."); }
+    if(!fr){ msgcat(n,"There is nothing in the bucket."); md_sfx(5); return 0; }
+    if(ground){ n=msgcat(n,"The "); md_use_name(0,&n,-1,-1,-1,-1,-1,x,y); msgcat(n," is all wet."); md_sfx_splash(); }
     else if(on==251){ int sd=md_seed_of(s);
         if(sd<0) msgcat(n,"You pour the water onto the ground.");
-        else { g_wobj[s].quality|=0x08; md_keep(s); sfx_play(4,0); msgcat(n,"You pour the water onto the seed."); md_seed_date(s,sd); } }
-    else if(on==158){ if(md_dig_kind(world_tile(g_wp,x,y))){ sfx_play(4,0); md_set_fr(s,157,0); g_wobj[s].quality=(uint8_t)se_rand(10,15); build_blocked(); } else { msgcat(n,"It has no effect."); ok=0; } }
-    else if(on==157){ if(!se_frame(s)){ sfx_play(4,0); md_set_fr(s,157,1); g_wobj[s].quality=(uint8_t)se_rand(10,15); build_blocked(); } else { msgcat(n,"It has no effect."); ok=0; } }
-    else if(a>=0){ char nm[40]; actor_name(a,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," is all wet."); }
-    else { n=msgcat(n,"The "); md_use_name(0,&n,s,g_mdu.on_row,-1,g_mdu.on_ra,g_mdu.on_rs,-1,-1); msgcat(n," is all wet."); }
+        else { g_wobj[s].quality|=0x08; md_keep(s); md_sfx(4); msgcat(n,"You pour the water onto the seed."); md_seed_date(s,sd); } }
+    else if(on==158){ if(md_dig_kind(world_tile(g_wp,x,y))){ md_sfx(4); md_set_fr(s,157,0); g_wobj[s].quality=(uint8_t)se_rand(10,15); build_blocked(); } else { msgcat(n,"It has no effect."); ok=0; } }
+    else if(on==157){ if(!se_frame(s)){ md_sfx(4); md_set_fr(s,157,1); g_wobj[s].quality=(uint8_t)se_rand(10,15); build_blocked(); } else { msgcat(n,"It has no effect."); ok=0; } }
+    else if(a>=0){ char nm[40]; actor_name(a,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," is all wet."); md_sfx_splash(); }
+    else { n=msgcat(n,"The "); md_use_name(0,&n,s,g_mdu.on_row,-1,g_mdu.on_ra,g_mdu.on_rs,-1,-1); msgcat(n," is all wet."); md_sfx_splash(); }
     if(!md_in_dream()) mdth_set_frame(bi,br,0);
     return ok; }
 /* ---- the berries (md_use.md §3af) ---- */
 static int md_h_berry(int n){   /* rule 26 (0x60818) */
     int a=use_actor(), k=mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs)-73, had=0; uint8_t*b=(a>=0&&a<16)?g_md_berry[a]:0;
     if(a==6){ msgcat(n,"A mechanical person can't eat berries!"); return 0; }
-    sfx_play(50,0);
+    md_sfx(50);
     if(b) had=k==0?((b[0]&15)?g_alevel[a]:0):k==1?(b[0]>>4):k==2?(b[1]&15):0;
     n=msgcat(n,"You eat a Martian berry. You feel "); n=msgcat(n,had?"an increase in the":"a"); n=msgcat(n," strange ");
     switch(k){
@@ -19065,7 +19184,7 @@ static int md_h_cannon(int n){   /* rule 25 (0x5d583) */
     static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1};
     const world_t*w=g_wp; int c=g_mdu.idx, m=w->level?255:1023, d, x, y, lx, ly, r=0, ex[9], ey[9], ids[16], k;
     if(c<0) return 0;
-    n=msgcat(n,"\nFire!"); sfx_play(48,0);
+    n=msgcat(n,"\nFire!"); md_sfx(48);
     d=(se_frame(c)*2)&7; x=(g_wobj[c].x+SX[d])&m; y=(g_wobj[c].y+SY[d])&m;
     for(int i=0;i<6 && md_live_at(x,y)<0;i++){ x=(x+SX[d])&m; y=(y+SY[d])&m; }
     missile_fly(w,g_wobj[c].x,g_wobj[c].y,x,y,0x105,&lx,&ly);
@@ -19074,11 +19193,11 @@ static int md_h_cannon(int n){   /* rule 25 (0x5d583) */
             if(!g_wobj[c].quality) r=1;
             else { md_set_fr(j,173,fr+2); if(fr>1) r=-1; } }
         if(r!=-1){ x=(x+SX[(d+4)&7])&m; y=(y+SY[(d+4)&7])&m; } }
-    sfx_play(11,0);
+    md_sfx(11);
     for(k=0;k<9;k++){ ex[k]=x+(k%3)-1; ey[k]=y+(k/3)-1; }
     { int nh=rays_from(w,x,y,9,ex,ey,0x107,0,ids,16); for(k=0;k<nh;k++) actor_wound(-1,ids[k],se_rand(1,15)+se_rand(1,15),0); }   /* objects hurt: item 13e */
-    if(r>0){ n=msgcat(n,"Splat! There is no effect."); sfx_play(5,0); }
-    else if(r<0){ n=msgcat(n,"Kaboom! You blew the door down!"); sfx_play(4,0); g_cg.talk_flags[65]|=0x04; }
+    if(r>0){ n=msgcat(n,"Splat! There is no effect."); md_sfx(5); }
+    else if(r<0){ n=msgcat(n,"Kaboom! You blew the door down!"); md_sfx(4); g_cg.talk_flags[65]|=0x04; }
     build_blocked(); return 1; }
 /* ---- the pool table and the organ (md_use.md §3ah) ---- */
 static int md_eff_dex(int a){ int d=g_adex[a], f=(g_savetmpl&&g_objlist_off>=0&&a>=0&&a<256)?g_savetmpl[g_objlist_off+a]:0;   /* 7d1:576 */
@@ -19093,18 +19212,19 @@ static int md_h_pool(int n){   /* rule 35 (0x5d080) */
     if(b1>=0 && (b2=obj_idx_at(x,y,400))<0) b2=persist_obj_new(400,se_rand(0,nf),x,y,0);
     if(b1<0||b2<0){ msgcat(n,"Aargh!"); return 0; }
     do { if(shots) md_pause(se_rand(200,500));
-         sfx_play(28+se_rand(0,2),0); md_pause(se_rand(10,200)); sfx_play(28+se_rand(0,2),0);
+         md_sfx(28+se_rand(0,2)); md_pause(se_rand(10,200)); md_sfx(28+se_rand(0,2));
          md_set_fr(b1,400,se_rand(0,nf)); md_set_fr(b2,400,se_rand(0,nf)); build_blocked();
          if(!g_look_test && !g_bot && g_wp){ g_tmpdm_invalidate(); compose_map((world_t*)g_wp); present_map(); }
          shots++; } while(se_rand(0,40)<md_eff_dex(a));
     if(se_rand(0,40)<md_eff_dex(a)) msgcat(n,"Good shot, old bean!");
     return 1; }
+static int g_md_tune;            /* the organ's tune is due, after the view shows its line */
 static int md_h_organ(int n){   /* rule 36 (0x5d2e7) */
     int t=g_mdu.idx, m=g_wp->level?255:1023, mu=-1;
     if(mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs)==409){
         if(t<0 || (mu=t, t=obj_idx_at((g_wobj[mu].x+1)&m,g_wobj[mu].y,165))<0){ msgcat(n,"Organ music must be played on a pipe organ."); return 0; } }
     if(mu<0) mu=obj_idx_at((g_wobj[t].x-1)&m,g_wobj[t].y,409);
-    if(mu>=0){ msgcat(n,"Tocatta and Fugue in D minor (J.S. Bach)."); return 1; }   /* the tune (1fa9:c15): MD's sounds not yet read */
+    if(mu>=0){ msgcat(n,"Tocatta and Fugue in D minor (J.S. Bach)."); g_md_tune=1; return 1; }   /* the tune (1fa9:c15), once the line is shown */
     msgcat(n,"Press keys 1-0 to play -"); g_next_verb='Z'; return 1; }
 /* ---- the lens holder and the drill (md_use.md §3ai) ---- */
 static int md_h_lens(int n){   /* rule 38 (0x60678) */
@@ -19126,14 +19246,14 @@ static int md_h_drill_head(int n){   /* rule 39 (0x5fa09) */
     static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1};
     int d=g_mdu.idx, m=g_wp->level?255:1023, fr, fx, fy, s=-1, ore=-1, base, k, px=0, py=0;
     if(d<0) return 0;
-    sfx_play(16,0); fr=se_frame(d);
+    md_sfx(16); fr=se_frame(d);
     fx=g_wobj[d].x; fy=g_wobj[d].y;
     if(fr==1) fx--; else if(fr==3) fy--; else if(fr==4) fx++; else fy++;
     fx&=m; fy&=m;
     for(int j=0;j<g_ow.nobjs&&s<0;j++) if(g_wobj[j].alive && g_wobj[j].x==fx && g_wobj[j].y==fy && (g_wobj[j].obj_n==445||g_wobj[j].obj_n==446||g_wobj[j].obj_n==213)) s=j;
     if(s<0){ int t=world_tile(g_wp,fx,fy);
         if(t>=240&&t<=251) ore=442;
-        else { msgcat(n,"There is nothing to drill into."); sfx_play(5,0); return 0; } }   /* what stands there is struck: item 13e */
+        else { msgcat(n,"There is nothing to drill into."); md_sfx(5); return 0; } }   /* what stands there is struck: item 13e */
     else ore=g_wobj[s].obj_n==445?443:g_wobj[s].obj_n==446?444:-1;
     if(ore>=0){ int j;
         base=fr==1?0:fr==3?2:fr==4?4:6;
@@ -19173,7 +19293,7 @@ static int md_h_radium(int n){   /* rules 47 and 61 (0x5ca20) */
     if(tool==448){
         if(on!=290||oi<0){ msgcat(n,"It has no effect."); return 0; }
         if(!g_dos_slips && se_frame(oi)>0){ msgcat(n,"Radium has already been installed."); return 0; }   /* DOS: md_deviations.md 6 */
-        mdth_take(ti,tr,g_mdu.ra,g_mdu.rs,1,0); sfx_play(4,0); msgcat(n,"The radium has been installed.");
+        mdth_take(ti,tr,g_mdu.ra,g_mdu.rs,1,0); md_sfx(4); msgcat(n,"The radium has been installed.");
         md_set_fr(oi,290,se_frame(oi)+1); g_cg.talk_flags[116]|=0x04; if(g_cg.talk_flags[116]&0x01) g_cg.talk_flags[96]|=0x04;
         build_blocked(); return 1; }
     if(tool==449 && (on==240||on==241)){ int ch=oi>=0?g_wobj[oi].qty:g_ow.inv[orow].qty, k=mdth_qty(ti,tr);
@@ -19322,7 +19442,7 @@ static int md_h_hoard(int n){   /* rule 54 (0x5eaf5; md_use.md §3an) */
     return 1; }
 static int md_h_dreamstuff(int n){   /* rule 53 (0x5ec36; md_use.md §3an) */
     int idx=g_mdu.idx, row=g_mdu.row, hi=-1, hr=-1, on, fr, q; char nm[32];
-    sfx_play(50,0); n=msgcat(n,"You imagine ");
+    md_sfx(50); n=msgcat(n,"You imagine ");
     if(idx>=0) hi=md_first_in(idx);
     else if(row>=0 && g_ow.inv[row].id) for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].in==g_ow.inv[row].id){ hr=r; break; }
     if(hi<0 && hr<0){ msgcat(n,"nothing!"); return 1; }
@@ -19395,8 +19515,8 @@ static int md_soil(int t){ return t==12||t==13||(t>=32&&t<=36)||(t>=40&&t<=63)||
 static int md_seed_at(int tx,int ty){   /* the place chosen */
     int a=use_actor(), far, n=msgcat(msg_end(),"Location: \n"), ax=g_wp->px, ay=g_wp->py;
     (void)ax; (void)ay;
-    if(!md_reach(a,tx,ty,&far)){ msgcat(n,"Blocked!"); sfx_play(5,0); return 0; }
-    if(!md_soil(world_tile(g_wp,tx,ty))){ msgcat(n,"Won't grow there!"); sfx_play(5,0); return 0; }
+    if(!md_reach(a,tx,ty,&far)){ msgcat(n,"Blocked!"); md_sfx(5); return 0; }
+    if(!md_soil(world_tile(g_wp,tx,ty))){ msgcat(n,"Won't grow there!"); md_sfx(5); return 0; }
     if(far){ int lx, ly; if(a!=1) (void)actor_pos(a,&ax,&ay); if(!g_look_test&&!g_bot){ missile_fly(g_wp,ax,ay,tx,ty,basetile(158),&lx,&ly); fx_clear(g_wp); } }
     if(g_mdu.idx>=0 && g_wobj[g_mdu.idx].qty<=1){ md_obj_move(g_mdu.idx,tx,ty); md_keep(g_mdu.idx); }
     else { if(persist_obj_new(158,0,tx,ty,0)<0) n=msgcat(n,"Aargh!\n");
@@ -19415,7 +19535,7 @@ static int md_h_heartstone(int n){   /* rule 65 (0x5b957) */
     int t=g_mdu.on_idx;
     if(t<0) return 0;
     if(g_wobj[t].quality&1){ msgcat(n,"The robot already has a heartstone."); return 0; }
-    g_wobj[t].quality=1; md_keep(t); sfx_play(31,0); mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); msgcat(n,"The heartstone is installed."); return 1; }
+    g_wobj[t].quality=1; md_keep(t); md_sfx(31); mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); msgcat(n,"The heartstone is installed."); return 1; }
 static int md_h_mechman(int n){   /* rule 73 (0x5cd92) */
     if(g_mdu.on_act!=117){ msgcat(n,"This mechanical man already has radium."); return 0; }
     mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,0,0);
@@ -19499,8 +19619,8 @@ static int md_rest(world_t*w,int x,int y,int n)
       if(!r) who=md_rest_near(w);
       if(!r&&who<0&&g_solo_on) r=" - Not while in solo mode!";
       if(!r&&who<0&&md_in_dream()) r=" - You can't sleep while dreaming!"; }
-    if(who>=0){ actor_name(who,nm,sizeof nm); n=msgcat(n," - "); n=msgcat(n,nm); msgcat(n," is too near to set up camp."); sfx_play(5,0); return 0; }
-    if(r){ msgcat(n,r); sfx_play(5,0); return 0; }
+    if(who>=0){ actor_name(who,nm,sizeof nm); n=msgcat(n," - "); n=msgcat(n,nm); msgcat(n," is too near to set up camp."); md_sfx(5); return 0; }
+    if(r){ msgcat(n,r); md_sfx(5); return 0; }
     g_md_rx=x; g_md_ry=y;
     for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a>=1&&a<U6_MAX_ACTORS&&g_poison[a]){ md_rest_say("\n",g_party[p].name); md_rest_say(" is poisoned!",0); any=1; } }
     if(any){ md_rest_say("\nDo you really want to sleep anyway? ",0); md_rest_ask(5); return 1; }
@@ -19584,8 +19704,8 @@ static int md_h_tent(int n)
 {   world_t*w=(world_t*)g_wp; int x, y, M; char nm[40];
     if(!w) return 0;
     M=w->level?255:1023;
-    if(g_solo_on){ msgcat(n,"Not while in solo mode!"); sfx_play(5,0); return 0; }
-    if(md_in_dream()){ msgcat(n,"You can't sleep in a dream."); sfx_play(5,0); return 0; }
+    if(g_solo_on){ msgcat(n,"Not while in solo mode!"); md_sfx(5); return 0; }
+    if(md_in_dream()){ msgcat(n,"You can't sleep in a dream."); md_sfx(5); return 0; }
     if(g_mdu.idx>=0){ x=g_wobj[g_mdu.idx].x; y=g_wobj[g_mdu.idx].y; } else { x=(int)w->px; y=(int)w->py; }   /* carried: the party's place */
     for(int xx=x-1;xx<=x+1;xx++) for(int yy=y-2;yy<=y;yy++){ int X=xx&M, Y=yy&M, a=actor_on(w,X,Y);   /* the box, by x then y */
         if(a>=0 && !member(a) && !(g_tflags3&&(g_tflags3[npc_tile(a)]&0x10))){ actor_name(a,nm,sizeof nm); goto way; }
@@ -19594,9 +19714,9 @@ static int md_h_tent(int n)
             if(g_tflags3&&(g_tflags3[o->tile]&0x10)) continue;
             obj_name(o->tile,nm,sizeof nm); goto way; } }
     for(int dx=-1;dx<=0;dx++) for(int dy=-2;dy<=0;dy++)
-        if(g_tflags1[world_tile(w,(x+dx)&M,(y+dy)&M)]&0x02){ msgcat(n,"The ground is not flat enough."); sfx_play(5,0); return 0; }
+        if(g_tflags1[world_tile(w,(x+dx)&M,(y+dy)&M)]&0x02){ msgcat(n,"The ground is not flat enough."); md_sfx(5); return 0; }
     return md_rest(w,x,y,n);
-way:{ int k=msgcat(n,"The "); k=msgcat(k,nm); msgcat(k," is in the way."); sfx_play(5,0); return 0; } }
+way:{ int k=msgcat(n,"The "); k=msgcat(k,nm); msgcat(k," is in the way."); md_sfx(5); return 0; } }
 static int md_use_run(int r,int n){
     int idx=g_mdu.idx, row=g_mdu.row;
     switch(r){
@@ -19693,8 +19813,8 @@ static int md_use_target_at(int idx,int row,int act,int ra,int rs){ if(!HAS_MD) 
     g_se_on=0;
     if(tn<0 && tx<0){ msgcat(n,"nothing!"); return 0; }
     md_use_name(0,&n,idx,row,act,ra,rs,tx,ty); n=msgcat(n,"\n");          /* the bare name, or the ground's */
-    if(g_md_far>1+md_far_lv(use_actor())){ msgcat(n,"Out of range!"); sfx_play(5,0); g_verb_pts=5; return 0; }   /* the reach: 1, plus the level with the power (md_combat.md §5a) */
-    if(g_md_far) sfx_play(50,0);                                         /* from afar */
+    if(g_md_far>1+md_far_lv(use_actor())){ msgcat(n,"Out of range!"); md_sfx(5); g_verb_pts=5; return 0; }   /* the reach: 1, plus the level with the power (md_combat.md §5a) */
+    if(g_md_far) md_sfx(50);                                         /* from afar */
     for(int i=0;i<g_mdu.nc;i++){ int r=g_mdu.c[i]; if(md_rule_takes(to?MD_RULES[r].to:MD_RULES[r].on,tn)) g_mdu.c[k++]=(uint8_t)r; }
     g_mdu.nc=k;
     if(!k){ n=msgcat(n,"\n"); md_use_name(1,&n,g_mdu.idx,g_mdu.row,-1,g_mdu.ra,g_mdu.rs,-1,-1);
@@ -19780,7 +19900,7 @@ static int md_fires(int a,int on,int*one,int*many)
 static void md_flash_at(int x,int y,int freeze,int mem)
 {   if(!g_wp) return;
     if(iabs_gl(x-(int)g_wp->px)>5||iabs_gl(y-(int)g_wp->py)>5) return;
-    fx_show(g_wp,x,y,freeze?258:257,1); fx_clear(g_wp); sfx_play(mem?1:2,0); }
+    fx_show(g_wp,x,y,freeze?258:257,1); fx_clear(g_wp); md_sfx(mem?1:2); }
 static void md_flash(int a,int freeze){ int x,y; if(actor_where(a,&x,&y)) md_flash_at(x,y,freeze,member(a)); wake_struck(a); }
 /* the unharmed (0x7d85; §3g) */
 static int md_unharmed(int a)
@@ -19864,7 +19984,7 @@ static void md_hazard_hit(int a,int t)
     k=g_wobj[oi].obj_n; hp=g_ahp[a];
     if(k==168) d=se_rand(1,20);
     else if(k==209){ if(a==6) return; mode=3; d=md_roll(hp/2,se_max_hp(a)/2); }
-    else if(k==215){ sfx_play(21,0); d=se_rand(1,20)+se_rand(1,20); }
+    else if(k==215){ md_sfx(21); d=se_rand(1,20)+se_rand(1,20); }
     else if(k==381) d=se_rand(1,10)+se_rand(1,10);
     else if(k==463){ world_t*w=(world_t*)g_wp; int px=w?(int)w->px:0, py=w?(int)w->py:0, m=(w&&w->level)?0xff:0x3ff;
         static const char*const SAY[8]={"Fire!","Frost!","Fire bomb!","Fragmentation bomb!","Steam jet!","Heat Ray!","Freeze Ray!","Acid!"};
@@ -19874,9 +19994,9 @@ static void md_hazard_hit(int a,int t)
         if(q==20){ n=msg_end(); msgcat(n,g_msg[0]?"\nIt's hot here!":"It's hot here!"); d=se_rand(1,20); }
         else { if((g_dos_slips?g_ahp[0]:hp)<2) return;                       /* slip 9: DOS tests actor 0's hit points */
             if(q>=1&&q<=8){ int i=q-1; n=msg_end(); n=msgcat(n,g_msg[0]?"\n":""); msgcat(n,SAY[i]); mode=MODE[i];
-                if(i!=2&&i!=3) sfx_play(SND[i],0);
+                if(i!=2&&i!=3) md_sfx(SND[i]);
                 if(w&&(i==2||i==3)){ int ex[9],ey[9],ids[16], bx=(px+se_rand(0,2)-1)&m, by=(py+se_rand(0,1)-1)&m;
-                    sfx_play(SND[i],0); for(int j=0;j<9;j++){ ex[j]=bx+(j%3)-1; ey[j]=by+(j/3)-1; }
+                    md_sfx(SND[i]); for(int j=0;j<9;j++){ ex[j]=bx+(j%3)-1; ey[j]=by+(j/3)-1; }
                     (void)rays_from(w,bx,by,9,ex,ey,TILE[i],0,ids,16); }                        /* the burst hurts nobody here */
                 if(w&&i>=4&&i<=6){ int lx,ly, sx=(px+se_rand(0,2)+se_rand(0,2)-2)&m, sy=(py+se_rand(0,4)-5)&m;
                     missile_fly(w,sx,sy,px,py,TILE[i],&lx,&ly); fx_clear(w); } }
@@ -19897,10 +20017,10 @@ static void md_obj_wound(int mode,int dmg,int oi)
     if(mode==3 && on_list(MD_FLAMMABLE,15,k)) dmg=o->qty;
     if(o->qty>dmg){
         if(k==307){ msgcat(msg_tail(),"The pod splits open!"); obj_destroy(oi); if(g_wp) (void)se_hatch_creature(g_wp,x,y,384); build_blocked(); return; }
-        if(k==388 && se_frame(oi)==0){ o->quality=(uint8_t)se_rand(11,18); sfx_play(0x22,0); }
+        if(k==388 && se_frame(oi)==0){ o->quality=(uint8_t)se_rand(11,18); md_sfx(0x22); }
         o->qty=(uint16_t)(o->qty-dmg); md_keep(oi); return; }
-    if(k==217){ sfx_play(26,0); n=se_frame(oi); o->obj_n=218; o->tile=(uint16_t)(basetile(218)+n); md_keep(oi); build_blocked(); return; }
-    sfx_play(0,0); obj_destroy(oi); build_blocked(); }
+    if(k==217){ md_sfx(26); n=se_frame(oi); o->obj_n=218; o->tile=(uint16_t)(basetile(218)+n); md_keep(oi); build_blocked(); return; }
+    md_sfx(0); obj_destroy(oi); build_blocked(); }
 /* the struck one turns (0xa353; §3h) */
 static void md_turns(int dmg,int att,int def)
 {   if(def<1||def>=U6_MAX_ACTORS||member(def)||align_of(def)!=0||!g_ahp[def]) return;
@@ -19971,11 +20091,11 @@ static void md_spread(const world_t*w,int att,int wobj,int tx,int ty)
     { int dx=tx-ax, dy=ty-ay, span=M+1; if(dx>span/2) dx-=span; if(dx<-span/2) dx+=span; if(dy>span/2) dy-=span; if(dy<-span/2) dy+=span;
       dx=dx<-4?-4:dx>4?4:dx; dy=dy<-4?-4:dy>4?4:dy;
       int d=MD_CONE_DIR[(dy+4)*9+dx+4]; for(int b=0;b<12;b++){ ex[b]=(ax+MD_CONE[d][b][0])&M; ey[b]=(ay+MD_CONE[d][b][1])&M; } }
-    sfx_play(SN[k],0);
+    md_sfx(SN[k]);
     md_bolts(w,ax,ay,ex,ey,SH[k],ids,&ni,objs,&no);
     for(int i=0;i<ni;i++){ int a=ids[i], n;
         if(a==att) continue;
-        if(se_rand(1,MO[k]==1?45:60)<=md_dex(a)){ char nm[24]; n=msg_tail(); actor_name(a,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," dodges!"); sfx_play(3,0); continue; }
+        if(se_rand(1,MO[k]==1?45:60)<=md_dex(a)){ char nm[24]; n=msg_tail(); actor_name(a,nm,sizeof nm); n=msgcat(n,nm); msgcat(n," dodges!"); md_sfx(3); continue; }
         if(MO[k]==1) (void)md_freeze(a,DM[k],att); else md_hurt(MO[k],DM[k],a,-1,att,0); }
     for(int i=0;i<no;i++){ int o=objs[i];
         if(!g_wobj[o].alive) continue;
@@ -19991,14 +20111,14 @@ static int md_m60(const world_t*w,int att,int tx,int ty)
     missile_fly(w,ax,ay,tx,ty,0,&lx,&ly); reached=(lx==tx&&ly==ty);
     if(obj_idx_at(lx,ly,182)<0){ int t=world_tile(w,lx,ly); f=t==0x90?0:t==0x91?1:t==0x95?2:t==0x96?3:-1; }
     if(f>=0){ int by=(g_dos_slips?ty:ly)+dy, wx=lx, wy=ly;                          /* slip 10: DOS takes the crosshair's y */
-        sfx_play(8,0); sfx_play(6,0); missile_fly(w,ax,ay,wx,wy,0x10b,&lx,&ly); fx_clear(w); sfx_play(11,0);
-        (void)persist_obj_new(182,f,wx,wy,0); (void)persist_obj_new(218,0,(wx+dx)&M,by&M,0); sfx_play(26,0); build_blocked(); }
+        md_sfx(8); md_sfx(6); missile_fly(w,ax,ay,wx,wy,0x10b,&lx,&ly); fx_clear(w); md_sfx(11);
+        (void)persist_obj_new(182,f,wx,wy,0); (void)persist_obj_new(218,0,(wx+dx)&M,by&M,0); md_sfx(26); build_blocked(); }
     if(reached && (g_dos_slips || f>=0)) return 1;                                /* MD slip 24: DOS fires only when the flight was stopped (a wall broken at the aim is the shot) */
-    sfx_play(8,0); sfx_play(6,0);
+    md_sfx(8); md_sfx(6);
     g_fly_crystal=1; missile_fly(w,ax,ay,tx,ty,0x10b,&lx,&ly); g_fly_crystal=0; fx_clear(w);
     id=actor_on(w,lx,ly);
     if(id<0 || id==att) return 1;
-    sfx_play(11,0);
+    md_sfx(11);
     if(id==102){ md_flash(id,0); md_pause(500); md_scene(9,md_crystal_end); return 1; }   /* Raxachk: the scene 2f75:66, you wake, actor 70's flag 0x08 (md_dream.md §11) */
     md_hurt(0,254,id,-1,att,1);
     return 1; }
@@ -20016,13 +20136,13 @@ static int md_blow(const world_t*w,int att,int wobj,int tx,int ty,int dist,int p
         int id=md_rw_target(actor_on(w,tx,ty),tx,ty), oi=id<0?objworld_at(&g_ow,tx,ty):-1, hit=-1;
         if(id>=0 && !spray) hit=combat_hit(hit_role(att,wobj),md_dex(id),&g_crng);
         if(flies){ int snd, uses, tile=md_missile(wk,&snd,&uses), lx, ly;
-            if(snd>=0) sfx_play(snd,0);
+            if(snd>=0) md_sfx(snd);
             missile_fly(w,ax,ay,tx,ty,tile,&lx,&ly); if(tile) fx_clear(w);
             if(uses>=0) item_spend(att,uses,1); else if(uses==-2) md_wn_spend(att,wobj,1);
             tx=lx; ty=ly; id=md_rw_target(actor_on(w,tx,ty),tx,ty); oi=id<0?objworld_at(&g_ow,tx,ty):-1; }
-        else if(g_wp && iabs_gl(ax-(int)g_wp->px)<6 && iabs_gl(ay-(int)g_wp->py)<6) sfx_play(0,0);
+        else if(g_wp && iabs_gl(ax-(int)g_wp->px)<6 && iabs_gl(ay-(int)g_wp->py)<6) md_sfx(0);
         if(hit<0){ hit=1; if(id>=0 && !spray) hit=combat_hit(hit_role(att,wobj),md_dex(id),&g_crng); }
-        if(!hit) sfx_play(3,0);
+        if(!hit) md_sfx(3);
         else if(id==att || (id<0&&oi<0)) ;
         else if(wobj==241){
             if(id<0 && g_wobj[oi].obj_n==160 && se_frame(oi)==1) md_obj_wound(1,dmg,oi);
@@ -20048,7 +20168,7 @@ static int md_atk_check(const world_t*w,int att,int*wobj,int tx,int ty,int dist,
 {   int one, many; (void)ranged;
     if(stage==0){ g_md_pl=1;
         if(md_fires(att,*wobj,&one,&many)) return -1;
-        msgcat(n,*wobj==48?"Out of arrows!":"Out of ammunition!"); sfx_play(5,0); g_md_pl=0; return 0; }
+        msgcat(n,*wobj==48?"Out of arrows!":"Out of ammunition!"); md_sfx(5); g_md_pl=0; return 0; }
     { int pl=g_md_pl; g_md_pl=0; return md_blow(w,att,*wobj,tx,ty,dist,pl); } }
 /* MD's wear-offs (the turn's sweep, 0x130ff): a charm 1 time in 26; actor 6 shakes off paralysis at once */
 /* md_rest.md §10-§11: what passes each turn (the time routine 0x12b27) */
@@ -20090,7 +20210,7 @@ static void md_status_tick(void)
         for(int k=0;k<3;k++){ int sh=k==1?4:0, c=(b[k==2]>>sh)&15;
             if(!c || se_rand(1,4*in)!=1) continue;
             c--; b[k==2]=(uint8_t)((b[k==2]&~(15<<sh))|(c<<sh));
-            if(!c && member(a)){ sfx_play(50,0); msgcat(msg_end(),g_msg[0]?"\nA psychic power fades...":"A psychic power fades..."); } }
+            if(!c && member(a)){ md_sfx(50); msgcat(msg_end(),g_msg[0]?"\nA psychic power fades...":"A psychic power fades..."); } }
         for(int i=0;i<g_ow.ninv;i++){ int on=g_ow.inv[i].obj_n; if((g_ow.inv[i].owner?g_ow.inv[i].owner:1)!=a) continue;   /* what it carries (0x1336d) */
             if(on==160 && g_ow.inv[i].tile==(uint16_t)(basetile(160)+2) && !se_rand(0,9)){ g_ow.inv[i].tile=(uint16_t)(basetile(160)+1); msgcat(msg_end(),g_msg[0]?"\nSome ice has melted.":"Some ice has melted."); }
             else if(on==256 && !se_rand(0,9)){ pack_row_take(i,1); i--; msgcat(msg_end(),g_msg[0]?"\nSome ice has melted.":"Some ice has melted."); } }
@@ -20255,7 +20375,7 @@ static void md_wt_hidden(const world_t*w,int i)
     (void)actor_where(i,&x,&y); (void)actor_where(t,&tx,&ty);
     if(md_dist(i,tx,ty)>1 && md_dist(t,x,y)>1){ pay(i,2); return; }
     { int n=msg_tail(); msgcat(n,"Suddenly, something bursts up through the sand!\n"); }
-    sfx_play(33,0); if(!g_combat_mode){ g_combat_mode=1; g_show_inv=0; g_md_forced=1; }   /* combat begins (0xd9bf): forced, song 7 (md_music.md §3b) */
+    md_sfx(33); if(!g_combat_mode){ g_combat_mode=1; g_show_inv=0; g_md_forced=1; }   /* combat begins (0xd9bf): forced, song 7 (md_music.md §3b) */
     md_set_wt(i,0xe); g_ainvis[i]=0;
     if(actor_objn(i)==373){ int k=se_rand(0,10)+se_rand(0,10)+10;
         while(k-->0){ int s=md_hatch_creature(w,(int)w->px,(int)w->py,362), tries; if(s<0) break;
@@ -20269,7 +20389,7 @@ static void md_wt_hidden(const world_t*w,int i)
 /* 0x13: the dust devil (0xc622): a step anywhere, a wound to all on its new tile */
 static void md_wt_dust(const world_t*w,int i)
 {   pay(i,5);
-    if(md_in_dream() && g_mdd.area==0x44 && actor_objn(i)==398){ if(!se_rand(0,1)) return; md_pause(250); }   /* the dreamed minotaur: a coin, the shake (a pause here) or it stops (§9b) */
+    if(md_in_dream() && g_mdd.area==0x44 && actor_objn(i)==398){ if(!se_rand(0,1)) return; if(!g_bot) se_tremor(1,4); }   /* the dreamed minotaur: a coin, the shake (0xf289, 4, 1) or it stops (§9b) */
     (void)try_dir(w,i,se_rand(0,7));
     for(int j=0;j<U6_MAX_ACTORS;j++){ int jx,jy; if(j==i||g_atile[j]==0xffff||!g_ahp[j]||!actor_where(j,&jx,&jy)) continue;
         if(jx!=g_actx[i]||jy!=g_acty[i]||(int)g_actz[j]!=(int)g_actz[i]||md_unharmed(j)) continue;
@@ -20295,7 +20415,7 @@ static void md_wt_leech(const world_t*w,int i)
     md_flash(t,0);
     q=g_ow.inv[r].qty; for(int k=r;k<g_ow.ninv-1;k++) g_ow.inv[k]=g_ow.inv[k+1]; g_ow.ninv--;
     { int keep=se_rand(0,q); if(keep>0) kit_add(i,131,keep,0,0,1,0); }
-    n=msg_tail(); msgcat(n,"Oxium stolen!\n"); sfx_play(36,0); pay(i,10);
+    n=msg_tail(); msgcat(n,"Oxium stolen!\n"); md_sfx(36); pay(i,10);
     if(se_rand(0,50)<=q) md_set_wt(i,0x1b); }
 /* 0x15 (0xd819): a step south; blocked, a foe within 1 is hurt by 6 */
 static void md_wt_south(const world_t*w,int i)
@@ -20438,12 +20558,12 @@ static void md_stoke(world_t*w)
         MD_POWER|=0x04; md_power_on(); md_scene(2,0); return; }          /* then 0x552cd: its scene MIDGAME2 */
     (void)md_coal(w,msg_tail()); }                                       /* slip 18: the furnace stays lit */
 static int md_at(int x,int y,int on){ int M=(g_wp&&g_wp->level)?255:1023; return obj_idx_at(x&M,y&M,on); }
-static void md_blocked_words(int i){ if(se_on_screen(i)){ msgcat(msg_tail(),"Stoker's path is blocked!\n"); sfx_play(0,0); } }
+static void md_blocked_words(int i){ if(se_on_screen(i)){ msgcat(msg_tail(),"Stoker's path is blocked!\n"); md_sfx(0); } }
 /* 0x99-0x9e: Coker (112) and Stoker (113) */
 static void md_wt_coal(const world_t*w,int i,int wt)
 {   int x=g_actx[i], y=g_acty[i], M=(w->level==0?U6_SURFACE_TILES:256)-1;
     switch(wt){
-    case 0x99: if(!try_dir(w,i,0) && md_at(x,y-2,446)>=0){ if(se_on_screen(i)) sfx_play(0x10,0); wt_apply(i,0x9a); } break;
+    case 0x99: if(!try_dir(w,i,0) && md_at(x,y-2,446)>=0){ if(se_on_screen(i)) md_sfx(0x10); wt_apply(i,0x9a); } break;
     case 0x9a: if(md_at(x,y+1,188)>=0){ (void)persist_obj_new(447,0,x,(y+1)&M,0); build_blocked(); wt_apply(i,0x9b); }
                else if(md_at(x,y+1,192)>=0) wt_apply(i,0x9b);
                else (void)try_dir(w,i,4);
@@ -20519,7 +20639,7 @@ static int md_dream_go(world_t*w,int x,int y,int z)
     g_avatar_hide=0; build_blocked(); eggs_update(w,1); (void)g_tmpdm_invalidate(); return 1; }
 /* the move for scenes (md_levels.md §5) on this level, in a mode: 1 the sound 51 and a dissolve */
 static void md_dream_move(world_t*w,int x,int y,int mode)
-{   if(mode==1) sfx_play(51,0);
+{   if(mode==1) md_sfx(51);
     (void)md_dream_go(w,x,y,(int)w->level);
     if(mode==1) view_dissolve(w,0); }
 /* the dream self's things: deleted (1b09:4963 with 0) */
@@ -20627,15 +20747,23 @@ static void md_area_wildwest(world_t*w,int x,int y)
     { int n=g_mdd_np-1; if(n<1) n=4; g_mdd.foes=(uint8_t)n;
       for(int k=n-1;k>=0;k--){ int d=(2*k)&7; (void)md_creature(w,364,-1,(x+D8X[d])&M,(y+D8Y[d])&M,8,0); } }
     g_combat_mode=1; build_blocked(); }
+/* the belt (terrain 0x6f; overlay 0x51aa3): each step counts 1 more, at most 4; the belt tile's animation
+ * shows its 4 frames every 2^(4 - count) ticks: its shift 4 - count, its mask 3 << that */
+static void md_belt_step(int say)
+{   int e=g_anim_idx[0x6f], s;
+    if(g_md_belt<4) g_md_belt++;
+    if(e>=0){ s=4-g_md_belt; g_anim_sh[e]=(uint8_t)s; g_anim_n[e]=g_anim_m[e]=(uint8_t)(3<<s); }
+    if(say && g_md_belt!=1){ int n=msg_tail(); msgcat(n,"...faster!\n"); } }
 static void md_area_belt(world_t*w,int x,int y)
-{   g_mdd.belt=0; (void)md_creature(w,391,-1,x,(y-1)&255,0x15,0); build_blocked(); }
+{   int e=g_anim_idx[0x6f]; if(e>=0) g_anim_m[e]=0;              /* the belt's animation stopped (0x52bbe); the count kept */
+    (void)md_creature(w,391,-1,x,(y-1)&255,0x15,0); build_blocked(); }
 static void md_area_cliff(world_t*w)
-{   int X=w->px, Y=w->py; g_mdd.belt=0;
+{   int X=w->px, Y=w->py;
     { int n=msg_tail(); msgcat(n,"You fall off the cliff!\n"); }
     md_set_pic(1,g_md_female?295:294,0);
     for(int a=2;a<U6_MAX_ACTORS;a++){ int ax,ay; if(g_atile[a]==0xffff||actor_objn(a)!=391||!actor_where(a,&ax,&ay)||(int)g_actz[a]!=(int)w->level) continue;
         if(ax>=X-1&&ax<=X+1&&ay>=Y-8&&ay<=Y-4){ g_atile[a]=0xffff; g_ahp[a]=0; g_temp[a]=0; break; } }
-    g_mdd.belt=1; }
+    g_md_belt=0; md_belt_step(0); }                                    /* (0x52cc6: the count 0, then a step) */
 static const uint16_t MDD_CHINA[5]={161,162,217,218,398};
 static void md_area_china(world_t*w)
 {   g_cg.talk_flags[84]&=(uint8_t)~0x41; md_out(84,55,61,2,9);
@@ -20779,7 +20907,7 @@ static int md_dream_special(world_t*w,int i,int st)
 static int md_dream_step(world_t*w)
 {   if(!HAS_MD) return -1;
     int X=w->px, Y=w->py;
-    if(world_tile(w,X,Y)==0x6f){ if(g_mdd.belt<4) g_mdd.belt++; if(g_mdd.belt>=2){ int n=msg_tail(); msgcat(n,"...faster!\n"); } }
+    if(world_tile(w,X,Y)==0x6f) md_belt_step(1);
     for(int i=0;i<(int)g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i]; int q;
         if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=X||o->y!=Y) continue;
         switch(o->obj_n){
@@ -20793,7 +20921,7 @@ static int md_dream_step(world_t*w)
             else { int on=g_md_female?344:343; md_set_pic(1,on,1); }
             return 1;
         case 465: q=o->quality&7;
-            if(q!=g_md_turn){ g_md_turn=q; sfx_play(50,0); { int n=msg_tail(); msgcat(n,"You feel dizzy...\n"); } }
+            if(q!=g_md_turn){ g_md_turn=q; md_sfx(50); { int n=msg_tail(); msgcat(n,"You feel dizzy...\n"); } }
             return 1;
         default: break; } }
     return -1; }
@@ -20809,7 +20937,7 @@ static void md_dream_begin(void)
     for(int sl=0;sl<EQ_NSLOTS;sl++){ g_aready[0][sl]=0; g_aready_id[0][sl]=0; }
     if(!second) g_md_dizzy=0;
     g_actx[0]=(uint16_t)x; g_acty[0]=(uint16_t)y; g_actz[0]=(uint8_t)z;
-    g_mdd.on=1; g_mdd.panel_normal=0; g_mdd.area=second?0xe1:0; g_mdd.rx=(uint8_t)(second?53:0); g_mdd.ry=(uint8_t)(second?38:0); g_mdd.foes=0; g_mdd.belt=0;
+    g_mdd.on=1; g_mdd.panel_normal=0; g_mdd.area=second?0xe1:0; g_mdd.rx=(uint8_t)(second?53:0); g_mdd.ry=(uint8_t)(second?38:0); g_mdd.foes=0;
     { int ax=w->px, ay=w->py, az=w->level; md_dream_pack(ax,ay,az); }
     md_dself_clear();
     (void)md_dream_go(w,x,y,z);
@@ -20926,7 +21054,7 @@ static void md_wt_bull(const world_t*w,int i)
         md_flash_at(g_wobj[cape].x,g_wobj[cape].y,0,0);
         if(!(g_cg.talk_flags[84]&0x40) && x>=55 && y<=55){ md_tiffany_freed(); }
         pay(i,10); return; }
-    md_pause(250);
+    if(!g_bot) se_tremor(1,4);                                       /* the screen shakes (0xf289, 4, 1) */
     (void)walk_to(w,i,tx,ty);
     for(int j=0;j<U6_MAX_ACTORS;j++){ int jx,jy; if(j==i||g_atile[j]==0xffff||!g_ahp[j]||!actor_where(j,&jx,&jy)) continue;
         if(jx!=g_actx[i]||jy!=g_acty[i]||(int)g_actz[j]!=(int)g_actz[i]||md_unharmed(j)) continue;
@@ -20939,7 +21067,7 @@ static void md_wt_worm(const world_t*w,int i)
     for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->obj_n!=251) continue;
         if(wrap_dist(o->x,x,M+1)<=10 && wrap_dist(o->y,y,M+1)<=10){ p=j; break; } }
     if(p>=0 && wrap_dist(g_wobj[p].x,x,M+1)<=1 && wrap_dist(g_wobj[p].y,y,M+1)<=1){
-        sfx_play(36,0); { int n=msg_tail(); msgcat(n,"The cave worm eats the pod plant!\n"); } sfx_play(5,0);
+        md_sfx(36); { int n=msg_tail(); msgcat(n,"The cave worm eats the pod plant!\n"); } md_sfx(5);
         md_del_with(p); build_blocked(); pay(i,10); return; }
     if(p>=0){ tx=g_wobj[p].x; ty=g_wobj[p].y; } else { tx=(int)w->px; ty=(int)w->py; }
     for(int d=0;d<8;d++){ int nx=(x+D8X[d])&M, ny=(y+D8Y[d])&M, dx=wrap_dist(nx,tx,M+1), dy=wrap_dist(ny,ty,M+1), dist=dx>dy?dx:dy, s=200-15*dist;
@@ -20987,11 +21115,11 @@ static void md_tarpch_strikes(void)
     else if(!(f&0x08)){ g_cg.talk_flags[104]|=0x08; tx=22; ty=11; v=3; }
     else if(!(f&0x10)){ g_cg.talk_flags[104]|=0x10; tx=24; ty=11; v=5; }
     else { tx=g_wp?(int)g_wp->px:0; ty=g_wp?(int)g_wp->py:0; v=1; }
-    sfx_play(2,0);
+    md_sfx(2);
     { int n=msg_tail(); n=msg_name(n,104); msgcat(n,(g_cg.talk_flags[104]&0x08)?" critical!\n":" heavily wounded.\n"); }
-    sfx_play(10,0);
+    md_sfx(10);
     if(g_wp){ int lx,ly; missile_fly(g_wp,g_actx[104],g_acty[104],tx,ty,0x16a,&lx,&ly); fx_clear(g_wp); }
-    sfx_play(1,0);
+    md_sfx(1);
     { int n=msg_tail(); char nm[24]; if(v==1){ int o=0; while(g_avatar_name[o]&&o<23){ nm[o]=g_avatar_name[o]; o++; } nm[o]=0; } else actor_name(v,nm,sizeof nm);
       n=msgcat(n,nm); msgcat(n," killed!\n"); }
     if(v!=1){ int f3=obj_idx_at(tx,ty,393), b=obj_idx_at(tx,ty,174), on, fr;
@@ -21036,11 +21164,11 @@ static void md_dream_event(int n)
           g_cg.talk_flags[91]&=(uint8_t)~0x10; build_blocked(); } } break;
     case 101: case 102: case 104: music_resume_area(w->level); g_md_defer=n; break;
     case 103: g_md_defer=103; break;
-    case 105: { sfx_play(50,0); int d=g_actx[103]==44?obj_idx_at(59,12,219):obj_idx_at(43,15,219);
+    case 105: { md_sfx(50); int d=g_actx[103]==44?obj_idx_at(59,12,219):obj_idx_at(43,15,219);
         if(d<0){ msgcat(msg_end(),"Aargh!\n"); break; }
         md_set_fr(d,219,g_actx[103]==44?3:7); md_become(103,369); build_blocked(); g_md_defer=105; } break;
     case 106: (void)md_dream_go(w,g_mdd.rx,g_mdd.ry,(int)w->level); break;
-    case 107: sfx_play(4,0); md_temps_clear(); (void)md_dream_go(w,106,44,(int)w->level); md_dself_clear(); g_mdd.rx=106; g_mdd.ry=44; g_mdd.area=0xe4; break;
+    case 107: md_sfx(4); md_temps_clear(); (void)md_dream_go(w,106,44,(int)w->level); md_dself_clear(); g_mdd.rx=106; g_mdd.ry=44; g_mdd.area=0xe4; break;
     case 108: case 109: { int bx=n==108?117:122, by=n==108?23:18, bf=n==108?3:7;
         if(!g_combat_mode) g_combat_mode=1; g_mdd.foes=6; md_temps_clear();
         g_md_eggs_tele=1; (void)md_dream_go(w,n==108?110:122,n==108?23:13,(int)w->level); g_md_eggs_tele=0;
@@ -25710,6 +25838,20 @@ int main(int argc, char **argv)
                 MDU(86,2,0); (void)md_use_map(g); dbg_num("MD use crate nailed=", strstr(g_msg,"It is nailed shut.")!=0);
                 MDU(152,0,0); (void)md_use_map(g); { int f1=se_frame(g); dbg_num("MD use door opens=", f1==2 || npc_at(&w,ox,oy)>=0); }
                 MDU(227,0,0); g_md_gf[0x35]=0; (void)md_use_map(g); dbg_num("MD use automatic door=", strstr(g_msg,"It has no power.")!=0 && strstr(g_msg,"automatic")!=0);
+                {   uint8_t pw=MD_POWER; uint16_t spx=w.px, spy=w.py; int ok=1, f[7];   /* the powered door as the Avatar comes and goes (§3c) */
+                    MDU(227,1,0); MD_POWER=0x04;
+                    #define MDV(dy_) do{ w.px=(uint16_t)ox; w.py=(uint16_t)((oy+(dy_))&1023); md_view_turn(&w); }while(0)
+                    MDV(-2); f[0]=se_frame(g); MDV(-1); f[1]=se_frame(g); MDV(0); f[2]=se_frame(g); MDV(1); f[3]=se_frame(g);
+                    MDV(3); f[4]=se_frame(g); MDV(3); f[5]=se_frame(g);
+                    MD_POWER=0; MDV(-1); f[6]=se_frame(g);
+                    ok=f[0]==1 && f[1]==5 && f[2]==9 && f[3]==9 && f[4]==5 && f[5]==1 && f[6]==1 && MDFX_AT(0)==102;
+                    dbg_num("MD door opens as you come=", ok);
+                    MDU(227,3,0x80); MD_POWER=0x04; MDV(0); dbg_num("MD door locked stays=", se_frame(g)==3);
+                    MDU(233,0,0); g_mdfx_amb=-1; MD_POWER=0x04; MDV(2); f[0]=g_mdfx_amb; MD_POWER=0; MDV(2); f[1]=g_mdfx_amb;
+                    MDU(209,0,0); MDV(2); f[2]=g_mdfx_amb;
+                    dbg_num("MD sfx ambient=", f[0]==22 && f[1]==-1 && f[2]==24);
+                    #undef MDV
+                    MD_POWER=pw; w.px=spx; w.py=spy; g_mdfx_amb=-1; g_mdfx_cur=-1; MDU(227,0,0); }
                 MDU(181,2,0); (void)md_use_map(g); dbg_num("MD use gate=", se_frame(g)==1 && g_wobj[g].x==(uint16_t)((ox+1)&1023));
                 MDU(69,0,0); (void)md_use_map(g); dbg_num("MD use can't be used=", strstr(g_msg,"pitchfork can't be used.")!=0);
                 MDU(267,0,0); (void)md_use_map(g); dbg_num("MD use shovel asks On=", g_next_verb=='X' && g_se_on==SEON_MD); g_next_verb=0; g_se_on=0;
@@ -25852,6 +25994,7 @@ int main(int argc, char **argv)
                     MDLV(1,0x37); dbg_num("MD lever locks=", ok && d>=0 && g_wobj[d].quality==0x37 && se_frame(g)==1);
                     MD_POWER=0; MDLV(2,0x37); ok=strstr(g_msg,"the lever seems stuck.")!=0;
                     MD_POWER=0x04; MDLV(2,0x37); dbg_num("MD lever opens a door=", ok && d>=0 && se_frame(d)==9 && se_frame(g)==1);
+                    dbg_num("MD sfx lever hiss=", MDFX_AT(0)==17 && MDFX_AT(1)==102 && MDFX_AT(2)==102);
                     MDLV(2,0x38); dbg_num("MD lever no door=", strstr(g_msg,"Strangely, nothing happens.")!=0);
                     if(d>=0) obj_destroy(d);
                     lamp=temp_obj_new(154,0,(ox+4)&1023,oy,0); for(int e=0;e<g_nanim;e++) if(md_machine_tile(g_anim_dest[e])) pe=e;
@@ -26079,6 +26222,7 @@ int main(int argc, char **argv)
                     MDTL(160); MDAT(g); ok=ok && strstr(g_msg,"There is nothing in the bucket.")!=0;
                     MDU(274,0,0); MDLIVE2(); MDTL(160); MDAT(g); r3=md_pack_find(a,160); ok=ok && strstr(g_msg,"You fill the bucket with water.")!=0 && g_ow.inv[r3].tile==basetile(160)+1;
                     MDU(86,0,0); MDLIVE2(); MDTL(160); MDAT(g); r3=md_pack_find(a,160); ok=ok && strstr(g_msg,"The wooden crate is all wet.")!=0 && g_ow.inv[r3].tile==basetile(160);
+                    dbg_num("MD sfx bucket splash=", MDFX_AT(0)==101);
                     g_ow.inv[r3].tile=(uint16_t)(basetile(160)+2); MDTL(160); MDAT(g); ok=ok && strstr(g_msg,"Dump out the ice?")!=0 && g_next_verb=='E';
                     md_bucket_dump(); r3=md_pack_find(a,160); ok=ok && g_ow.inv[r3].tile==basetile(160);
                     dbg_num("MD use bucket=", ok);
@@ -26767,6 +26911,15 @@ int main(int argc, char **argv)
                   g_msg[0]=0; ok=ok && t>=0 && md_dream_step(&w)==1 && !g_mdd.on && w.px==ax0 && w.py==ay0 && g_nparty==np0 && strstr(g_msg,"You wake up.")!=0;
                   for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].owner==MD_DOWN) ok=0;
                   dbg_num("MD dream wake=", ok);
+                  { int e=g_anim_idx[0x6f], b0=g_md_belt, okb;               /* the belt (md_dream.md §4a): 8, 4, 2, 1 ticks a frame */
+                    g_md_belt=0; g_msg[0]=0; md_belt_step(1);
+                    okb=e>=0 && g_anim_sh[e]==3 && g_anim_m[e]==0x18 && !strstr(g_msg,"faster");
+                    md_belt_step(1); okb=okb && g_anim_sh[e]==2 && g_anim_m[e]==0x0c && strstr(g_msg,"...faster!")!=0;
+                    md_belt_step(1); md_belt_step(1); md_belt_step(1); okb=okb && g_md_belt==4 && g_anim_sh[e]==0 && g_anim_m[e]==3 && ANIM_LAST(e)==3;
+                    md_area_belt(&w,(w.px+3)&255,w.py); okb=okb && g_anim_m[e]==0 && g_md_belt==4;
+                    for(int a=2;a<U6_MAX_ACTORS;a++) if(g_atile[a]!=0xffff && actor_objn(a)==391 && g_temp[a]){ g_atile[a]=0xffff; g_ahp[a]=0; g_temp[a]=0; }
+                    dbg_num("MD dream belt faster=", okb);
+                    if(e>=0){ g_anim_sh[e]=1; g_anim_n[e]=g_anim_m[e]=6; } g_md_belt=(uint8_t)b0; build_blocked(); g_msg[0]=0; }
                   k=0; md_dream_enter(&w,0,1,0); while(g_scene && k++<40) se_scene_key();   /* the dreamstuff, the pod, the crystal */
                   { int hx=(w.px+1)&255, hy=w.py, h=temp_obj_new(455,0,hx,hy,1), d=-1, in=-1, gun=-1, dsl=0, ds2, c2, s2=-1, p, f70=g_cg.talk_flags[70];
                     g_md_berry[1][0]=0; g_msg[0]=0; (void)md_use_map(h); ok=strstr(g_msg,"You lack the mental power to affect the dreamstuff hoard.")!=0;
@@ -26821,9 +26974,11 @@ int main(int argc, char **argv)
                     ok=md_obj_on(106,170,-1)<0 && md_is_canal(world_tile(&w,106,170)) && md_obj_on(107,170,-1)<0;
                     c2=temp_obj_new(410,0,106,170,0); build_blocked(); g_cg.talk_flags[118]=(uint8_t)(f118|0x60); g_msg[0]=0; md_car_lands(&w,c2,105,170);
                     dbg_num("MD vehicle car splash=", ok && c2>=0 && !g_wobj[c2].alive && strstr(g_msg,"Splash!!")!=0);
+                    dbg_num("MD sfx car splash=", MDFX_AT(0)==101);
                     c3=temp_obj_new(410,0,106,170,0); build_blocked(); g_cg.talk_flags[118]=(uint8_t)(f118&~0x60); g_msg[0]=0; md_car_lands(&w,c3,105,170);
                     s=obj_idx_at(107,170,416);
                     dbg_num("MD vehicle car crash=", ok && c3>=0 && !g_wobj[c3].alive && s>=0 && g_wobj[s].qty==1 && strstr(g_msg,"Crash!!")!=0);
+                    dbg_num("MD sfx car crash=", MDFX_AT(0)==100 && (!md_fx_on() || g_mdfx[14].key==0x60));
                     if(s>=0) obj_destroy(s); build_blocked(); }
                 {   int c=-1, np=0; int16_t pi[32]; uint16_t pxs[32], pys[32];       /* barge 127 at (108, 176) */
                     for(int i=0;i<(int)g_ow.nobjs&&np<32;i++){ const wobj_t*o=&g_wobj[i];
@@ -29260,7 +29415,7 @@ int main(int argc, char **argv)
                     else if (g_pending_verb=='J'){ if(a=='y'||a=='Y'||a=='n'||a=='N'){ g_pending_verb=0;   /* "Wilt thou come quietly?" */
                             if(a=='y'||a=='Y') arrest_yes(&w); else arrest_no(&w);
                             g_arrest_guard=-1; compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } redraw=1; }
-                    else if (g_pending_verb=='Z'){ if(a>='0'&&a<='9') sfx_play(38+(a-'0'),0); else { g_pending_verb=0; redraw=1; } }   /* MD's organ (md_use.md §3ah) */
+                    else if (g_pending_verb=='Z'){ if(a>='0'&&a<='9') md_sfx(38+(a-'0')); else { g_pending_verb=0; redraw=1; } }   /* MD's organ (md_use.md §3ah) */
                     else if (g_pending_verb=='B'){ if(md_setting_key(a)){ g_pending_verb=0; redraw=1; } }   /* a ray gun's `New setting` (§3aj) */
                     else if (g_pending_verb=='E'){ g_pending_verb=0; if(a=='y'||a=='Y') md_bucket_dump(); else g_md_bk_idx=g_md_bk_row=-1; redraw=1; }   /* `Dump out the ice?` (md_use.md §3ae) */
                     else if (g_pending_verb=='Q'){ g_pending_verb=0; g_msg[0]=0; redraw=1; if(a=='y'||a=='Y') break; }   /* Esc's question: any other key stays */
@@ -29319,7 +29474,8 @@ int main(int argc, char **argv)
                     if(far_) msgcat(0,"Not everyone is here."); else { solo_end(&w); msgcat(0,"Party mode"); compose_map(&w); draw_border_tiles(); draw_status(&w,ink); }
                     redraw=1; }
                 else if (a==0x08){ g_help_on=!g_help_on; msgcat(0,g_help_on?"Help on!":"Help off!"); redraw=1; }   /* Ctrl-H */
-                else if (a==0x18){ g_sfx_on=!g_sfx_on; music_save_pref(); msgcat(0,g_sfx_on?"Sound effects on":"Sound effects off"); redraw=1; }   /* Ctrl-X: the effects, a setting (sound_effects.md) */
+                else if (a==0x18){ g_sfx_on=!g_sfx_on; music_save_pref(); msgcat(0,g_sfx_on?"Sound effects on":"Sound effects off"); redraw=1;
+                    if(IS_MD){ if(g_sfx_on) md_fx_resume(); else se_sfx_stop_all(); } }   /* (MD's looped effect goes with them) */   /* Ctrl-X: the effects, a setting (sound_effects.md) */
                 else if (a==0x16){ msgcat(0,"Version 4.5"); redraw=1; }                                          /* Ctrl-V: the rules it follows */
                 else if (a==0x11||a==0x05){ g_show_inv=0; msgcat(0,"Exit to the desktop?"); g_pending_verb='Q'; redraw=1; }   /* Ctrl-Q, Ctrl-E */
                 else if (a==0x13){ g_show_inv=0; g_pending_verb=0; save_index_load(); g_save_menu=1; g_save_copy=0; save_detail(); redraw=1; }   /* Ctrl-S */
@@ -29507,6 +29663,7 @@ int main(int argc, char **argv)
                else if (mouse_moved) present_cursor();         /* bare mouse move: cheap cursor-only */
                Vsync(); }
         if (g_se_quake_roll){ g_se_quake_roll=0; if(!g_talking && !g_scene) se_tremor_roll(&w); }   /* SE's tremor, after the view is shown */
+        if (IS_MD && g_md_tune){ g_md_tune=0; md_sfx_tune((int)w.level); }        /* MD's organ (md_sound_effects.md §4) */
 #ifdef KEYPROF
         { uint32_t d=plat_ticks_200hz()-kp_it; if(d>=10){ char b[400]; int n=0;
             const char*lab[18]={"KP ms=", " key=", " foe=", " comp=", " full=", " map=", " bb=", " act=", " minute=", " pass=", " pick=", " walk=", " light=", " static=", " status=", " conv=", " bar=", " border="};

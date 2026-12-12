@@ -83,6 +83,25 @@ printer reads; the engine leaves it out), then: quality bits 0xc0 both set `It i
 else bit 0x80 `It is apparently locked.`; else the door 227 without talk flag bit 0x04 of actor 115, the Martian tower (DS:0x6f39 = 0x6ec6 + 115), or the
 closed door 179 without bit 0x10 there: `It has no power.` Nothing opens it by hand.
 
+**What opens them (the view builder 0x1eea8, each time the view is built; the engine: after each turn).** Each door
+227 while the underground power is on (actor 115's bit 0x04), and each closed door 179 while the surface power is
+on (0x10), not locked (quality bit 0x80), lying from 5 west and north of the party to 6 east and south. Its frame
+(0-3 shut, 4-7 moving, 8-11 open) has its facing in bit 1. The test for someone is the first actor on the tile, on
+the party's level, not dead (1c111):
+- Someone on the door: unless already open, it opens (frame 9 or 11), with the door's hiss (1fa9:afd,
+  md_sound_effects.md §4) when it is in view; it opens even out of view.
+- Otherwise "beside" is someone on either side of it across its facing: facing 0, the tiles north and south;
+  facing 2, east and west (DS:0xae, 0xb2, 0xb6, 0xba). In view only (1b99b: within 5 of the party across and 4
+  up and down, or one column further east for a double-width tile, one row further south for a double-height one),
+  each change with the hiss:
+  - shut, someone beside: it moves (frame 5 or 7);
+  - moving, nobody beside: it shuts (1 or 3);
+  - open, nobody beside: it moves (5 or 7).
+So a door half-opens as someone comes up to it, opens as they step onto it, stays open while they stand beside it,
+and closes behind them in two steps. The moving and open frames can be walked through (TILEFLAG), the shut ones
+not. Until 2026-12-11 the engine had no such opening, so these doors stayed shut. Test hooks: `MD door opens as you
+come`, `MD door locked stays`.
+
 ### 3d. The gate (rule 70: gate 181; handler 0x60c93)
 Locked (quality bit 0x80): `It is apparently locked.` Else by frame:
 
@@ -621,7 +640,7 @@ that organ. An organ with sheet music on the tile west of it: `Tocatta and Fugue
 tune (1fa9:c15). Without: `Press keys 1-0 to play -`, then each key 0-9 plays sound 38-47 (the key's code less
 10) and any other key ends (1fa9:2b5).
 
-The engine: MD's sound effects are not read yet (§3t): the sounds and the tune are its stand-ins.
+The engine plays the tune once the line is on the screen (md_sound_effects.md §4, §6).
 
 ### 3ai. The lens holder and the drill (rules 38 and 39)
 **The lens holder (rule 38, the tiffany lens 206 or the tracking motor 314 On a lens holder 202; 0x60678).** A tool
@@ -1031,9 +1050,8 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 - The ready routine DOS uses to put a light into a hand (2077:172c = 0x21e9c, md_combat.md §1) is read but
   the lights' handler does not call the engine's form of it yet: the engine only finds a
   free hand (no weight check, no message).
-- Sounds: the handlers' sound numbers (DOS's 1fa9:919) go to the engine's speaker effects, which are U6's
-  (sound_effects.md); MD's own table of effects is not read yet (with the music, item 13h), so a number U6 lacks
-  (the instruments' 52-55) plays nothing and one it has may not be MD's sound.
+- Sounds: the handlers' sound numbers (DOS's 1fa9:919) play MD's own effects (md_sound_effects.md, built
+  2026-12-11; before, they went to U6's speaker effects).
 - The pyre's fire is shown a moment on each burning tile (the engine's one-tile overlay); DOS draws the fire
   objects it creates and waits (26d3:104).
 

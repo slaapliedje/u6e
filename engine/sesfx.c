@@ -138,9 +138,12 @@ void sesfx_tick(void)
     for(int i=0;i<32;i++){ slot_t *s=&sl[i]; if(!s->used || (s->st->flags&0x04)) continue;
         if(--s->left>0) continue;
         g_fo->note_off(s->ch,s->key);
-        if(s->st->flags&0x02){ int g=s->st->glide;
-            if(s->key!=g){ s->key=(uint8_t)(s->key<g?s->key+1:s->key-1); g_fo->note_on(s->ch,s->key,s->st->vel); s->left=(int16_t)s->st->dur; continue; }
-            if(s->st->flags&0x08){ s->key=s->st->key; g_fo->note_on(s->ch,s->key,s->st->vel); s->left=(int16_t)s->st->dur; continue; } }
+        { int again=0;                                         /* the glide moves the key a step (at its end the key
+                                                                * starts over); 0x08 strikes again, glide or not (MD's
+                                                                * looped effects, rules/md_sound_effects.md §2) */
+          if(s->st->flags&0x02){ int g=s->st->glide; if(s->key!=g){ s->key=(uint8_t)(s->key<g?s->key+1:s->key-1); again=1; } else s->key=s->st->key; }
+          if(s->st->flags&0x08) again=1;
+          if(again){ g_fo->note_on(s->ch,s->key,s->st->vel); s->left=(int16_t)s->st->dur; continue; } }
         if(s->st->flags&0x01){ s->st++; step_start(s); }
         else { release(s->ch); slot_off(s); } }
 }
@@ -148,7 +151,11 @@ void sesfx_tick(void)
 /* ---- the PC speaker (§4.3): one voice; records of 16 words, run in 1/7680 s ticks ---- */
 static const uint16_t PT[48]={256,260,264,267,271,275,279,283,287,292,296,300,304,309,313,318,323,327,332,337,342,347,352,
     357,362,367,373,378,384,389,395,401,406,412,418,424,431,437,443,450,456,463,470,476,483,490,497,505};
+#if defined(U6E_ONLY_U6) || defined(U6E_ONLY_SE)
 #define SPK_MAX 40
+#else
+#define SPK_MAX 48                      /* MD.TIM item 2 has 42 records (SAVAGE.TIM's fewer) */
+#endif
 static int16_t rec[SPK_MAX][16]; static int nrec;
 static int8_t rch[16];                  /* the record each channel's last program chose (-1 none) */
 static struct { int on, ch, key, r, ingap; uint16_t F,W,P,S,T,rep,gcnt; int32_t scnt; int gate; uint16_t f; } sp;

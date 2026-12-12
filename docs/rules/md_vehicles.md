@@ -134,8 +134,8 @@ Each time the time routine runs with minutes passing (0x12b27, after its object 
 - The push's "free" test is the engine's push test (md_move.md); the walk's terrain test is the leader's.
 - The barge sweep runs once for each world turn with minutes passing (md_rest.md §10's turn), and for each step
   of a rest; the window is the egg window's (the engine's md_eggs_update keeps it).
-- The splash and crash effects (1fa9:be4, 1fa9:a8a: MD's own speaker sweeps) play nothing: MD's own effects are
-  not read (md_use.md §6). Sounds 12 and 13 go to the engine's effects as the handlers' do.
+- The splash and crash effects (1fa9:be4, 1fa9:a8a) are MD's own (md_sound_effects.md §4, built 2026-12-11), as
+  are sounds 12 and 13.
 - Object 441 (unnamed; two on level 4, at (98, 147) and (211, 178)) follows §1b and §2's frames; what it is was
   not read.
 
@@ -150,5 +150,5 @@ stays).
 
 ## Status
 2026-12-11: read and built (§1-§4); the 11 `MD vehicle` tests pass. Martian Dreams has no airship or balloon:
-none of its 1,024 object names nor any GAME.EXE string names one. Not yet as DOS: the splash and crash effects
-(md_deviations.md).
+none of its 1,024 object names nor any GAME.EXE string names one. The splash and crash effects built 2026-12-11
+(md_sound_effects.md); `MD sfx car splash` and `MD sfx car crash` check them.

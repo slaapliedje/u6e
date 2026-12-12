@@ -76,13 +76,16 @@ The dream machine (the panel's case 4, md_use.md §3ak; the dream levers 2 and 3
 ### 4a. What the step finds (md_levels.md's list; the step 0x17ee6)
 - **A dream teleporter (461)**: status & 0xe5 = 0: the plain kind: all temporaries removed and the move for scenes
   (md_levels.md §5) to (its quality, its quantity) on this level, in the mode of its frame; when an obelisk (292)
-  stands north of the party it is turned first (driver entry 4, 0.1 s). Otherwise the special kind (§5).
+  stands north of the party it flashes first: drawn as a red outline (mode 2, md_screen.md §2a) on the view, shown,
+  and held 0.1 s (238,300 counts). Otherwise the special kind (§5).
 - **462**: quality not 0: actor 0's whole object word becomes 319 for a female Avatar, 318 for a male one (frame 0);
   quality 0: actor 0's original word back (the far table of originals, entry 0).
 - **465**: its quality's low three bits, when not the turn already: the turn := that, sound 50, `You feel dizzy...`.
-- **Terrain 0x6f (the belt)**: each step onto it adds 1 to a count (at most 4); the belt tile's animation runs
-  faster (speed 4 - count, running 3 << that); from the second step on: `...faster!`. The count is not saved; the
-  areas 0x25 and 0x40 reset it.
+- **Terrain 0x6f (the belt)** (overlay 0x51aa3): each step onto it adds 1 to a count (DS:0x1e4a, at most 4); the
+  belt tile's animation entry (ANIMDATA's for tile 0x6f, found once: DS:0x1e48) gets the shift 4 - count and the mask
+  3 << that, so its four frames change every 8, 4, 2, then 1 ticks; from the second step on: `...faster!`. The count
+  is not saved and is 0 at the start; only the cliff (0x40, 0x52cc6) sets it to 0 again, then steps once. The move
+  into 0x25 (0x52bbe) stops the belt's animation (its mask 0) and keeps the count. Built 2026-12-11.
 
 ### 4b. Eggs and the rest
 Eggs do not announce creatures (md_eggs.md); R)est is refused (md_rest.md); the hour's checks skip actor 0
@@ -303,7 +306,6 @@ for a picture (SHOT.REQ).
 
 ## Status
 2026-12-11: built (§1-§11), `make check-md-use` passes; the panel seen in a dump (colour 7, the dream tiles, the
-berries, `HP:`). Not built (md_deviations.md): the belt's faster animation, the bull's screen shake (a pause
-only), the obelisk turning before a plain teleporter, the metal woman's actor-5 talk (§2 panel), the body's
+berries, `HP:`). Not built (md_deviations.md): the obelisk turning before a plain teleporter, the metal woman's actor-5 talk (§2 panel), the body's
 contents for the raised horse trader (57), the members kept in DOS's party list while dreaming (the engine shows
 a party of one to the talk scripts too). NOT YET compared with DOS on screen.

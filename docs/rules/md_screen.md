@@ -47,6 +47,22 @@ share, and MD's party list, status page, inventory, sky, levers and faces).
 As SE's: 11x11 tiles on the 16-px grid from (0,0); visible **x 8-167, y 16-159**; around it the frame's own
 pixels, and a 1-px black line (the frame's 255s) at x 7, x 168 and y 160.
 
+### 2a. Outlined things (the view builder 0x1eea8, 0x1f447; the VGA library SYSTEM.LZC item 0, entry +0x42)
+The view builder gives a thing in view a drawing mode from its status byte (DS:0x3266), each later test
+overriding an earlier one:
+- status 0x02 (invisible): mode 2, colour 12;
+- status 0x01 while the acting member (DS:0x4ea4 at DS:0x167a) has count B (the high nibble of the first byte of
+  its berry counts, DS:0x16b0: md_use.md §3af, the berry of "sensitivity to the feelings of objects") above 0:
+  mode 3, colour 9;
+- an actor (0-255) with status 0x04 (charmed): mode 1, colour 11.
+
+The mode is kept in the tile word's top bits (0x800 mode 1, 0x1000 mode 2, 0x1800 mode 3; the tile itself is the
+low 11 bits). A tile with a mode is drawn as an outline: each of its pixels of colour 0 (the black edging of the
+shapes) is drawn in the mode's colour, and every other pixel, its transparent ones included, is left as it was, so
+what lies under it shows through. A tile drawn in two halves (double width or height) has the mode on both.
+
+The same drawing, mode 2, is the obelisk's flash before a dream teleporter (md_dream.md §4a).
+
 ## 3. The sky (the top border's window, x 32-143, y 2-12)
 Read from GAME.EXE (0xf39a), drawn each time the clock moves:
 - party on level 2 or 3: the window filled with palette 7;

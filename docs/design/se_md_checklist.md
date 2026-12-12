@@ -149,6 +149,12 @@ list once SE's seams exist.
       their levers in the time routine with their load and the party; DOS's slips 19 and 20; 11 `MD vehicle`
       tests. MD has no airship or balloon (no such object or text). Next: the Avatar's death in the waking world
       (built the same day, 13e).
+      2026-12-11 (release work, the register's rows): the belt speeds up (md_dream.md §4a); MD's own sound effects
+      (rules/md_sound_effects.md: its table, the play call, the looped ambient effect chosen from what is in view,
+      the crash, splash, door hiss and organ tune, the shake). Found on the way and built: MD's sounds had gone to
+      U6's speaker effects; the powered doors never opened as people came near (md_use.md §3c), so they stayed
+      shut; the door lever played the wrong sound. DOS's slip 26 (the looped effect's record read from a dead
+      stack).
     - 13k. **Register.** MD's own deviations list, worked to zero (rules/md_deviations.md).
 
 ## Status
