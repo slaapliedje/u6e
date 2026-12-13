@@ -11,9 +11,9 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md items 4 and 6
 >                  disassembly stays outside the repo.
 > - References   : none
 > - Tools        : objdump -m i8086; LOOK.LZC for the names
-> - Validated by : `make combattest` (the tables and the rolls), `make check-se-use` (readying)
+> - Validated by : `make combattest` (the tables and the rolls), `make check-se-use` (readying; the queen's body, `SE queen body goes`)
 > - Confidence   : probable (read, not yet seen running)
-> - Last updated : 2026-12-11
+> - Last updated : 2026-12-12
 
 ## 1. Readying (0xf404)
 
@@ -194,6 +194,11 @@ The wound comes off the hit points; at 0 or below the actor dies (§3d).
 
   Any other kind with flag 0x2000, for actors 16 and up, leaves one blood (248, a random frame 0-2,
   temporary) on its tile. A temporary actor's slot is freed.
+- **The queen's body** (0x1a95a): when the victim leaves nothing (0x18764 returned 0) it is put away
+  (0xa5d:0x1c76), and if it is actor 54, the first Myrmidex queen object (328) on its tile (0xa5d:0x677,
+  kind, x, y) is deleted (0xa5d:0x1506). In the new game that object stands at (67,74) on level 1, quality
+  54, frame 3; its body fills the passage to the dark moonstone (§3g), which opens when she dies. Read
+  2026-12-12, after the bot found the passage still shut.
 - **The leader** falling is §3e.
 
 ### 3e. The leader falls (0x17a33, 0x27566, 0x8cb:0xc73)

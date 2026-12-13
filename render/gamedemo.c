@@ -12811,6 +12811,7 @@ static int se_die(int id,int temp,int*fr)
     if(r==2){ g_atile[id]=0xffff; g_ahp[id]=0; g_charm[id]=0; g_ally[id]=0; if(!temp) g_adead[id]=1; build_blocked(); return -1; }   /* a rider lost in open water */
     if(r==1){ int f0=0; if(id==11||id==31||id==47||id==55||!monster_remains(was,&f0)){   /* no entry: nothing left (the orchid's root over its bulb) */
         g_se_dl[id]=2; g_se_was[id]=(uint16_t)was; g_atile[id]=0xffff; g_ahp[id]=0; g_charm[id]=0; g_ally[id]=0; if(!temp) g_adead[id]=1;
+        if(id==54) for(int k=0;k<g_ow.nobjs;k++) if(g_wobj[k].alive&&g_wobj[k].obj_n==328&&g_wobj[k].x==x&&g_wobj[k].y==y){ obj_destroy(k); break; }   /* 0x1a95a: the queen's body goes (§3d) */
         build_blocked(); return -1; } }
     if(r==0){ int f=0, body=monster_remains(was,&f);
         if(f==255){ int b=basetile(was); f=(tile!=0xffff && b>0 && tile>=b && tile<b+64) ? tile-b : 0; }
@@ -28230,6 +28231,13 @@ int main(int argc, char **argv)
                     { int mi=persist_obj_new(147,0,x3,y3,0); if(mi>=0){ int half; g_wobj[mi].qty=20; build_blocked();
                         se_obj_wound(mi,10); half=g_wobj[mi].alive && !g_game_over; se_obj_wound(mi,10);
                         dbg_num("SE moonstone ends the game=", half && !g_wobj[mi].alive && g_game_over); g_game_over=0; } }
+                    { const int a=54; int qx=x3+2, qy=y3, ax=g_actx[a], ay=g_acty[a], az=g_actz[a];   /* 0x1a95a (se_combat.md §3d): the queen's body goes with her */
+                      uint16_t t0=g_atile[a], sw=g_se_was[a]; uint8_t h0=g_ahp[a], dl=g_se_dl[a], de=g_adead[a];
+                      int qi=persist_obj_new(328,3,qx,qy,a), other=persist_obj_new(328,3,qx+1,qy,a);
+                      g_actx[a]=(uint16_t)qx; g_acty[a]=(uint16_t)qy; g_actz[a]=(uint8_t)w.level; g_atile[a]=(uint16_t)(basetile(328)+4); g_ahp[a]=5; build_blocked();
+                      actor_wound(-1,a,10,0);
+                      dbg_num("SE queen body goes=", qi>=0 && other>=0 && !g_wobj[qi].alive && g_wobj[other].alive && g_ahp[a]==0);
+                      g_actx[a]=(uint16_t)ax; g_acty[a]=(uint16_t)ay; g_actz[a]=(uint8_t)az; g_atile[a]=t0; g_ahp[a]=h0; g_se_dl[a]=dl; g_se_was[a]=sw; g_adead[a]=de; build_blocked(); }
                     for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive && (j>=n0 || !al0[j])) obj_destroy(j);
                     for(int j=0;j<n0;j++) if(pl0[j]) se_rekind(&g_wobj[j],68,0);
                     memcpy(g_ahp,hp0,sizeof hp0); memcpy(g_adead,ad0,sizeof ad0); memcpy(g_lost,ls0,sizeof ls0); memcpy(g_actz,az0,sizeof az0);
