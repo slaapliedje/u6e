@@ -10656,7 +10656,9 @@ static int npc_at(const world_t*w,int x,int y)
 /* sync the roster's displayed HP from the live g_ahp[] after combat. */
 static void sync_party_hp(void){
     for(int i=0;i<g_nparty;i++){ int a=g_party[i].actor;
-        if(a>=0 && a<U6_MAX_ACTORS) g_party[i].hp=g_ahp[a]; }
+        if(a>=0 && a<U6_MAX_ACTORS){
+            if(IS_MD && a>0) g_amaxhp[a]=(uint8_t)se_max_hp(a);   /* MD: a member's most HP is worked out each time (7d1:64e), a level gained shows at once */
+            g_party[i].hp=g_ahp[a]; } }
 }
 
 /* nearest living party member (incl. the Avatar, actor 1) to (x,y); fills target
@@ -14123,7 +14125,8 @@ static int do_verb_count(world_t*w)
     return 1; }
 /* "How many?" comes first for a stack (usecode_use.md); 1 = it's asked */
 static int ask_count(int verb)
-{   if(!g_gl->asks_count||g_inv_sel<0||g_inv_sel>=g_ow.ninv||!is_stackable(g_ow.inv[g_inv_sel].obj_n)||g_ow.inv[g_inv_sel].qty<=1) return 0;
+{   if(!g_gl->asks_count||g_inv_sel<0||g_inv_sel>=g_ow.ninv||g_ow.inv[g_inv_sel].qty<=1) return 0;
+    if(!(IS_MD?md_counted(g_ow.inv[g_inv_sel].obj_n):is_stackable(g_ow.inv[g_inv_sel].obj_n))) return 0;   /* MD: DOS's 21 counted kinds (md_look.md §4) */
     g_count_verb=verb; g_mantra=5; g_inlen=0; g_inbuf[0]=0; g_msg[0]=0; msgcat(0,"How many? "); return 1; }
 /* physical mouse (line-A) -> our LOGICAL coords. The TT presents the 320x200 UI
  * 2x-vertically-doubled, centred in 320x480 (top band = 40px), so x is 1:1 and
@@ -18197,8 +18200,8 @@ static int md_takes_kind(int cn,int fr,int on,int held){
 static int md_move_to(world_t*w,int dx,int dy)
 {   int r=g_inv_sel; if(r<0||r>=g_ow.ninv) return 0;
     int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), own=g_ow.inv[r].owner?g_ow.inv[r].owner:1;
-    int id=(dx||dy)?npc_at(w,tx,ty):own, cnt=g_count&&g_count<g_ow.inv[r].qty?g_count:(g_ow.inv[r].qty?g_ow.inv[r].qty:1), n=0;
-    if(!g_count && !g_ow.inv[r].id && !is_stackable(g_ow.inv[r].obj_n) && g_ow.inv[r].qty>1) cnt=1;
+    int id=(dx||dy)?npc_at(w,tx,ty):own, cnted=md_counted(g_ow.inv[r].obj_n), n=0;
+    int cnt=cnted&&g_count&&g_count<g_ow.inv[r].qty?g_count:(g_ow.inv[r].qty?g_ow.inv[r].qty:1);   /* a thing not counted goes whole: its quantity is no count (md_move.md §3b) */
     if(md_hot(g_ow.inv[r].obj_n)) n=msgcat(0,"OUCH. It is very hot.\n");
     if(!se_here(w,own)){ msgcat(n,"\nThat person isn't here!"); return 0; }
     n=msgcat(n,"Where? ");
@@ -18212,7 +18215,7 @@ static int md_move_to(world_t*w,int dx,int dy)
           n=msgcat(n,"\n"); n=msgcat(n,nm); msgcat(n," is carrying too much already."); return 0; }
       if(cnt<g_ow.inv[r].qty){ g_add_to=id; g_cg.player_objq[g_ow.inv[r].obj_n<1024?g_ow.inv[r].obj_n:0]=(uint8_t)g_ow.inv[r].quality; inv_add_objn(g_ow.inv[r].obj_n,cnt); g_cg.player_objq[g_ow.inv[r].obj_n<1024?g_ow.inv[r].obj_n:0]=0; g_add_to=1; g_ow.inv[r].qty=(uint16_t)(g_ow.inv[r].qty-cnt); }
       else { invitem_t it=g_ow.inv[r]; int merged=0;
-          for(int k=0;k<g_ow.ninv;k++) if(k!=r && !it.id && !g_ow.inv[k].in && g_ow.inv[k].obj_n==it.obj_n && g_ow.inv[k].quality==it.quality && (g_ow.inv[k].tile==it.tile||is_stackable(it.obj_n)) && (g_ow.inv[k].owner?g_ow.inv[k].owner:1)==id){ g_ow.inv[k].qty=(uint16_t)(g_ow.inv[k].qty+it.qty); merged=1; break; }
+          for(int k=0;k<g_ow.ninv;k++) if(k!=r && cnted && !it.id && !g_ow.inv[k].in && g_ow.inv[k].obj_n==it.obj_n && g_ow.inv[k].quality==it.quality && (g_ow.inv[k].owner?g_ow.inv[k].owner:1)==id){ g_ow.inv[k].qty=(uint16_t)(g_ow.inv[k].qty+it.qty); merged=1; break; }
           if(merged) pack_row_take(r,it.qty?it.qty:1); else { g_ow.inv[r].owner=(uint8_t)id; g_ow.inv[r].in=0; g_ow.inv[r].seq=0; if(it.id) rows_rehome(it.id,id); } }
       g_verb_pts=5; return 1; } }
 static int md_move_into(world_t*w,int t)
@@ -18502,10 +18505,13 @@ static int md_h_buckets(int n){
     mdth_set_fr(ti,tr,fu); mdth_set_fr(ui,ur,0); return 1; }
 /* rule 74 (0x5ef47): the oxygenated air bottle On a body revives who it was (the revive routine 0x50500), On a
  * party member brings their hit points to their most; one bottle used either way */
+static int md_body_give(int a,int c);
 static int md_revive(int bi){
     const world_t*w=g_wp; int q=g_wobj[bi].quality, x=g_wobj[bi].x, y=g_wobj[bi].y;
     if(q>=16){ obj_destroy(bi); build_blocked(); return -1; }                      /* beyond help: the body is gone */
-    { int a0=g_ow.add_owner; g_ow.add_owner=(uint8_t)q; pack_takes_children(bi,0,0); g_ow.add_owner=(uint8_t)a0; }
+    for(int j=0;j<(int)g_ow.nobjs;j++){ wobj_t*c=&g_wobj[j];                    /* its things back: what was readied, readied (0x50500) */
+        if(c->alive||c->parent!=(uint16_t)bi||c->dirty==WOBJ_DIRTY_DESTROYED) continue;
+        if(!md_body_give(q,j)){ c->owned&=(uint8_t)~WOBJ_WASREADY; (void)md_body_give(q,j); } }   /* a place taken: into the pack */
     obj_destroy(bi);
     { uint16_t ex=g_aexp[q]; resurrect_actor(w,q,x,y); g_aexp[q]=ex; }             /* the rings around the body; no experience lost */
     g_ahp[q]=g_amaxhp[q]; if(q==1||is_party_member(q)) sync_party_hp();
@@ -21456,7 +21462,7 @@ static int md_wt_act(const world_t*w,int i,int wt)
 static int md_bot_door(const wobj_t*o){ if(o->obj_n!=152 && o->obj_n!=222 && o->obj_n!=421) return -1;
     int fr=((int)o->tile-basetile(o->obj_n))&3; if(o->quality&0x80) return 8+fr; return (g_tflags1[o->tile]&2)?4+fr:fr; }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .bot_door=md_bot_door, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=md_load_reset,
+    .on=&objs_md, .asks_count=1, .talk=md_talk, .bot_door=md_bot_door, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=md_load_reset,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -22242,7 +22248,7 @@ static int md_run_create(void)
 /* a made character for play (0x91c0-0x9208): level 4, 600 experience, hit points 24 x level + 2 x strength; a woman's
  * figure 0x158, a man's 0x157 (the frame kept), also into the two words at 0x16f1, 0x16f3; 0x15f2 = 20; made (0x1d28) */
 static void md_cc_apply(void)
-{   g_alevel[1]=4; g_aexp[1]=600; { int hp=(4*24+2*g_cc_str)&0xff; g_ahp[1]=g_amaxhp[1]=(uint8_t)hp; }
+{   g_astr[1]=(uint8_t)g_cc_str; g_alevel[1]=4; g_aexp[1]=600; { int hp=(4*24+2*g_cc_str)&0xff; g_ahp[1]=g_amaxhp[1]=(uint8_t)hp; }
     g_md_female=g_cc_gender?0:1;
     if(g_savetmpl && g_objlist_off>=0){ uint8_t *d=g_savetmpl+g_objlist_off;
         int wd=((d[0x402]|(d[0x403]<<8))&0xfc00)|(g_md_female?0x158:0x157);
@@ -26300,8 +26306,16 @@ int main(int argc, char **argv)
                     pack_take(a,324,999); pack_new(a,324,0,4);
                     if(q>=0){ x0=g_actx[q]; y0=g_acty[q]; z0=g_actz[q]; t0=g_atile[q]; hp0=g_ahp[q];
                       g_atile[q]=0xffff; g_ahp[q]=0; g_adead[q]=1;
-                      MDU(341,0,q); MDLIVE2(); g_inv_sel=md_pack_find(a,324); (void)md_use_pack(&w,324); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
+                      MDU(341,0,q); MDLIVE2();
+                      { int c1=persist_obj_new(44,0,ox,oy,0), c2=persist_obj_new(124,0,ox,oy,0);   /* its things: a rifle it had readied, oil it carried */
+                        if(c1>=0){ g_wobj[c1].alive=0; g_wobj[c1].parent=(uint16_t)g; g_wobj[c1].owned|=WOBJ_WASREADY; g_wobj[c1].qty=1; }
+                        if(c2>=0){ g_wobj[c2].alive=0; g_wobj[c2].parent=(uint16_t)g; g_wobj[c2].qty=5; } }
+                      for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[q][sl]=0;
+                      g_inv_sel=md_pack_find(a,324); (void)md_use_pack(&w,324); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
                       ok=strstr(g_msg," is revived!")!=0 && !g_wobj[g].alive && g_atile[q]!=0xffff && !g_adead[q] && g_ahp[q]==g_amaxhp[q] && pack_count(a,324)==3;
+                      { int rs=-1; for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[q][sl]==44) rs=sl;
+                        dbg_num("MD use air bottle readies again=", rs>=0 && pack_count(q,124)==5 && pack_count(q,44)==0);
+                        if(rs>=0) g_aready[q][rs]=0; pack_take(q,124,999); pack_take(q,44,999); }
                       g_actx[q]=(uint16_t)x0; g_acty[q]=(uint16_t)y0; g_actz[q]=(uint8_t)z0; g_atile[q]=(uint16_t)t0; g_ahp[q]=(uint8_t)hp0;
                       dbg_num("MD use air bottle revives=", ok); }
                     MDU(341,0,40); MDLIVE2(); g_inv_sel=md_pack_find(a,324); (void)md_use_pack(&w,324); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
@@ -26960,6 +26974,10 @@ int main(int argc, char **argv)
                 #undef MDU
               } }
             dbg_num("MD move prompt=", g_gl->to_word && !strcmp(g_gl->to_word,"Where? "));
+            { int n0=g_ow.ninv, s0=g_inv_sel, ok;                                      /* only DOS's counted kinds ask how many: clothes go whole (md_move.md §3b) */
+              inv_append(1,23,0,10); inv_append(1,124,0,5);
+              g_inv_sel=n0; ok=!ask_count('W'); g_inv_sel=n0+1; ok&=ask_count('W')==1; g_mantra=0; g_msg[0]=0;
+              g_ow.ninv=n0; g_inv_sel=s0; dbg_num("MD move counted asks=", ok && g_ow.ninv==n0); }
             { int fk=g_md_female, ok;                                                  /* the screen (md_screen.md) */
               g_md_female=0; ok=md_face_no(1)==1; g_md_female=1; ok&=md_face_no(1)==0 && md_face_no(0)==0; g_md_female=(uint8_t)fk;
               ok&=md_face_no(12)==0x51 && md_face_no(0xbf)<0 && md_face_no(2)==2;
@@ -26989,7 +27007,7 @@ int main(int argc, char **argv)
                     for(int k=0;k<g_mdc_tn;k++) sum=sum*31u+g_mdc_trace[k]; }
                 g_mdc_script=0; g_cc_gender=gk; memcpy(g_cc_name,nk,16);
                 dbg_num("MD fe tree=", ok && sum==0xac8134ebu);
-                if(g_savetmpl && g_objlist_off>=0){ uint8_t *d=g_savetmpl+g_objlist_off, kb[12]; int lv=g_alevel[1], ex=g_aexp[1], hp=g_ahp[1], mh=g_amaxhp[1], fe=g_md_female, cs=g_cc_str, cg=g_cc_gender; uint16_t at=g_atile[1];
+                if(g_savetmpl && g_objlist_off>=0){ uint8_t *d=g_savetmpl+g_objlist_off, kb[12]; int lv=g_alevel[1], ex=g_aexp[1], hp=g_ahp[1], mh=g_amaxhp[1], fe=g_md_female, cs=g_cc_str, cg=g_cc_gender, sa=g_astr[1]; uint16_t at=g_atile[1];
                     static const int OFF[12]={0x402,0x403,0x16f1,0x16f2,0x16f3,0x16f4,0x15f2,0x1d27,0x1d28,0,0,0};
                     for(int k=0;k<9;k++) kb[k]=d[OFF[k]];
                     g_cc_str=25; g_cc_gender=0; md_cc_apply();
@@ -26999,7 +27017,7 @@ int main(int argc, char **argv)
                     g_cc_str=130; g_cc_gender=1; md_cc_apply(); ok&=g_ahp[1]==(uint8_t)(96+260) && (d[0x402]&0xff)==0x57 && d[0x1d27]==0;   /* (DOS keeps the low byte) */
                     dbg_num("MD fe apply=", ok);
                     for(int k=0;k<9;k++) d[OFF[k]]=kb[k];
-                    g_alevel[1]=(int8_t)lv; g_aexp[1]=ex; g_ahp[1]=(uint8_t)hp; g_amaxhp[1]=(uint8_t)mh; g_md_female=(uint8_t)fe; g_atile[1]=at; g_cc_str=cs; g_cc_gender=cg; sync_party_hp();
+                    g_alevel[1]=(int8_t)lv; g_aexp[1]=ex; g_ahp[1]=(uint8_t)hp; g_amaxhp[1]=(uint8_t)mh; g_md_female=(uint8_t)fe; g_atile[1]=at; g_cc_str=cs; g_cc_gender=cg; g_astr[1]=(uint8_t)sa; sync_party_hp();
                     dbg_num("MD fe refuses=", !md_save_has_char() && (d[0x1d28]=1, md_save_has_char()) && (d[0x1d28]=kb[8], 1)); } }
             dbg_num("MD look counted=", md_counted(24) && md_counted(324) && !md_counted(80));
             dbg_num("MD join full=", ({ int np=g_nparty, r; while(g_nparty<MAXPARTY && g_nparty<6){ g_party[g_nparty].actor=(uint8_t)(100+g_nparty); g_nparty++; } r=vm_join(50); g_nparty=np; r==2; }));
