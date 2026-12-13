@@ -644,6 +644,32 @@ def seg_pindiro(p, kw):
     if 32 not in chiefs(p): p.issue('route', 'Inara\'s tribe did not join (flag %s)' % (p.g.flags().get(32),))
     set_close(p)
 
+SE_W = open(os.path.join(REF, 'TILEFLAG'), 'rb').read()[0x1000:0x1400]   # weights x10 by obj_n (tileflag.md), as the party's wt/lim
+
+def se_lighten(p, need=60):
+    """the Avatar laden (G)et takes into his pack: 'The total is too heavy.'): his heaviest things he does not use himself
+    go one by one to the companion with the most room, from beside it (M)ove reaches a member beside only, se_move.md
+    §5), until need more fits. Replaces U6's lighten in get_at (run.py), whose heavy list is U6's quest things"""
+    keep = {PINDE, TORCH, LIT_TORCH}
+    for _ in range(16):
+        me = next(m for m in p.g.state['party'] if m['id'] == 1)
+        if not me.get('lim') or me['wt'] + need <= me['lim']: return True
+        rows = [r for r in p.g.objects()[1] if r.get('own', 1) == 1 and not r.get('in', 0) and r['obj'] < 1024
+                and r['obj'] not in keep and 0 < SE_W[r['obj']] < 255]
+        if not rows: break
+        r = max(rows, key=lambda r: SE_W[r['obj']])
+        mates = [m for m in p.g.state['party'] if m['id'] != 1 and m['hp'] > 0 and m.get('lim') and m['lim'] - m['wt'] >= SE_W[r['obj']]]
+        if not mates: break
+        who = max(mates, key=lambda m: m['lim'] - m['wt'])['id']; a = p.actor(who)
+        if a and max(abs(a['x'] - p.nav.pos()[0]), abs(a['y'] - p.nav.pos()[1])) > 1:
+            try: p.walk(a['x'], a['y'], near=1)
+            except NavError as e: p.log('  lighten: to %d: %s' % (who, e)); break
+        show(p, 1); p.key('f10', 'shut the display')                   # the Avatar's pack listed, the display shut (as hand_over)
+        if not give_one(p, r['obj'], 1, who): break
+    p.log('  lighten: loads %s' % ' '.join('%d:%s/%s' % (m['id'], m.get('wt'), m.get('lim')) for m in p.g.state['party']))
+    me = next(m for m in p.g.state['party'] if m['id'] == 1)
+    return not me.get('lim') or me['wt'] + need <= me['lim']
+
 def give_one(p, obj_n, src, who):
     """M)ove one obj_n from member src's pack to member who (equipment.md §5 M)ove: the display's crosshair on it,
     Enter, 1 for a stack, the crosshair on the holder, Enter)"""
@@ -2094,6 +2120,7 @@ def main():
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
     p.heal_up = lambda frac=0.6, tries=8: invoke_heal(p, frac, tries)
+    import run; run.lighten = lambda p_: se_lighten(p_)               # get_at's 'too heavy': SE's own unloading
     if os.environ.get('SE_WATCH'):                                  # dev: the first key after which the roster no longer leads with the Avatar
         okey = g.key; seen = []
         def wkey(k, *a, **kw):
