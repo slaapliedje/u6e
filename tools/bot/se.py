@@ -471,6 +471,21 @@ def get_cloth(p):
             if get_at(p, cx, cy, 180): return True
     return False
 
+def tar_strips(p):
+    """the cloth strips (134) tarred at the first pit of the tar field the party can stand beside (se_use.md §5v)"""
+    for x, y in TARS:                                     # the first pit with a tile beside it the party can reach
+        try: p.walk(x, y, adj=True)
+        except NavError as e: p.log('  tar pit (%d,%d): %s' % (x, y, e)); continue
+        px, py = p.nav.pos()
+        if (x - px, y - py) in VDIR: break
+    else: p.issue('route', 'no tar pit reached'); return False
+    st = p.act('u', VDIR[(x - px, y - py)], 'the tar pit')
+    if asks_on(st):
+        rows = rows_of(p, 134, inside=0)
+        st = p.display_pick(rows[0]) if rows else st
+    p.log('  tar: %r' % st['msg'][-80:]); to_top(p)
+    return True
+
 def seg_grenades(p, kw):
     """gunpowder at the lab (the jars' powders into the mortar, ground), cloth cut to strips with the knife, the
     strips tarred at the tar field (se_use.md §5l, §5f, §5v). The pots are fired in Disquiqui (seg_jimmy)"""
@@ -489,18 +504,7 @@ def seg_grenades(p, kw):
         drop_here(p, 59)
     if count(p, 180) and not count(p, 134):
         use_on_pack(p, 44, 180, 'the knife on the cloth')
-    if count(p, 134):
-        for x, y in TARS:                                 # the first pit with a tile beside it the party can reach
-            try: p.walk(x, y, adj=True)
-            except NavError as e: p.log('  tar pit (%d,%d): %s' % (x, y, e)); continue
-            px, py = p.nav.pos()
-            if (x - px, y - py) in VDIR: break
-        else: p.issue('route', 'no tar pit reached'); return
-        st = p.act('u', VDIR[(x - px, y - py)], 'the tar pit')
-        if asks_on(st):
-            rows = rows_of(p, 134, inside=0)
-            st = p.display_pick(rows[0]) if rows else st
-        p.log('  tar: %r' % st['msg'][-80:]); to_top(p)
+    if count(p, 134) and not tar_strips(p): return
     p.log('  tarred strips %d, gunpowder %d' % (count(p, 191), count(p, 204)))
     if count(p, 191) < 3: p.issue('route', 'only %d tarred strips' % count(p, 191))
     p.walk(472, 398)                                          # back by the lab: the way south from the tar field swings far east and
@@ -1401,6 +1405,14 @@ def seg_where(p, kw):
     """dev: where the actors in SE_WHO (comma separated ids) stand"""
     for a in os.environ.get('SE_WHO', '3,8').split(','):
         p.log('  %s %s at %s' % (a, kw.get(int(a), ('?',))[0], p.g.where(int(a))))
+
+def seg_objs(p, kw):
+    """dev: the objects and actors near the party (within SE_R, default 10)"""
+    r = int(os.environ.get('SE_R', '10')); x, y = p.nav.pos()
+    for o in sorted(p.g.objects()[0], key=lambda o: (o['y'], o['x'])):
+        if max(abs(o['x'] - x), abs(o['y'] - y)) <= r: p.log('  obj %s' % {k: v for k, v in o.items() if k in ('obj', 'x', 'y', 'fr', 'q', 'i', 'name', 'st')})
+    for a in p.g.actors():
+        if max(abs(a['x'] - x), abs(a['y'] - y)) <= r: p.log('  actor %s' % a)
 
 def seg_doors(p, kw):
     """dev: the doors near the party, from a fresh pass map"""
@@ -2339,6 +2351,58 @@ def seg_drum(p, kw):
     p.log('  the drum at %s: %s' % (DRUM_AT, drum_built(p)))
     if not drum_built(p): p.issue('route', 'drum: no drum built')
 
+KURAK_FOOD, INTANYA = (411, 290), 33                                    # turnips and bananas by the waking hut; Kurak's shaman
+
+TAR_TREE = (450, 340)                                                   # a tree tile beside the tar field's first pit (SE's MAP)
+PLATE13_CLOTH = ((556, 314), (571, 297), (571, 332))                    # cloth (180) by plate 13 (the new game's object list)
+PLATE13_FOOD = (560, 305)
+
+def tree_torches(p, tree, want):
+    """a branch pulled from a tree tile (U)se on it from beside it, se_use.md §1) and a tarred strip on it, until want torches"""
+    while count(p, TORCH) < want and count(p, TARRED) > 0:
+        if count(p, BRANCH) == 0:
+            p.walk(tree[0], tree[1], adj=True); p.idle(); x, y = p.nav.pos()
+            if (tree[0] - x, tree[1] - y) not in VDIR: p.issue('route', 'not beside the tree %s: at %s' % (tree, (x, y))); return
+            st = p.act('u', VDIR[(tree[0] - x, tree[1] - y)], 'the tree'); p.log('  tree: %r' % st['msg'][-60:]); to_top(p)
+            if count(p, BRANCH) == 0: p.issue('route', 'no branch from the tree: %r' % st['msg'][-60:]); return
+        c = count(p, TORCH); use_on_pack(p, TARRED, BRANCH, 'a torch')
+        if count(p, TORCH) <= c: p.issue('route', 'no torch made'); return
+    p.log('  torches %d, tarred strips %d' % (count(p, TORCH), count(p, TARRED)))
+
+def seg_supply(p, kw):
+    """before the march: the Myrmidex caves are dark and long (453 steps to the queen; a lit torch burns about 200 turns,
+    se_use.md §5t) and resting there needs food (se_rest.md §4). Intanya heals the party (`heal`); food by Kurak and
+    plate 13; a cloth by plate 13 cut to strips with the knife, tarred at the tar field, and torches made from the
+    tree beside it (to Johann: the Avatar's hands will hold the black staff); then back to Drum Hill"""
+    if p.g.state['L'] != 0: p.issue('route', 'supply: not on the surface: L%d' % p.g.state['L']); return
+    food = lambda: sum(count(p, f) for f in FOODS)
+    hp = lambda: ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in p.g.state['party'])
+    def healed():
+        gather(p); provision(p, KURAK_FOOD, want=12, r=6)
+        daylight(p)                                                     # he sleeps 22:00-08:00 (SCHEDULE: worktype 0x91), no answer
+        for _ in range(600):
+            if 8 * 60 + 5 <= p.g.state.get('min', 720) < 21 * 60: break
+            p.key('space', 'waiting for Intanya to wake')
+            if p.g.state.get('foes'): p.fight()
+        r = say(p, INTANYA, ['heal']); p.log('  Intanya: %r' % r[-160:])
+        if any(m['hp'] < 0.9 * m['max'] for m in p.g.state['party']): raise NavError('not healed: %s' % hp())
+    retried(p, 'intanya', healed, tries=3)
+    p.log('  party: %s' % hp())
+    if count(p, TORCH) < 4 and not count(p, 180) and count(p, 134) < 4:
+        gather(p); via_hub(p, 13)
+        for at in PLATE13_CLOTH:
+            try:
+                if get_at(p, at[0], at[1], 180, tries=2): break
+            except NavError as e: p.log('  cloth at %s: %s' % (at, e))
+        if food() < 12: provision(p, PLATE13_FOOD, want=12, r=16)
+    if count(p, 180): use_on_pack(p, 44, 180, 'the knife on the cloth')
+    if count(p, 134): gather(p); tar_strips(p)
+    tree_torches(p, TAR_TREE, 4)
+    p.log('  supply: torches %d, tarred %d, pinde %d, food %d' % (count(p, TORCH), count(p, TARRED), count(p, PINDE), food()))
+    if count(p, TORCH) < 2: p.issue('route', 'supply: only %d torches' % count(p, TORCH))
+    if count(p, TORCH) and in_party(p, JOHANN): give_to(p, TORCH, JOHANN)
+    gather(p); p.walk(DRUM_AT[0], DRUM_AT[1] + 2, near=2)
+
 def seg_march(p, kw):
     """the march (se_walkthrough.md march): healed, the leader with the small bones (91), U)se the jungle drum: with
     every tribe's chief flag the scene, and the party goes to the Myrmidex caves (243,204) on level 1 (se_use.md §5r)"""
@@ -2355,7 +2419,65 @@ def seg_march(p, kw):
     p.log('  march: L%d %s' % (p.g.state['L'], p.nav.pos()))
     if p.g.state['L'] != 1: p.issue('route', 'march: not in the Myrmidex caves')
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, nahuatlaprep=seg_nahuatlaprep, gem=seg_gem, kotl=seg_kotl, kotlloot=seg_kotlloot, panel=seg_panel, drum=seg_drum, march=seg_march, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+QUEEN, QUEEN_AT, MOONSTONE, MOONSTONE_AT = 54, (67, 74), 147, (67, 67)   # the queen (328) is actor 54; her body fills (67-68, 73-74)
+QUEEN_FROM = (68, 77)                                                   # south of her, in the staff's range (7)
+
+def staff_ready(p):
+    p.g.objects(); return any(r['id'] == 1 and r['obj'] == BLACK_STAFF for r in p.g.ready)
+
+def queen(p):
+    return next((a for a in p.g.actors() if a['id'] == QUEEN and a['hp'] > 0 and (a['x'], a['y']) != (0, 0)), None)
+
+def seg_queen(p, kw):
+    """the Myrmidex queen (se_walkthrough.md queen): the Avatar readies the black staff, charged against drones and the
+    queen (range 7, 7 hits in 8: se_combat.md §3a), and strikes her (actor 54) from the south until she dies"""
+    if p.g.state['L'] != 1: p.issue('route', 'queen: not on level 1: L%d' % p.g.state['L']); return
+    if not count(p, BLACK_STAFF): p.issue('route', 'queen: no black staff'); return
+    if not staff_ready(p): swap_weapon(p, BLACK_STAFF)                  # the fire axe off first: `No place to put!`
+    p.log('  black staff readied: %s' % staff_ready(p))
+    if not staff_ready(p): p.issue('route', 'queen: the black staff would not ready'); return
+    def strike():
+        gather(p); p.heal_up(0.9); p.rest_if_hurt(0.8); light(p)
+        for r in range(40):
+            q = queen(p)
+            if not q: return
+            x, y = p.nav.pos()
+            if max(abs(q['x'] - x), abs(q['y'] - y)) > 6: p.walk(*QUEEN_FROM); p.idle(); continue
+            p.key('a', 'attack'); st = p.aim_fire(q['x'] - x, q['y'] - y, 'the queen')
+            p.log('  queen round %d: at (%d,%d) hp %d, %r' % (r, q['x'], q['y'], q['hp'], st['msg'][-80:]))
+            if p.g.state['party'][0].get('hp', 1) < 0.5 * p.g.state['party'][0].get('max', 1): p.heal_up(0.6)
+        if queen(p): raise NavError('the queen still lives: %s' % queen(p))
+    mates = tuple(m['id'] for m in p.g.state['party'] if m['id'] != 1)
+    p.brave = True                                                       # the caves have no healing: companions may fall, the Avatar must not
+    try: retried(p, 'queen', strike, tries=6, expect=mates)
+    finally: p.brave = False
+    p.log('  the queen: %s; party %s' % ('dead' if not queen(p) else queen(p), [m['id'] for m in p.g.state['party']]))
+    if queen(p): p.issue('route', 'queen: still alive')
+
+def seg_ending(p, kw):
+    """the dark moonstone (147) at (67,67), count 20, behind the queen: struck until it breaks, its scene, and the
+    ending (se_combat.md §3g; design/se_front_end.md: the game ends after the last page)"""
+    if queen(p): p.issue('route', 'ending: the queen lives'); return
+    def stone(): return [o for o in p.g.objects()[0] if o['obj'] == MOONSTONE and (o['x'], o['y']) == MOONSTONE_AT]
+    p.brave = True; gather(p); p.heal_up(0.9)
+    p.nav.refresh()                                                     # her body gone, the passage is open (se_combat.md §3d)
+    p.walk(MOONSTONE_AT[0], MOONSTONE_AT[1] + 1); p.idle()
+    x, y = p.nav.pos(); p.log('  by the stone: (%d,%d), stone %s' % (x, y, bool(stone())))
+    ended = False; p.expect_over = True                                # the stone's breaking ends the game: not an issue
+    for r in range(30):
+        try:
+            if not stone(): break
+            p.key('a', 'attack'); st = p.aim_fire(MOONSTONE_AT[0] - x, MOONSTONE_AT[1] - y, 'the dark moonstone')
+            p.log('  stone round %d: %r' % (r, st['msg'][-80:]))
+        except TimeoutError as e:
+            p.log('  stone round %d: no report (%s): the scene or the ending' % (r, e)); ended = True; break
+    if not ended and stone(): p.issue('route', 'ending: the stone stands after 30 rounds'); return
+    for k in range(18):                                                # the pages (at most 16), a shot of each, then its key
+        p.g.shot('se_ending%02d.png' % k); p.g.cmd('hatari-event keypress 0x39'); time.sleep(3)
+    p.ended = True                                                     # DOS quits after the last page: no more reports
+    p.log('  ending: report lost %s; shots se_ending*.png' % ended)
+
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, nahuatlaprep=seg_nahuatlaprep, gem=seg_gem, kotl=seg_kotl, kotlloot=seg_kotlloot, panel=seg_panel, drum=seg_drum, supply=seg_supply, march=seg_march, queen=seg_queen, ending=seg_ending, objs=seg_objs, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -2400,6 +2522,7 @@ def main():
             log('== segment %s' % s); ts = time.time()
             try: SEGS[s](p, kw)
             except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+            if getattr(p, 'ended', False): log('== %s: the game has ended (%.0fs)' % (s, time.time() - ts)); break
             far = far_members(p, 8) if s not in ('passmap', 'edges', 'where', 'gear', 'actors', 'state', 'follow', 'give', 'keys', 'reach') else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
             st = g.state
@@ -2408,7 +2531,7 @@ def main():
     finally:
         try:
             json.dump({str(k): v for k, v in p.transcripts.items()}, open(os.path.join(out, 'transcripts.json'), 'w'), indent=1)
-            g.shot('final.png')
+            if not getattr(p, 'ended', False): g.shot('final.png')
         finally: g.quit()
         log('run %.0fs, %d issues' % (time.time() - t0, len(p.issues)))
     return 1 if p.issues else 0
