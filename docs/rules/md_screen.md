@@ -133,6 +133,11 @@ Each view of the top box first fills it and draws two corner tiles over the fram
     (x 303; seen with `CMND`). The word comes from the member's combat mode (its worktype; the table DS:0x1a88 +
     2 x mode): 2 `CMND`, 4 `RANGE`, 6 `WILD`, 7 `FLEE`, 8 `ATTK`, 3 and 5 nothing. A member other than the Avatar
     with status-2 flag 0x80 (an egg's creature, a battle frenzy: md_combat.md) shows `WILD` whatever its mode.
+    A click on the box (a member other than the Avatar, GAME.EXE 0x23b2c, read 2026-12-12) steps the mode: one
+    up; above 8 it is 2, 3 becomes 4 and 5 becomes 7. So `CMND`, `RANGE`, `FLEE`, `ATTK` and round, as SE's
+    (se_screen.md); `WILD` (6) is never reached by the button. Until 2026-12-12 ours stepped U6's way, one up
+    from 2 to 8, through the two blank modes and `WILD` (found by the bot, which could not set its members' modes).
+    MDUSE self-test: `MD mode cycle`.
   - a thing whose tile is an animated slot (ANIMDATA) shows its frame of the moment: DOS animates by rewriting the
     slot in the tile set, so the panel draws whatever the slot holds. The pocket watch (obj 98, tile 616) is one:
     its slot is blank in the tile files and shows frames 416-423, the hands moving.

@@ -17052,7 +17052,7 @@ static void bot_report(const world_t*w)
         n=bot_put(n,":"); n=bot_num(n,g_amana[a]); n=bot_put(n,":"); n=bot_num(n,g_alevel[a]);
         n=bot_put(n,":"); n=bot_num(n,g_poison[a]?1:0); n=bot_put(n,":"); n=bot_num(n,g_aexp[a]);
         n=bot_put(n,":"); n=bot_num(n,actor_carried(a)); n=bot_put(n,":"); n=bot_num(n,(int32_t)g_astr[a]*20);   /* load and limit, tenths of a stone */
-        if(g_gl->cmode_name){ n=bot_put(n,":"); n=bot_num(n,g_cmode[a]); } }                                           /* SE: the combat mode (its worktype number); U6's line stays as it was (its length cuts the talk) */
+        if(g_gl->cmode_name || IS_MD){ n=bot_put(n,":"); n=bot_num(n,g_cmode[a]); } }                                  /* SE, MD: the combat mode (its worktype number); U6's line stays as it was (its length cuts the talk) */
     n=bot_put(n," msg="); n=bot_put(n,g_msg);
     if(g_talking){ n=bot_put(n," conv="); n=bot_put(n,g_transcript); }
     if(g_await_input||g_casting||g_mantra){ n=bot_put(n," typed="); n=bot_put(n,g_inbuf); }
@@ -21462,7 +21462,7 @@ static int md_wt_act(const world_t*w,int i,int wt)
 static int md_bot_door(const wobj_t*o){ if(o->obj_n!=152 && o->obj_n!=222 && o->obj_n!=421) return -1;
     int fr=((int)o->tile-basetile(o->obj_n))&3; if(o->quality&0x80) return 8+fr; return (g_tflags1[o->tile]&2)?4+fr:fr; }
 static const GameLayer gl_md = {
-    .on=&objs_md, .asks_count=1, .talk=md_talk, .bot_door=md_bot_door, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=md_load_reset,
+    .on=&objs_md, .asks_count=1, .cmode_next=se_cmode_next, .talk=md_talk, .bot_door=md_bot_door, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=md_load_reset,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -26974,6 +26974,9 @@ int main(int argc, char **argv)
                 #undef MDU
               } }
             dbg_num("MD move prompt=", g_gl->to_word && !strcmp(g_gl->to_word,"Where? "));
+            { int m=2, okm=g_gl->cmode_next!=0; static const uint8_t WANT[4]={4,7,8,2};   /* the mode button: CMND, RANGE, FLEE, ATTK (GAME.EXE 0x23b2c; md_screen.md §4) */
+              for(int k=0;k<4 && okm;k++){ m=g_gl->cmode_next(m); if(m!=WANT[k]) okm=0; }
+              dbg_num("MD mode cycle=", okm); }
             { int n0=g_ow.ninv, s0=g_inv_sel, ok;                                      /* only DOS's counted kinds ask how many: clothes go whole (md_move.md §3b) */
               inv_append(1,23,0,10); inv_append(1,124,0,5);
               g_inv_sel=n0; ok=!ask_count('W'); g_inv_sel=n0+1; ok&=ask_count('W')==1; g_mantra=0; g_msg[0]=0;
