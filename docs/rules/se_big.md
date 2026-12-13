@@ -13,9 +13,9 @@ Implemented by: /render gamedemo.c (`se_big_step`, `se_big_turn`, `se_big_carry`
 >   spawn 0x267cd, the reach 0x1be13 (its table distance 0x1bdc2).
 > - References   : none.
 > - Tools        : objdump (i8086) on the unpacked image; TILEFLAG/BASETILE read with our own dumpers.
-> - Validated by  : SEUSE self-test wants "SE big ..." (§9); NOT yet compared with DOS running.
+> - Validated by  : SEUSE self-test wants "SE big ..." (§9) and "SE queen stays" (§4); NOT yet compared with DOS running.
 > - Confidence   : probable (read from the code, not observed)
-> - Last updated : 2026-11-13
+> - Last updated : 2026-12-12
 
 ## 1. Which creatures
 
@@ -75,6 +75,12 @@ A step is in one of the eight directions. In order:
 5. The facing is set to the step's direction.
 
 ## 4. The enter test (0x13355)
+
+First (0x134cc, after the leader's own early pass): an actor whose kind is the Myrmidex queen (328), and actors 25
+(Fabozz, the stone head) and 35 (Katalkotl, the statue), never step: the test refuses every tile. The queen (actor
+54) so stays on her body's tile, the object 328 at (67,74) on level 1, which her death removes (se_combat.md §3d).
+Read 2026-12-12, after u6e's queen walked off her body (worktype 0x96 sends her to the nearest member) and died
+where nothing could be removed.
 
 Kinds of normal size are 282, 291, 292, 299, 301, 302, 307-326 and 336 and up. Any other kind (the creatures of
 §1, 283, 288, 296, 300, 327, 330-335 among them) may not step diagonally (329 excepted), and is tested on

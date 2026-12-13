@@ -17549,6 +17549,7 @@ static int se_wide_frame(int bt,int tile,int f)
 /* a step of a creature not of normal size (0x1693c, §3); -1 = an ordinary step */
 static int se_big_step(const world_t*w,int i,int d)
 {   int on=actor_objn(i), M=U6_SURFACE_TILES-1, x=g_actx[i], y=g_acty[i], nx, ny, px[2], py[2], n, big;
+    if(on==328||i==25||i==35) return 0;                           /* 0x134cc: the queen, Fabozz and Katalkotl never step (se_big.md §4) */
     if(on<=0||se_normal_size(on)||on==329) return -1;
     if(d&1) return 0;
     nx=(x+D8X[d])&M; ny=(y+D8Y[d])&M; n=se_big_probes(on,d>>1,nx,ny,px,py);
@@ -28235,6 +28236,8 @@ int main(int argc, char **argv)
                       uint16_t t0=g_atile[a], sw=g_se_was[a]; uint8_t h0=g_ahp[a], dl=g_se_dl[a], de=g_adead[a];
                       int qi=persist_obj_new(328,3,qx,qy,a), other=persist_obj_new(328,3,qx+1,qy,a);
                       g_actx[a]=(uint16_t)qx; g_acty[a]=(uint16_t)qy; g_actz[a]=(uint8_t)w.level; g_atile[a]=(uint16_t)(basetile(328)+4); g_ahp[a]=5; build_blocked();
+                      { int st=0; for(int d=0;d<8;d++) st|=try_dir(&w,a,d); st|=try_dir(&w,35,4)|try_dir(&w,25,4);   /* 0x134cc (se_big.md §4): she never steps, nor do Fabozz and Katalkotl */
+                        dbg_num("SE queen stays=", !st && g_actx[a]==(uint16_t)qx && g_acty[a]==(uint16_t)qy); }
                       actor_wound(-1,a,10,0);
                       dbg_num("SE queen body goes=", qi>=0 && other>=0 && !g_wobj[qi].alive && g_wobj[other].alive && g_ahp[a]==0);
                       g_actx[a]=(uint16_t)ax; g_acty[a]=(uint16_t)ay; g_actz[a]=(uint8_t)az; g_atile[a]=t0; g_ahp[a]=h0; g_se_dl[a]=dl; g_se_was[a]=sw; g_adead[a]=de; build_blocked(); }
