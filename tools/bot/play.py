@@ -70,10 +70,11 @@ class Player:
 
     def watch(self, st):
         """every report, dumps included: the Avatar's death (Lord British's resurrection, combat.md §3d)"""
-        if 'unending darkness' in st.get('msg', '').lower() and self.dead_k < 0:
+        m = st.get('msg', '').lower()
+        if ('unending darkness' in m or 'overcome by your wounds' in m) and self.dead_k < 0:   # U6 and SE; MD's fall (md_combat.md §3)
             self.dead_k = st['k']
             self.issue('death', 'the Avatar died; now L%d (%d,%d)' % (st['L'], st['X'], st['Y']))
-        elif 'unending darkness' not in st.get('msg', '').lower(): self.dead_k = -1
+        elif 'unending darkness' not in m and 'overcome by your wounds' not in m: self.dead_k = -1
         hp = {m['id']: m['hp'] for m in st.get('party', [])}
         for i, h in hp.items():                                      # a companion falls (combat.md §3d), in or out of a fight
             if i != 1 and h == 0 and self.hp_seen.get(i, 0) > 0 and i not in self.meant:

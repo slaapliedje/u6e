@@ -13,7 +13,7 @@ import json, os, shutil, signal, subprocess, sys, time
 from u6bot import Game
 from play import Player, keywords, SKIP_WORDS, Danger
 from nav import NavError
-from run import checkpoint as _checkpoint, restore as _restore, ckpt_dir, CKPT_FILES, ready, get_at, count, drop_here
+from run import checkpoint as _checkpoint, restore as _restore, ckpt_dir, CKPT_FILES, ready, get_at, count, drop_here, give_to, use_at
 from nav import VDIR, DIRV
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -646,19 +646,29 @@ def seg_pindiro(p, kw):
 
 SE_W = open(os.path.join(REF, 'TILEFLAG'), 'rb').read()[0x1000:0x1400]   # weights x10 by obj_n (tileflag.md), as the party's wt/lim
 
-def se_lighten(p, need=60):
+def tops(p, who, rows=None):
+    """member who's things not inside a container (SE refuses a 17th: se_move.md §5, `carrying too much`)"""
+    return [r for r in (rows if rows is not None else p.g.objects()[1]) if r.get('own', 1) == who and not r.get('in', 0) and r['obj'] < 1024]
+
+def things(p, who, rows):
+    """what SE counts against the 16: the pack's loose things and the readied ones (g.ready, read with rows)"""
+    return len(tops(p, who, rows)) + sum(1 for r in p.g.ready if r['id'] == who)
+
+def se_lighten(p, need=60, slots=1):
     """the Avatar laden (G)et takes into his pack: 'The total is too heavy.'): his heaviest things he does not use himself
     go one by one to the companion with the most room, from beside it (M)ove reaches a member beside only, se_move.md
     §5), until need more fits. Replaces U6's lighten in get_at (run.py), whose heavy list is U6's quest things"""
     keep = {PINDE, TORCH, LIT_TORCH}
+    fits = lambda me, all_: (not me.get('lim') or me['wt'] + need <= me['lim']) and things(p, 1, all_) + slots <= 16
     for _ in range(16):
-        me = next(m for m in p.g.state['party'] if m['id'] == 1)
-        if not me.get('lim') or me['wt'] + need <= me['lim']: return True
-        rows = [r for r in p.g.objects()[1] if r.get('own', 1) == 1 and not r.get('in', 0) and r['obj'] < 1024
-                and r['obj'] not in keep and 0 < SE_W[r['obj']] < 255]
+        me = next(m for m in p.g.state['party'] if m['id'] == 1); all_ = p.g.objects()[1]
+        if fits(me, all_): return True
+        worn = {r['obj'] for r in p.g.ready if r['id'] == 1}
+        rows = [r for r in tops(p, 1, all_) if r['obj'] not in keep and r['obj'] not in worn and 0 < SE_W[r['obj']] < 255]
         if not rows: break
         r = max(rows, key=lambda r: SE_W[r['obj']])
-        mates = [m for m in p.g.state['party'] if m['id'] != 1 and m['hp'] > 0 and m.get('lim') and m['lim'] - m['wt'] >= SE_W[r['obj']]]
+        mates = [m for m in p.g.state['party'] if m['id'] != 1 and m['hp'] > 0 and m.get('lim') and m['lim'] - m['wt'] >= SE_W[r['obj']]
+                 and things(p, m['id'], all_) < 16]
         if not mates: break
         who = max(mates, key=lambda m: m['lim'] - m['wt'])['id']; a = p.actor(who)
         if a and max(abs(a['x'] - p.nav.pos()[0]), abs(a['y'] - p.nav.pos()[1])) > 1:
@@ -668,7 +678,7 @@ def se_lighten(p, need=60):
         if not give_one(p, r['obj'], 1, who): break
     p.log('  lighten: loads %s' % ' '.join('%d:%s/%s' % (m['id'], m.get('wt'), m.get('lim')) for m in p.g.state['party']))
     me = next(m for m in p.g.state['party'] if m['id'] == 1)
-    return not me.get('lim') or me['wt'] + need <= me['lim']
+    return fits(me, p.g.objects()[1])
 
 def give_one(p, obj_n, src, who):
     """M)ove one obj_n from member src's pack to member who (equipment.md §5 M)ove: the display's crosshair on it,
@@ -2101,7 +2111,120 @@ def seg_yolaru(p, kw):
     p.log('  Apaton: %r' % (out[-1][-300:] if out else ''))
     if not fl() & SWORDS_RED: p.issue('route', 'Apaton did not take the swords (flags 0x%x, %d carried)' % (fl(), count(p, OBSIDIAN_SWORD)))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+METAL_HEAD, OAXTEPAC, HEAD_AT = 190, 44, (553, 527)        # Huitlapacti's treasure room (550-556,527-528), the new game's object list
+
+def seg_nahuatlaprep(p, kw):
+    """the Nahuatla city (se_walkthrough.md nahuatla prep): the metal head (190) from Huitlapacti's treasure room,
+    shut only by sliding doors (234, frames 5 and 7) that U)se opens (se_use.md §4); and Oaxtepac (44) in the prison:
+    `unit`, `gian` (the legends of the hidden city's way in)"""
+    arm(p); set_close(p)
+    if not count(p, METAL_HEAD):
+        via_hub(p, 11)
+        def fetch():
+            gather(p); p.rest_if_hurt(0.5)
+            if not get_at(p, *HEAD_AT, METAL_HEAD): raise NavError('no metal head at %s' % (HEAD_AT,))
+        retried(p, 'head', fetch)
+    p.log('  metal head: %d' % count(p, METAL_HEAD))
+    if not count(p, METAL_HEAD): p.issue('route', 'no metal head'); return
+    w = p.g.where(OAXTEPAC); p.log('  Oaxtepac at %s' % (w,))
+    if w and w[2] == p.g.state['L'] and max(abs(w[0] - p.nav.pos()[0]), abs(w[1] - p.nav.pos()[1])) <= 60:
+        try:
+            p.walk(w[0], w[1], near=3); p.log('  Oaxtepac: %r' % say(p, OAXTEPAC, ['unit', 'gian', 'gem'])[-200:])
+        except NavError as e: p.log('  Oaxtepac: %s' % e)
+
+GIANT_GEM, GEM_STAND, TRAP_DOOR_AT, HUB = 6, (170, 483), (192, 460), (184, 455)   # se_use.md §5d; the hub's plates 1-7
+
+def to_hub(p):
+    """to the hub (plates 1-7) by the nearest of plates 8-14, unless within 40 tiles of it"""
+    x, y = p.nav.pos(); d = lambda t: max(abs(x - t[0]), abs(y - t[1]))
+    if d(HUB) <= 40: return
+    q = min((q for q in PLATES if q >= 8), key=lambda q: d(PLATES[q])); hub(p, ((q, False),))
+
+def is_day(p): return 6 * 60 <= p.g.state.get('min', 720) < 19 * 60
+
+def daylight(p):
+    """night on the surface: R)est until sunrise (se_rest.md §2), or turns pass when it is refused: a member is "here"
+    for M)ove only on a tile seen (se_move.md §5), and the party's torches run out"""
+    for _ in range(3):
+        if is_day(p): return True
+        peace(p); st = p.key('r', 'rest'); p.log('  rest: %r' % st['msg'][-60:])
+        if 'sunrise' in st['msg']: p.g.type('y', enter=False); p.rest_out(); p.idle(); continue
+        p.idle()
+        for i in range(600):
+            p.key('space', 'waiting for day')
+            if p.g.state.get('foes'): p.fight()
+            if is_day(p): break
+    return is_day(p)
+
+def trap_open(p):
+    return any(o['obj'] == 160 and (o['x'], o['y']) == TRAP_DOOR_AT for o in p.g.objects()[0])
+
+def seg_gem(p, kw):
+    """Aiela's giant gem (6) on the gem stand at (170,483), U)sed from beside it: the clock runs on to noon and a trap
+    door (160) opens at (192,460) (se_use.md §5d), the way down to the Kotl city"""
+    if p.g.state['L'] == 0 and trap_open(p): return
+    if not count(p, GIANT_GEM): p.issue('route', 'no giant gem (%s)' % [(r['obj'], r.get('own')) for r in p.g.objects()[1] if r['obj'] == GIANT_GEM]); return
+    to_hub(p)
+    def place():
+        gather(p)
+        if not count(p, GIANT_GEM, 1):                                      # its holder looks for the stand around itself: to the Avatar
+            daylight(p); gather(p)                                          # first, all together (by the stand the others cannot follow);
+            head = count(p, METAL_HEAD) and not count(p, METAL_HEAD, 1)     # the gem weighs 10 stones; the metal head, for the Kotl city's
+            se_lighten(p, SE_W[GIANT_GEM] + (SE_W[METAL_HEAD] if head else 0), 2 if head else 1)   # statue below, goes too (in the dark
+            give_to(p, GIANT_GEM, 1)                                        # there a holder is not "here")
+            if head: give_to(p, METAL_HEAD, 1)
+            if not count(p, GIANT_GEM, 1): raise NavError('the gem stayed with %s' % [r.get('own') for r in rows_of(p, GIANT_GEM)])
+        p.walk(*GEM_STAND, adj=True)                                        # at night a member is "here" only seen
+        st = p.use_pack(GIANT_GEM)
+        p.log('  the gem: %r' % (st and st['msg'][-120:])); p.idle()
+        if trap_open(p) or not count(p, GIANT_GEM): return                # the scene clears the line and runs the clock to noon
+        if not st or 'place the gem' not in st['msg']: raise NavError('the gem: %r' % (st and st['msg'][-60:]))
+    retried(p, 'gem', place)
+    p.log('  trap door open: %s; the time %02d:%02d' % (trap_open(p), p.g.state.get('min', 0) // 60, p.g.state.get('min', 0) % 60))
+    if not trap_open(p): p.issue('route', 'gem: no trap door at %s' % (TRAP_DOOR_AT,))
+
+STATUE, STATUE_AT, YUNAPOTLI, KOTL_DOOR, KOTL_DOOR_AT = 247, (145, 138), 11, 161, (146, 137)
+
+def seg_kotl(p, kw):
+    """the Kotl city (se_walkthrough.md kotl): down the open trap door at (192,460) to level 3 (157,137); the metal
+    head (190) U)sed beside the headless statue (247) at (145,138): Yunapotli (11) joins (se_use.md §5s); then his
+    door (161) at (146,137) U)sed with him on screen slides open (§4)"""
+    arm(p); set_close(p)
+    if p.g.state['L'] == 0 and count(p, METAL_HEAD) and not count(p, METAL_HEAD, 1):   # to the Avatar up here, in daylight: below, a
+        daylight(p)                                                                     # holder in the dark is not "here"
+        if not gather(p): fetch(p, p.walk)                                              # (by the gem stand the others cannot follow)
+        se_lighten(p, SE_W[METAL_HEAD]); give_to(p, METAL_HEAD, 1)
+        p.log('  metal head with %s' % [r.get('own') for r in rows_of(p, METAL_HEAD)])
+    if p.g.state['L'] != 3:
+        if not trap_open(p): p.issue('route', 'kotl: the trap door at %s is shut' % (TRAP_DOOR_AT,)); return
+        def down():
+            gather(p); p.rest_if_hurt(0.6)
+            if not down_or_up(p, TRAP_DOOR_AT, 3): raise NavError('the trap door did not lead down')
+            light(p)
+        retried(p, 'kotl down', down)
+    if p.g.state['L'] != 3: p.issue('route', 'kotl: not on level 3: L%d' % p.g.state['L']); return
+    if not any(m['id'] == YUNAPOTLI for m in p.g.state['party']):
+        if not count(p, METAL_HEAD): p.issue('route', 'kotl: no metal head'); return
+        def head():
+            gather(p); p.rest_if_hurt(0.6); light(p)
+            if not count(p, METAL_HEAD, 1):                                  # the holder looks round itself: to the Avatar first
+                se_lighten(p, SE_W[METAL_HEAD]); give_to(p, METAL_HEAD, 1)
+                if not count(p, METAL_HEAD, 1): raise NavError('the metal head stayed with %s' % [r.get('own') for r in rows_of(p, METAL_HEAD)])
+            p.walk(*STATUE_AT, adj=True)
+            st = p.use_pack(METAL_HEAD)
+            p.log('  metal head: %r' % (st and st['msg'][-120:])); p.idle()
+            if not st or 'replace the statue' not in st['msg']: raise NavError('the metal head: %r' % (st and st['msg'][-60:]))
+        retried(p, 'statue', head)
+    joined = any(m['id'] == YUNAPOTLI for m in p.g.state['party'])
+    p.log('  Yunapotli in the party: %s' % joined)
+    if not joined: p.issue('route', 'kotl: Yunapotli did not join'); return
+    if any(o['obj'] == KOTL_DOOR and (o['x'], o['y']) == KOTL_DOOR_AT for o in p.g.objects()[0]):
+        gather(p)
+        st = use_at(p, *KOTL_DOOR_AT); p.log('  the door: %r' % (st and st['msg'][-140:])); p.idle()
+        if any(o['obj'] == KOTL_DOOR and (o['x'], o['y']) == KOTL_DOOR_AT for o in p.g.objects()[0]):
+            p.issue('route', 'kotl: door %s still shut: %r' % (KOTL_DOOR_AT, st and st['msg'][-60:]))
+
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, nahuatlaprep=seg_nahuatlaprep, gem=seg_gem, kotl=seg_kotl, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None

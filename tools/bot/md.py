@@ -16,7 +16,7 @@ from run import ckpt_dir, CKPT_FILES
 import se
 from se import restore, checkpoint, smoke, talk, keep_party, far_members, hazards, asks_on, peace, take_out, rows_of
 from run import get_at, count, use_at, give_to, ready
-from nav import VDIR
+from nav import VDIR, NavError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -93,7 +93,7 @@ def take(p, x, y, obj_n, tries=10):
         p.log('  %s aside: %r' % (top.get('name', ''), st['msg'][-40:])); p.idle()
     p.issue('get', 'no obj %d from (%d,%d): %r' % (obj_n, x, y, p.g.state['msg'][-120:])); return False
 
-GUNS = ((44, 1), (42, 2), (45, 3), (21, 1), (36, 1))    # rifle on the Avatar, revolver on Spector, the Belgian combine on Nellie (roster order);
+GUNS = ((44, 1), (42, 2), (45, 3), (42, 4), (21, 1), (36, 1))    # rifle on the Avatar, revolver on Spector, the Belgian combine on Nellie (roster order);
                                                         # the wool overcoat and work gloves worn against the cold (md_rest.md: freezing)
 
 def arm(p):
@@ -105,6 +105,43 @@ def arm(p):
         if member > len(party) or (party[member - 1], obj) in have or not count(p, obj): continue
         ready(p, obj, member)
     p.g.objects(); p.log('  readied: %s' % sorted((r['id'], r['obj']) for r in p.g.ready))
+    supply(p); md_modes(p)
+
+AMMO = {41: (57,), 42: (57,), 43: (58,), 44: (59,), 45: (59, 58), 46: (60,), 47: (63,), 48: (64,)}   # md_combat.md §3: what each gun fires
+RANGE_MODE, ATTK_MODE = 4, 8                            # MD's modes CMND 2, RANGE 4, WILD 6, FLEE 7, ATTK 8 (MD_CMODE)
+
+def loaded(p, who):
+    """member who has a readied gun and its rounds in its own pack (md_combat.md §3: looked for there, not readied)"""
+    rows = p.g.objects()[1]                             # one dump: it also fills p.g.ready
+    guns = [r['obj'] for r in p.g.ready if r['id'] == who and r['obj'] in AMMO]
+    return any(r['obj'] in AMMO[g] and r.get('own', 1) == who for g in guns for r in rows)
+
+def supply(p, keep=10):
+    """each member with a readied gun and no rounds for it gets half of the most anyone else carries (M)ove asks how
+    many of a counted kind, md_move.md §3b): a companion in RANGE without rounds only says it has no ranged weapon"""
+    p.g.objects()
+    for m in p.g.state['party']:
+        who = m['id']
+        if who == 1 or loaded(p, who): continue
+        for g in [r['obj'] for r in p.g.ready if r['id'] == who and r['obj'] in AMMO]:
+            for a in AMMO[g]:
+                rows = sorted((r for r in p.g.objects()[1] if r['obj'] == a and r.get('own', 1) != who and not r.get('in', 0)
+                               and (r['qty'] or 1) > keep), key=lambda r: -(r['qty'] or 1))
+                if not rows: continue
+                n = (rows[0]['qty'] or 1) // 2
+                p.idle(); p.key('m', 'move'); st = p.display_pick(rows[0])
+                if st is None: p.idle(); continue
+                if 'How many' in st['msg']: p.g.type(str(n))
+                st = p.aim_at(who, 'to %d' % who); p.idle()
+                p.log('  %d rounds (%d) to %d: %r' % (n, a, who, st['msg'][-40:]))
+                if loaded(p, who): break
+            if loaded(p, who): break
+
+def md_modes(p):
+    """a companion with a loaded gun shoots (RANGE), the others close in (ATTK): one in RANGE with no rounds only stands
+    back saying it has no ranged weapon, and the sextellegers killed the party so at the trading post"""
+    p.g.objects()
+    se.set_modes(p, {m['id']: RANGE_MODE if loaded(p, m['id']) else ATTK_MODE for m in p.g.state['party'] if m['id'] != 1})
 
 def open_at(p, x, y, holder):
     """U)se the container holder at (x,y) to open it (md_use.md §3a): U)se takes the pile's top, so what lies on it is
@@ -189,11 +226,25 @@ def tent_spot(p, r=12):
         if p.nav.route(x, y, {(cx, cy)}, limit=5000) is not None: return cx, cy
     return None
 
+SHUN = (359, 360)          # sextellegers: a 35-point blow against members of 50-80 HP, and chaotic (md_combat.md §6's table)
+
+def shun_md(a): return a.get('on') in SHUN
+
+def md_hazards(p, r=6):
+    """the tiles within r of a living sextelleger: dear to walk through, not shut"""
+    return {((a['x'] + dx) % 1024, (a['y'] + dy) % 1024) for a in p.g.actors() if a['hp'] > 0 and shun_md(a)
+            for dx in range(-r, r + 1) for dy in range(-r, r + 1)}
+
 def walking_trees(p):
     """the tiles of the trees in view that walk (408 frame 3, impassable: a walking tree's, md_ai.md 0x17); they move
     with their creature, so the pass map never has them right"""
     if p.g.state['L'] != 0: return set()
     return {(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == 408 and o['fr'] == 3}
+
+def close_foes(p, r):
+    """the living hostiles within r tiles of a party member"""
+    acts = p.g.actors(); ids = {m['id'] for m in p.g.state['party']}; ms = [a for a in acts if a['id'] in ids]
+    return [a for a in acts if a.get('hostile') and a['hp'] > 0 and any(max(abs(a['x'] - m['x']), abs(a['y'] - m['y'])) <= r for m in ms)]
 
 def retreat(p, r=45):
     """walk out of the foes' reach (the tent is refused with a foe within 39 tiles, md_rest.md §2): the reachable tile
@@ -235,6 +286,9 @@ def md_rest(p, frac=0.5, why='hurt', force=False):
     hurt = [m for m in st['party'] if m['max'] and m['hp'] < m['max'] * frac]
     if (not hurt and not force) or p.g.state['L'] < 0: return False
     hurt = hurt or st['party']
+    if st['foes'] and close_foes(p, 2):                                # a flight with foes at the heels loses the trailing members:
+        if getattr(p, 'fighting', False): return False                 # those striking are fought first (every retreat re-arms the eggs it leaves,
+        p.fight(); st = p.g.state                                      # md_eggs.md §2); the rest are walked away from
     if st['foes'] and not retreat(p): return False
     if not rows_of(p, TENT): p.log('  rest: no tent'); return False
     peace(p)
@@ -268,6 +322,17 @@ def md_heal(p, frac=0.6, tries=8):
     hurt party on the surface within 120 tiles of him walks back; the number of heals (0: none to be had)"""
     hurt = [m for m in p.g.state['party'] if m['max'] and 0 < m['hp'] < m['max'] * frac]
     if not hurt or getattr(p, 'healing', False): return 0
+    if close_foes(p, 2):                                # a foe striking: the fight goes on (outside a fight, one starts: a flight
+        if getattr(p, 'fighting', False): return 0      # with it at the heels kills the trailing members)
+        for _ in range(3):                              # one on the rear beyond the Avatar's reach (fight() sees 8 tiles round
+            cf = close_foes(p, 2)                       # him): toward it until it is in reach, then the fight
+            if not cf: break
+            if not p.foes():
+                x, y = p.nav.pos(); f = min(cf, key=lambda a: max(abs(a['x'] - x), abs(a['y'] - y)))
+                try: p.nav.goto(f['x'], f['y'], near=1, max_steps=16, on_step=lambda s: bool(p.foes()))
+                except NavError as e: p.log('  to the foe on the rear (%d,%d): %s' % (f['x'], f['y'], e))
+            p.fight()
+        if close_foes(p, 2): return 0
     b = next((a for a in p.g.actors() if a['id'] == BLOOD), None); x, y = p.nav.pos()
     if p.g.state['L'] != 0 or not b or max(abs(b['x'] - x), abs(b['y'] - y)) > 120:
         return 1 if md_rest(p, frac, 'no doctor near') else 0
@@ -341,6 +406,7 @@ def get_oxium(p, want=40, each=6):
     while the thin air lasts, md_rest.md §11)"""
     for x, y in OXIUM_HOLES:
         if count(p, OXIUM) >= want: break
+        if on_tile(p, x, y, DIRT): uncover(p, x, y)
         if on_tile(p, x, y, HOLE) and not on_tile(p, x, y, OXIUM): search_at(p, x, y)
         for _ in range(3):
             if not on_tile(p, x, y, OXIUM) or not take(p, x, y, OXIUM): break
@@ -358,15 +424,96 @@ def seg_tradingpost(p, kw):
     if not (count(p, RUBBER_GLOVES) and count(p, PARKA)):
         t = on_tile(p, x, y, TRUNK)
         if t and t[0].get('fr') == 1: open_at(p, x, y, TRUNK)
-        for on in (RUBBER_GLOVES, PARKA):
-            if not count(p, on) and take(p, x, y, on): give_to(p, on, porter(p))
+        for on in (RUBBER_GLOVES, PARKA):                   # what lay above the gloves was pushed aside: found where it went
+            if count(p, on): continue
+            spots = [(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == on and max(abs(o['x'] - x), abs(o['y'] - y)) <= 1]
+            if take(p, *((x, y) if (x, y) in spots or not spots else spots[0]), on): give_to(p, on, porter(p))
     for on, what in ((RUBBER_GLOVES, 'rubber gloves'), (PARKA, 'arctic parka')):
         if not count(p, on): p.issue('route', 'tradingpost: no %s' % what)
-    get_oxium(p)
     p.log('  carried: %s' % ' '.join('%d:%s/%s' % (m['id'], m.get('wt'), m.get('lim')) for m in p.g.state['party']))
 
+STEP_LEVEL = (175, 163, 210, 178, 180, 197)    # the mine entrance and exit, the hole in the ice, the stairs, the chambers (md_levels.md §1)
+
+def level_changes():
+    """{(z, x, y)} of every tile a step onto changes the level (the new game's objects, build/objfind): kept off every
+    walk unless one is the goal. The stairs' four tiles (the upper row leads) all count"""
+    exe = os.path.join(ROOT, 'build', 'objfind')
+    if not os.path.exists(exe): subprocess.run(['make', '-C', ROOT, 'objfind'], check=True, capture_output=True)
+    out = subprocess.run([exe, REF] + [str(o) for o in STEP_LEVEL], check=True, capture_output=True, text=True).stdout
+    tiles = set()
+    for f in (l.split() for l in out.splitlines()):
+        if len(f) < 8 or f[7] != '-1': continue
+        on, x, y, z = int(f[0]), int(f[4]), int(f[5]), int(f[6])
+        tiles |= {(z, x - dx, y - dy) for dx in (0, 1) for dy in (0, 1)} if on in (178, 180) else {(z, x, y)}
+    return tiles
+
+def go_level(p, x, y, lv, what):
+    """walk onto the level change at (x,y), in party mode (md_levels.md §1): True when the party is on level lv"""
+    for k in range(3):
+        if p.g.state['L'] == lv: break
+        se.gather(p)
+        p.nav.refresh_if_stale(); px, py = p.nav.pos()                 # to a tile beside it the route reaches (the level changes are kept
+        side = [(x - dx, y - dy) for (dx, dy) in VDIR if p.nav.cost(x - dx, y - dy) is not None]   # off every route), then the step on
+        side.sort(key=lambda t: max(abs(t[0] - px), abs(t[1] - py)))
+        for t in side:
+            if max(abs(t[0] - px), abs(t[1] - py)) > 1 and p.nav.route(px, py, {t}) is None: continue
+            try:
+                if (px, py) != t: p.walk(*t)
+                p.idle(); se.gather(p); p.idle()
+                if p.nav.pos() != t: p.walk(*t); p.idle()
+                p.key(VDIR[(x - t[0], y - t[1])], what)
+            except NavError as e: p.log('  %s: by %s: %s' % (what, t, e)); continue
+            break
+        else: p.log('  %s: no tile beside (%d,%d) is reached' % (what, x, y))
+        p.idle()
+    ok = p.g.state['L'] == lv
+    p.log('  %s: L%d %s' % (what, p.g.state['L'], p.nav.pos()))
+    if ok: p.nav.refresh()
+    return ok
+
+COOTER, SHOVEL, DIRT, MAP, NOTE = 24, 66, 258, 150, 151
+COPRATES_IN, COPRATES_OUT, COOTER_AT = (844, 602), (92, 242), (93, 202)   # the entrance q15 -> (92,241) L1, its exit q16 back
+STASH = (800, 587)                                                      # a dirt pile on a hole holding the map 150
+
+def uncover(p, x, y):
+    """a hole under a dirt pile (Cooter's stash, the oxium holes): the shovel moves the pile off it (U)se On the pile
+    To an empty tile beside the digger: rule 15, md_use.md §3ab), which searches the hole: its things come out"""
+    for _ in range(3):
+        if not on_tile(p, x, y, DIRT): break
+        st = tool_on(p, SHOVEL, x, y, 'the shovel on the dirt pile')
+        if st and st.get('verb') == 'X':                                # "To -": a free tile beside the digger
+            px, py = p.nav.pos(); objs = p.g.objects()[0]; aim = None
+            for (dx, dy), d in VDIR.items():
+                t = (px + dx, py + dy)
+                if t != (x, y) and not any((o['x'], o['y']) == t for o in objs) and p.nav.cost(*t) is not None: aim = d; break
+            if aim: st = p.at(aim, 'the pile to'); p.log('  the pile to %s: %r' % (aim, st['msg'][-80:]))
+        p.idle()
+
+def dig_stash(p):
+    """Cooter's stash: uncovered, the map comes out and is taken"""
+    x, y = STASH; uncover(p, x, y)
+    if on_tile(p, x, y, HOLE) and not on_tile(p, x, y, MAP): search_at(p, x, y)
+    for _ in range(3):
+        if count(p, MAP) or not on_tile(p, x, y, MAP): break
+        take(p, x, y, MAP)
+    if not count(p, MAP): p.issue('route', 'cooter: no map from the stash at %s' % (STASH,))
+    else: give_to(p, MAP, 1)
+
+def seg_cooter(p, kw):
+    """the Coprates Chasma mine (md_walkthrough.md §1 cooter): Cooter (24) `rewa`, `map`, `stas`, `cach` (his stash is
+    buried; event 5 sends him home); the ammonoids by the way are fought; then the stash dug up for the power plant's map"""
+    arm(p)
+    if p.g.state['L'] == 0 and not go_level(p, *COPRATES_IN, 1, 'into the Coprates mine'): p.issue('route', 'cooter: no way into the mine'); return
+    w = p.g.where(COOTER); p.log('  Cooter at %s' % (w,))
+    out = p.talk_to(COOTER, ['rewa', 'map', 'stas', 'cach'], 'Cooter')
+    p.log('  Cooter: %r' % (out and [(k, r[-80:]) for k, r in out]))
+    if not out: p.issue('route', 'cooter: never reached Cooter')
+    if not go_level(p, *COPRATES_OUT, 0, 'out of the mine'): p.issue('route', 'cooter: no way out'); return
+    dig_stash(p)
+
 SEGS = dict(smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
-            oxium=lambda p, kw: get_oxium(p), rest=lambda p, kw: md_rest(p, 1.01, 'asked'))
+            cooter=seg_cooter, oxium=lambda p, kw: get_oxium(p), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
+            reach=se.seg_reach, passmap=se.seg_passmap)       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -384,11 +531,18 @@ def main():
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGHUP, stop)
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
-    p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p) if p.g.state.get('foes') else set()
+    p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: md_hazards(p) if p.g.state.get('foes') else set()
+    p.shun = None                                       # the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door)
     p.nav.moving_fn = lambda: walking_trees(p)
     p.walk_stop = lambda s: md_night(p, s)
-    keep_party(p); p.mark_stale = True; p.nav.lazy = True
+    keep_party(p); p.mark_stale = True; p.nav.lazy = True; p.nav.avoid |= level_changes()
     p.heal_up = lambda frac=0.6, tries=8: md_heal(p, frac, tries)
+    fight0 = p.fight
+    def fighting(*a, **k):
+        f0 = getattr(p, 'fighting', False); p.fighting = True
+        try: return fight0(*a, **k)
+        finally: p.fighting = f0
+    p.fight = fighting
     p.rest_if_hurt = lambda frac=0.5, hours=8: md_rest(p, frac)
     p.shoot_range = 5                                   # the rifle reaches 9 (md_combat.md §2): shoot what is on screen
     t0 = time.time()
