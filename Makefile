@@ -1101,7 +1101,7 @@ check-md-use: world-md $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	             'invisible thing hidden=1' 'berry C shows it red=1' 'look skips the invisible=1' 'berry B blue=1' 'charmed cyan=1' 'obelisk flash=1' 'time quake=1' 'time zero=1' 'wormsbane wilts=1' 'pod grows=1' 'steam jet=1' 'metal woman alone=1' 'metal woman full party=1' 'horse trader marked=1' 'horse trader saved=1' 'ending shape=1' 'save load clears=1' 'save refused needed=1' 'save refused historical=1' 'save refused combat=1' 'horse trader gear=1' 'door opens as you come=1' 'door locked stays=1' 'sfx ambient=1' 'sfx lever hiss=1' 'sfx bucket splash=1' 'sfx car splash=1' 'sfx car crash=1' \
 	             'rest combat=1' 'rest foes=1' 'rest too near=1' 'rest poisoned=1' 'rest berries=1' 'rest tent pitched=1' 'rest sunrise=1' 'rest until sunrise=1' 'rest heals=1' \
 	             'rest dream=1' 'rest dream keys=1' 'rest night=1' 'rest wake=1' 'rest hours=1' 'rest hours none=1' 'rest feels better=1' 'rest poison hurts=1' \
-	             'screen face numbers=1' 'screen face pictures=1' 'screen backdrops=1' 'screen hp colour=1' 'screen dolls=1' 'screen levers=1' 'screen watch ticks=1' 'fe tree=1' 'fe apply=1' 'fe refuses=1' 'tent in the way=1' 'tent not flat=1' 'air gasps=1' 'air oxium hourly=1' 'cold freezing=1' 'cold warm clothes=1' 'ice melts=1' 'radium poisons=1' 'radium in lead=1' \
+	             'screen face numbers=1' 'screen face pictures=1' 'screen backdrops=1' 'screen hp colour=1' 'screen dolls=1' 'screen levers=1' 'screen watch ticks=1' 'fe tree=1' 'fe apply=1' 'fe refuses=1' 'tent in the way=1' 'tent not flat=1' 'air gasps=1' 'air oxium hourly=1' 'load max hp=1' 'cold freezing=1' 'cold warm clothes=1' 'ice melts=1' 'radium poisons=1' 'radium in lead=1' \
 	             'ai foe chaotic=1' 'ai range away=1' 'ai 0xb airsquid=1' 'ai maw surfaces=1' 'ai leech drains=1' \
 	             'ai rockworm grows=1' 'ai rockworm pulls back=1' 'ai rockworm dies=1' 'ai maw takes tentacles=1' 'ai settles=1' 'ai stoker stokes=1' 'scene items=1' 'scene canals=1' 'scene lenses=1' 'scene other level=1' 'scene map=1' 'song day night=1' 'song combat below=1' 'song tide=1' 'dream enter=1' 'dream turn=1' 'dream teleporter area=1' 'dream death respawn=1' 'dream save=1' 'dream death wakes=1' 'dream wake=1' 'dream hoard=1' 'dream dreamstuff=1' 'dream dreamstuff wild=1' 'dream pod=1' 'dream crystal wakes=1' \
 	             'vehicle rail along=1' 'vehicle rail across=1' 'vehicle rail no track=1' 'vehicle barrow diagonal=1' 'vehicle walk push=1' 'vehicle walk refused=1' \
@@ -1117,7 +1117,7 @@ check-se-use: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	          --tos '$(TOS_FALC)' --harddrive $(BUILD)/se-use --auto 'C:\GAMEF.PRG' \
 	          --fast-forward on --run-vbls 15000 </dev/null 2>/dev/null | tr -d '\r' > $(BUILD)/se-use/console.txt
 	@grep -a "SE " $(BUILD)/se-use/console.txt
-	@for want in 'game==savage=1' 'combat forced=1' 'combat forced song 7=1' 'combat over fades to the place=1' 'combat over place playing=1' 'food qty after 1st eat=1' 'food alive after 2nd eat=0' 'food msg=1' 'cont child spilled=1' \
+	@for want in 'game==savage=1' 'fallen log both ways=1' 'combat forced=1' 'combat forced song 7=1' 'combat over fades to the place=1' 'combat over place playing=1' 'food qty after 1st eat=1' 'food alive after 2nd eat=0' 'food msg=1' 'cont child spilled=1' \
 	             'tree found=1' 'tree branch gained=1' 'tree msg=1' 'fire asks On=1' 'fire pot fired=1' 'fire pot msg=1' \
 	             'fire charcoal=10' 'fire basket burnt=1' 'fire burnt msg=1' 'fire nothing msg=1' \
 	             'usable crate=1' 'usable basket=0' 'hut door found=1' 'hut door shut blocks=1' 'hut door use msg ok=1' \
@@ -1498,10 +1498,12 @@ release:
 # player's memory: the dev build's test scenarios (~280 KB) had left a 4 MB Falcon 16 KB in play
 # (memory_streaming.md, 2026-12-08).
 .PHONY: bot-prg
-# Like the player's, one program per game: $(BUILD)/bot/gamef.prg plays U6, $(BUILD)/bot-se/gamef.prg SE.
+# Like the player's, one program per game: $(BUILD)/bot/gamef.prg plays U6, $(BUILD)/bot-se/gamef.prg SE,
+# $(BUILD)/bot-md/gamef.prg MD.
 bot-prg:
 	$(MAKE) BUILD=$(BUILD)/bot U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=U6 game-falcon
 	$(MAKE) BUILD=$(BUILD)/bot-se U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=SE game-falcon
+	$(MAKE) BUILD=$(BUILD)/bot-md U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=MD game-falcon
 
 clean:
 	rm -rf $(BUILD)

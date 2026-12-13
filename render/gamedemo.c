@@ -7872,6 +7872,13 @@ static void se_load_reset(void)
     sync_party_hp();
 }
 /* cloth strips' "On " (0x23c06, se_use.md §5p): bind a person's wounds */
+/* after a load (MD): a member's most hit points are worked out each time in DOS (7d1:64e, md_use.md §3s), never
+ * saved; the engine keeps them, so a load sets each member's by that rule (the saved HP is not its most) */
+static void md_load_reset(void)
+{
+    for(int i=1;i<U6_MAX_ACTORS;i++) if(member(i)) g_amaxhp[i]=(uint8_t)se_max_hp(i);
+    sync_party_hp();
+}
 static int se_strips_on(int id,int idx,int row,int n)
 {
     int a=g_se_on_actor, hx, hy; se_actor_xy(a,&hx,&hy);
@@ -9330,20 +9337,28 @@ static int se_tf1(const world_t*w,int32_t x,int32_t y)
             if(o->alive && o->x==x && o->y==y && o->tile<2048 && (g_tflags3[o->tile]&0x04)) return g_tflags1[o->tile]&0xf2; }
         return 0; }
     return g_tflags1[world_tile(w,x,y)]; }
+/* a tile's edges shut against a step (dx,dy): leaving through, or entering by, a side whose open bit is clear
+ * (movement_turns.md §4: west 0x10, south 0x20, east 0x40, north 0x80); a diagonal needs both of its sides */
+static int se_shut_out(int f,int dx,int dy){ return (dx<0&&!(f&0x10))||(dx>0&&!(f&0x40))||(dy<0&&!(f&0x80))||(dy>0&&!(f&0x20)); }
+static int se_shut_in(int f,int dx,int dy){ return (dx<0&&!(f&0x40))||(dx>0&&!(f&0x10))||(dy<0&&!(f&0x20))||(dy>0&&!(f&0x80)); }
+/* the step's two verdicts (GAME.EXE 0x13355): leaving cur and entering dst, both needed. The ground gives each; a
+ * forced object (tileflags3 bit 2) on dst makes entering pass, one on cur makes leaving pass, each but for its own
+ * edges (0x130f:0xc9c, 0xb53). Leaving wet ground always passes, and from it entering is the plain rule */
 static int se_terrain_step(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int32_t ny)
-{   int cur=se_tf1(w,cx,cy), dst=se_tf1(w,nx,ny), span=w->level?256:U6_SURFACE_TILES;
+{   int span=w->level?256:U6_SURFACE_TILES, M=span-1, fc=force_pass_at(cx&M,cy&M);
+    int cur=se_tf1(w,cx,cy), dst=se_tf1(w,nx,ny), gc=fc?g_tflags1[world_tile(w,cx,cy)]:cur;   /* gc: the ground here */
     int dx=(int)(((nx-cx)+span/2)&(span-1))-span/2, dy=(int)(((ny-cy)+span/2)&(span-1))-span/2;
-    if(force_pass_at(nx&(span-1),ny&(span-1))){                      /* onto a forced object: the ground's verdict is set aside
-        (0x130f:0xc9c sets the step passable); only the object's own edges, and a forced object's here, refuse it
-        (0x130f:0xb53): the bridge's end on wet shore is walked onto */
-        if((dst&2) && ((dx<0&&!(dst&0x40))||(dx>0&&!(dst&0x10))||(dy<0&&!(dst&0x20))||(dy>0&&!(dst&0x80)))) return 0;
-        if(force_pass_at(cx&(span-1),cy&(span-1)) && (cur&2) && ((dx<0&&!(cur&0x10))||(dx>0&&!(cur&0x40))||(dy<0&&!(cur&0x80))||(dy>0&&!(cur&0x20)))) return 0;
-        return 1; }
+    if(force_pass_at(nx&M,ny&M)){                                    /* onto a forced object: entering is its own edges' matter */
+        if((dst&2) && se_shut_in(dst,dx,dy)) return 0;
+        if(fc) return !((cur&2) && se_shut_out(cur,dx,dy));          /* off a forced object: its own edges */
+        if(gc&1) return 1;                                           /* off wet ground (a bridge's end on the shore) */
+        if(dx&&dy && ((gc|g_tflags1[world_tile(w,nx,ny)])&2)) return 0;   /* a diagonal from or over solid ground */
+        return !((gc&2) && se_shut_out(gc,dx,dy)); }                 /* off a bank only through its open edge */
     if(dst&4) return 0;
-    if(cur&1) return !(dst&2);                                       /* from wet ground: the plain rule */
-    if(dx&&dy) return !((cur|dst|se_tf1(w,nx,cy)|se_tf1(w,cx,ny))&2);  /* a diagonal: none of the four solid */
-    if((dst&2) && !(dst&(dx<0?0x40:dx>0?0x10:dy<0?0x20:0x80))) return 0;   /* in through its open edge */
-    if((cur&2) && !(cur&(dx<0?0x10:dx>0?0x40:dy<0?0x80:0x20))) return 0;   /* out through this one's */
+    if(gc&1) return !(dst&2) && !(fc && (cur&2) && se_shut_out(cur,dx,dy));   /* from wet ground: the plain rule */
+    if(dx&&dy) return !((gc|dst|se_tf1(w,nx,cy)|se_tf1(w,cx,ny))&2);  /* a diagonal: none of the four solid */
+    if((dst&2) && se_shut_in(dst,dx,dy)) return 0;                   /* in through its open edge */
+    if((cur&2) && se_shut_out(cur,dx,dy)) return 0;                  /* out through this one's (a forced object's own) */
     return 1; }
 static int se_can_enter(const world_t*w,int x,int y,int on){ return (monster_type_flags(on)&0x200)?se_swim_ok(w,x,y):-1; }   /* the swimmers (se_combat.md §4) */
 /* a member's look: a rider (307 at frame fr), or itself again */
@@ -17090,6 +17105,7 @@ static void bot_dump_objects(const world_t*w)
 static void bot_dump_pass(const world_t*w)
 {
     int span=(w->level==0)?U6_SURFACE_TILES:256; static uint8_t row[U6_SURFACE_TILES];
+    uint32_t t0=plat_ticks_ms(), t1, t2;                       /* each part's time on the @P line (the bot logs a slow dump) */
     plat_file f=plat_fcreate("BOTPASS.BIN"); if(f<0){ bot_flush(bot_put(0,"@P fail")); return; }
     static uint16_t hx[512], hy[512]; int nh=0;                 /* what hazard_check would hit: objects and fields that damage */
     for(int i=0;i<g_ow.nobjs && nh<512;i++){ const wobj_t*o=&g_wobj[i]; if(o->alive && o->tile<2048 && (g_tflags1[o->tile]&8)){ hx[nh]=o->x; hy[nh]=o->y; nh++; } }
@@ -17099,11 +17115,11 @@ static void bot_dump_pass(const world_t*w)
             row[x]=(uint8_t)((world_is_passable(w,x,y)?1:0)|((t>=0&&t<2048&&(g_tflags1[t]&8))?4:0)|(tile_is_water(w,x,y)?8:0)); }
         for(int k=0;k<nh;k++) if(hy[k]==y && hx[k]<span) row[hx[k]]|=4;
         for(int x=0;x<span;x++) if((row[x]&1) && ((g_on.cave&&obj_idx_at(x,y,g_on.cave)>=0)||(g_on.hole&&obj_idx_at(x,y,g_on.hole)>=0))) row[x]|=0x10;
-        if(w->level==5 || (w->level==0 && y-(int)w->py<=64 && (int)w->py-y<=64))   /* the balloon may fly here (wind.md §4); the surface only near the party (cost) */
+        if(g_on.balloon && (w->level==5 || (w->level==0 && y-(int)w->py<=64 && (int)w->py-y<=64)))   /* the balloon may fly here (wind.md §4); the surface only near the party (cost: a scan of every object per tile, ~90 s on the Falcon, so not in a game with no balloon) */
             for(int x=0;x<span;x++) if((w->level==5 || (x-(int)w->px<=64 && (int)w->px-x<=64)) && air_low_can_enter(w,x,y,-1)) row[x]|=0x20;
         plat_fwrite(f,row,span);
     }
-    plat_fclose(f);
+    plat_fclose(f); t1=plat_ticks_ms();
     /* BOTEDGE.BIN (a game with its own step rule, SE's open edges: movement_turns.md §4): one byte per tile, bit0..3 =
      * a step up / right / down / left from it is allowed, bit4..7 up-right / down-right / down-left / up-left (the
      * diagonals: SE's stepping stones need them, (986,415) to (987,414)) (world_step_ok: the ground both ways and dst's objects). The
@@ -17111,9 +17127,15 @@ static void bot_dump_pass(const world_t*w)
     if(w->terrain_step && (f=plat_fcreate("BOTEDGE.BIN"))>=0){
         static uint8_t raw[3][U6_SURFACE_TILES]; static const int8_t ddx[4]={0,1,0,-1}, ddy[4]={-1,0,1,0}; int m=span-1;
         for(int k=0;k<2;k++){ int yy=(k-1)&m; for(int x=0;x<span;x++) raw[k][x]=g_tflags1[world_tile(w,x,yy)]; }   /* rows -1, 0 (row r in slot (r+1)%3) */
-        for(int y=0;y<span;y++){ int yn=(y+1)&m;
+        const int WIN=160;                                   /* the full step test within WIN tiles of the party (a walk refreshes as it goes);
+                                                                beyond, the destination's plain passability: far banks read shut (cost: the
+                                                                whole surface took ~110 s on the Falcon, 93% of the dump) */
+        for(int y=0;y<span;y++){ int yn=(y+1)&m, dy0=((y-(int)w->py+span/2)&m)-span/2, nearrow=w->level!=0 || (dy0<=WIN && dy0>=-WIN);
             for(int x=0;x<span;x++) raw[(y+2)%3][x]=g_tflags1[world_tile(w,x,yn)];                 /* row y+1 into its ring slot */
             for(int x=0;x<span;x++){ uint8_t b=0, c=raw[(y+1)%3][x];
+                if(!nearrow || (w->level==0 && (((x-(int)w->px+span/2)&m)-span/2>WIN || ((x-(int)w->px+span/2)&m)-span/2<-WIN))){
+                    for(int d=0;d<4;d++) if(world_is_passable(w,(x+ddx[d])&m,(y+ddy[d])&m)) b|=(uint8_t)(1u<<d);
+                    row[x]=b; continue; }
                 for(int d=0;d<4;d++){ int nx=(x+ddx[d])&m, ny=(y+ddy[d])&m; uint8_t t=raw[(y+1+ddy[d])%3][nx];
                     int okd = ((c&3)||(t&6)||force_pass_at(nx,ny)) ? world_step_ok(w,x,y,nx,ny) : world_is_passable(w,nx,ny);   /* a forced tile (a bridge on water) by its own rule */
                     if(okd) b|=(uint8_t)(1u<<d); }
@@ -17124,13 +17146,15 @@ static void bot_dump_pass(const world_t*w)
                 row[x]=b; }
             plat_fwrite(f,row,span); }
         plat_fclose(f); }
+    t2=plat_ticks_ms();
     /* doors are patched in by a second pass over the objects (cheaper than a lookup per tile) */
     f=plat_fcreate("BOTDOOR.TXT");
     for(int i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i]; int fr=(o->alive&&g_gl->bot_door)?g_gl->bot_door(o):-1; if(fr<0) continue;
         int n=bot_put(0,""); n=bot_num(n,o->x); n=bot_put(n," "); n=bot_num(n,o->y);
         n=bot_put(n," "); n=bot_num(n,fr); g_bot_ln[n++]='\n'; if(f>=0) plat_fwrite(f,g_bot_ln,n); }
     if(f>=0) plat_fclose(f);
-    int n=bot_put(0,"@P done"); n=bot_kv(n,"L",w->level); n=bot_kv(n,"span",span); n=bot_kv(n,"forced",g_force_n); bot_flush(n);
+    int n=bot_put(0,"@P done"); n=bot_kv(n,"L",w->level); n=bot_kv(n,"span",span); n=bot_kv(n,"forced",g_force_n);
+    n=bot_kv(n,"ms_pass",(int)(t1-t0)); n=bot_kv(n,"ms_edge",(int)(t2-t1)); n=bot_kv(n,"ms_door",(int)(plat_ticks_ms()-t2)); n=bot_kv(n,"nobjs",(int)g_ow.nobjs); bot_flush(n);
 }
 
 
@@ -17321,11 +17345,12 @@ static int se_dying(int id,int temp)
     case 297: se_piece(body,fr+1,x+1,y,id,temp); break;
     default: if((f&0x2000) && id>=16 && !big) se_blood(x,y,0); }
     return body==0; }
-/* a tree falls northward (0x1a99b, 0x1a29f; se_combat.md §3f): its parts go, the fallen pieces lie, and whoever
+/* a tree falls northward (0x1a99b, 0x1a29f; se_combat.md §3f): its parts go, the fallen pieces lie (the trunk's foot
+ * on the tree's own tile: a log x, y-6..y forced passable lengthwise), and whoever
  * it falls on is pushed to the first free tile around (by column) and hurt 2-20, or with none crushed */
 static void se_fell(world_t*w,int oi)
 {   static const int16_t PART[3][3]={{264,-2,-1},{265,0,-2},{266,-2,-3}};
-    static const int16_t FALL[5][4]={{260,1,0,-2},{261,1,-1,-2},{261,5,1,-2},{261,9,1,-4},{262,3,1,-5}};
+    static const int16_t FALL[5][4]={{260,1,0,0},{261,1,-1,-2},{261,5,1,-2},{261,9,1,-4},{262,3,1,-5}};
     int x=g_wobj[oi].x, y=g_wobj[oi].y, M=((w->level==0)?U6_SURFACE_TILES:256)-1;
     obj_destroy(oi);
     for(int k=0;k<3;k++){ int j=obj_idx_at((x+PART[k][1])&M,(y+PART[k][2])&M,PART[k][0]); if(j>=0&&g_wobj[j].alive) obj_destroy(j); }
@@ -21426,8 +21451,12 @@ static int md_wt_act(const world_t*w,int i,int wt)
     case 0x99: case 0x9a: case 0x9b: case 0x9c: case 0x9d: case 0x9e: md_wt_coal(w,i,wt); return 1;
     case 0x82: case 0x83: case 0x84: case 0x85: case 0x90: case 0x94: case 0x96: return 0;   /* as U6 */
     default: pay(i,5); return 1; } }
+/* the bot's door list (bot_harness.md) for MD: the doors 152 and 222 and the closed hatch 421, which U)se turns
+ * (md_use.md §3b rule 44: the frame's bit 1 flips); shut = its tile blocks; locked = quality bit 0x80 */
+static int md_bot_door(const wobj_t*o){ if(o->obj_n!=152 && o->obj_n!=222 && o->obj_n!=421) return -1;
+    int fr=((int)o->tile-basetile(o->obj_n))&3; if(o->quality&0x80) return 8+fr; return (g_tflags1[o->tile]&2)?4+fr:fr; }
 static const GameLayer gl_md = {
-    .on=&objs_md, .talk=md_talk, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1,
+    .on=&objs_md, .talk=md_talk, .bot_door=md_bot_door, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=md_load_reset,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */
@@ -26899,6 +26928,8 @@ int main(int argc, char **argv)
                       dbg_num("MD air gasps=", okd);
                       md_hour_air(); okd=pack_count(1,131)==1 && !g_md_gasp[1]; g_msg[0]=0; md_hour_air(); okd=okd && !pack_count(1,131) && g_md_gasp[1] && strstr(g_msg," gasps for air!")!=0;
                       dbg_num("MD air oxium hourly=", okd);
+                      { int h=g_ahp[1], m=g_amaxhp[1]; g_ahp[1]=5; g_amaxhp[1]=5; md_load_reset();   /* a load: the most HP by the rule, not the saved HP */
+                        dbg_num("MD load max hp=", g_amaxhp[1]==2*g_astr[1]+24*g_alevel[1] && g_ahp[1]==5 && g_amaxhp[1]>5); g_ahp[1]=(uint8_t)h; g_amaxhp[1]=(uint8_t)m; sync_party_hp(); }
                       g_cg.talk_flags[16]=(uint8_t)tf16; g_md_gasp[1]=0;
                       if(w.level==0){ int hh=g_hour; memset(g_aready[1],0,sizeof rk); g_md_freeze[1]=0; g_ahp[1]=100; g_hour=23; g_msg[0]=0; md_member_tick();
                           dbg_num("MD cold freezing=", g_md_freeze[1] && strstr(g_msg," is freezing!")!=0 && g_ahp[1]<=100);
@@ -28142,15 +28173,15 @@ int main(int argc, char **argv)
                     tr=persist_obj_new(263,3,tx,ty,0); p1=persist_obj_new(264,3,(tx-2)&M,(ty-1)&M,0); c=se_beast_new(&w,(tx+1)&M,cy,296,0);
                     if(tr>=0 && p1>=0 && c>=0){ int f0, f4; g_wobj[tr].qty=5; g_ahp[c]=30; build_blocked();
                       se_obj_wound(tr,3); dbg_num("SE break tree count drops=", g_wobj[tr].alive && g_wobj[tr].qty==2);
-                      se_obj_wound(tr,4); f0=obj_idx_at(tx,(ty-2)&M,260); f4=obj_idx_at((tx+1)&M,(ty-5)&M,262);
+                      se_obj_wound(tr,4); f0=obj_idx_at(tx,ty,260); f4=obj_idx_at((tx+1)&M,(ty-5)&M,262);
                       dbg_num("SE break tree felled=", !g_wobj[tr].alive && !g_wobj[p1].alive && f0>=0 && f4>=0);
                       dbg_num("SE break tree hurts below=", g_ahp[c]<30);
-                      { static const int16_t FL[5][4]={{260,1,0,-2},{261,1,-1,-2},{261,5,1,-2},{261,9,1,-4},{262,3,1,-5}};
+                      { static const int16_t FL[5][4]={{260,1,0,0},{261,1,-1,-2},{261,5,1,-2},{261,9,1,-4},{262,3,1,-5}};
                         for(int k=0;k<5;k++){ int o=obj_idx_at((tx+FL[k][2])&M,(ty+FL[k][3])&M,FL[k][0]); if(o>=0) obj_destroy(o); } } }
                     if(c>=0){ g_atile[c]=0xffff; g_temp[c]=0; } build_blocked();
-                    tr=persist_obj_new(263,3,tx,ty,0); if(tr>=0){ int f0; g_wobj[tr].qty=5; build_blocked(); se_blast(tx,ty,0,0); f0=obj_idx_at(tx,(ty-2)&M,260);
+                    tr=persist_obj_new(263,3,tx,ty,0); if(tr>=0){ int f0; g_wobj[tr].qty=5; build_blocked(); se_blast(tx,ty,0,0); f0=obj_idx_at(tx,ty,260);
                       dbg_num("SE break grenade fells tree=", !g_wobj[tr].alive && f0>=0);
-                      { static const int16_t FL[5][4]={{260,1,0,-2},{261,1,-1,-2},{261,5,1,-2},{261,9,1,-4},{262,3,1,-5}};
+                      { static const int16_t FL[5][4]={{260,1,0,0},{261,1,-1,-2},{261,5,1,-2},{261,9,1,-4},{262,3,1,-5}};
                         for(int k=0;k<5;k++){ int o=obj_idx_at((tx+FL[k][2])&M,(ty+FL[k][3])&M,FL[k][0]); if(o>=0) obj_destroy(o); } } build_blocked(); } }
                   { int bp=persist_obj_new(127,0,x3,y3,0); if(bp>=0){ int pole; g_wobj[bp].qty=1; se_obj_wound(bp,5); pole=obj_idx_at(x3,y3,128);
                       dbg_num("SE break bamboo pole=", !g_wobj[bp].alive && pole>=0); if(pole>=0) obj_destroy(pole); build_blocked(); } }
@@ -28483,6 +28514,13 @@ int main(int argc, char **argv)
                     dbg_num("SE bridge side shut=", !world_step_ok(&w,530,241,531,241) && !world_step_ok(&w,531,241,532,241));
                     { int mx=0,my=0; g_mover=-1; int ok=npc_pathstep(&w,374,198,375,190,-1,-1,&mx,&my);   /* the followers' search walks the edges too */
                       dbg_num("SE follower path up the bank=", ok && g_pf_best==(190-198+PF_R)*PF_W+(375-374+PF_R)); }
+                    { int t=obj_idx_at(211,566,263), ok=t>=0, k;   /* Barrab's tree felled: a log x 211, y 560-566, walked both ways (0x1acb0) */
+                      if(ok){ se_fell(&w,t); for(k=559;k<567&&ok;k++) ok=world_step_ok(&w,211,k,211,k+1) && world_step_ok(&w,211,k+1,211,k);
+                        ok=ok && !world_step_ok(&w,211,564,210,564);
+                        { static const int16_t FL[5][4]={{260,1,0,0},{261,1,-1,-2},{261,5,1,-2},{261,9,1,-4},{262,3,1,-5}};
+                          for(k=0;k<5;k++){ int o=obj_idx_at(211+FL[k][2],566+FL[k][3],FL[k][0]); if(o>=0) obj_destroy(o); } }
+                        t=persist_obj_new(263,3,211,566,0); if(t>=0) g_wobj[t].qty=5; build_blocked(); }
+                      dbg_num("SE fallen log both ways=", ok); }
                     { int di=obj_idx_at(593,331,234), op=di>=0 && se_use_door(di); int32_t c=-1; int k=0;   /* Rafkin's hut: an opened door keeps its record */
                       int found=op && g_wobj[di].y==330 && rec_locate(di,&c,&k,0); if(op) se_use_door(di);
                       dbg_num("SE door opened keeps its record=", found); } }

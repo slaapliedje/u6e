@@ -216,8 +216,12 @@ without a word:
 - **the bamboo plant** (127) leaves a bamboo pole (128, temporary) on its tile; the plants on the map have
   a count of 0, so a blow does not cut them;
 - **a tree** (263, its parts 264 at (x-2, y-1), 265 at (x, y-2) and 266 at (x-2, y-3)) falls northward
-  (sound 31): fallen-tree pieces 260 frame 1 at (x, y-2), 261 frame 1 at (x-1, y-2), 261 frame 5 at
-  (x+1, y-2), 261 frame 9 at (x+1, y-4) and 262 frame 3 at (x+1, y-5), all lasting. Each actor on the tiles
+  (sound 31): fallen-tree pieces 260 frame 1 at (x, y) (the tree's own tile: 0x1acb0 passes the tree's x and y
+  unchanged), 261 frame 1 at (x-1, y-2), 261 frame 5 at (x+1, y-2), 261 frame 9 at (x+1, y-4) and 262 frame 3 at
+  (x+1, y-5), all lasting. Their cells on x (tiles 1088-1102 with tileflags3 bit 2, tileflags1 0xa2 or 0x00) make
+  one log from y-6 to y, walked both ways lengthwise: at Barrab's tree (211,566) it spans the gap at y 563-564 and
+  joins the bank lip (211,565), whose own north edge is shut. (Until 2026-12-12 this spec and the engine put 260
+  at (x, y-2): the log's foot left the lip uncovered and the party could cross north but never come back.) Each actor on the tiles
   it falls across (the 2 × 5 mask at DS:0x10af: x..x+1, y-6..y-2, all but (x, y-2)) is pushed to the first free tile around it (by column) and takes 2-20 (two rolls of
   1-10); with no free tile it takes all its hit points;
 - **the control panel** (222) and **the dark moonstone** (147) start scenes of the story (§3g);
