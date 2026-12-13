@@ -316,7 +316,7 @@ class Player:
                 turns += 1; continue
             if max(abs(dx), abs(dy)) <= 5 and self.attack_cast(f):          # a spell first while the mana and reagents last
                 turns += 1; continue
-            if max(abs(dx), abs(dy)) <= 1:
+            if max(abs(dx), abs(dy)) <= getattr(self, 'shoot_range', 1):   # (a bot with guns, MD's, shoots from where it stands)
                 self.key('a', 'attack')
                 if self.g.state['verb'] != 'A': self.issue('combat', 'A did not arm Attack- (verb=%r)' % self.g.state['verb']); break
                 st = self.aim_fire(dx, dy, 'attack %d' % f['id'])
@@ -324,7 +324,8 @@ class Player:
                 if 'not' in st['msg'].lower() and 'implemented' in st['msg'].lower(): self.issue('combat', 'attack: %r' % st['msg'])
             else:
                 path = self.approach_path(f)
-                if path: self.key(VDIR[(path[0][0] - x, path[0][1] - y)], 'close in')
+                step = (path[0][0] - x, path[0][1] - y) if path else None
+                if step in VDIR: self.key(VDIR[step], 'close in')
                 else: self.key('space', 'pass')
             turns += 1
             m = self.g.state['msg'].strip()
@@ -398,7 +399,7 @@ class Player:
                 break
             o = min(todo, key=lambda o: abs(o['x'] - x) + abs(o['y'] - y))
             if abs(o['x'] - x) + abs(o['y'] - y) != 1:                   # within r tiles: a short search tells (a full one takes 30 s)
-                self.nav.refresh(); S = self.nav.span
+                self.nav.refresh_if_stale(); S = self.nav.span
                 adj = {((o['x'] + dx) % S, (o['y'] + dy) % S) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))}
                 if self.nav.route(x, y, {t for t in adj if self.nav.cost(*t) is not None}, limit=20000) is None:
                     self.log('  loot at (%d,%d): out of reach' % (o['x'], o['y'])); skip.add(o['i']); continue
@@ -508,7 +509,8 @@ class Player:
         hours and no guard; returns the message after the camp, or None if nobody needed it"""
         st = self.g.state
         hurt = [m for m in st['party'] if m['max'] and m['hp'] < m['max'] * frac]
-        if not hurt or st['combat'] or st['foes']: return None
+        if not hurt or st['foes']: return None
+        if st['combat']: st = self.key('b', 'combat off')                 # (SE: a foe's blow forces it on, se_combat.md §3c; rest refuses it)
         self.create_food(); st = self.g.state
         hp0 = {m['id']: m['hp'] for m in st['party']}; st0 = st
         st = self.key('r', 'rest')
@@ -527,9 +529,7 @@ class Player:
             alive = [i for i, m in enumerate(st['party']) if m['id'] != 1 and m['hp'] > 0 and i + 1 < len(st['party'])]   # a digit up to the size less one (rest.md §7)
             g_ = max(alive, key=lambda i: st['party'][i]['hp']) + 1 if alive else 0
             st = self.g.type(str(g_), enter=False)
-        for _ in range(400):                                             # the camp runs on its own; wait it out
-            if not self.g.state['busy']: break
-            self.key('space', 'resting')
+        self.rest_out()
         hp1 = {m['id']: m['hp'] for m in self.g.state['party']}
         if (self.g.state['X'], self.g.state['Y']) == (307, 352) and (st0['X'], st0['Y']) != (307, 352):
             self.issue('death', 'the Avatar died in the camp at (%d,%d): %r' % (st0['X'], st0['Y'], self.g.state['msg'][:100]))
@@ -538,19 +538,41 @@ class Player:
         if risen: self.issue('rest', 'dead members %s rose by resting' % risen)
         return self.g.state['msg']
 
+    DREAM = {6: 'b', 8: 's'}    # SE's dream: the bear (B, J or M, then Enter; se_rest.md §6); MD's: the sword (B, H or S, one key; md_rest.md §8)
+
+    def rest_out(self):
+        """the camp runs on its own: wait it out; a member's dream (SE, MD) holds the night for its answer (its pages go
+        by in key(): cwait), answered for strength"""
+        for _ in range(400):
+            st = self.g.state
+            if st.get('mantra') in self.DREAM:
+                self.log('  dream (%d): %s' % (st['mantra'], st['msg'][-60:].replace('\n', '|')))
+                if st['mantra'] == 6: self.g.type(self.DREAM[6])
+                else: self.key(self.DREAM[8], 'the dream')
+                continue
+            if not st['busy']: break
+            self.key('space', 'resting')
+        return self.g.state
+
     def walk(self, tx, ty, **kw):
         """nav.goto, stopping to fight whenever foes come near; returns the final state"""
         ignore = 0; lv = self.g.state['L']                     # foes in view that cannot be reached
+        stop = getattr(self, 'walk_stop', None)                # a game's own reason to break off and go on (MD: night falls, camp)
+        broke = []
+        def stopped(s):
+            if stop is not None and stop(s): broke.append(1); return True
+            return False
         for _ in range(30):
             hit = lambda s: s['foes'] or ' hits ' in s['msg'] or ' kills ' in s['msg']   # a foe out of view can still strike the rear
             sneak = getattr(self, 'sneak', False)
             near = (lambda: [i for i in self.near_death() if i == 1]) if sneak else self.near_death   # sneaking: only the Avatar's own danger stops the walk
             if getattr(self, 'flee', False): near = lambda: []             # getting out (up a ladder): wounds don't stop it
             blocker = lambda bx, by: not sneak and any(a.get('hostile') and a['hp'] > 0 and (a['x'], a['y']) == (bx, by) for a in self.g.actors())
-            try: st = self.nav.goto(tx, ty, on_step=lambda s: (s['foes'] > ignore and not sneak) or (hit(s) and near()), on_block=blocker, **kw)
+            try: st = self.nav.goto(tx, ty, on_step=lambda s: stopped(s) or (s['foes'] > ignore and not sneak) or (hit(s) and near()), on_block=blocker, **kw)
             except NavError:
                 if not self.clear_chests(): raise
                 continue
+            if broke: broke.clear(); continue                            # (the game saw to it: walk on)
             if hit(self.g.state) and near():                             # under fire: heal and go on, or give up the walk
                 if not self.heal_up(): raise Danger('members %s near death, foes %d in view, no heal' % (near(), self.g.state['foes']))
                 continue
@@ -579,7 +601,7 @@ class Player:
         _, inv = self.g.objects()
         rows = sorted((r for r in inv if r.get('own', 1) == own and r.get('in', 0) == shown), key=lambda r: -r.get('seq', 0))
         k = next((i for i, r in enumerate(rows) if r.get('row') == row.get('row')), -1)
-        if k < 0: return None
+        if k < 0: self.log('  display_pick: %r not in its list (%d rows)' % (row.get('name'), len(rows))); return None
         st = self.g.state
         if not st.get('pf'): st = self.key('tab', 'the display')
         ids = [m['id'] for m in st['party']]
@@ -587,7 +609,9 @@ class Player:
         for _ in range(10):
             if st.get('sa') == own or st.get('sa') not in ids: break
             st = self.key('plus' if ids.index(own) > ids.index(st['sa']) else 'minus', 'the holder')
-        if st.get('sa') != own or st.get('ic', 0) != shown: return None
+        if st.get('sa') != own or st.get('ic', 0) != shown:
+            self.log('  display_pick: shows %s (ic %s, pf %s), wanted %d (ic %d)' % (st.get('sa'), st.get('ic'), st.get('pf'), own, shown))
+            return None
         nr = st.get('ir', 3)
         for _ in range(80):
             col, vr = (st['pfx'] - 248) // 16, (st['pfy'] - 32) // 16
@@ -629,5 +653,10 @@ class Player:
         if not rows: self.log('  use_pack %d%s: not loose in the pack (%s)' % (obj_n, ' ' + name if name else '', [(r['obj'], r.get('name'), r.get('in')) for r in inv if r['obj'] == obj_n])); return None
         self.key('u')
         st = self.display_pick(rows[0])
+        if st is None:                                          # once more from a fresh display (the verb and the display closed)
+            self.idle(); self.key('esc', 'close the display'); self.idle()
+            _, inv = self.g.objects()
+            rows = [r for r in inv if r['obj'] == obj_n and name in r.get('name', '').lower() and not r.get('in', 0)] or rows
+            self.key('u'); st = self.display_pick(rows[0])
         if st is None: self.issue('use', 'the display never picked %r (last %r)' % (rows[0].get('name'), self.g.state['msg'])); self.idle()
         return st

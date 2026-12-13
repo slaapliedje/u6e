@@ -188,6 +188,7 @@ class Game:
     def passmap(self):
         ep = os.path.join(self.hd, 'BOTEDGE.BIN')
         if os.path.exists(ep): os.remove(ep)                # written only by a game with its own step rule (SE)
+        t0 = time.time()
         for _ in range(3):                                   # the report can come before the dump's line (just after a restore): ask again
             self.key('f4', timeout=180)
             s = next((l for l in self.got if l.startswith('@P')), '')
@@ -195,8 +196,10 @@ class Game:
                 try: s = self.wait(lambda l: l.startswith('@P'), 10)
                 except TimeoutError: s = ''
             if 'span=' in s: break
+        self.pm_line = s
         m = re.search(r'span=(\d+)', s)
         if not m: raise RuntimeError('pass dump failed: ' + s)
+        self.pm_secs = time.time() - t0                       # (the caller logs a slow one)
         span = int(m.group(1)); data = open(os.path.join(self.hd, 'BOTPASS.BIN'), 'rb').read()
         doors = [tuple(map(int, l.split())) for l in open(os.path.join(self.hd, 'BOTDOOR.TXT')) if l.strip()]
         self.edges = bytearray(open(ep, 'rb').read()) if os.path.exists(ep) else None   # per tile: bit0..3 = a step up/right/down/left is allowed

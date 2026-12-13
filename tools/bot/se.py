@@ -32,9 +32,15 @@ def restore(p, name):
         for f in CKPT_FILES: shutil.copyfile(os.path.join(d, f), os.path.join(p.g.hd, f))
     _restore(p, name)
 
+def peace(p):
+    """combat mode off: a foe's landing blow forces it on (se_combat.md §3c), and while it is on solo, R)est and S)ave
+    are refused ('Not in combat mode!', se_save.md, se_rest.md §1)"""
+    if p.g.state.get('combat'): p.key('b', 'combat off'); p.log('  combat mode was on: off')
+
 def checkpoint(p, hd, out, name):
     """run.checkpoint, made sure: a stray key ('1' with the slot page not open puts the Avatar alone) is undone and
     the save tried again; an issue if it never says saved"""
+    p.idle(); peace(p)
     for t in range(3):
         _checkpoint(p, hd, out, name); msg = p.g.state['msg']
         if 'saved' in msg.lower(): return True
@@ -250,7 +256,7 @@ def off_cave(p):
     lv = p.g.state['L']; party = p.g.state['party']
     on = [(k, a) for k, m in enumerate(party) for a in p.g.actors() if a['id'] == m['id'] and a['id'] != 1 and (lv, a['x'], a['y']) in p.nav.avoid]
     if not on: return
-    home = p.nav.pos(); p.idle(); p.log('  on the cave tile: %s' % [(a['id'], a['x'], a['y']) for _, a in on])
+    home = p.nav.pos(); p.idle(); peace(p); p.log('  on the cave tile: %s' % [(a['id'], a['x'], a['y']) for _, a in on])
     try:
         for k, a in on:
             st = p.key(str(k + 1), 'solo'); p.solo = True
@@ -270,16 +276,18 @@ def fetch(p, walk, r=4, only=None):
     if only is not None: far &= set(only)
     if not far: return True
     p.log('  fetching %s to %s' % (sorted(far), home))
-    p.idle()
+    p.idle(); peace(p)
     try:
         for k, m in enumerate(party):
             if m['id'] not in far or m.get('hp', 1) <= 0: continue
             st = p.key(str(k + 1), 'solo'); p.solo = True
+            if 'Solo' not in st['msg']: p.idle(); st = p.key(str(k + 1), 'solo again')   # the hour's lines (no food) can take the key
             if 'Solo' not in st['msg']: p.log('  solo %d: %r' % (m['id'], st['msg'][-40:])); continue
             try: walk(home[0], home[1], near=2)
             except NavError as e: p.log('  fetch %d: %s' % (m['id'], e))
     finally:
         st = p.key('0', 'party mode')
+        if 'Party' not in st['msg'] and 'Not everyone' not in st['msg']: p.idle(); st = p.key('0', 'party mode again')
         if 'Not everyone' in st['msg']:                              # a soloist more than 8 off: the Avatar goes to it, then party mode
             p.key('1', 'solo'); fm = far_members(p, 6)
             if fm:
@@ -569,7 +577,7 @@ def wait_for_day(p, aid, tries=4):
     for _ in range(tries):
         a = p.actor(aid)
         if not a or a.get('wt') != ASLEEP: return True
-        st = p.key('r', 'rest'); p.log('  rest: %r' % st['msg'][-60:])
+        peace(p); st = p.key('r', 'rest'); p.log('  rest: %r' % st['msg'][-60:])
         if 'sunset' in st['msg']:                                         # day already, but aid sleeps on (a schedule of their own): turns, not a rest
             p.g.type('n', enter=False); p.idle()
             for i in range(240):
@@ -580,10 +588,7 @@ def wait_for_day(p, aid, tries=4):
                     if not a or a.get('wt') != ASLEEP: break
             p.log('  waited for %d to wake: min %s' % (aid, p.g.state.get('min'))); continue
         if 'sunrise' in st['msg']:
-            p.g.type('y', enter=False)
-            for _ in range(400):
-                if not p.g.state['busy']: break
-                p.key('space', 'resting')
+            p.g.type('y', enter=False); p.rest_out()
             p.idle(); continue                                           # the waking's last words cleared before any verb
         if 'foes are near' in st['msg']:                                 # a foe within 39 tiles (a swimmer off the shore): the night passes turn by turn
             p.idle(); h0 = p.g.state.get('min')
@@ -780,7 +785,7 @@ def hammer_stone(p, tries=20):
     if not eq: p.issue('route', 'no readied metal hammer'); return False
     who, slot = eq[0]
     home = p.nav.pos()                                           # where the others wait (party mode wants them all within 8 tiles)
-    st = p.key(str(ids.index(who) + 1), 'solo'); p.log('  solo %d: %r' % (who, st['msg'][-40:])); p.nav.refresh(); p.solo = True
+    peace(p); st = p.key(str(ids.index(who) + 1), 'solo'); p.log('  solo %d: %r' % (who, st['msg'][-40:])); p.nav.refresh(); p.solo = True
     try:
         for bx, by in BOULDERS:
             try: p.walk(bx, by, adj=True)
@@ -1194,7 +1199,7 @@ def seg_disquiqui(p, kw):
             p.walk(w[0] - 10, w[1], near=3); gather(p, r=3)              # the others wait out of its reach
             home = p.nav.pos()
             swap_weapon(p, SHAMAP_SPEAR)                                 # only now: its one blow is spent on whatever it lands on (a lesser foe on the way dies of it)
-            st = p.key('1', 'solo'); p.solo = True; p.nav.refresh(); p.log('  solo: %r' % st['msg'][-40:])
+            peace(p); st = p.key('1', 'solo'); p.solo = True; p.nav.refresh(); p.log('  solo: %r' % st['msg'][-40:])
             if not p.g.state['combat']: p.key('b', 'combat on')
             for _ in range(80):                                          # the spear of Shamap becomes a plain spear when its blow lands
                 if not shamap() or p.g.state['over']: break
@@ -1259,7 +1264,7 @@ def invoke_heal(p, frac=0.6, tries=8):
         if not pin and rows_of(p, PINDE): take_out(p, PINDE, 'pinde out of the pouch'); pin = rows_of(p, PINDE, inside=0)
         if not pin: p.log('  no pinde left for Aphazz'); break
         if not rows_of(p, APHAZZ, inside=0) and rows_of(p, APHAZZ): take_out(p, APHAZZ, 'the totem out of the pouch')
-        p.idle(); st = p.use_pack(APHAZZ)
+        p.idle(); peace(p); st = p.use_pack(APHAZZ)                    # (with combat mode on the display would not leave the Avatar: 2026-12-12)
         if st is None or st.get('verb') != 'X': p.log('  invoke: %r' % (st and st['msg'][-80:])); p.idle(); break
         st = p.display_pick(pin[0])
         p.log('  Aphazz: %r' % (st and st['msg'][-80:])); p.idle()
@@ -1329,6 +1334,12 @@ def seg_edges(p, kw):
     for y in range(y0, y1):
         here = [(o['obj'], o.get('tile'), o.get('name')) for o in objs if (o['x'], o['y']) == (x, y)]
         if here: p.log('  objects at (%d,%d): %s' % (x, y, here))
+
+def seg_kinds(p, kw):
+    """dev: the actors of this level whose kind is in SE_KIND (comma separated obj numbers)"""
+    want = {int(k) for k in os.environ.get('SE_KIND', '292').split(',')}
+    for a in p.g.actors():
+        if a.get('on') in want: p.log('  kind %s' % a)
 
 def seg_actors(p, kw):
     """dev: the actors within 10 tiles"""
@@ -1772,12 +1783,9 @@ def outfit(p):
             try: get_at(p, x, y, o)
             except NavError as e: p.log('  outfit: %s' % e)
     if not any(r['obj'] == LIT_TORCH for r in p.g.ready) and not light(p, force=True):   # at night M)ove reaches only a member on a lit tile
-        st = p.key('r', 'rest'); p.log('  outfit rest: %r' % st['msg'][-60:])
+        peace(p); st = p.key('r', 'rest'); p.log('  outfit rest: %r' % st['msg'][-60:])
         if 'sunrise' in st['msg']:                                     # night: rest till day (no torch left after the spiders)
-            p.g.type('y', enter=False)
-            for _ in range(400):
-                if not p.g.state['busy']: break
-                p.key('space', 'resting')
+            p.g.type('y', enter=False); p.rest_out()
         elif 'sunset' in st['msg']: p.g.type('n', enter=False)        # day already
         p.idle()
     fetch(p, p.walk, r=2); p.idle()                                    # M)ove to a member needs them near and seen (se_here); the followers
@@ -1893,7 +1901,181 @@ def seg_sakkhra(p, kw):
     if SYSSKARR not in chiefs(p): p.issue('route', 'Sakkhra has not joined (chiefs %s)' % [CHIEFS[c] for c in chiefs(p)])
     elif 'Thunderer' not in out.get('again', ''): p.issue('route', 'Sysskarr did not speak of the Thunderer: %r' % out.get('again', '')[-200:])
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+BALAKAI, FIRE_AXE, ORCHID_BULB = 19, 118, 78
+BARRAB_TREE = (211, 566)                                   # the tall tree (263) north of plate 8: felled, it falls north as a bridge (se_combat.md §3b)
+ORCHID_EGG = (175, 509)                                    # the egg (230) holding the carnivorous orchid (292) (the new game's object list)
+BULB_RED = 0x80                                            # Balakai's talk flag 7: the bulb given, Barrab joined (make check-se-scripts)
+
+def fallen_tree(p):
+    """the fallen tree's pieces (260-262) north of BARRAB_TREE: the bridge is down"""
+    x, y = BARRAB_TREE
+    return [(o["x"], o["y"]) for o in p.g.objects()[0] if o["obj"] in (260, 261, 262) and x - 1 <= o["x"] <= x + 1 and y - 5 <= o["y"] <= y]
+
+ORCHID_ROOT, ORCHID_HEAD = 292, 282
+
+def orchid_parts(p):
+    """the orchid's living root (292) and heads (282) on this level"""
+    return [a for a in p.g.actors() if a.get('on') in (ORCHID_ROOT, ORCHID_HEAD) and a['hp'] > 0]
+
+def orchid_fight(p, turns=250):
+    """the orchid struck at its stalks and root rather than its heads (se_eggs.md §5): a stalk (292, an object) hands its
+    head the whole wound, and a thing that isn't an actor is always hit (se_combat.md §3, step 7); the root (292, an
+    actor) hands every head half. A head when nothing else is beside the Avatar. True once root and heads are dead"""
+    if not p.g.state['combat']: p.key('b', 'combat on')
+    msgs = []
+    for t in range(turns):
+        t0 = time.time(); st = p.g.state
+        if st['over']: p.issue('combat', 'game over at the orchid'); return False
+        if not st['combat']: p.key('b', 'combat on')
+        parts = orchid_parts(p)
+        if not parts: break
+        root = [(a['x'], a['y']) for a in parts if a['on'] == ORCHID_ROOT]
+        heads = [(a['x'], a['y']) for a in parts if a['on'] == ORCHID_HEAD]
+        stalks = [(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == ORCHID_ROOT]
+        x, y = p.nav.pos()
+        near = lambda ts: [(tx, ty) for tx, ty in ts if max(abs(tx - x), abs(ty - y)) == 1]
+        adj = near(stalks + root) or near(heads)
+        me = st['party'][0]
+        if me['max'] and me['hp'] < me['max'] * 0.4 and p.heal_up(0.5, tries=2): continue
+        if adj:
+            tx, ty = adj[0]; p.key('a', 'attack'); st = p.aim_fire(tx - x, ty - y, 'the orchid at (%d,%d)' % (tx, ty))
+        else:
+            ts = stalks + root or heads
+            goal = {(tx + dx, ty + dy) for tx, ty in ts for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - set(ts) - set(heads)
+            path = p.nav.route(x, y, goal, limit=8000)
+            st = p.key(VDIR[(path[0][0] - x, path[0][1] - y)] if path else 'space', 'to the orchid')
+        m = st['msg'].strip()
+        if m and (not msgs or msgs[-1] != m): msgs.append(m)
+        dt = time.time() - t0
+        if dt > 20 or t % 20 == 0:
+            p.log('  orchid turn %d (%.0fs): Avatar %s hp %d; root %s heads %s; %d stalks' % (t, dt, (x, y), me['hp'],
+                  [(a['x'], a['y'], a['hp']) for a in parts if a['on'] == ORCHID_ROOT], [(a['x'], a['y'], a['hp']) for a in parts if a['on'] == ORCHID_HEAD], len(stalks)))
+    if msgs: p.log('  orchid log: ' + ' | '.join(msgs)[:1500])
+    if p.g.state['combat']: p.key('b', 'combat off')
+    left = orchid_parts(p); p.log('  the orchid after %d turns: %s' % (t + 1, [(a['id'], a['x'], a['y'], a['hp'], a['on']) for a in left]))
+    return not left
+
+def seg_barrab(p, kw):
+    """Balakai (19), the Barrab's shaman: `naka`, `root`: his son Nakai is sick, and only the carnivorous orchid's bulb
+    cures him. The tall tree north of plate 8 felled with the fire axe bridges the way north (se_combat.md §3b); the
+    orchid hatches from its egg at (175,509); its heads killed, the root dies and leaves the bulb (se_eggs.md §5),
+    which turns into a new egg if left lying (§3): taken at once. Balakai takes it (y), and Barrab joins (flag 0x80)"""
+    arm(p); set_close(p)
+    if p.g.state['L'] == 2:                                            # from Sysskarr's caves: up by plate 12, the hub, plate 1 out at plate 8 (206,619)
+        retried(p, 'up', lambda: down_or_up(p, SAKKHRA_UP, 0)); gather(p)
+    if p.g.state['L'] == 0 and max(abs(p.nav.pos()[0] - PLATES[8][0]), abs(p.nav.pos()[1] - PLATES[8][1])) > 60:
+        if p.nav.pos()[0] < 160 and p.nav.pos()[1] > 560: hub(p, ((12, False), (1, False)))
+        else: hub(p, ((1, False),))
+    fl = lambda: p.g.flags().get(BALAKAI, (0, 0))[0]
+    def balakai(words, yes=False):
+        w = p.g.where(BALAKAI); p.log('  Balakai at %s' % (w,))
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, BALAKAI)
+        return say(p, BALAKAI, words, yes=yes)
+    if not fl() & 0x20:
+        out = []
+        retried(p, 'balakai', lambda: out.append(balakai(['naka', 'root'])))
+        p.log('  Balakai: %r' % (out[-1][-300:] if out else ''))
+        if not fl() & 0x20: p.issue('route', 'Balakai set no task (flags 0x%x)' % fl()); return
+    if not count(p, ORCHID_BULB) and not fl() & BULB_RED:
+        def fell():
+            gather(p); p.rest_if_hurt(0.6)
+            if fallen_tree(p): return
+            if not swap_weapon(p, FIRE_AXE): raise NavError('the fire axe not in the Avatar\'s hand')
+            x, y = BARRAB_TREE; p.walk(x, y, adj=True); p.idle()            # (no tile beside the trunk lies under its fall: the trunk's own and x-1..x+1, y-5..y-2)
+            px, py = p.nav.pos()
+            if max(abs(x - px), abs(y - py)) > 1: raise NavError('not beside the tree: at %s' % ((px, py),))
+            for _ in range(3):
+                p.key('a', 'attack')
+                st = p.aim_fire(x - px, y - py, 'fell the tree'); p.log('  the tree: %r' % st['msg'][-80:])
+                p.idle()
+                if fallen_tree(p): break
+            if not fallen_tree(p): p.issue('route', 'the tree at %s did not fall' % (BARRAB_TREE,))
+            else: p.log('  the bridge: %s' % fallen_tree(p))
+        retried(p, 'tree', fell)
+        if not fallen_tree(p): return
+        def orchid():
+            gather(p); p.rest_if_hurt(0.8)
+            p.shun = lambda a: shun_trex(a) or a.get('on') in (ORCHID_ROOT, ORCHID_HEAD)   # the orchid has its own fight (below): walks don't take it on
+            try:
+                p.walk(*ORCHID_EGG, near=6); p.idle(); gather(p, r=4)
+                for k in range(3):                                     # the egg hatches as the party comes near (se_eggs.md §2): if not, off past its window and back
+                    for _ in range(4):
+                        if orchid_parts(p): break
+                        p.key('space', 'the egg')
+                    if orchid_parts(p): break
+                    p.log('  no orchid yet: off and back')
+                    x, y = ORCHID_EGG; p.walk(x + 24, y + 24, near=3); p.idle(); p.walk(*ORCHID_EGG, near=6); p.idle()
+                p.log('  the orchid: %s' % [(a['id'], a['x'], a['y'], a['hp'], a.get('on')) for a in orchid_parts(p)])
+                if not orchid_parts(p): p.issue('route', 'no orchid hatched at %s' % (ORCHID_EGG,)); return
+                orchid_fight(p)
+            finally: p.shun = shun_trex
+            for _ in range(3):
+                b = [o for o in p.g.objects()[0] if o['obj'] == ORCHID_BULB and max(abs(o['x'] - ORCHID_EGG[0]), abs(o['y'] - ORCHID_EGG[1])) <= 12]
+                if not b: break
+                if get_at(p, b[0]['x'], b[0]['y'], ORCHID_BULB): break
+            if not count(p, ORCHID_BULB):
+                left = [(a['id'], a['x'], a['y'], a['hp'], a.get('on')) for a in p.g.actors() if a.get('on') in (282, 292)]
+                raise NavError('no bulb: the orchid left %s' % left)
+        retried(p, 'orchid', orchid)
+        if not count(p, ORCHID_BULB): p.issue('route', 'no orchid bulb'); return
+    if not fl() & BULB_RED:
+        out = []
+        retried(p, 'bulb', lambda: out.append(balakai(['unit'], yes=True)))
+        p.log('  Balakai with the bulb: %r' % (out[-1][-300:] if out else ''))
+    if not fl() & BULB_RED: p.issue('route', 'Balakai did not take the bulb (flags 0x%x)' % fl())
+    if count(p, ORCHID_BULB): p.issue('route', 'the bulb still carried')
+
+def via_hub(p, out):
+    """to plate out (8-14) by the hub: the nearest plate's ride lands in the hub (plates 1-7), and the hub's plate out-7
+    rides on to out; nothing to do within 40 tiles of it"""
+    x, y = p.nav.pos(); d = lambda q: max(abs(x - PLATES[q][0]), abs(y - PLATES[q][1]))
+    if p.g.state['L'] != 0: raise NavError('via the hub: not on the surface (L%d)' % p.g.state['L'])
+    if d(out) <= 40: return
+    q = min(PLATES, key=d)
+    hub(p, ((out - 7, False),) if q <= 7 else ((q, False), (out - 7, False)))
+
+APATON, OBSIDIAN_SWORD = 17, 33
+SWORDS = ((633, 553), (633, 570), (644, 571), (577, 570), (577, 571), (577, 572), (573, 601), (549, 570),
+          (554, 534), (555, 534), (554, 535), (556, 535), (499, 561), (499, 563), (499, 564))   # lying loose about the Nahuatla city (the new game's object list)
+SWORDS_RED = 0x80                                          # Apaton's talk flag 7: the swords taken, Yolaru joined (make check-se-scripts)
+
+def seg_yolaru(p, kw):
+    """Apaton (17), Yolaru's chief: `unit`, `y`, `myrm` (the Myrmidex): Yolaru's weapon-maker died in a raid, and 10
+    obsidian swords (33) win him. Fifteen lie loose about the Nahuatla city: out by the hub's plate 4 to plate 11
+    (619,602), picked up nearest first; then the hub's plate 6 out to plate 13 (534,286) and on to Apaton, who takes
+    all ten at `unit`, `y` (flag 0x80)"""
+    arm(p); set_close(p)
+    fl = lambda: p.g.flags().get(APATON, (0, 0))[0]
+    if fl() & SWORDS_RED: return
+    if p.g.state['L'] == 2 and max(abs(p.nav.pos()[0] - SAKKHRA_UP[0]), abs(p.nav.pos()[1] - SAKKHRA_UP[1])) <= 40:
+        retried(p, 'up', lambda: down_or_up(p, SAKKHRA_UP, 0)); gather(p)
+    if count(p, OBSIDIAN_SWORD) < 10:
+        via_hub(p, 11)
+        left = list(SWORDS)
+        def pick():
+            while count(p, OBSIDIAN_SWORD) < 10 and left:
+                x, y = p.nav.pos(); s = min(left, key=lambda t: max(abs(t[0] - x), abs(t[1] - y)))
+                gather(p); p.rest_if_hurt(0.5)
+                if max(abs(s[0] - x), abs(s[1] - y)) > 20: p.walk(s[0], s[1], near=4)
+                if not any(o['obj'] == OBSIDIAN_SWORD and (o['x'], o['y']) == s for o in p.g.objects()[0]):
+                    p.log('  no sword at %s' % (s,)); left.remove(s); continue
+                get_at(p, s[0], s[1], OBSIDIAN_SWORD); left.remove(s)
+            p.log('  swords: %d (%d places left)' % (count(p, OBSIDIAN_SWORD), len(left)))
+        retried(p, 'swords', pick)
+        if count(p, OBSIDIAN_SWORD) < 10: p.issue('route', 'only %d obsidian swords found' % count(p, OBSIDIAN_SWORD)); return
+    via_hub(p, 13)
+    out = []
+    def talk():
+        w = p.g.where(APATON); p.log('  Apaton at %s' % (w,))
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, APATON)
+        out.append(say(p, APATON, ['unit', 'y', 'myrm', 'unit', 'y'], yes=True))
+    retried(p, 'apaton', talk)
+    p.log('  Apaton: %r' % (out[-1][-300:] if out else ''))
+    if not fl() & SWORDS_RED: p.issue('route', 'Apaton did not take the swords (flags 0x%x, %d carried)' % (fl(), count(p, OBSIDIAN_SWORD)))
+
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -1921,7 +2103,7 @@ def main():
             return st
         g.key = wkey
     p.shun = shun_trex; p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p) if p.g.state.get('foes') else set()
-    keep_party(p); p.nav.avoid |= level_changes()
+    keep_party(p); p.nav.avoid |= level_changes(); p.nav.lazy = True
     def on_door(x, y, d, st):                                          # U)se in a direction takes the tile's top thing: a torch lying on a door (Barako's) is
         if 'door' in st['msg'].lower() or 'Use-' not in st['msg']: return st   # picked up first, then the door turned (se_use.md §4)
         if asks_on(st): p.key('esc', 'not on anything')               # a lit torch asks "On" (se_use.md §5t)

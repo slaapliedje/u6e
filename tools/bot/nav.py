@@ -3,7 +3,7 @@
 """nav.py: routes over the game's own passability dump (BOTPASS.BIN + BOTDOOR.TXT) and walks them
 key by key: closed doors are opened with U)se, a tile someone stands on is waited out, then routed
 around. Every step is a real arrow key; nothing is teleported."""
-import heapq
+import heapq, time
 
 DIRV = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}
 EBIT = {(0, -1): 1, (1, 0): 2, (0, 1): 4, (-1, 0): 8}     # BOTEDGE.BIN's bits (SE's open edges: the step decides, not the tile)
@@ -17,21 +17,39 @@ class Nav:
     def __init__(self, game, log=print):
         self.g, self.log = game, log
         self.level = None; self.temp = {}; self.denied = set(); self.avoid = set(); self.goal_tile = None
+        self.moving = set(); self.moving_fn = None                  # things that walk and block (MD's walking trees): shut, read again each plan
         self.hazard = set(); self.hazard_fn = None                  # tiles near a foe to keep away from (costly, not shut)    # tiles a guard refuses ("Passage denied!") stay shut
         self.keyfn = game.key                                  # Player routes it through its checks
 
+    def refresh_if_stale(self, secs=60):
+        """refresh unless the last dump is under secs old on this level, in a game that asks for it (SE's and MD's bots:
+        their surface dumps take a minute or more); U6's bot always takes it again, as its baseline does"""
+        if getattr(self, 'lazy', False) and self.level == self.g.state['L'] and time.time() - getattr(self, 't_refresh', 0) < secs: return
+        self.refresh()
+
     def refresh(self):
+        self.t_refresh = time.time()
         self.span, self.pm, doors = self.g.passmap()
+        if getattr(self.g, 'pm_secs', 0) > 60: self.log('  the pass dump took %.0fs (L%d): %s' % (self.g.pm_secs, self.g.state['L'], getattr(self.g, 'pm_line', '')))
         self.doors = {(x, y): fr for x, y, fr in doors}
         self.edges = getattr(self.g, 'edges', None)
-        self.level = self.g.state['L']; self.temp = {}
+        self.level = self.g.state['L']; self.temp = {}; self.origin = self.pos()
         self.doors.update({k: v for k, v in getattr(self, 'locked', {}).items()})
 
-    def ensure(self):
-        if self.level != self.g.state['L']: self.refresh()
+    WIN = 160      # the engine's full step test (SE's edges) reaches this far from the party at the dump (bot_dump_pass)
+
+    def ensure(self, tx=None, ty=None):
+        """a fresh pass map on a new level, or (SE's surface) when the party or the goal is past the window around
+        where the last one was taken: beyond it the dump reads only plain passability, so banks look shut"""
+        if self.level != self.g.state['L']: self.refresh(); return
+        if self.edges is None or self.level != 0: return
+        ox, oy = getattr(self, 'origin', self.pos()); S = self.span
+        far = lambda x, y: max(abs((x - ox + S // 2) % S - S // 2), abs((y - oy + S // 2) % S - S // 2)) > self.WIN - 20
+        if far(*self.pos()) or (tx is not None and far(tx, ty)): self.refresh()
 
     def cost(self, x, y, keys=False):
         if (x, y) in self.temp or (self.level, x, y) in self.denied: return None
+        if (x, y) in self.moving and (x, y) != self.goal_tile: return None
         fr = self.doors.get((x, y))
         if fr is not None:
             if fr < 4: return 1
@@ -107,6 +125,7 @@ class Nav:
         for _ in range(8):
             st = self.g.state
             if not st['ask']: return
+            if st.get('cwait'): self.g.state = self.g.press('space'); continue        # a page that waits for a key (MD's closing page too)
             self.g.type('n', enter=False) if st.get('askc') else self.g.type('bye')
 
     def goto(self, tx, ty, adj=False, keys=False, on_step=None, max_steps=3000, near=0, on_block=None):
@@ -117,7 +136,7 @@ class Nav:
         self.dismiss()
         if st['ask'] or st['cast'] or st['mantra'] or st['verb']:
             raise NavError('cannot walk: in a prompt (ask=%s cast=%s mantra=%s verb=%r)' % (st['ask'], st['cast'], st['mantra'], st['verb']))
-        self.ensure()
+        self.ensure(tx, ty)
         if near:
             goal = {((tx + dx) % self.span, (ty + dy) % self.span) for dx in range(-near, near + 1)
                     for dy in range(-near, near + 1) if dx or dy}
@@ -133,6 +152,7 @@ class Nav:
             replans += 1
             if replans > 60: raise NavError('cannot get to (%d,%d): replanned 60 times' % (tx, ty))
             if self.hazard_fn: self.hazard = self.hazard_fn()
+            if self.moving_fn: self.moving = self.moving_fn()
             path = self.route(x, y, goal, keys)
             if not path:
                 if self.temp:                                           # the only way is held (someone stands in a gate): a few turns for them to move on
