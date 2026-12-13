@@ -539,7 +539,7 @@ def ride(p, q, rush=False):
     p.log('  plate %d (%d,%d): at %s' % (q, x, y, at))
     if max(abs(at[0] - tx), abs(at[1] - ty)) > 2: p.issue('route', 'plate %d did not take the party to (%d,%d): at %s' % (q, tx, ty, at))
 
-def retried(p, name, fn, tries=4):
+def retried(p, name, fn, tries=4, expect=()):
     """run fn again from a save (checkpoint name) while a member dies on the way, as a player would reload. Issues
     of a try that is retried are only logged"""
     ids = {m['id'] for m in p.g.state['party']}
@@ -553,7 +553,7 @@ def retried(p, name, fn, tries=4):
         except NavError as e:                                              # stuck on the way (a foe that keeps the way, a jam): a reload too
             danger = e; held.append(('route', 'NavError: %s' % e))
         finally: p.issue = real
-        lost = ids - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0}
+        lost = ids - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0} - set(expect)   # (a death the story makes)
         if danger and t == tries - 1: raise danger
         if (not lost and not danger) or t == tries - 1: break
         p.log('  %s try %d lost %s (%s): back to the save' % (name, t + 1, sorted(lost) or 'none (in danger)', '; '.join(d for _, d in held)[-200:]))
@@ -1330,8 +1330,10 @@ def seg_plate(p, kw):
         p.g.key('space'); show('key %d' % i); p.g.shot('plate%02d.png' % i)
 
 def seg_reach(p, kw):
-    """dev: route lengths from here to each x,y in SE_TO (semicolon separated)"""
+    """dev: route lengths from here to each x,y in SE_TO (semicolon separated); SE_AVOID x,y;... kept off"""
     p.nav.refresh(); x, y = p.nav.pos()
+    for t in filter(None, os.environ.get('SE_AVOID', '').split(';')):
+        ax, ay = map(int, t.split(',')); p.nav.avoid.add((p.g.state['L'], ax, ay))
     for t in os.environ.get('SE_TO', '').split(';'):
         tx, ty = map(int, t.split(',')); r = p.nav.route(x, y, [(tx, ty)])
         p.log('  reach (%d,%d) from (%d,%d): %s' % (tx, ty, x, y, len(r) if r else r))
@@ -2189,6 +2191,7 @@ def seg_kotl(p, kw):
     """the Kotl city (se_walkthrough.md kotl): down the open trap door at (192,460) to level 3 (157,137); the metal
     head (190) U)sed beside the headless statue (247) at (145,138): Yunapotli (11) joins (se_use.md §5s); then his
     door (161) at (146,137) U)sed with him on screen slides open (§4)"""
+    avoid_plates_below(p)
     arm(p); set_close(p)
     if p.g.state['L'] == 0 and count(p, METAL_HEAD) and not count(p, METAL_HEAD, 1):   # to the Avatar up here, in daylight: below, a
         daylight(p)                                                                     # holder in the dark is not "here"
@@ -2224,7 +2227,135 @@ def seg_kotl(p, kw):
         if any(o['obj'] == KOTL_DOOR and (o['x'], o['y']) == KOTL_DOOR_AT for o in p.g.objects()[0]):
             p.issue('route', 'kotl: door %s still shut: %r' % (KOTL_DOOR_AT, st and st['msg'][-60:]))
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, nahuatlaprep=seg_nahuatlaprep, gem=seg_gem, kotl=seg_kotl, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+BLACK_STAFF, CRYSTALS, PANEL, PANEL_AT, JOHANN, KOTL_STAIRS = 21, 252, 222, (215, 197), 5, (157, 137)
+KOTL_LOOT = ((BLACK_STAFF, (106, 151)),)                              # before the panel: no way back after it
+PANEL_LOOT = ((CRYSTALS, (171, 198)), (CRYSTALS, (168, 199)))         # in the rooms the plate opens
+L3_PLATES = (((144, 133), (147, 212)), ((170, 202), (169, 174)))      # plate 8, then plate 3 into the generator chamber's rooms
+                                                                       # (Katalkotl: "Move west until you find a transportation plate")
+
+def avoid_plates_below(p):
+    """keep every floor plate (68) below the surface off the routes (a step on one moves the party, se_levels.md §1b)"""
+    import subprocess
+    out = subprocess.run([os.path.join(ROOT, 'build', 'objfind'), REF, '68'], check=True, capture_output=True, text=True).stdout
+    p.nav.avoid |= {(int(f[6]), int(f[4]), int(f[5])) for f in (l.split() for l in out.splitlines()) if len(f) > 7 and f[7] == '-1' and f[6] != '0'}
+
+def l3_plate(p, at, to):
+    """step onto a level-3 floor plate (se_levels.md §1b: the partner of the same quality); True when there"""
+    p.walk(at[0], at[1], adj=True); p.idle(); p.nav.goto(*at); p.idle()
+    x, y = p.nav.pos(); p.log('  plate (%d,%d): at %s' % (at + ((x, y),)))
+    return max(abs(x - to[0]), abs(y - to[1])) <= 2
+
+def in_chamber(p):
+    x, y = p.nav.pos(); return p.g.state['L'] == 3 and 152 <= x <= 250 and 160 <= y <= 199
+
+def seg_kotlloot(p, kw):
+    """the Kotl city's spoils (se_walkthrough.md kotl loot): a black staff (21) and healing crystals (252: `On ` a
+    person, healed to the full and cured, se_use.md §5v), taken before the panel, since the city seals after it"""
+    avoid_plates_below(p)
+    if p.g.state['L'] != 3: p.issue('route', 'kotlloot: not on level 3: L%d' % p.g.state['L']); return
+    for obj, at in KOTL_LOOT:                                          # (the objects' dump reaches only round the party: no check from afar)
+        def take(obj=obj, at=at):
+            gather(p); p.rest_if_hurt(0.6); light(p)
+            if not get_at(p, at[0], at[1], obj): raise NavError('no %d at %s' % (obj, at))
+        try: retried(p, 'loot %d' % obj, take, tries=2)
+        except NavError as e: p.log('  loot %d at %s: %s' % (obj, at, e))
+    p.log('  black staves %d, crystals %d' % (count(p, BLACK_STAFF), count(p, CRYSTALS)))
+
+def panel_up(p):
+    return any(o['obj'] == PANEL and (o['x'], o['y']) == PANEL_AT for o in p.g.objects()[0])
+
+def seg_panel(p, kw):
+    """the generator room: A)ttack the control panel (222, count 15) at (215,197) until it breaks (se_combat.md §3f-3g):
+    its burst takes 1-30 from each in the 3x3, then the scene: Yunapotli and the others die, Johann (5) joins, a day
+    passes, the plates go inert. Then out by the stairs (259) at (157,137) to the surface (se_levels.md §2)"""
+    avoid_plates_below(p)
+    if p.g.state['L'] == 3 and not any(m['id'] == JOHANN for m in p.g.state['party']):   # (the panel is seen only from near it)
+        def strike():
+            gather(p); p.rest_if_hurt(0.9); light(p)
+            if not in_chamber(p):                                          # Spector, whom nothing harms, stands on the one grating
+                for at, to in L3_PLATES:                                   # into it (215,152-159): the plates instead
+                    if in_chamber(p): break
+                    x0, y0 = p.nav.pos()
+                    if at == L3_PLATES[0][0] and max(abs(x0 - at[0]), abs(y0 - at[1])) > 30: continue   # (from afar, straight to plate 3)
+                    gather(p)
+                    if not l3_plate(p, at, to): raise NavError('the plate at %s did not lead to %s' % (at, to))
+            if not in_chamber(p): raise NavError('not in the generator chamber: at %s' % (p.nav.pos(),))
+            for obj, at in PANEL_LOOT:
+                try: get_at(p, at[0], at[1], obj)
+                except NavError as e: p.log('  loot %d at %s: %s' % (obj, at, e))
+            gather(p); p.rest_if_hurt(0.9)
+            x, y = PANEL_AT; p.walk(x, y + 1); p.idle()                    # from the south, the one tile beside it
+            if not panel_up(p): p.log('  no panel at %s' % (PANEL_AT,)); return
+            px, py = p.nav.pos()
+            if max(abs(x - px), abs(y - py)) > 1: raise NavError('not beside the panel: at %s' % ((px, py),))
+            for _ in range(20):
+                if not panel_up(p): break
+                if any(m['max'] and m['hp'] < m['max'] * 0.6 for m in p.g.state['party'] if m['id'] == 1): p.heal_up(0.6)
+                p.key('a', 'attack')
+                st = p.aim_fire(x - px, y - py, 'the panel'); p.log('  the panel: %r' % st['msg'][-80:])
+                p.idle()
+            if panel_up(p): raise NavError('the panel still stands')
+        retried(p, 'panel', strike, expect=(YUNAPOTLI,))                  # (the scene takes him)
+    joined = any(m['id'] == JOHANN for m in p.g.state['party'])
+    p.log('  panel up: %s; Johann in the party: %s; party %s' % (p.g.state['L'] == 3 and panel_up(p), joined, [m['id'] for m in p.g.state['party']]))
+    if not joined: p.issue('route', 'panel: Johann did not join')
+    if p.g.state['L'] == 3:
+        def out():
+            gather(p); p.rest_if_hurt(0.6); light(p)
+            if not down_or_up(p, KOTL_STAIRS, 0): raise NavError('the stairs did not lead up')
+        retried(p, 'kotl out', out)
+    p.log('  out: L%d %s' % (p.g.state['L'], p.nav.pos()))
+
+TUOMAXX, SKIN, SMALL_BONES, DRUM, DRUM_AT = 52, 92, 91, 148, (533, 453)
+SKIN_AT, BONES_AT = (569, 603), (634, 572)                             # by plate 11 (the new game's object list)
+
+def drum_built(p):
+    return any(o['obj'] == DRUM and (o['x'], o['y']) == DRUM_AT for o in p.g.objects()[0])
+
+def seg_drum(p, kw):
+    """Tuomaxx (52) on Drum Hill (se_walkthrough.md drum): `drum`, `y`, `larg`, `real`, `bigg`: he wants a hide; a folded
+    skin (92) brought, talk again, `y`: EVENT 150 builds the jungle drum (148) at (533,453). The small bones (91), the
+    drumsticks for the march, are picked up by the way"""
+    arm(p); set_close(p)
+    if p.g.state['L'] != 0: p.issue('route', 'drum: not on the surface: L%d' % p.g.state['L']); return
+    if not count(p, SKIN) or not count(p, SMALL_BONES):
+        via_hub(p, 11)
+        for obj, at in ((SKIN, SKIN_AT), (SMALL_BONES, BONES_AT)):
+            if count(p, obj): continue
+            def take(obj=obj, at=at):
+                gather(p); p.rest_if_hurt(0.6)
+                if not get_at(p, at[0], at[1], obj): raise NavError('no %d at %s' % (obj, at))
+            try: retried(p, 'take %d' % obj, take, tries=2)
+            except NavError as e: p.issue('route', 'drum: %s' % e)
+    p.log('  folded skins %d, small bones %d' % (count(p, SKIN), count(p, SMALL_BONES)))
+    if not count(p, SKIN): return
+    def ask():
+        gather(p); p.rest_if_hurt(0.6)
+        r = say(p, TUOMAXX, ['drum', 'y', 'larg', 'real', 'bigg'], yes=True); p.log('  Tuomaxx: %r' % r[-200:])
+        r = say(p, TUOMAXX, ['y'], yes=True); p.log('  Tuomaxx again: %r' % r[-240:])
+        p.idle()
+        if not drum_built(p): raise NavError('no drum at %s' % (DRUM_AT,))
+    retried(p, 'tuomaxx', ask, tries=2)
+    p.log('  the drum at %s: %s' % (DRUM_AT, drum_built(p)))
+    if not drum_built(p): p.issue('route', 'drum: no drum built')
+
+def seg_march(p, kw):
+    """the march (se_walkthrough.md march): healed, the leader with the small bones (91), U)se the jungle drum: with
+    every tribe's chief flag the scene, and the party goes to the Myrmidex caves (243,204) on level 1 (se_use.md §5r)"""
+    if p.g.state['L'] == 1: return
+    if not count(p, SMALL_BONES): p.issue('route', 'march: no small bones'); return
+    def beat():
+        gather(p); p.heal_up(0.95); p.rest_if_hurt(0.9)
+        if not count(p, SMALL_BONES, 1):
+            se_lighten(p, SE_W[SMALL_BONES]); give_to(p, SMALL_BONES, 1)
+            if not count(p, SMALL_BONES, 1): raise NavError('the small bones stayed with %s' % [r.get('own') for r in rows_of(p, SMALL_BONES)])
+        st = use_at(p, *DRUM_AT); p.log('  the drum: %r' % (st and st['msg'][-140:])); p.idle()
+        if p.g.state['L'] != 1: raise NavError('the drum did not move the party: L%d %s' % (p.g.state['L'], p.nav.pos()))
+    retried(p, 'drum beat', beat, tries=2)
+    p.log('  march: L%d %s' % (p.g.state['L'], p.nav.pos()))
+    if p.g.state['L'] != 1: p.issue('route', 'march: not in the Myrmidex caves')
+
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, nahuatlaprep=seg_nahuatlaprep, gem=seg_gem, kotl=seg_kotl, kotlloot=seg_kotlloot, panel=seg_panel, drum=seg_drum, march=seg_march, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
