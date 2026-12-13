@@ -12785,11 +12785,16 @@ static void kit_drop(int id,int bi,int x,int y){
     g_nkit[id-160]=0; }
 static int se_dying(int id,int temp); static int temp_obj_new(int obj_n,int frame,int x,int y,int quality);
 /* SE's death (0x1a6ad, se_combat.md §3i): with remains the actor lies in its slot as them, its things with it (-1:
- * done); without (actors 11 31 47 55, flags 0x800/0x1000) 0xa5d:0x19bf makes an object of its own look at its place,
- * holding its things, and moves it to level 6: the object's obj_n is returned (frame in *fr) for actor_die's body path */
+ * done). Without: a kind with an entry in the remains table whose remains are withheld (flags 0x800/0x1000; 0x18764
+ * returns 1) gets 0xa5d:0x19bf, an object of its own look at its place holding its things, and goes to level 6: the
+ * object's obj_n is returned (frame in *fr) for actor_die's body path. A kind with no entry, and actors 11 31 47 55
+ * (0x18764 returns 0), leave nothing: to level 6 with their things (0x1a90e) */
 static int se_die(int id,int temp,int*fr)
 {   int was=actor_objn(id), tile=g_atile[id], r=se_dying(id,temp), x=g_actx[id], y=g_acty[id];
     if(r==2){ g_atile[id]=0xffff; g_ahp[id]=0; g_charm[id]=0; g_ally[id]=0; if(!temp) g_adead[id]=1; build_blocked(); return -1; }   /* a rider lost in open water */
+    if(r==1){ int f0=0; if(id==11||id==31||id==47||id==55||!monster_remains(was,&f0)){   /* no entry: nothing left (the orchid's root over its bulb) */
+        g_se_dl[id]=2; g_se_was[id]=(uint16_t)was; g_atile[id]=0xffff; g_ahp[id]=0; g_charm[id]=0; g_ally[id]=0; if(!temp) g_adead[id]=1;
+        build_blocked(); return -1; } }
     if(r==0){ int f=0, body=monster_remains(was,&f);
         if(f==255){ int b=basetile(was); f=(tile!=0xffff && b>0 && tile>=b && tile<b+64) ? tile-b : 0; }
         g_se_dl[id]=1; g_se_don[id]=(uint16_t)body; g_se_dfr[id]=(uint8_t)f; g_se_was[id]=(uint16_t)was;
@@ -17001,7 +17006,7 @@ extern long bot_nf_call(long id, const char *s) __asm__("_bot_nf_call");
 static long g_bot_nf;                    /* NF_STDERR id, 0 = console (Cconws) */
 static void bot_flush(int n){ g_bot_ln[n++]='\r'; g_bot_ln[n++]='\n'; g_bot_ln[n]=0;
     if(g_bot_nf) bot_nf_call(g_bot_nf, g_bot_ln); else Cconws(g_bot_ln); }
-static int bot_is_busy(void){ return g_resting || g_gw || g_travel_active; }
+static int bot_is_busy(void){ return (g_resting && g_mantra!=6 && g_mantra!=8) || g_gw || g_travel_active; }   /* (a dream holds the night for its answer: not busy) */
 static void bot_report(const world_t*w)
 {
     int n=bot_put(0,"@S"); int day,mon,yr; cur_date(w,&day,&mon,&yr);
@@ -17017,7 +17022,7 @@ static void bot_report(const world_t*w)
           if(has){ if(c++) n=bot_put(n,","); n=bot_num(n,q); } } }
     n=bot_kv(n,"mantra",g_mantra); n=bot_kv(n,"inv",g_show_inv); n=bot_kv(n,"stat",g_show_status); n=bot_kv(n,"sa",g_status_actor); n=bot_kv(n,"pf",g_pan_focus); n=bot_kv(n,"pfx",g_pan_x); n=bot_kv(n,"pfy",g_pan_y); n=bot_kv(n,"ifst",g_inv_first); n=bot_kv(n,"ir",IVG_ROWS); if(g_iv_cont) n=bot_kv(n,"ic",g_iv_cont);   /* (only while one is open: the line has a fixed length) */
     { plat_mem_info_t mi_; plat_mem_get_info(&mi_); n=bot_kv(n,"cfree",(int)(((long)mi_.chip_size-(long)mi_.chip_used)/1024)); }
-    n=bot_kv(n,"peer",g_peer_on); n=bot_kv(n,"more",g_msg_more); n=bot_kv(n,"cwait",g_talking?talk_waiting():0); n=bot_kv(n,"combat",g_combat_mode); n=bot_kv(n,"veh",g_veh_kind);
+    n=bot_kv(n,"peer",g_peer_on); n=bot_kv(n,"more",g_msg_more); n=bot_kv(n,"cwait",(g_talking||g_mantra==6||g_mantra==8)?talk_waiting():0); n=bot_kv(n,"combat",g_combat_mode); n=bot_kv(n,"veh",g_veh_kind);
     n=bot_kv(n,"over",g_game_over); if(g_scene) n=bot_kv(n,"scene",g_scene);   /* (only while one plays: the line has a fixed length) */ n=bot_kv(n,"gold",gold_total()); n=bot_kv(n,"karma",g_cg.karma); n=bot_kv(n,"rest",g_rest_stage);
     n=bot_put(n," askc="); n=bot_put(n,(g_await_input&&g_cv.askc[0])?g_cv.askc:"-"); n=bot_kv(n,"num",g_await_input&&g_cv.input_num);
     { int foes=0; for(int i=2;i<U6_MAX_ACTORS;i++){ int ax,ay; if(!actor_pos(i,&ax,&ay)||!g_ahp[i]||!actor_hostile(i)) continue;
@@ -28228,7 +28233,9 @@ int main(int argc, char **argv)
                       if(st>=0) se_obj_wound(st,30);
                       dbg_num("SE orchid head=", half && g_atile[hd[0]]==0xffff && g_se_orc[root]==3 && st>=0 && !g_wobj[st].alive);
                       g_aexp[1]=0; for(int k=1;k<4;k++) actor_wound(1,hd[k],50,1);
-                      dbg_num("SE orchid root=", g_atile[root]==0xffff && obj_idx_at(rx,ry,78)>=0 && g_aexp[1]==10); }
+                      dbg_num("SE orchid root=", g_atile[root]==0xffff && obj_idx_at(rx,ry,78)>=0 && g_aexp[1]==10);
+                      { int lie=0; for(int i=0;i<(int)g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i]; if(o->alive&&o->obj_n==292&&o->x==rx&&o->y==ry) lie=1; }
+                        dbg_num("SE orchid root leaves nothing=", !lie && obj_idx_at(rx,ry,78)>=0); } }   /* no remains entry: no object of its look over the bulb (0x18764 returns 0) */
                     w.px=(uint16_t)((px0+40)&M); se_eggs_update(&w,1);
                     { int gone=1; for(int i=192;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_atile[i]!=0xffff) gone=0;
                       dbg_num("SE egg rearm=", gone && e1->active==0 && e2->active==0); }

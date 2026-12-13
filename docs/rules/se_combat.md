@@ -343,8 +343,12 @@ its things with it, its slot held; the remains are drawn as a runtime object (qu
 again whenever their place is loaded (a load, a level change, the 40 x 40 window moving), and S)ave writes the actor
 in its slot (its place, the remains as its object, status 0x10). L)ook names it by what it was and never searches
 it, G)et passes over it (se_look.md). A hatchling (192 and up) lying dead is gone, its slot free, once its remains
-are unloaded. A death without remains makes an object of the actor's own look at its place holding its things, and
-the actor goes to level 6 there (0xa5d:0x19bf; saved at (x, y, 6)). At Intanya's (§3e) each member lying as its
+are unloaded. A death without remains comes in two kinds, by what 0x18764 returns: a kind with an entry in the
+remains table (DS:0xea3) whose remains are withheld (flag 0x800 or 0x1000) returns 1, and 0xa5d:0x19bf makes an
+object of the actor's own look at its place holding its things, the actor going to level 6 there (saved at (x, y,
+6)); a kind with no entry (the orchid's root and heads among them) and actors 11, 31, 47 and 55 return 0 (the
+table's end holds 0), and the actor goes to level 6 with its things, leaving nothing (0x1a90e). Before
+2026-12-12 the engine made the object for both, which lay over the orchid's bulb and refused G)et (the bot found it). At Intanya's (§3e) each member lying as its
 remains stands up. Not known: whether DOS's save keeps what a dead actor was (DS:-0x4ac2); after a load the engine
 names the dead by their remains. Before: a sleeper keeps its object and is drawn as its remains (gl_se sleep_body), a big
 creature's pieces giving way to the second remains while it sleeps (se_lie) and coming back as it wakes, facing

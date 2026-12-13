@@ -154,7 +154,7 @@ the one whose creature-table damage is higher.
 ## 8. Test hook
 SEUSE self-test: `SE egg chance`, `SE egg counts`, `SE egg orchid heads`, `SE egg worktype`,
 `SE egg rearm`, `SE egg bulb`, `SE orchid reaches`, `SE orchid leash`, `SE orchid strikes`, `SE orchid head`,
-`SE orchid root`.
+`SE orchid root`, `SE orchid root leaves nothing` (no object of its look over the bulb, se_combat.md §3i).
 
 ## 9. Open questions
 - What the bulb's egg being temporary means for planting orchids: as read, an orchid only grows back
