@@ -1557,11 +1557,25 @@ def wb_tend(p, x, y, low=3):
         tool_on(p, BUCKET, x, y, 'water on %s again' % where); return True
     return False
 
+def on_pod(p, tool, what):
+    """U)se a carried tool on the seedling from where the dream self stands, a diagonal included (tool_on's walk would
+    step to a side first, and a step lets the worms move); farther off, tool_on"""
+    x, y = p.nav.pos(); d = VDIR.get((GARDEN[0] - x, GARDEN[1] - y))
+    if not d: return tool_on(p, tool, *GARDEN, what)
+    st = p.use_pack(tool)
+    if not st or not asks_on(st): p.log('  %s: %r verb %r' % (what, st and st['msg'][-60:], st and st.get('verb'))); p.idle(); return None
+    st = p.at(d, what); p.log('  %s: %r' % (what, st['msg'][-80:]))
+    if not st.get('talk') and st.get('verb') != 'X': p.idle()
+    return st
+
 def hd_carver(p):
     """Carver (86): his talk (event 55) leaves 4 wormsbane seeds, the pod knife and a bucket that never empties in a
-    dream, a seedling at (25,111) and 12 cave worms; blooming wormsbane round it keeps the worms off until the pod is
-    ripe (frame 3); the knife on it puts Carver there and runs his talk: the rescue (md_use.md §3ab, §3am; md_dream.md
-    §10, §11). The worms do not fight; the walk sneaks past them (a fight would leave the seedling to them)"""
+    dream, a seedling at (25,111) and 12 cave worms; blooming wormsbane keeps the worms off until the pod is ripe
+    (frame 3); the knife on it puts Carver there and runs his talk: the rescue (md_use.md §3ab, §3am; md_dream.md §10,
+    §11). The seedling's own tile is sand, so one bloom there bars every tile beside it; the worms then circle two
+    tiles off and are beaten from inside the ring until each runs at critical (they never strike back). A planted seed
+    lies over the pod (DOS links a new thing in ahead of the tile's run) and weighs nothing, so the knife would find the
+    plant: with the pod ripe and the worms gone, the last bloom is picked and left to die, then the pod is opened"""
     if tflag(p, CARVER) & 0x80: return True
     if not in_box(p.nav.pos(), CARVER_BOX) and not dream_tp(p, *CARVER_TP, 'to Carver'): return False
     if not count(p, PODKNIFE):
@@ -1570,25 +1584,59 @@ def hd_carver(p):
         p.log('  given: seeds %d, knife %d, bucket %s' % (count(p, WSEED), count(p, PODKNIFE), [r['fr'] for r in p.g.objects()[1] if r['obj'] == BUCKET]))
     if not count(p, PODKNIFE): p.issue('talk', 'dream: Carver gave no pod knife'); return False
     sneak0 = getattr(p, 'sneak', False); p.sneak = True
+    cheb = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1]))
     try:
-        eaten = False
-        for k in range(600):
+        eaten = False; blows = 0; dropped = False; last_min = None; still = 0
+        for k in range(5000):
             if p.g.state['L'] != 2 or tflag(p, CARVER) & 0x80: break
             pod = next((o for o in p.g.objects()[0] if o['obj'] == COVERED and (o['x'], o['y']) == GARDEN), None)
             if not pod: eaten = True; break
-            if pod['fr'] >= 3:
-                st = tool_on(p, PODKNIFE, *GARDEN, 'the pod knife on the pod')
+            wb = wb_at(p, *GARDEN)
+            if pod['fr'] >= 3 and wb is None:                                 # ripe, and nothing over it: the knife reaches it
+                st = on_pod(p, PODKNIFE, 'the pod knife on the pod')
                 if st and st.get('talk'): p._converse(st['talk'], st, [], 'Carver rescued', True)
                 break
-            did = False; need = not count(p, WSEED) and any(wb_at(p, *c) is None for c in WB_RING)
-            for x, y in WB_RING:                              # one care a pass, the most urgent first (the ring's order);
-                if wb_tend(p, x, y, 99 if need else 3): did = True; break   # a spot still bare and no seed: a bloom harvested now
-            if not did: p.key('space', 'the seedling grows')
-            if k % 10 == 0:
-                objs = p.g.objects()[0]
-                p.log('  %d: the pod frame %d; ring %s; seeds %d; worms %s' % (k, pod['fr'],
-                      [(x, y, o['obj'], o['fr'], o.get('q')) if o else (x, y, None) for (x, y), o in ((c, wb_at(p, *c)) for c in WB_RING)],
-                      count(p, WSEED), sorted((a['x'], a['y']) for a in p.g.actors() if a.get('on') == WORM and a['hp'] > 0)))
+            worms = [a for a in p.g.actors() if a.get('on') == WORM and a['hp'] > 0]
+            hunters = [a for a in worms if a.get('wt') != 7]                  # 7 = FLEE: struck to critical, it runs (md_combat.md §3e)
+            clear = pod['fr'] >= 3 and not any(cheb((a['x'], a['y']), GARDEN) <= 8 for a in worms) \
+                    and not any(cheb((a['x'], a['y']), GARDEN) <= 20 for a in hunters)   # (one fled within 7 heals and comes back)
+            if p.g.state.get('min') != last_min: last_min, still = p.g.state.get('min'), 0
+            else: still += 1
+            did = False
+            if still >= 12: p.key('space', 'nothing moved: the turn passed'); still = 0; did = True
+            elif not clear:                                                   # a bloom on the seedling's own tile (sand, 0x21) bars every
+                if wb is None: did = wb_tend(p, GARDEN[0], GARDEN[1], 0)      # tile beside it (md_dream.md §10); kept up, a faded one watered,
+                elif wb['obj'] == WSEED or wb['fr'] == 0: on_pod(p, BUCKET, 'water on the seedling\'s wormsbane %d/%d' % (wb['obj'], wb['fr'])); did = True
+                elif wb.get('q', 99) <= 2:                                    # near its end: no blows (a debt lets the worms move first),
+                    p.key('space', 'the bloom fades at the turn'); did = True     # the minute passed; it fades in the sweep and the dream
+                                                                              # self, at its dexterity, acts first then: the water (combat.md §8b)
+            elif wb is not None and wb['obj'] == WPLANT and wb['fr'] >= 1 and not dropped:   # ripe and the worms gone: the bloom picked and
+                st = use_at(p, *GARDEN); p.log('  the last bloom picked: %r' % st['msg'][-60:]); p.idle(); dropped = did = True   # left to die
+            if not did:                                                       # the worms near the seedling beaten from inside the ring, the
+                x, y = p.nav.pos()                                            # weakest first: struck to critical one runs, and one that ran
+                tgt = sorted((a for a in worms if cheb((a['x'], a['y']), GARDEN) <= 2),   # but stays near heals and hunts again, so
+                             key=lambda a: (a['hp'], cheb((a['x'], a['y']), (x, y))))     # those are finished off
+                adj = [a for a in tgt if cheb((a['x'], a['y']), (x, y)) <= 1]
+                if adj:
+                    w = adj[0]; p.key('a', 'attack'); p.aim_fire(w['x'] - x, w['y'] - y, 'the worm %d' % w['id']); blows += 1; did = True
+                elif tgt:
+                    occ = {(a['x'], a['y']) for a in p.g.actors() if a['hp'] > 0}
+                    for w in tgt:                                             # a free tile beside the seedling, one step off, beside it
+                        opts = [(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if (dx or dy)
+                                and cheb((x + dx, y + dy), GARDEN) == 1 and (x + dx, y + dy) not in occ
+                                and p.nav.cost(x + dx, y + dy) is not None and cheb((x + dx, y + dy), (w['x'], w['y'])) <= 1]
+                        if opts: p.key(VDIR[(opts[0][0] - x, opts[0][1] - y)], 'to the worm %d' % w['id']); did = True; break
+            if not did:
+                x, y = p.nav.pos()
+                if cheb((x, y), GARDEN) > 1: p.walk(GARDEN[0], GARDEN[1], adj=True)    # back beside the seedling
+                else: p.key('space', 'the seedling grows')
+            if os.environ.get('MD_CARVER_DBG'):
+                p.log('  dbg %d: min %s at %s did %s; wb %s; within 2: %s; msg %r' % (k, p.g.state.get('min'), p.nav.pos(), did, wb and (wb['obj'], wb['fr'], wb.get('q')),
+                      sorted((a['id'], a['x'], a['y'], a['hp'], a.get('wt')) for a in worms if cheb((a['x'], a['y']), GARDEN) <= 2), p.g.state['msg'][-50:]))
+            if k % 20 == 0:
+                p.log('  %d: min %s; the pod frame %d; blows %d; wormsbane on it %s; seeds %d; worms %s' % (k, p.g.state.get('min'), pod['fr'], blows,
+                      wb and (wb['obj'], wb['fr'], wb.get('q')), count(p, WSEED),
+                      sorted((a['x'], a['y'], a['hp'], a.get('wt')) for a in worms)))
         if eaten: p.issue('dream', 'Carver: the seedling is gone (a worm ate it?): %r' % p.g.state['msg'][-80:])
     finally:
         p.sneak = sneak0
