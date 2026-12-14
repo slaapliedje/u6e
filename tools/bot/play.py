@@ -119,7 +119,7 @@ class Player:
         0xFF, usecode_use.md), no Enter; with MD's far-reaching power the direction walks a crosshair instead
         (md_combat.md §5a), and Enter picks"""
         self.key(verb); st = self.key(d, what)
-        if st.get('verb') == verb.upper() and verb.upper() in 'GUM': st = self.key('ret', what)
+        if st.get('verb') == verb.upper() and verb.upper() in 'GUML': st = self.key('ret', what)   # (L: a dream's L)ook walks it too)
         return st
 
     def at(self, d, what=''):

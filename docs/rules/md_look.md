@@ -8,7 +8,7 @@
 > - Tools        : objdump (8086), the RE workspace's mdread.py / fndiff.py / twin.py; tools/objsurvey
 > - Validated by : `make check-md-use` (the game booted on MD.PAK on an emulated Falcon; §6)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-08 (the sprayer's flag is Bernhardt's talk flag)
+> - Last updated : 2026-12-14 (§5 the light things go into the pack); 2026-12-08 (the sprayer's flag is Bernhardt's talk flag)
 
 Implemented in render/gamedemo.c (`md_look`, `md_look_pack`, `md_counted`, `md_get`), the gl_md game layer.
 
@@ -82,7 +82,9 @@ line, then:
 2. **Weight:** a body (341) its own; anything else its own and what it holds. `That is not possible.` for weight
    255, for an actor, and for weight 0 unless the kind is one of the light things taken anyway (DS:0xdb2: 57-60
    rounds and shells, 63 sling stones, 64 arrows, 91 pocketwatch, 93 spectacles, 92 masonic symbol, 107 matches,
-   131 oxium, 73-75 and 77 berries, 331 dreamstuff, 24 dollars, 132 rubles).
+   131 oxium, 73-75 and 77 berries, 331 dreamstuff, 24 dollars, 132 rubles). These go into the pack like any other
+   (built 2026-12-14: before, u6e's pack refused every thing of weight 0, so G)et said `You are carrying too much
+   already.` for them; found by the bot with the Wild West's dollars; test `MD get dollars`).
 3. The leader's room is its effective strength (md_combat.md, the CANCARRY note) × 20: over it, `\nThe total is
    too heavy.`
 4. From afar, sound 50 and the thing flies to the leader. The take costs the leader 3 movement points (0x17938, as

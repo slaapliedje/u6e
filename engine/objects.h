@@ -50,6 +50,7 @@ typedef struct {
     invitem_t      inv[OBJ_INV_MAX];
     int            ninv;
     uint8_t        no_merge;      /* the next taken thing keeps its own row (a container) */
+    uint8_t        take_any;      /* the next take passes over `gettable` (MD's light things G)et takes anyway) */
     uint8_t        add_owner;     /* who a taken thing goes to (0 = whoever, as a test has it) */
     const uint8_t *away;          /* [256] if set: what someone who left the party carries does not count */
 } objworld_t;

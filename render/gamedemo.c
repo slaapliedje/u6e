@@ -18039,10 +18039,12 @@ static void se_look_pack(const invitem_t*it)
     n=look_thing(n,on,it->tile,it->qty,0);
     (void)se_look_tail(n,on,(int)it->tile-basetile(on),it->quality,-1,it->id); }
 /* into the leader's pack, a holder with what it holds; 0 = refused */
+static int md_light_taken(int on);
 static int se_take(int idx,int a)
 {   int a0=g_ow.add_owner, ok; a=actor_real(a); if(a!=1) g_ow.add_owner=(uint8_t)a;   /* (into the taker's pack: the solo-swapped slot) */
     g_ow.no_merge=(uint8_t)is_holder(g_wobj[idx].obj_n);
-    ok=objworld_get(&g_ow,idx);
+    g_ow.take_any=(uint8_t)(HAS_MD && md_light_taken(g_wobj[idx].obj_n));   /* weight 0, yet G)et takes it (md_look.md §5) */
+    ok=objworld_get(&g_ow,idx); g_ow.take_any=0;
     if(ok && g_ow.no_merge){ g_ow.inv[g_ow.ninv-1].id=(uint16_t)++g_inv_next; pack_takes_children(idx,g_ow.inv[g_ow.ninv-1].id,0); }
     g_ow.no_merge=0; g_ow.add_owner=(uint8_t)a0;
     if(ok) build_blocked();
@@ -18173,6 +18175,7 @@ static void md_look_pack(const invitem_t*it)
     (void)md_look_tail(n,on,(int)it->tile-basetile(on),it->quality,it->qty,1); }
 /* MD's G)et (md_look.md §5) */
 static const uint16_t MD_LIGHT_TAKEN[]={57,58,59,60,63,64,91,93,92,107,131,73,74,75,77,331,24,132};
+static int md_light_taken(int on){ return on_list(MD_LIGHT_TAKEN,(int)(sizeof MD_LIGHT_TAKEN/sizeof*MD_LIGHT_TAKEN),on); }
 static int se_take(int idx,int a);
 static int md_get(world_t*w,int dx,int dy)
 {   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), a=use_actor(), hx, hy, far;
@@ -26255,7 +26258,14 @@ int main(int argc, char **argv)
                 MDG(256,0); (void)md_get(&w,1,0); dbg_num("MD get ice melts=", strstr(g_msg,"The ice is melting.")!=0 && !g_wobj[g].alive);
                 g=-1; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE && objworld_can_get(&g_ow,g_wobj[i].obj_n)){ g=i; break; }
                 if(g>=0){ MDG(449,0); (void)md_get(&w,1,0); dbg_num("MD get radium burns=", strstr(g_msg,"OUCH. It is very hot.")!=0 && g_poison[use_actor()]); }
-                g_poison[use_actor()]=(uint8_t)pz; }
+                g_poison[use_actor()]=(uint8_t)pz;
+                g=-1; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE && objworld_can_get(&g_ow,g_wobj[i].obj_n)){ g=i; break; }
+                if(g>=0){ int c0=0, c1=0;                                        /* weight 0, yet taken (md_look.md §5) */
+                  for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].obj_n==24) c0+=g_ow.inv[r].qty;
+                  MDG(24,0); g_wobj[g].qty=15; (void)md_get(&w,1,0);
+                  for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].obj_n==24) c1+=g_ow.inv[r].qty;
+                  dbg_num("MD get dollars=", !g_wobj[g].alive && c1==c0+15 && !strstr(g_msg,"too much"));
+                  for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].obj_n==24 && g_ow.inv[r].qty>=15){ g_ow.inv[r].qty-=15; if(!g_ow.inv[r].qty) g_ow.inv[r]=g_ow.inv[--g_ow.ninv]; break; } } }
               #undef MDG
             }
             { int b=-1,c=-1; for(int i=g_ow.nobjs-1;i>=0&&c<0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE){ if(b<0) b=i; else c=i; }

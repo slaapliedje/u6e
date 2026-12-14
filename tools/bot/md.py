@@ -2414,30 +2414,37 @@ def ed_earp(p):
     bodies = lambda: [o for o in p.g.objects()[0] if o['obj'] == BODY and in_box((o['x'], o['y']), WEST_BOX)]
     p.log('  the Wild West: at %s, carried %s; creatures %s' % (p.nav.pos(), sorted(r['obj'] for r in p.g.objects()[1]),
           [(a['id'], a.get('tile'), a['x'], a['y'], a['hp'], a.get('hostile')) for a in p.g.actors() if in_box((a['x'], a['y']), WEST_BOX) and a['id'] != me]))
-    if not bodies() and not count(p, DOLLARS):
-        if count(p, DSTUFF) and not count(p, SABER) and not worn(SABER):
+    rows = p.g.objects()[1]
+    p.log('  pack owners %s; dreamstuff, saber, dollars: %s' % (sorted({r.get('own') for r in rows}),
+          [(r['obj'], r.get('own'), r.get('in'), r['qty']) for r in rows if r['obj'] in (DSTUFF, SABER, DOLLARS)]))
+    loose = lambda on: any(r['obj'] == on and r.get('own', 1) == me and not r.get('in', 0) for r in p.g.objects()[1])
+    if not bodies() and not count(p, DOLLARS, me):
+        if not loose(SABER) and not worn(SABER) and loose(DSTUFF):
             st = p.use_pack(DSTUFF); p.log('  the dreamstuff: %r' % (st and st['msg'][-60:])); p.idle()
-        if count(p, SABER) and not worn(SABER): ready(p, SABER, me); p.idle()
+        if loose(SABER) and not worn(SABER): ready(p, SABER, 1); p.idle()
         p.log('  readied %s' % [r['obj'] for r in p.g.ready if r['id'] == me])
-        for _ in range(6):
-            if not p.foes(): break
-            p.fight(loot=False); p.idle()
+        ms0 = p.mark_stale; p.mark_stale = False; p.unhurt = {}          # these are fought to the last (the Wild West's end needs it)
+        try:
+            for _ in range(6):
+                if not p.foes(): break
+                p.fight(loot=False); p.idle()
+        finally: p.mark_stale = ms0
         for _ in range(20):                                            # the fade, `You wake up!`, `All your friends have been killed!`
             if bodies(): break
             p.key('space', 'the Wild West\'s end'); p.idle()
         p.log('  after the fight: at %s; bodies %s' % (p.nav.pos(), [(o['x'], o['y']) for o in bodies()]))
         if not bodies(): p.issue('combat', 'earp: no bodies after the fight (foes %s)' % [(a['id'], a['x'], a['y'], a['hp']) for a in p.foes()]); return False
     for o in bodies():                                                 # each body searched (md_look.md §3), its dollars taken
-        if count(p, DOLLARS) >= 40: break
+        if count(p, DOLLARS, me) >= 40: break
         search_at(p, o['x'], o['y'])
         for _ in range(3):
             if not any(d['obj'] == DOLLARS and (d['x'], d['y']) == (o['x'], o['y']) for d in p.g.objects()[0]): break
             take(p, o['x'], o['y'], DOLLARS)
-        p.log('  body at (%d,%d): %d dollars carried' % (o['x'], o['y'], count(p, DOLLARS)))
-    money = count(p, DOLLARS)
+        p.log('  body at (%d,%d): %d dollars carried' % (o['x'], o['y'], count(p, DOLLARS, me)))
+    money = count(p, DOLLARS, me)
     if money < 35: p.issue('item', 'earp: %d dollars, the grey needs 35' % money); return False
     out = p.talk_to(AUCTIONEER, ['bid', 'grey', str(min(money, 36))], 'the auctioneer'); p.idle()
-    p.log('  the auction: %r; dollars left %d, Marshall\'s flags 0x%02x' % (out and out[-1][1][-120:], count(p, DOLLARS), tflag(p, MARSHALL)))
+    p.log('  the auction: %r; dollars left %d, Marshall\'s flags 0x%02x' % (out and out[-1][1][-120:], count(p, DOLLARS, me), tflag(p, MARSHALL)))
     out = p.talk_to(MARSHALL, ['free'], 'Marshall'); p.idle()
     p.log('  Marshall: %r' % (out and out[-1][1][-100:]))
     wake_out(p)
@@ -2453,6 +2460,21 @@ def seg_elysiumdreams(p, kw):
         if only and who != only: continue
         if not fn(p): return
         p.idle(); p.nav.refresh(); hm_ck(p, 'ed_' + who)
+    if only: return
+    left = [a for a in range(80, 88) if not flag(p, a, 0x80)]
+    if left: p.issue('talk', 'elysium dreams: dreamers %s not rescued' % left); return
+    if not flag(p, TEKAPESH, 0x10): p.issue('talk', 'elysium dreams: all eight rescued, Tekapesh\'s flag 0x10 not set'); return
+    out = p.talk_to(TEKAPESH, ['bett', 'y'], 'Tekapesh', yes=True) or []     # `We will now go to the Dream Machines`: event 10
+    for w, t in out[1:]: p.log('  Tekapesh: %r -> %r' % (w, (t or '')[-160:]))
+    for _ in range(40):                                                # MIDGAMEA (md_scenes.md §3 A), deferred after the talk
+        st = p.g.state
+        if not (st.get('scene') or st.get('cwait')): break
+        p.key('space', 'the scene')
+    p.idle(); p.nav.refresh()
+    t = p.actor(TEKAPESH)
+    p.log('  after event 10: Tekapesh %s; at %s L%d' % (t and (t['x'], t['y']), p.nav.pos(), p.g.state['L']))
+    if t and in_box((t['x'], t['y']), (290, 380, 340, 430)): p.issue('talk', 'elysium dreams: Tekapesh still here after his talk (event 10 not run?)'); return
+    hm_ck(p, 'ed_tekapesh')
 
 SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),

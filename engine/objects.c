@@ -11,6 +11,7 @@ void objworld_init(objworld_t *o, wobj_t *objs, int nobjs, const uint8_t *gettab
     o->ninv = 0;
     o->add_owner = 0;
     o->away = 0;
+    o->no_merge = 0; o->take_any = 0;
 }
 
 int objworld_at(const objworld_t *o, int x, int y)
@@ -31,7 +32,7 @@ int objworld_get(objworld_t *o, int idx)
 {
     if (idx < 0 || idx >= o->nobjs) return 0;
     wobj_t *w = &o->objs[idx];
-    if (!w->alive || !objworld_can_get(o, w->obj_n)) return 0;
+    if (!w->alive || (!o->take_any && !objworld_can_get(o, w->obj_n))) return 0;
     uint16_t q = w->qty ? w->qty : 1;            /* take the whole stack (objblk.md qty16) */
 
     for (int i = 0; i < o->ninv; i++)            /* merge into an existing stack — same obj AND
