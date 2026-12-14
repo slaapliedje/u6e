@@ -17077,7 +17077,7 @@ static void bot_report(const world_t*w)
     n=bot_kv(n,"mantra",g_mantra); n=bot_kv(n,"inv",g_show_inv); n=bot_kv(n,"stat",g_show_status); n=bot_kv(n,"sa",g_status_actor); n=bot_kv(n,"pf",g_pan_focus); n=bot_kv(n,"pfx",g_pan_x); n=bot_kv(n,"pfy",g_pan_y); n=bot_kv(n,"ifst",g_inv_first); n=bot_kv(n,"ir",IVG_ROWS); if(g_iv_cont) n=bot_kv(n,"ic",g_iv_cont);   /* (only while one is open: the line has a fixed length) */
     { plat_mem_info_t mi_; plat_mem_get_info(&mi_); n=bot_kv(n,"cfree",(int)(((long)mi_.chip_size-(long)mi_.chip_used)/1024)); }
     n=bot_kv(n,"peer",g_peer_on); n=bot_kv(n,"more",g_msg_more); n=bot_kv(n,"cwait",(g_talking||g_mantra==6||g_mantra==8)?talk_waiting():0); n=bot_kv(n,"combat",g_combat_mode); n=bot_kv(n,"veh",g_veh_kind);
-    n=bot_kv(n,"over",g_game_over); if(g_scene) n=bot_kv(n,"scene",g_scene);   /* (only while one plays: the line has a fixed length) */ n=bot_kv(n,"gold",gold_total()); n=bot_kv(n,"karma",g_cg.karma); n=bot_kv(n,"rest",g_rest_stage);
+    n=bot_kv(n,"over",g_game_over); if(g_scene) n=bot_kv(n,"scene",g_scene); if(HAS_MD && g_md_turn) n=bot_kv(n,"mturn",g_md_turn);   /* (MD: the dream's turn, md_dream.md §4c) */   /* (only while one plays: the line has a fixed length) */ n=bot_kv(n,"gold",gold_total()); n=bot_kv(n,"karma",g_cg.karma); n=bot_kv(n,"rest",g_rest_stage);
     n=bot_put(n," askc="); n=bot_put(n,(g_await_input&&g_cv.askc[0])?g_cv.askc:"-"); n=bot_kv(n,"num",g_await_input&&g_cv.input_num);
     { int foes=0; for(int i=2;i<U6_MAX_ACTORS;i++){ int ax,ay; if(!actor_pos(i,&ax,&ay)||!g_ahp[i]||!actor_hostile(i)) continue;
           int dx=ax-(int)w->px, dy=ay-(int)w->py; if(dx<0)dx=-dx; if(dy<0)dy=-dy; if(dx<=8&&dy<=8) foes++; }
@@ -30021,8 +30021,8 @@ int main(int argc, char **argv)
                 default: break;
                 }
                 if(dx||dy) a=0;                                     /* a keypad digit walks: it picks no solo member */
-                if((dx||dy) && HAS_MD && g_md_turn && !g_pan_focus && !g_pending_verb && !g_talking){   /* MD: the walking turned by eighths (md_dream.md §4c) */
-                    md_turned(&dx,&dy,0); }
+                if((dx||dy) && HAS_MD && g_md_turn && !g_pan_focus && !g_talking){   /* MD: every direction key turned by eighths, walking or */
+                    md_turned(&dx,&dy,0); }                                  /* a verb's direction and crosshair alike (0x245b1; md_dream.md §4c) */
                 if((key&PLAT_KEY_ALT) && !g_pending_verb && !g_talking){   /* Alt+letter: that command becomes the default (DOS 0x5cad, as a right-click on its icon) */
                     static const uint8_t altsc[]={0x1E,0x2E,0x14,0x26,0x22,0x20,0x32,0x16,0x13,0x30};   /* A C T L G D M U R B: the icons in order */
                     int sc=(key>>8)&0xFF;

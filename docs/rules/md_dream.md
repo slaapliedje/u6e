@@ -113,7 +113,10 @@ Eggs do not announce creatures (md_eggs.md); R)est is refused (md_rest.md); the 
 (md_rest.md §10); a seed grows 1-2 a sweep (md_use.md §3ab).
 
 ### 4c. The turn
-A walking key's direction (0-7, N first, clockwise) becomes (direction + turn) & 7. A click in the map window is
+A direction key's direction (0-7, N first, clockwise) becomes (direction + turn) & 7. DOS turns it in the key
+routine itself (0x245b1, before it looks at whether the crosshair is up, DS:0x1baa), so a verb's direction and the
+crosshair's steps are turned as walking is (UHS: "directions are mixed for getting stuff, as well as moving!").
+Built for walking 2026-12-11, for the verbs and the crosshair 2026-12-14. A click in the map window is
 turned about the window's centre (88, 88): with c = (1, 1, 0, -1, -1, -1, 0, 1)[turn], s = (0, 1, 1, 1, 0, -1, -1,
 -1)[turn], d = the click - (88, 88): the point (88 + c dx - s dy, 88 + s dx + c dy). The dream lever 1 sets 4 and
 back to 0 (md_use.md rule 21); a 465 sets any value.
