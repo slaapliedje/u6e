@@ -1521,9 +1521,85 @@ def hd_tiffany(p):
     if not tflag(p, TIFFANY) & 0x80: p.issue('talk', 'dream: Tiffany not freed (flags 0x%02x)' % tflag(p, TIFFANY)); return False
     return True
 
+CARVER, CARVER_TP, CARVER_BOX, GARDEN = 86, (97, 57), (0, 66, 45, 122), (25, 111)
+WSEED, WPLANT, BUCKET, PODKNIFE, COVERED, WORM = 158, 157, 160, 242, 251, 366
+# the pod sits in sand inside a ring of rock where nothing grows; a blooming wormsbane keeps a cave worm off the 3 x 3
+# about it (md_dream.md §10), and these eight blooms four tiles out close every way in (wbring.py over the map):
+# north and west first, where the worm groups (10,111) and (25,96) come from (event 55, md_dream.md §11)
+WB_RING = ((24, 107), (27, 107), (21, 109), (21, 112), (29, 110), (29, 113), (26, 115), (23, 115))
+
+def plant_at(p, x, y, what):
+    """U)se a wormsbane seed (rule 59): `Location: ` and the crosshair (verb X armed) onto (x,y) beside the leader,
+    Enter (md_use.md §3am)"""
+    p.walk(x, y, adj=True); p.idle(); px, py = p.nav.pos()
+    if max(abs(x - px), abs(y - py)) != 1: p.log('  %s: not beside (%d,%d), at %s' % (what, x, y, (px, py))); return False
+    st = p.use_pack(WSEED)
+    if not st or not asks_on(st): p.log('  %s: %r verb %r' % (what, st and st['msg'][-60:], st and st.get('verb'))); p.idle(); return False
+    if x != px: p.key('right' if x > px else 'left')
+    if y != py: p.key('down' if y > py else 'up')
+    st = p.key('ret', 'there'); p.log('  %s: %r' % (what, st['msg'][-70:])); p.idle()
+    return any(o['obj'] in (WSEED, WPLANT) and (o['x'], o['y']) == (x, y) for o in p.g.objects()[0])
+
+def wb_at(p, x, y):
+    return next((o for o in p.g.objects()[0] if (o['x'], o['y']) == (x, y) and o['obj'] in (WSEED, WPLANT)), None)
+
+def wb_tend(p, x, y, low=3):
+    """one step of care for the spot: plant a seed, water a seed or a faded plant (frame 0), and a bloom near its end
+    (quality low or less) harvested for a seed and watered again (rules 58, 59, the bucket: md_use.md §3ae, §3am);
+    True if it did something"""
+    o = wb_at(p, x, y); where = '(%d,%d)' % (x, y)
+    if o is None:
+        return bool(count(p, WSEED)) and plant_at(p, x, y, 'wormsbane at ' + where)
+    if o['obj'] == WSEED or o['fr'] == 0:
+        tool_on(p, BUCKET, x, y, 'water on %s %d/%d' % (where, o['obj'], o['fr'])); return True
+    if o.get('q', 99) <= low:
+        st = use_at(p, x, y); p.log('  harvest %s: %r' % (where, st['msg'][-60:])); p.idle()
+        tool_on(p, BUCKET, x, y, 'water on %s again' % where); return True
+    return False
+
+def hd_carver(p):
+    """Carver (86): his talk (event 55) leaves 4 wormsbane seeds, the pod knife and a bucket that never empties in a
+    dream, a seedling at (25,111) and 12 cave worms; blooming wormsbane round it keeps the worms off until the pod is
+    ripe (frame 3); the knife on it puts Carver there and runs his talk: the rescue (md_use.md §3ab, §3am; md_dream.md
+    §10, §11). The worms do not fight; the walk sneaks past them (a fight would leave the seedling to them)"""
+    if tflag(p, CARVER) & 0x80: return True
+    if not in_box(p.nav.pos(), CARVER_BOX) and not dream_tp(p, *CARVER_TP, 'to Carver'): return False
+    if not count(p, PODKNIFE):
+        out = p.talk_to(CARVER, [], 'Carver', yes=True)
+        p.log('  Carver: %s' % [(w, t[-120:]) for w, t in (out or [])])
+        p.log('  given: seeds %d, knife %d, bucket %s' % (count(p, WSEED), count(p, PODKNIFE), [r['fr'] for r in p.g.objects()[1] if r['obj'] == BUCKET]))
+    if not count(p, PODKNIFE): p.issue('talk', 'dream: Carver gave no pod knife'); return False
+    sneak0 = getattr(p, 'sneak', False); p.sneak = True
+    try:
+        eaten = False
+        for k in range(600):
+            if p.g.state['L'] != 2 or tflag(p, CARVER) & 0x80: break
+            pod = next((o for o in p.g.objects()[0] if o['obj'] == COVERED and (o['x'], o['y']) == GARDEN), None)
+            if not pod: eaten = True; break
+            if pod['fr'] >= 3:
+                st = tool_on(p, PODKNIFE, *GARDEN, 'the pod knife on the pod')
+                if st and st.get('talk'): p._converse(st['talk'], st, [], 'Carver rescued', True)
+                break
+            did = False; need = not count(p, WSEED) and any(wb_at(p, *c) is None for c in WB_RING)
+            for x, y in WB_RING:                              # one care a pass, the most urgent first (the ring's order);
+                if wb_tend(p, x, y, 99 if need else 3): did = True; break   # a spot still bare and no seed: a bloom harvested now
+            if not did: p.key('space', 'the seedling grows')
+            if k % 10 == 0:
+                objs = p.g.objects()[0]
+                p.log('  %d: the pod frame %d; ring %s; seeds %d; worms %s' % (k, pod['fr'],
+                      [(x, y, o['obj'], o['fr'], o.get('q')) if o else (x, y, None) for (x, y), o in ((c, wb_at(p, *c)) for c in WB_RING)],
+                      count(p, WSEED), sorted((a['x'], a['y']) for a in p.g.actors() if a.get('on') == WORM and a['hp'] > 0)))
+        if eaten: p.issue('dream', 'Carver: the seedling is gone (a worm ate it?): %r' % p.g.state['msg'][-80:])
+    finally:
+        p.sneak = sneak0
+    wake_out(p)
+    p.log('  after Carver: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, CARVER)))
+    if not tflag(p, CARVER) & 0x80: p.issue('talk', 'dream: Carver not rescued (flags 0x%02x)' % tflag(p, CARVER)); return False
+    return True
+
 def seg_hellasdreams(p, kw):
     """the first dream's rescues (md_walkthrough.md hellasdreams): each wakes the party; the machine again for the next"""
-    for who, fn in (('Lenin', hd_lenin), ('Tiffany', hd_tiffany)):
+    for who, fn in (('Lenin', hd_lenin), ('Tiffany', hd_tiffany), ('Carver', hd_carver)):
         if p.g.state['L'] != 2 and not dream_enter(p): return
         if not fn(p): return
         p.idle(); p.nav.refresh(); hm_ck(p, 'hd_' + who.lower())
