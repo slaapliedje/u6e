@@ -25,7 +25,8 @@ typedef struct world {
     int          (*terrain_step)(const struct world *w, int32_t cx, int32_t cy, int32_t nx, int32_t ny);
                                    /* optional: the game's own terrain test for a step from (cx,cy) to
                                     * (nx,ny), map tiles only (SE's open edges, movement_turns.md §4):
-                                    * 1 = the ground lets it, 0 = refused, -1 = the plain rule */
+                                    * 1 = the ground lets it (dst's objects still asked), 2 = passed outright
+                                    * (MD's belt), 0 = refused, -1 = the plain rule */
     const RuleSet *rules;          /* never NULL after init (defaults to U6) */
     int32_t        px, py;         /* player tile position (wrapped)      */
     int32_t        level;          /* 0 = surface (1024x1024); 1..5 = dungeon level (256x256). map_levels.md */

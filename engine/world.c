@@ -154,6 +154,7 @@ void world_set_terrain_step(world_t *w, int (*fn)(const world_t *w, int32_t cx, 
 bool world_step_ok(const world_t *w, int32_t cx, int32_t cy, int32_t nx, int32_t ny)
 {
     int r = w->terrain_step ? w->terrain_step(w, cx, cy, nx, ny) : -1;
+    if (r >= 2) return true;                                      /* the game passed it outright (MD's belt): nothing else asked */
     if (r >= 0) {                                                 /* the game judged the ground: the objects remain */
         if (!r) return false;
         if (w->force_pass && w->force_pass(nx & (U6_SURFACE_TILES - 1), ny & (U6_SURFACE_TILES - 1)))

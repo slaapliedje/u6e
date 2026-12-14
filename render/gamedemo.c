@@ -9368,6 +9368,10 @@ static int se_terrain_step(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int3
  * object's tile keeps U6's rule (-1) until MD's own reading of it (0x10f6e) is done */
 static int md_terrain_step(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int32_t ny)
 {   int span=w->level?256:U6_SURFACE_TILES, M=span-1, cur, dst, dx, dy;
+    if(g_mover<0 && md_in_dream() && world_tile(w,nx,ny)==0x6f){       /* the belt, for the dream self (0x10ab9; movement_turns.md §4): */
+        int x=(int)(nx&M), y=(int)(ny&M);                              /* a 417 there passes unless a 292 is there too; else only the */
+        if(obj_idx_at(x,y,417)>=0) return obj_idx_at(x,y,292)>=0?0:2;  /* step straight south passes, and nothing else is asked */
+        return (x==(int)w->px && y==(int)w->py+1)?2:0; }
     if(force_pass_at(nx&M,ny&M) || force_pass_at(cx&M,cy&M)) return -1;
     cur=g_tflags1[world_tile(w,cx,cy)]; dst=g_tflags1[world_tile(w,nx,ny)];
     dx=(int)(((nx-cx)+span/2)&M)-span/2; dy=(int)(((ny-cy)+span/2)&M)-span/2;
@@ -27442,6 +27446,11 @@ int main(int argc, char **argv)
                     dbg_num("MD dream belt faster=", okb);
                     if(e>=0){ g_anim_sh[e]=1; g_anim_n[e]=g_anim_m[e]=6; } g_md_belt=(uint8_t)b0; build_blocked(); g_msg[0]=0; }
                   k=0; md_dream_enter(&w,0,1,0); while(g_scene && k++<40) se_scene_key();   /* the dreamstuff, the pod, the crystal */
+                  { uint16_t sx=w.px, sy=w.py; int okb;                      /* the belt below the cliff (0x10ab9): the dream self only straight south */
+                    w.px=60; w.py=21;
+                    okb=world_tile(&w,60,21)==0x6f && world_tile(&w,60,22)==0x6f && world_step_ok(&w,60,21,60,22)
+                        && !world_step_ok(&w,60,21,60,20) && !world_step_ok(&w,60,21,61,21) && !world_step_ok(&w,60,21,59,21) && !world_step_ok(&w,60,21,61,22);
+                    w.px=sx; w.py=sy; dbg_num("MD dream belt south only=", okb); }
                   { int hx=(w.px+1)&255, hy=w.py, h=temp_obj_new(455,0,hx,hy,1), d=-1, in=-1, gun=-1, dsl=0, ds2, c2, s2=-1, p, f70=g_cg.talk_flags[70];
                     g_md_berry[1][0]=0; g_msg[0]=0; (void)md_use_map(h); ok=strstr(g_msg,"You lack the mental power to affect the dreamstuff hoard.")!=0;
                     g_md_berry[1][0]=0x10; g_msg[0]=0; (void)md_use_map(h);

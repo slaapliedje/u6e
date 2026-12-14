@@ -217,6 +217,19 @@ creature flags 0x100, 0x200, 0x400 at DS 2de5:0x1c6):
 3. cur Impassable: left only through its edges: west 0x10, east 0x40, north 0x80, south 0x20; a diagonal, both.
 4. Then the objects on dst (as before).
 
+**The belt** (0x10ab9-0x10b28, read 2026-12-13): before all of this, when the walker is actor 0 (the dream
+self, our actor 1 while dreaming: md_dream.md §1) and dst's terrain is 0x6f (the belt below the first dream's
+cliff), the answer is given at once and nothing else is asked, not the edges, not the objects:
+- an object 417 on dst (found by 0x1b09:0x9c7): passes, unless an object 292 is there too;
+- otherwise it passes only when dst is straight south of actor 0's own place (the same x, y + 1), else refused.
+
+The belt tiles are Impassable with only the 0x20 edge, so by the plain rule no step goes from one belt tile to
+the next; the party fell off the cliff onto (60,21) and could not move. The stand test 0x104e7 has the same
+exception for object 0 on belt ground (0x1054d: it can stand there); DOS asks it from the step test only for a
+walker off the current level or held (0x10c1b, 0x10c24), never for the dream self, so u6e does not need it. The
+engine: `md_terrain_step` answers 2 (passed outright) for the leader while dreaming; `world_step_ok` takes 2 as
+passed. Self-test `MD dream belt south only`.
+
 **No corner rule:** the two tiles beside a diagonal are not read (the routine's diagonal flag, -0x14, is used
 only for a double-size creature, whose diagonal steps it refuses), so a diagonal between two solid tiles goes when
 dst allows it. U6's rule (above) is not MD's. When the step is refused and DS:0x1ba6 is set (not yet identified),

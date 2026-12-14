@@ -100,7 +100,9 @@ The dream machine (the panel's case 4, md_use.md §3ak; the dream levers 2 and 3
   belt tile's animation entry (ANIMDATA's for tile 0x6f, found once: DS:0x1e48) gets the shift 4 - count and the mask
   3 << that, so its four frames change every 8, 4, 2, then 1 ticks; from the second step on: `...faster!`. The count
   is not saved and is 0 at the start; only the cliff (0x40, 0x52cc6) sets it to 0 again, then steps once. The move
-  into 0x25 (0x52bbe) stops the belt's animation (its mask 0) and keeps the count. Built 2026-12-11.
+  into 0x25 (0x52bbe) stops the belt's animation (its mask 0) and keeps the count. Built 2026-12-11. The dream
+  self walks the belt only straight south (the step test's belt rule, movement_turns.md §4 "The belt"; built
+  2026-12-13).
 
 ### 4b. Eggs and the rest
 Eggs do not announce creatures (md_eggs.md); R)est is refused (md_rest.md); the hour's checks skip actor 0
