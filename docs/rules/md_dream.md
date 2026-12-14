@@ -237,7 +237,9 @@ cleared. "Made" objects are temporary unless kept. A failure to make prints `Aar
 
 ## 8. Waking and the rescue
 **You wake** (2f5f:2a; the teleporter st 0x24, events 52/54/56, the nightmare, the bull, the pod opened in
-Carver's dream (md_use.md §3ab)):
+Carver's dream (md_use.md §3ab), and talking to yourself off level 3 (converse.md "Talking in MD" 3: the way out of
+a dream at will, the cluebook's "you simply had to talk to yourself"; built 2026-12-14, found by the bot in the dream
+city, which has no teleporter out)):
 1. the leaving step of §5 for the area, the temporaries removed and the foe count 0;
 2. the acting member := slot 0; actor 0 leaves the party, its things deleted; the turn 0; the foe count 0;
 3. **the clock := 08:00 on the wake date**;

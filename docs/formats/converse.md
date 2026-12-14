@@ -285,6 +285,40 @@ and 0xD7 are SE's. Two rules are MD's own, both for the dream (md_dream.md §1):
 (0x58e5a) turns actor 1 into actor 0 while dreaming (DS:0x16aa bit 0x10), and OBJINPARTY's search (overlay 91 entry
 3, 0x58230) while dreaming looks only in actor 0's things.
 
+**Talking in MD** (read 2026-12-14 from the T)alk target routine, overlay 91 entry 4, 0x576d7, and the talk
+entry 0x5a712; found by the bot, which could not leave the dream city). The verb prints `Talk-` and hands the
+routine the crosshair's target: an actor, a thing, or nothing (the leader's own tile is the acting member). The
+acting member's berry count B (`sensitivity to the feelings of objects`, md_use.md §3af) is the telepathy. In order:
+1. **A thing or nothing.** With B, a thing whose status lacks bit 0x01 (the bit the view outlines blue, md_screen.md
+   §2a): `You receive no psychic impressions.`, done. A thing with the bit, by kind: the belts and bare rollers
+   (188, 191, 192) are talked to as actor 114, the towers and power cables (200, 201, 214, 215) as actor 115, the
+   dream machines and the power unit (100, 288, 289, 290) as actor 116 (on to step 2); the others print a text and
+   are done:
+
+   | Kind | Text |
+   |---|---|
+   | 247 strange saw | `This saw was used by a Martian doctor, or "Arborist&, for surgery.` |
+   | 249 injector | `This device was used by a Martian doctor, or "Arborist&, on patients.` |
+   | 92 masonic symbol | `This was worn last by a dying man.` |
+   | 12 ruby slippers | `You receive a momentary impression of a house falling on you.` |
+   | 231 gong hammer | `This was used by a Martian whose entire life focussed on measuring time.` |
+   | 234 Martian jewelry | `This jewelry was worn by a distinguished Martian, a mayor or "Agrarian&.` |
+   | 246 footbags | `These footbags were worn by an elderly, distinguished Martian whose job, "Gatherer&, has no human analog - a combination of undertaker, dustman, and treasurer.` |
+   | 275 strange sculpture | `This sculpture had great ritual or religious significance to a city, or "Grove&, of Martians.  The image is of "very proud soil&.` (no line end) |
+
+   Any other thing, or no B, or nothing there: `nothing!`.
+2. **An actor** whose status has bit 0x01 (freezing, md_rest.md) while the acting member has no B: `nothing!`.
+3. **Yourself** (actor 0 or 1): `yourself`, then, dreaming: `You try to wake yourself up.` and, unless the party is on
+   level 3, **you wake** (md_dream.md §8). Awake: in solo mode `Not while in solo mode!`, else `You aren't yet that
+   insane.` (MD has no `Talking to yourself?`.)
+4. **Your mother** (391): her look name, then `No backtalk from you, young man!` (`young woman!` for a female Avatar).
+5. Anyone else: the name (the talk name once met, talk flag 0x01, else the look name), then the talk entry, which
+   refuses with `Not while in solo mode!` when the solo member is not slot 0, and with `There is no response.` (a line
+   before it) for the dead (status 0x10), the asleep (0x04), worktypes 0xa0, 0x1b and 0x07, and an actor with no
+   script. SE's other refusals (a member not near, DS:0x205, talking to yourself) are not in MD's entry. Then the
+   deferred actions (§EVENT).
+A scripted talk (the rescues, md_use.md §3n) passes no echo, and solo mode is set aside while it runs.
+
 **EVENT (0xD1)**: 31 numbers in the routine's switch: 1–11, 51–57, 101–111, 254, 255. The scripts use 28 of them
 (by actor): 1 (57), 2 (60), 3 (43), 5 (24, 33), 6 (54), 7 (59), 8 and 9 (58), 10 and 11 (32), 51 and 57 (90),
 52 (92), 53 and 54 (82), 55 (86), 56 (85), 57 (90), 101 (107), 102 (106), 103 and 107 (104), 104 and 111 (108),

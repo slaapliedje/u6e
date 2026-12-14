@@ -6980,9 +6980,16 @@ static void se_talk_plain(int id)
     else    { tl=tappend(tl,"\n\""); tl=tappend(tl,nm); tappend(tl," greets thee.\""); }
 }
 
-/* MD: its scripts run on SE's interpreter (converse.md §6e); who answers as SE (se_talk below) */
-static void se_talk(int id);
-static void md_talk(int id){ se_talk(id); }
+/* MD: its scripts run on SE's interpreter (converse.md §6e); MD's own talk entry (0x5a712, converse.md "Talking in
+ * MD" step 5): the solo member not in slot 0, the dead, the asleep and three worktypes get no answer. SE's other
+ * refusals (a member not near, talking to yourself) are not in MD's entry. */
+static void se_talk(int id); static void se_talk_open(int id);
+static void md_talk(int id)
+{   if(g_solo_on && g_solo_m>1){ msgcat(0,"Not while in solo mode!"); return; }
+    if(id>=0 && id<U6_MAX_ACTORS){ int live=npc_live_worktype(id);
+        if(g_adead[id] || g_asleep[id] || live==0xa0||live==0x1b||live==0x07){ msgcat(0,"\nThere is no response."); return; } }   /* (no script: se_talk_open) */
+    se_talk_open(id);
+}
 
 /* SE's scripted events, EVENT n (0xD1; converse.md §6c) */
 static int npc_at(const world_t*w,int x,int y); static void se_door_vanish(int idx); static int use_actor_fwd(void);
@@ -7096,6 +7103,7 @@ static void se_talk_open(int id)
     g_talk_actor=id; g_talk_face=id; g_have_pc=0;
     int32_t got=se_script(id);
     if(got<=0){
+        if(IS_MD){ msgcat(0,"\nThere is no response."); return; }      /* MD's talk entry (converse.md "Talking in MD" 5) */
         if(!g_setsc_off){ se_talk_plain(id); g_talking=1; g_await_input=0; g_inlen=0; g_inbuf[0]=0; return; }
         msgcat(0,"No response."); return; }
     g_cg.dialect=CVM_DIALECT_SE; g_cg.new_md=(uint8_t)(IS_MD!=0); g_cg.event=IS_MD?md_event:se_event; g_cg.per_ten=per_ten; g_cg.portrait_npc=-1;
@@ -14117,6 +14125,38 @@ static int dir_verb(world_t*w,int dx,int dy)
         msgcat(n,"Failed"); return 1; }
     msgcat(n,"No effect"); return 0; }
 
+/* MD: T)alk at (tx,ty), the verb's target routine (0x576d7; converse.md "Talking in MD"): the acting member's
+ * telepathy (berry count B) reads things and lets the machines speak (actors 114-116); yourself: in a dream you
+ * wake (unless on level 3), awake you are not that insane; your mother allows no backtalk; anyone else talks */
+static void md_talk_at(world_t*w,int tx,int ty)
+{   int a=use_actor(), B=(a>=0&&a<16)?(g_md_berry[a][0]>>4)&15:0, n=msgcat(0,"Talk-"), id, idx=-1;
+    id=(tx==(int)w->px && ty==(int)w->py)?a:npc_at(w,tx,ty);           /* the leader's own tile: the acting member */
+    if(id<0){ idx=se_under(tx,ty);
+        if(idx>=0 && B){
+            if(!md_status1(idx)){ msgcat(n,"You receive no psychic impressions."); return; }
+            switch(g_wobj[idx].obj_n){
+            case 188: case 191: case 192: id=114; break;
+            case 200: case 201: case 214: case 215: id=115; break;
+            case 100: case 288: case 289: case 290: id=116; break;
+            case 247: msgcat(n,"This saw was used by a Martian doctor, or \"Arborist&, for surgery."); return;
+            case 249: msgcat(n,"This device was used by a Martian doctor, or \"Arborist&, on patients."); return;
+            case 92:  msgcat(n,"This was worn last by a dying man."); return;
+            case 12:  msgcat(n,"You receive a momentary impression of a house falling on you."); return;
+            case 231: msgcat(n,"This was used by a Martian whose entire life focussed on measuring time."); return;
+            case 234: msgcat(n,"This jewelry was worn by a distinguished Martian, a mayor or \"Agrarian&."); return;
+            case 246: msgcat(n,"These footbags were worn by an elderly, distinguished Martian whose job, \"Gatherer&, has no human analog - a combination of undertaker, dustman, and treasurer."); return;
+            case 275: msgcat(n,"This sculpture had great ritual or religious significance to a city, or \"Grove&, of Martians.  The image is of \"very proud soil&."); return;
+            default: break; } }
+        if(id<0){ msgcat(n,"nothing!"); return; } }
+    if(id<U6_MAX_ACTORS && g_md_freeze[id] && !B){ msgcat(n,"nothing!"); return; }   /* a freezing actor (status 0x01) answers only the telepathy */
+    if(id<=1){ n=msgcat(n,"yourself\n");
+        if(g_mdd.on){ msgcat(n,"You try to wake yourself up."); if(w->level!=3) md_dream_wake(w); return; }
+        msgcat(n,g_solo_on?"Not while in solo mode!":"You aren't yet that insane."); return; }
+    if(actor_objn(id)==391){ char nm[48]; int t=g_atile[id]!=0xffff?g_atile[id]:-1;
+        n=msgcat(n,look_article(t)); obj_name(t,nm,sizeof nm); n=msgcat(n,nm); n=msgcat(n,"\n");
+        msgcat(n,g_md_female?"No backtalk from you, young woman!":"No backtalk from you, young man!"); return; }
+    talk(id);
+}
 /* apply the armed verb to the tile (dx,dy) from the avatar. Returns 1 if the
  * map needs recomposing (Get removed an object / Move stepped). */
 static int resolve_target(world_t*w,int verb,int dx,int dy)
@@ -14134,6 +14174,7 @@ static int resolve_target(world_t*w,int verb,int dx,int dy)
     if(verb=='W'){ int r_=g_gl->move_to?g_gl->move_to(w,dx,dy):pack_move_to(w,dx,dy); g_count=0; return r_; }  /* ... or a carried thing goes to another of the party */
     if(verb=='N'){ return g_gl->push_to?g_gl->push_to(w,dx,dy):push_to(w,dx,dy); }       /* ... then push it one tile */
     if(verb=='T'){ int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1));
+        if(IS_MD){ int d=g_mdd.on; md_talk_at(w,tx,ty); return d && !g_mdd.on; }     /* (woken: a new view) */
         int id=npc_at(w,tx,ty); if(id>=0) talk(id);
         else { int oi=-1;                                                               /* a shrine or a statue talks through its quality (usecode_vm.md §6c), whatever lies on it */
             for(int j=0;j<g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; int on=o->obj_n;
@@ -27512,6 +27553,16 @@ int main(int argc, char **argv)
                         if(g_actx[a]==w.px && g_acty[a]==w.py && (int)g_actz[a]==g_cur_level) on_++;
                         g_atile[a]=0xffff; g_temp[a]=0; } }
                   dbg_num("MD dream creatures off the party=", made>0 && !on_); g_mdd.foes=0; if(g_mdd.on) md_dream_wake(&w); build_blocked(); }
+                { int a_=use_actor(), sv=a_<16?g_md_berry[a_][0]:0, sw, k5=0, ins, nb, tb, ps, wk;   /* T)alk (converse.md "Talking in MD") */
+                  md_talk_at(&w,w.px,w.py); ins=strstr(g_msg,"Talk-yourself")!=0 && strstr(g_msg,"You aren't yet that insane.")!=0;
+                  sw=persist_obj_new(247,0,w.px+1,w.py,0); if(sw>=0) g_wobj[sw].owned&=(uint8_t)~WOBJ_OWNED; build_blocked();   /* (status 0x01) */
+                  if(a_<16) g_md_berry[a_][0]&=0x0f; md_talk_at(&w,w.px+1,w.py); nb=strstr(g_msg,"Talk-nothing!")!=0;
+                  if(a_<16) g_md_berry[a_][0]|=0x10; md_talk_at(&w,w.px+1,w.py); tb=strstr(g_msg,"for surgery.")!=0;
+                  if(sw>=0) g_wobj[sw].owned|=WOBJ_OWNED; md_talk_at(&w,w.px+1,w.py); ps=strstr(g_msg,"no psychic impressions.")!=0;
+                  if(a_<16) g_md_berry[a_][0]=(uint8_t)sv; if(sw>=0){ g_wobj[sw].alive=0; g_wobj[sw].dirty=WOBJ_DIRTY_DESTROYED; } build_blocked();
+                  md_dream_enter(&w,0,1,0); while(g_scene && k5++<40) se_scene_key();
+                  md_talk_at(&w,w.px,w.py); wk=strstr(g_msg,"You try to wake yourself up.")!=0 && !g_mdd.on; if(g_mdd.on) md_dream_wake(&w); build_blocked();
+                  dbg_num("MD talk to yourself wakes=", ins && wk); dbg_num("MD talk telepathy=", nb && tb && ps); }
                   { int e=g_anim_idx[0x6f], b0=g_md_belt, okb;               /* the belt (md_dream.md §4a): 8, 4, 2, 1 ticks a frame */
                     g_md_belt=0; g_msg[0]=0; md_belt_step(1);
                     okb=e>=0 && g_anim_sh[e]==3 && g_anim_m[e]==0x18 && !strstr(g_msg,"faster");
