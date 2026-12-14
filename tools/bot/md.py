@@ -3494,6 +3494,248 @@ def exit_fetch(p, ext):
         if p.solo: p.issue('party', 'party mode refused after the mine fetch: %r' % st['msg'][-40:])
     p.log('  after the mine fetch: %s' % (far_members(p, 6),))
 
+# ---- the theft (md_walkthrough.md theft; md_look.md §2 the strap, md_use.md §3ag the cannon, md_vehicles.md §4) -----
+MICROSCOPE, MICRO_AT, STRAP, STRAP_AT = 97, (210, 620), 460, (579, 634)  # the Hellas lab's microscope; the strap the canals'
+                                                       # scene left by the 1893 capsule (md_scenes.md routine 7)
+ROOSEVELT, PEARY, BALLS, CANNON = 56, 61, 138, 333
+REACH_BERRY, BERRY_AT = 73, (743, 521)                   # the far-reaching power (md_use.md §1, §3af); an egg of them by the colony
+OLY_MINE, YARD_EXIT = (635, 497), (179, 226)           # Olympus' mine entrance (175 q 9, on the island) and its exit in the yard (L4)
+
+def th_up(p):
+    """out of Carnegie's yard (L4) by the mine exit, and off Olympus Mons' island to the colony"""
+    if p.g.state['L'] == 4 and in_box(p.nav.pos(), YARD_BOX):
+        if not go_level(p, YARD_EXIT[0], YARD_EXIT[1], 0, 'up out of the yard'): p.issue('route', 'theft: not up out of the yard'); return False
+    if p.g.state['L'] != 0: p.issue('route', 'theft: on L%d at %s' % (p.g.state['L'], p.nav.pos())); return False
+    return off_island(p)
+
+def th_microscope(p):
+    if pack_rows(p, MICROSCOPE) or flag(p, ROOSEVELT, 0x04): return True   # (Roosevelt keeps the microscope and the strap)
+    if not th_up(p): return False
+    fresh_day(p, 'to the Hellas lab')
+    via_chamber(p, MICRO_AT, 'to the Hellas lab')
+    if not walk_to(p, MICRO_AT[0], MICRO_AT[1], 'to the microscope', adj=True): return False
+    if not take(p, MICRO_AT[0], MICRO_AT[1], MICROSCOPE): p.issue('get', 'theft: no microscope at %s' % (MICRO_AT,)); return False
+    hm_ck(p, 'th_scope'); return True
+
+def th_strap(p):
+    """L)ook at the strap: Spector's talk (actor 2's flag 0x40, md_look.md §2), then it is taken"""
+    if pack_rows(p, STRAP) or flag(p, ROOSEVELT, 0x04): return True
+    if not th_up(p): return False
+    fresh_day(p, 'to the 1893 capsule')
+    via_chamber(p, STRAP_AT, 'to the 1893 capsule')
+    if not walk_to(p, STRAP_AT[0], STRAP_AT[1], 'to the strap', adj=True): return False
+    if True:
+        px, py = p.nav.pos(); d = VDIR.get((STRAP_AT[0] - px, STRAP_AT[1] - py))
+        if d:
+            st = p.act('l', d, 'look at the strap'); p.log('  the strap: %r' % st['msg'][-120:])
+            out = p._converse(st['talk'], st, ['bye'], 'Spector', True) if st.get('talk') else None
+            p.log('  Spector: %r' % (out and out[0][1][-140:])); p.idle()
+            if not out or 'stolen' not in out[0][1]: p.issue('look', 'theft: the strap started no talk with Spector')   # (his script clears the 0x40 once said)
+    if not take(p, STRAP_AT[0], STRAP_AT[1], STRAP): p.issue('get', 'theft: no strap at %s' % (STRAP_AT,)); return False
+    hm_ck(p, 'th_strap'); return True
+
+def th_colony(p):
+    """Roosevelt (the strap and the microscope carried: his flag 0x04, Rasputin named) and Peary (`ball`: his 0x04)"""
+    if flag(p, ROOSEVELT, 0x04) and flag(p, PEARY, 0x04): return True
+    if not th_up(p): return False
+    if not flag(p, ROOSEVELT, 0x04):
+        via_chamber(p, COLONY_STAIRS, 'to Roosevelt')
+        talk_where(p, ROOSEVELT, ['clue', 'bye'], 'Roosevelt')
+        if not flag(p, ROOSEVELT, 0x04): p.issue('talk', 'theft: Roosevelt did not name the thief (flag 56 0x04)'); return False
+    if not flag(p, PEARY, 0x04):
+        talk_where(p, PEARY, ['argy', 'gate', 'ball', 'bye'], 'Peary')
+        if not flag(p, PEARY, 0x04): p.issue('talk', 'theft: Peary said nothing of cannonballs (flag 61 0x04)'); return False
+    hm_ck(p, 'th_colony'); return True
+
+def th_torches(p, want=4):
+    """torches from the colony's crate (no lamp oil left: below ground the lantern stays dark, and in the dark no member
+    is `here` to hand a thing to, se_move.md §5)"""
+    if count(p, TORCH) >= want or count(p, LAMP_OIL) or p.g.state['L'] != 0 or on_island(p): return
+    via_chamber(p, COLONY_TORCHES, 'to the colony\'s torches')
+    if cheb(p.nav.pos(), COLONY_TORCHES) > 40: p.log('  torches: not by the colony (%s)' % (p.nav.pos(),)); return
+    try:
+        box = on_tile(p, *COLONY_TORCHES, CRATE)
+        if box and box[0].get('fr') == 1: open_at(p, *COLONY_TORCHES, CRATE)
+        for _ in range(3):
+            if not any(o['obj'] == TORCH and (o['x'], o['y']) == COLONY_TORCHES for o in p.g.objects()[0]): break
+            if not take(p, *COLONY_TORCHES, TORCH): break
+    except NavError as e: p.log('  torches: %s' % e)
+    p.log('  torches: %d' % count(p, TORCH))
+
+def shed(p, need, who=1, keep=(TINDER, LANTERN, LIT_LANTERN, TORCH, LIT_TORCH, LAMP_OIL, TONGS, REACH_BERRY)):
+    """member who's load lightened until `need` tenths of a stone more fit (a script's NEW onto a pack refuses what
+    is too heavy: Carnegie's cannonballs, 15 stones): its heaviest loose things to the member with the most room"""
+    se.gather(p); p.idle()                                             # (a hand-over needs the taker within 4, se_move.md §5)
+    for _ in range(10):
+        ld = {m['id']: (m.get('wt') or 0, m.get('lim') or 0) for m in p.g.state['party']}
+        if who not in ld or ld[who][1] - ld[who][0] >= need: return True
+        rows = sorted((r for r in p.g.objects()[1] if r.get('own', 1) == who and not r.get('in', 0) and r['obj'] not in keep),
+                      key=lambda r: -obj_wt(r['obj']) * max(1, r.get('qty') or 1))
+        if not rows: break
+        r = rows[0]; wt = obj_wt(r['obj']) * max(1, r.get('qty') or 1); gave = False
+        for to in sorted((m for m in ld if m != who and ld[m][1] - ld[m][0] >= wt), key=lambda m: ld[m][0] - ld[m][1]):
+            p.log('  shed: %s (%d) from %d to %d; loads %s' % (r.get('name'), r['obj'], who, to, ld))
+            give_to(p, r['obj'], to); p.idle()
+            w1 = next((m.get('wt') or 0 for m in p.g.state['party'] if m['id'] == who), 0)
+            if w1 < ld[who][0]: gave = True; break
+        if not gave: break
+    ld = {m['id']: (m.get('wt') or 0, m.get('lim') or 0) for m in p.g.state['party']}
+    p.issue('item', 'shed: %d has no room for %d (loads %s)' % (who, need, ld)); return False
+
+def th_balls(p):
+    """Carnegie in his yard: `ball`, Y: the steel cannonballs (138, 15 stones) into a pack with room"""
+    if pack_rows(p, BALLS) or any(o['obj'] == CANNON and o.get('q') for o in p.g.objects()[0]): return True
+    if p.g.state['L'] != 4:
+        th_torches(p)
+        shed(p, obj_wt(BALLS) + 5)                                     # (on the surface, lit and together)
+        if not to_island(p): return False
+        if not walk_to(p, OLY_MINE[0], OLY_MINE[1] + 2, 'to the Olympus mine', adj=True): return False
+        if not go_level(p, OLY_MINE[0], OLY_MINE[1], 4, 'down the Olympus mine'): p.issue('route', 'theft: not down the Olympus mine'); return False
+    talk_where(p, CARNEGIE, ['ball', 'bye'], 'Carnegie', first=lambda: (make_room(p, 1), shed(p, obj_wt(BALLS) + 5)))
+    if not pack_rows(p, BALLS): p.issue('talk', 'theft: Carnegie made no cannonballs'); return False
+    p.log('  the cannonballs carried by %s' % [r.get('own', 1) for r in pack_rows(p, BALLS)])
+    hm_ck(p, 'th_balls'); return True
+
+def seg_theft(p, kw):
+    """the phlogistonite stolen (md_walkthrough.md theft): the microscope from the Hellas lab, the strap by the 1893
+    capsule (looked at: Spector), Roosevelt names Rasputin, Peary asks for steel balls, Carnegie makes them; then the
+    gun barge's cannon at Argyre's gate (th_gate)"""
+    if flag(p, 65, 0x04): p.log('  the gate is down already'); return
+    for step in (th_microscope, th_strap, th_colony, th_balls):
+        if not step(p): return
+    th_gate(p)
+
+GUN_Q, GUN_HOME = 5, (1000, 532)                         # the small gun barge: 12 parts about its controller, the cannon (333,
+GUN_OFF = [(i, j) for i in (-1, 0, 1, 2) for j in (-1, 0, 1)]   # frame 3: west) on its west edge; it lies a canal row off both banks
+GUN_START = {(GUN_HOME[0] + i, GUN_HOME[1] + j) for i, j in GUN_OFF}   # its start (the map's own list: the barge has left it)
+GUN_AT, GATE_AT = (942, 651), (937, 651)                 # the controller where the cannon (941,651) has the gate 4 tiles west
+
+def gun_hull(p, c=None):
+    c = c or barge_ctl(p)
+    return {(c[0] + i, c[1] + j) for i, j in GUN_OFF} if c else set()
+
+def gun_plan(p, goal):
+    """the fewest one-tile moves of the gun barge's hull (4 x 3) to the controller place goal: every hull tile canal (the
+    pass dump's 0x40) with no stop on it (the map's start and what is in view now: things below 461, actors, other
+    barges; md_vehicles.md §4). A list of controller places, or None"""
+    c = barge_ctl(p)
+    if not c: return None
+    S = p.nav.span; aboard = gun_hull(p, c)
+    stops = (cargo_static(p) | {(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] < 461 and
+             not (o['obj'] in (BARGE_PART, BARGE_CTL) and o.get('q') == GUN_Q)}
+             | {(a['x'], a['y']) for a in p.g.actors() if a['id'] not in {m['id'] for m in p.g.state['party']}}) - aboard - GUN_START
+    ok = lambda x, y: all(0 <= tx < S and 0 <= ty < S and p.nav.pm[ty * S + tx] & 0x40 and (tx, ty) not in stops for tx, ty in gun_hull(p, (x, y)))
+    prev = {c: None}; q = [c]
+    for n in q:
+        if n == goal:
+            path = []
+            while n != c: path.append(n); n = prev[n]
+            return path[::-1]
+        for d in LEVER_KEY:
+            m = (n[0] + d[0], n[1] + d[1])
+            if m not in prev and ok(*m): prev[m] = n; q.append(m)
+    p.log('  the gun barge: no way from %s to %s (%d places reached)' % (c, goal, len(prev)))
+    return None
+
+def gun_board(p):
+    """every member onto the gun barge's deck (in party mode it goes only with all aboard): the leader to the deck below
+    the controller (the lever beside it), the others following; True when all stand on it"""
+    ids = {m['id'] for m in p.g.state['party']}
+    for k in range(10):
+        c = barge_ctl(p)
+        if not c: return False
+        hull = gun_hull(p, c); spot = (c[0], c[1] + 1)
+        off = [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in ids and (a['x'], a['y']) not in hull]
+        if p.nav.pos() == spot and not off: return True
+        if p.nav.pos() != spot:
+            try: p.nav.refresh(); p.walk(*spot); p.idle()
+            except NavError as e: p.log('  aboard the gun barge: no way to %s: %s' % (spot, e))
+        else: p.key('space', 'wait for %s to come aboard' % off); p.idle()
+    p.issue('route', 'theft: not all aboard the gun barge: %s' % off); return False
+
+def th_berries(p):
+    """the far-reaching berries (73) from their egg by the colony, carried (the power wears off on the way: eaten at the barge)"""
+    if count(p, REACH_BERRY) >= 2: return True
+    if not th_up(p): return False
+    fresh_day(p, 'to the berries')
+    via_chamber(p, BERRY_AT, 'to the berries')
+    for k in range(8):                                                 # two eggs of 40% (md_eggs.md §1, §3): a miss spends the egg
+        if k and not walk_to(p, BERRY_AT[0], BERRY_AT[1] - 46, 'away from the berry eggs'): return False   # until the party is 20 off
+        if not walk_to(p, BERRY_AT[0], BERRY_AT[1] - 12, 'near the berries'): return False   # (an egg hatches over 8 tiles off, md_eggs.md §2)
+        p.key('space', 'a turn'); p.idle()
+        bs = [o for o in p.g.objects()[0] if o['obj'] == REACH_BERRY and cheb((o['x'], o['y']), BERRY_AT) <= 6]
+        p.log('  berries: %s' % [(o['x'], o['y'], o.get('qty')) for o in bs])
+        for o in bs: take(p, o['x'], o['y'], REACH_BERRY)
+        if count(p, REACH_BERRY) >= 2: return True
+    p.issue('get', 'theft: %d far-reaching berries' % count(p, REACH_BERRY)); return count(p, REACH_BERRY) > 0
+
+def th_aboard(p):
+    """onto the gun barge: from its south bank, a berry eaten and its lever pushed south from afar (U)se's reach 1 + the
+    level with the power, md_use.md §1): the hull goes a row south and stops against the bank (md_vehicles.md §4)"""
+    c = barge_ctl(p)
+    if c and p.nav.pos() in gun_hull(p, c): return gun_board(p)
+    if not th_berries(p) or not th_up(p): return False
+    fresh_day(p, 'to the gun barge')
+    via_chamber(p, GUN_HOME, 'to the gun barge')
+    if not walk_to(p, GUN_HOME[0], GUN_HOME[1] + 3, 'to the gun barge\'s bank'): return False
+    hm_ck(p, 'th_bank')
+    c = barge_ctl(p); p.log('  the gun barge at %s, its frame %s' % (c, barge_frame(p)))
+    if not c: p.issue('route', 'theft: no gun barge in view at %s' % (p.nav.pos(),)); return False
+    if not any(p.nav.cost(t[0] + dx, t[1] + dy) is not None for t in gun_hull(p, c) for dx, dy in VDIR):
+        rows = [r for r in pack_rows(p, REACH_BERRY) if not r.get('in', 0)]
+        if rows:
+            p.idle(); p.key('u'); st = p.display_pick(rows[0]); p.log('  a berry eaten: %r' % (st and st['msg'][-90:])); p.idle()
+        bank = (c[0], c[1] + 3)
+        if p.nav.pos() != bank and not walk_to(p, bank[0], bank[1], 'below the controller'): return False
+        far_verb(p, 'u', c[0], c[1], 'the gun barge lever from the bank'); st = p.key('down', 'the lever south'); p.idle()
+        p.log('  the lever: %r; frame %s' % (st['msg'][-60:], barge_frame(p)))
+        for _ in range(6):
+            p.key('space', 'the barge moves'); p.idle()
+            if barge_frame(p) == 4: break
+        p.log('  the gun barge now at %s, frame %s' % (barge_ctl(p), barge_frame(p)))
+    p.nav.refresh()
+    return gun_board(p)
+
+def th_gate(p):
+    """the steel balls On the cannon (rule 41), the gun barge down the canals to Argyre's east gate, the cannon fired
+    (rule 25) until `Kaboom!` (actor 65's flag 0x04)"""
+    p.barge_q = GUN_Q
+    try:
+        if not th_aboard(p): return
+        hm_ck(p, 'th_aboard')
+        cn = next((o for o in p.g.objects()[0] if o['obj'] == CANNON and (o['x'], o['y']) in gun_hull(p)), None)
+        if not cn: p.issue('route', 'theft: no cannon on the gun barge'); return
+        if not cn.get('q'):
+            rows = [r for r in pack_rows(p, BALLS) if not r.get('in', 0)]
+            if not rows: p.issue('item', 'theft: no cannonballs carried'); return
+            use_on(p, rows[0], cn['x'], cn['y'], 'the cannonballs on the cannon')
+            gun_board(p)
+        for _ in range(6):
+            if barge_ctl(p) == GUN_AT: break
+            if not gun_board(p): return
+            path = gun_plan(p, GUN_AT)
+            if not path: p.issue('route', 'theft: no canal way for the gun barge from %s' % (barge_ctl(p),)); return
+            p.log('  the gun barge: %d moves from %s at %02d:%02d' % (len(path), barge_ctl(p), p.g.state['min'] // 60, p.g.state['min'] % 60))
+            barge_go(p, path)
+        if barge_ctl(p) != GUN_AT: p.issue('route', 'theft: the gun barge stopped at %s' % (barge_ctl(p),)); return
+        hm_ck(p, 'th_gate')
+        for k in range(4):
+            cn = next((o for o in p.g.objects()[0] if o['obj'] == CANNON and (o['x'], o['y']) in gun_hull(p)), None)
+            px, py = p.nav.pos(); d = cn and VDIR.get((cn['x'] - px, cn['y'] - py))
+            if not d:
+                try: p.walk(cn['x'] + 1, cn['y'] + 1); p.idle()
+                except NavError as e: p.log('  to the cannon: %s' % e)
+                px, py = p.nav.pos(); d = VDIR.get((cn['x'] - px, cn['y'] - py))
+            if not d: p.issue('route', 'theft: not beside the cannon at %s' % (p.nav.pos(),)); return
+            p.log('  before the shot: the cannon %s frame %s q %s; the gate %s; in the line %s' % ((cn['x'], cn['y']), cn.get('fr'), cn.get('q'),
+                  sorted((o['x'], o['y'], o.get('fr')) for o in p.g.objects()[0] if o['obj'] == 173 and cheb((o['x'], o['y']), GATE_AT) <= 3),
+                  sorted((a['id'], a['x'], a['y'], a.get('hp')) for a in p.g.actors() if cheb((a['x'], a['y']), (cn['x'] - 4, cn['y'])) <= 4)))
+            st = p.act('u', d, 'fire the cannon'); p.log('  the cannon: %r' % st['msg'][-120:]); p.idle()
+            if flag(p, 65, 0x04): break
+        if not flag(p, 65, 0x04): p.issue('use', 'theft: the gate stands (flag 65 0x04 unset)'); return
+        hm_ck(p, 'th_done'); p.log('  the gate of Argyre is down')
+    finally: p.barge_q = None
+
 def ed_clemens(p):
     """Clemens (87): the Mississippi in the dream; the barge (its lever: the controller 418) between the sandbars
     (120: invisible but those with pages), 25 of the 33 pages (122) gathered, Clemens' talk makes them a book (88),
@@ -3613,7 +3855,7 @@ def seg_elysiumdreams(p, kw):
     if not t or t[2] != 6: p.issue('talk', 'elysium dreams: Tekapesh not taken out after his talk (event 10 not run?)'); return
     hm_ck(p, 'ed_tekapesh')
 
-SEGS = dict(stack=lambda p, kw: dev_stack(p), tflags=lambda p, kw: p.log('  talk flags: %s' % {a: '%02x' % v[0] for a, v in sorted(p.g.flags().items()) if v[0]}), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, metalwoman=seg_metalwoman, canals=seg_canals, iron=seg_iron, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+SEGS = dict(stack=lambda p, kw: dev_stack(p), tflags=lambda p, kw: p.log('  talk flags: %s' % {a: '%02x' % v[0] for a, v in sorted(p.g.flags().items()) if v[0]}), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, metalwoman=seg_metalwoman, canals=seg_canals, iron=seg_iron, theft=seg_theft, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 

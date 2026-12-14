@@ -24,7 +24,7 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 > - Tools        : objdump -m i8086; the RE workspace's mdread.py, md_usetab.py; tools/objsurvey (names)
 > - Validated by : `make check-md-use` (MD use ... wants)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-14 (§3ae the barge's lever built); 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
+> - Last updated : 2026-12-14 (§3ag the gate's frames: a frame 0 or 1 piece takes two balls; §3ae the barge's lever built); 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
 >                  manuscript and the mirror §3n; the spittoon, slippers, buckets, valve and air bottle §3o-§3s; the instruments §3t;
 >                  2026-12-13: the drill finds a larger thing's part in front, §3ai)
 
@@ -625,7 +625,8 @@ ball flies there from the cannon (7d1:cfc, tile 0x105, range 6, which can stop i
 it stopped).
 - When something stopped it short (7d1:cfc returns 1 when the ball got to the aim, 0 when the flight, 0xe1a:0x2b3,
   ended elsewhere), the objects where it stopped are searched for 173 (the door the cannon breaks) in a frame below 4: with no steel balls (quality 0) the shot is a splat; else the door's
-  frame goes up 2, and from frame 2 or 3 that blows it down. Unless it was blown down, the burst is one tile back
+  frame goes up 2, and a piece that was in frame 2 or 3 before the shot is blown down (0x5d6c2 tests the old frame:
+  a piece in frame 0 or 1 takes two balls, the first one silent). Unless it was blown down, the burst is one tile back
   toward the cannon.
 - Sound 11 and the burst at the spot (0xe1a:0xeea, tile 0x107: SE's blast of 9 rays to the 3x3, se_use.md §5b):
   every actor reached takes (1-15) + (1-15) (7d1:1d64, kind 0); an object reached is hurt too when its kind
