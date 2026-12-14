@@ -1759,7 +1759,15 @@ def hd_wells(p):
     p.log('  after Wells: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, WELLS)))
     return bool(tflag(p, WELLS) & 0x80)
 
-CITY_TP, WAKE_TPS = (106, 61), ((57, 97), (57, 98), (57, 99), (61, 97), (61, 98), (61, 99), (61, 101))
+CITY_TP = (106, 61)
+
+def wake_self(p):
+    """leave a dream at will: T)alk to yourself (`You try to wake yourself up.`, converse.md "Talking in MD" 3; the
+    cluebook: "you simply had to talk to yourself"); not on level 3"""
+    p.idle(); p.key('t', 'talk'); st = p.key('ret', 'to yourself')
+    p.log('  talk to yourself: %r' % st['msg'][-60:])
+    wake_out(p)
+    return st['L'] != 2
 CITY = ((97, 'Prektesh', ['plag', 'aid', 'forg']), (100, 'Plashef', ['grow']), (101, 'Xaktsesh', ['plag']),
         (98, 'Pukchep', ['plag']), (99, 'Chsheket', ['elys', 'argy']))
 
@@ -1772,11 +1780,7 @@ def hd_city(p):
         f0 = tflag(p, aid); r = p.talk_to(aid, words, who)
         p.log('  %s (%d): flags 0x%02x -> 0x%02x; %s' % (who, aid, f0, tflag(p, aid), [(w, (t or '')[:60]) for w, t in (r or [])]))
         if r is None: p.issue('route', 'city: %s not reached' % who)
-    for x, y in WAKE_TPS:
-        try:
-            if dream_tp(p, x, y, 'to wake'): break
-        except Exception as e: p.log('  wake (%d,%d): %s' % (x, y, e))
-    wake_out(p)
+    wake_self(p)
     p.log('  after the city: L%d %s' % (p.g.state['L'], p.nav.pos()))
     return p.g.state['L'] != 2
 
@@ -1786,6 +1790,118 @@ def seg_hellasdreams(p, kw):
         if p.g.state['L'] != 2 and not dream_enter(p): return
         if not fn(p): return
         p.idle(); p.nav.refresh(); hm_ck(p, 'hd_' + who.lower())
+
+# ---- growing a Martian (md_walkthrough.md pod; md_use.md §3ab, §3ae, §3j, §3ak; the cluebook's "Growing a Martian") ----
+CACHE_DOOR, CACHE_SEEDS = (220, 620), ((218, 618), (221, 618), (218, 619), (221, 619))
+FERT_AT = ((213, 615), (210, 617))        # the greenhouse: potash 235 in frame 3 nitrogen, 1 phosphorous, 0 potash mixture
+POD_BUCKET, FOUNTAIN, POD_SCYTHE = (213, 611), (177, 610), (206, 625)
+OIL, POTASH, SEED, COVERED, BUCKET, UNCON = 124, 235, 252, 251, 160, 291
+POD_BLADES = (242, 54, 264, 55, 50, 71, 72)
+PREKTESH = 97
+
+def pod_rows(p, obj_n, fr=None):
+    return [r for r in p.g.objects()[1] if r['obj'] == obj_n and (fr is None or r.get('fr') == fr) and not r.get('in', 0)]
+
+def use_on(p, row, x, y, what):
+    """U)se the carried row (picked in the display) On the tile (x,y) beside the leader; the state after, or None"""
+    p.walk(x, y, adj=True); px, py = p.nav.pos(); d = VDIR.get((x - px, y - py))
+    if not d: p.log('  %s: not beside (%d,%d), at (%d,%d)' % (what, x, y, px, py)); return None
+    p.idle(); p.key('u'); st = p.display_pick(row)
+    if not st or not asks_on(st): p.log('  %s: %r verb %r' % (what, st and st['msg'][-60:], st and st.get('verb'))); p.idle(); return None
+    st = p.at(d, what); p.log('  %s: %r' % (what, st['msg'][-80:]))
+    if st.get('verb') != 'X': p.idle()
+    return st
+
+def pod_gear(p):
+    """the bucket (213,611), the greenhouse's three mixtures, a blade for the pod, the oil out of the backpack"""
+    if not count(p, BUCKET): take(p, *POD_BUCKET, BUCKET)
+    for x, y in FERT_AT:
+        for _ in range(3):
+            if not on_tile(p, x, y, POTASH): break
+            if not take(p, x, y, POTASH): break
+    if not any(count(p, b) for b in POD_BLADES): take(p, *POD_SCYTHE, 264)
+    if rows_of(p, OIL) and not pod_rows(p, OIL): take_out(p, OIL, 'the oil out of the backpack')
+    p.log('  pod gear: %s' % [(r['obj'], r.get('fr'), r.get('name'), r.get('own')) for r in p.g.objects()[1]
+                              if r['obj'] in (BUCKET, POTASH, OIL, SHOVEL, 267) + POD_BLADES])
+    return count(p, BUCKET) and count(p, SHOVEL) + count(p, 267) and pod_rows(p, OIL) and all(pod_rows(p, POTASH, f) for f in (3, 1, 0))
+
+def pod_seed(p):
+    """the seed cache's door (220,620) is rusted shut: the oil on it (md_use.md §3j), the door opened, a healthy seed
+    (frame 0) taken"""
+    st = use_on(p, pod_rows(p, OIL)[0], *CACHE_DOOR, 'the oil on the cache door') if pod_rows(p, OIL) else None
+    st = use_at(p, *CACHE_DOOR); p.log('  the cache door: %r' % st['msg'][-60:]); p.idle()
+    for x, y in CACHE_SEEDS:
+        if pod_rows(p, SEED, 0): break
+        if any(o['obj'] == SEED and o['fr'] == 0 for o in p.g.objects()[0] if (o['x'], o['y']) == (x, y)): take(p, x, y, SEED)
+    return bool(pod_rows(p, SEED, 0))
+
+def pod_plant(p):
+    """dig a hole in dirt (rule 11: map tiles 12, 13, 32-36, 40-63), the seed dropped on it, the dirt pile shovelled onto
+    it (rule 15: `You planted the Martian seed.`): the covered seed's place, or None"""
+    shovel = SHOVEL if count(p, SHOVEL) else 267
+    px0, py0 = p.nav.pos()
+    for r in range(2, 14):
+        for dx in range(-r, r + 1):
+            for dy in (-r, r) if abs(dx) != r else range(-r, r + 1):
+                x, y = px0 + dx, py0 + dy
+                if p.nav.cost(x, y) is None or any((o['x'], o['y']) == (x, y) for o in p.g.objects()[0]): continue
+                st = tool_on(p, shovel, x, y, 'dig at (%d,%d)' % (x, y))
+                if not st or not on_tile(p, x, y, HOLE): continue
+                piles = [(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == DIRT and max(abs(o['x'] - x), abs(o['y'] - y)) <= 2]
+                drop_at(p, SEED, x, y, 'the seed onto the hole')
+                px, py = p.nav.pos()
+                for qx, qy in piles:
+                    if max(abs(qx - px), abs(qy - py)) > 1: continue
+                    st = tool_on(p, shovel, qx, qy, 'the shovel on the pile')
+                    if st and st.get('verb') == 'X':
+                        d = VDIR.get((x - px, y - py))
+                        if d: st = p.at(d, 'the pile onto the seed'); p.log('  bury: %r' % st['msg'][-60:])
+                    p.idle()
+                    if on_tile(p, x, y, COVERED): return (x, y)
+                p.issue('route', 'pod: the seed not covered at (%d,%d)' % (x, y)); return None
+    p.issue('route', 'pod: nowhere to dig near %s' % ((px0, py0),)); return None
+
+def pod_feed(p, x, y):
+    """the three mixtures (rule 37) and the water (rule 42: the bucket filled at the fountain (177,610))"""
+    for f, word in ((3, 'nitrogen'), (1, 'phosphorous'), (0, 'potash mixture')):
+        rows = pod_rows(p, POTASH, f)
+        if rows: use_on(p, rows[0], x, y, 'the %s on the mound' % word)
+    for _ in range(2):
+        b = pod_rows(p, BUCKET)
+        if b and b[0].get('fr') != 1: use_on(p, b[0], *FOUNTAIN, 'the bucket at the fountain')
+        b = pod_rows(p, BUCKET)
+        if b and b[0].get('fr') == 1: st = use_on(p, b[0], x, y, 'the water on the mound'); break
+    c = [o for o in p.g.objects()[0] if o['obj'] == COVERED and (o['x'], o['y']) == (x, y)]
+    p.log('  the mound: %s' % [(o['fr'], o.get('q')) for o in c])
+    return c and c[0].get('q') == 0x0f
+
+def pod_wait(p, x, y, days=14):
+    """the growth (md_use.md §3ab: a frame every 3 days and more): rest in the tent beside it until it is ripe (frame 3)"""
+    for k in range(days * 3):
+        c = [o for o in p.g.objects()[0] if o['obj'] == COVERED and (o['x'], o['y']) == (x, y)]
+        if not c: p.walk(x, y, adj=True); continue
+        if c[0]['fr'] >= 3: p.log('  ripe after %d rests: day %s' % (k, p.g.state.get('day'))); return True
+        if k % 3 == 0: p.log('  the mound frame %d q 0x%02x, day %s %s' % (c[0]['fr'], c[0].get('q', 0), p.g.state.get('day'), p.g.state.get('time')))
+        if max(abs(x - p.nav.pos()[0]), abs(y - p.nav.pos()[1])) > 6: p.walk(x, y, adj=True)
+        md_rest(p, force=True)
+    p.issue('route', 'pod: not ripe after %d days' % days); return False
+
+def seg_pod(p, kw):
+    """grow a Martian body (md_walkthrough.md pod): the seed from the rusted cache, planted, fed and watered, ripe in
+    nine days or so; the pod cut; Prektesh told in the dream (`bodi`: his flag 0x10); the body onto the machine's seat
+    and the panel: Prektesh in it (actor 33)"""
+    if not pod_gear(p): p.issue('route', 'pod: gear missing'); return
+    if not pod_seed(p): p.issue('route', 'pod: no healthy seed'); return
+    p.walk(HELLAS_SEAT[0] + 6, HELLAS_SEAT[1] + 3); p.idle()
+    at = pod_plant(p)
+    if not at: return
+    hm_ck(p, 'pod_planted')
+    if not pod_feed(p, *at): p.issue('route', 'pod: the mound not fed and watered at %s' % (at,)); return
+    if not pod_wait(p, *at): return
+    blade = next(b for b in POD_BLADES if count(p, b))
+    st = tool_on(p, blade, *at, 'the blade on the pod')
+    p.log('  the pod: %r; Prektesh flags 0x%02x' % (st and st['msg'][-60:], tflag(p, PREKTESH)))
+    hm_ck(p, 'pod_cut')
 
 def seg_wellsmap(p, kw):
     """(dev) into the dream, through to Wells' maze: its map and its things"""
@@ -1805,6 +1921,13 @@ def seg_wellsprobe(p, kw):
             p.walk(sx, sy); p.idle(); st = p.key(d, 'probe')
             p.log('  from (%d,%d) %s: at %s turn %s msg %r' % (sx, sy, d, p.nav.pos(), st.get('mturn', 0), st['msg'][-50:]))
 
+def seg_citymap(p, kw):
+    """(dev) the first dream's Martian city: what can be walked to from its arrival"""
+    if p.g.state['L'] != 2 and not dream_enter(p): return
+    if not in_box(p.nav.pos(), (25, 150, 70, 215)) and not dream_tp(p, *CITY_TP, 'to the city'): return
+    area_map(p, 20, 88, 80, 212)
+    p.log('  things: %s' % sorted((o['x'], o['y'], o['obj'], o['fr'], o.get('name', '')) for o in p.g.objects()[0] if o['obj'] in (461, 462, 292, 152, 222, 421, 465, 219)))
+
 def seg_gatecheck(p, kw):
     """dev: Olympus' gate before and after a save and a load (does the save keep event 6's move?)"""
     def gates(when):
@@ -1814,7 +1937,7 @@ def seg_gatecheck(p, kw):
     se.checkpoint(p, p.g.hd, p.g.out, 'gatetmp'); p.g.key('r', ctrl=True); p.key('1', 'slot 1'); st = p.key('ret', 'restore'); p.nav.refresh()
     p.log('  restored: %r' % st['msg'][-40:]); gates('after the load')
 
-SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
