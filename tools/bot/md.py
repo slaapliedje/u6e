@@ -64,8 +64,8 @@ def tool_on(p, tool, x, y, what):
     p.idle(); st = p.use_pack(tool)
     if not st or not asks_on(st): p.log('  %s: %r verb %r' % (what, st and st['msg'][-60:], st and st.get('verb'))); p.idle(); return None
     st = p.at(d, what); p.log('  %s: %r' % (what, st['msg'][-80:]))
-    if not st.get('talk'): p.idle()                     # (a talk it opened is left open: Esc there would end it)
-    return st
+    if not st.get('talk') and st.get('verb') != 'X': p.idle()   # (a talk it opened is left open: Esc there would end it; so is a
+    return st                                                    #  'To -' question, which the caller answers)
 
 HOLDERS = (80, 83, 85, 86, 87, 89, 104, 284, 304)       # bags, chests, trunks, crates, the open barrel (md_use.md §3a)
 
@@ -469,6 +469,38 @@ def go_level(p, x, y, lv, what):
     ok = p.g.state['L'] == lv
     p.log('  %s: L%d %s' % (what, p.g.state['L'], p.nav.pos()))
     if ok: p.nav.refresh()
+    if ok and lv: md_light(p)                                       # below ground: unseen things can't be moved or fought
+    return ok
+
+TINDER, LANTERN, LIT_LANTERN, LAMP_OIL = 108, 117, 118, 124
+
+def md_light(p):
+    """a lit lantern in someone's hand (md_use.md §3e rule 29: a lighter On an unlit light; the light goes into a free
+    hand of its carrier, and the lantern burns 180 minutes on a can of lamp oil in that carrier's pack). The mines are
+    dark: M)ove answers `nothing!` for a crate it cannot see. A member holding a two-handed gun has no hand free, so
+    the lantern and a can of oil go to the next companion until one can hold it lit"""
+    p.g.objects()
+    if any(r['obj'] == LIT_LANTERN for r in p.g.ready): return True
+    for o, what in ((LANTERN, 'the lantern out of its bag'), (TINDER, 'the tinder box out of its bag'), (LAMP_OIL, 'the oil out of its bag')): take_out(p, o, what)
+    def owner(o):
+        return next((r.get('own', 1) for r in p.g.objects()[1] if r['obj'] == o and not r.get('in', 0)), None)
+    if owner(LANTERN) is None or owner(TINDER) is None: p.issue('route', 'no lantern or tinder box'); return False
+    st = None; tried = []
+    for who in [owner(LANTERN)] + [m['id'] for m in p.g.state['party'] if m['id'] != 1]:
+        if who in tried: continue
+        tried.append(who); src = owner(LANTERN)
+        if src != who:
+            se.give_one(p, LANTERN, src, who); p.idle()
+            oil = owner(LAMP_OIL)
+            if oil is not None and oil != who and not count(p, LAMP_OIL, who): se.give_one(p, LAMP_OIL, oil, who); p.idle()
+            if owner(LANTERN) != who: continue
+        st = se.use_on_pack(p, TINDER, LANTERN, 'the tinder box On the lantern (held by %d)' % who); p.idle()
+        if p.g.state.get('pf'): p.key('f10', 'shut the display')
+        p.g.objects()
+        if any(r['obj'] == LIT_LANTERN for r in p.g.ready) or not st or 'hands are full' not in st['msg']: break
+    ok = any(r['obj'] == LIT_LANTERN for r in p.g.ready)
+    p.log('  lantern: %r lit=%s (tried %s, oil %d)' % (st and st['msg'][-60:], ok, tried, count(p, LAMP_OIL)))
+    if not ok: p.issue('route', 'no light below ground')
     return ok
 
 COOTER, SHOVEL, DIRT, MAP, NOTE = 24, 66, 258, 150, 151
@@ -488,10 +520,15 @@ def uncover(p, x, y):
                 if t != (x, y) and not any((o['x'], o['y']) == t for o in objs) and p.nav.cost(*t) is not None: aim = d; break
             if aim: st = p.at(aim, 'the pile to'); p.log('  the pile to %s: %r' % (aim, st['msg'][-80:]))
         p.idle()
+        near = [(o['x'], o['y'], o.get('name')) for o in p.g.objects()[0] if abs(o['x'] - x) <= 2 and abs(o['y'] - y) <= 2]
+        p.log('  after the shovel: at %s, near %s, people %s' % (p.nav.pos(), near,
+              [(a['id'], a['x'], a['y']) for a in p.g.actors() if abs(a['x'] - x) <= 2 and abs(a['y'] - y) <= 2]))
 
 def dig_stash(p):
-    """Cooter's stash: uncovered, the map comes out and is taken"""
-    x, y = STASH; uncover(p, x, y)
+    """Cooter's stash: uncovered, the map comes out and is taken (walked to first: the bot sees only the things in view)"""
+    x, y = STASH; p.walk(x, y, adj=True); p.idle()
+    p.log('  at the stash: %s, there %s' % (p.nav.pos(), [o.get('name') for o in p.g.objects()[0] if (o['x'], o['y']) == (x, y)]))
+    uncover(p, x, y)
     if on_tile(p, x, y, HOLE) and not on_tile(p, x, y, MAP): search_at(p, x, y)
     for _ in range(3):
         if count(p, MAP) or not on_tile(p, x, y, MAP): break
@@ -499,12 +536,39 @@ def dig_stash(p):
     if not count(p, MAP): p.issue('route', 'cooter: no map from the stash at %s' % (STASH,))
     else: give_to(p, MAP, 1)
 
+def cooter_way(p):
+    """the one-tile way into Cooter's room (93,202 L1) is filled by a wooden crate (86) at (91,207) and a brass chest
+    (83) at (91,206) (md_walkthrough.md cooter). M)ove reaches only what is beside the leader (md_move.md §3a), and
+    the walls let nothing go sideways: the crate is pushed south twice, then the chest north into the room. The
+    Avatar works alone (solo) so no follower steps where a thing must go; the ammonoids by the way are fought first"""
+    def at(o, xy): return any(x['obj'] == o and (x['x'], x['y']) == xy for x in p.g.objects()[0])
+    p.nav.refresh(); x, y = p.nav.pos()
+    if p.nav.route(x, y, {(92, 203)}): return True                 # the room is open already
+    for _ in range(6):                                              # the ammonoids hold the corridor: fought, then on
+        try: p.walk(91, 209); p.idle()
+        except NavError as e: p.log('  to the crate: %s' % e)
+        if p.foes(): p.fight(); p.idle(); continue
+        if p.nav.pos() == (91, 209): break
+    if p.nav.pos() != (91, 209): p.issue('route', 'cooter: not below the crate: at %s' % (p.nav.pos(),)); return False
+    st = p.key('1', 'the Avatar alone'); p.log('  solo: %r' % st['msg'][-30:])
+    steps = [('k', 'upright'), ('m', 'upleft', 'down'), ('m', 'left', 'down'), ('k', 'left'), ('k', 'up'),
+             ('m', 'up', 'up'), ('k', 'up'), ('m', 'up', 'upright'), ('k', 'up')]
+    for s_ in steps:
+        if s_[0] == 'k': st = p.key(s_[1], 'step')
+        else: p.act('m', s_[1], 'move'); st = p.key(s_[2], 'to')
+        p.log('  %s: at %s %r' % ('/'.join(s_), p.nav.pos(), st['msg'][-40:])); p.idle()
+    st = p.key('0', 'party mode'); p.log('  party: %r' % st['msg'][-30:]); p.nav.refresh()
+    ok = not at(86, (91, 207)) and not at(83, (91, 206))
+    if not ok: p.issue('route', "cooter: the crate and chest still fill the way")
+    return ok
+
 def seg_cooter(p, kw):
     """the Coprates Chasma mine (md_walkthrough.md §1 cooter): Cooter (24) `rewa`, `map`, `stas`, `cach` (his stash is
     buried; event 5 sends him home); the ammonoids by the way are fought; then the stash dug up for the power plant's map"""
     arm(p)
     if p.g.state['L'] == 0 and not p.tough: md_rest(p, 0.9, 'before the trip')   # the way to the mine crosses the sextellegers' ground
     if p.g.state['L'] == 0 and not go_level(p, *COPRATES_IN, 1, 'into the Coprates mine'): p.issue('route', 'cooter: no way into the mine'); return
+    cooter_way(p)
     w = p.g.where(COOTER); p.log('  Cooter at %s' % (w,))
     out = p.talk_to(COOTER, ['rewa', 'map', 'stas', 'cach'], 'Cooter')
     p.log('  Cooter: %r' % (out and [(k, r[-80:]) for k, r in out]))
@@ -521,13 +585,38 @@ def seg_go(p, kw):
     p.log('  go: at %s' % (p.nav.pos(),)); se.seg_objs(p, kw); p.g.shot('go.png')
     for k in filter(None, os.environ.get('MD_KEYS', '').split(';')):      # dev: keys after the walk, e.g. 'k:up;m:up:up'
         a = k.split(':')
+        if a[0] == 'o': se.seg_objs(p, kw); continue
+        if a[0] == 's': p.g.shot(a[1] + '.png'); continue                 # 's:name': a picture now
+        if a[0] == 'u':                                                   # 'u:obj_n:dir[:dir2]': U)se a carried thing On, To
+            st = p.use_pack(int(a[1]))
+            p.log('  keys u %s: %r verb %r' % (a[1], st and st['msg'][-60:], st and st.get('verb')))
+            for i, d in enumerate(a[2:]):
+                p.key(d, 'aim'); p.g.shot('go_u%d.png' % i); st = p.key('ret', 'pick')
+                p.log('  keys u %s %s: at %s %r verb %r' % (a[1], d, p.nav.pos(), st['msg'][-60:], st.get('verb')))
+            p.idle(); continue
         if a[0] == 'k': st = p.key(a[1], 'key')
         else: st = p.act(a[0], a[1], 'act'); st = p.key(a[2], 'dir') if len(a) > 2 else st
         p.log('  keys %s: at %s %r' % (k, p.nav.pos(), st['msg'][-90:])); p.idle()
     if os.environ.get('MD_KEYS'): se.seg_objs(p, kw); p.g.shot('go2.png')
 
+NATHANIEL, VOUCHER_Q = 54, 0
+
+def voucher(p):
+    """the carried voucher: Nathaniel's note 151 of quality 0 (his script's give; Cooter's notes are 151 too, q4/q5)"""
+    return [r for r in p.g.objects()[1] if r['obj'] == NOTE and r.get('q', 0) == VOUCHER_Q]
+
+def seg_voucher(p, kw):
+    """Olympus Mons' gate (md_walkthrough.md §1 voucher): Nathaniel (54) lets in only those 'known' to the town;
+    'proo' and he gives the note 151 (quality 0) for the three explorers at Syrtis to sign (Sherman 5, Duprey 25,
+    Yellin 26: each sets its own talk flag 0x08, which his check reads). The give needs a free pack slot"""
+    arm(p)
+    if not voucher(p):
+        out = p.talk_to(NATHANIEL, ['proo'], 'Nathaniel'); p.log('  Nathaniel: %r' % (out and out[-1][1][-140:]))
+    if not voucher(p): p.issue('route', 'voucher: no note from Nathaniel')
+    else: p.log('  the voucher: %s' % voucher(p)[0])
+
 SEGS = dict(smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
-            cooter=seg_cooter, oxium=lambda p, kw: get_oxium(p), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
+            cooter=seg_cooter, voucher=seg_voucher, oxium=lambda p, kw: get_oxium(p), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
 def main():
