@@ -7556,7 +7556,7 @@ static int on_list(const uint16_t*l,int n,int v){ for(int k=0;k<n;k++) if(l[k]==
 /* a new thing for actor a's pack (0xa5d:0x102a): refused when strength x 20 can't take its weight */
 static int se_give(int a,int on,int q){ if(carry_over(a,obj_weight10(on,q))) return 0; pack_new(a,on,0,q); return 1; }
 static void se_drop_new(int on,int q,int x,int y){ int i=persist_obj_new(on,0,x,y,0); if(i>=0){ g_wobj[i].qty=(uint16_t)q; build_blocked(); } }
-static void se_leader_pos(int*x,int*y){ int a=use_actor(); if(a==1||!actor_pos(a,x,y)){ *x=g_wp?(int)g_wp->px:0; *y=g_wp?(int)g_wp->py:0; } }
+static void se_leader_pos(int*x,int*y){ int a=use_actor(); if(a==1||(g_solo_m&&a==g_solo_m)||!actor_pos(a,x,y)){   /* (solo: the member leads, slot_swap) */ *x=g_wp?(int)g_wp->px:0; *y=g_wp?(int)g_wp->py:0; } }
 /* one of a stack, or the whole thing, used up: on the map (idx) or in the pack (row) */
 static void se_use_up(int idx,int row,int all){
     if(idx>=0){ wobj_t*o=&g_wobj[idx]; if(!all && is_stackable(o->obj_n) && o->qty>1){ o->qty--; if(!o->dirty) o->dirty=WOBJ_DIRTY_STATE; } else { obj_destroy(idx); build_blocked(); } }
@@ -9676,7 +9676,7 @@ static int do_verb(world_t*w,int verb,int dx,int dy)
         g_verb_pts=5; return g_gl->use_ground(w,tx,ty,n); }
     else { msgcat(n,USE_NOTHING); g_verb_pts=0; return 0; }
     if(IS_MD){ int a_=use_actor(), ax_, ay_, d_;   /* MD: from the acting member, 1 plus the level with the far-reaching power (0x262bf; md_use.md §1) */
-        if(!actor_pos(a_,&ax_,&ay_)){ ax_=(int)w->px; ay_=(int)w->py; }
+        se_leader_pos(&ax_,&ay_);                                   /* (actor 1's place is the party's) */
         d_=combat_dist(tx-ax_,ty-ay_);
         if(d_>1+md_far_lv(a_)){ msgcat(n,"\n\nOut of range!"); g_verb_pts=0; return 0; }
         if(d_>1) md_sfx(50); }                                      /* from afar (0x26326) */
@@ -10752,7 +10752,8 @@ static int actor_objn(int i){
  * role is strength for the club, mace, spiked helm and two-handed hammer, or an unarmed blow of a
  * strength-based type (wobj 0), else dexterity; a glass sword (48) never misses (see the callers) */
 /* MD's far-reaching power (md_combat.md §5a): the level of actor a when its berry count A is set, else 0 */
-static int md_far_lv(int a){ return (a>=0 && a<16 && (g_md_berry[a][0]&0x0f) && g_alevel[a]>0) ? g_alevel[a] : 0; }
+static int md_far_lv(int a){ int i=actor_real(a);   /* (the level sits in the solo-swapped slot, the berries by the real id) */
+    return (a>=0 && a<16 && (g_md_berry[a][0]&0x0f) && g_alevel[i]>0) ? g_alevel[i] : 0; }
 /* radium does not burn one with the power, a mechanical person (actor 6), or one with the tongs in a hand */
 static int use_actor(void);
 /* MD: with the power, G)et, U)se and M)ove get a crosshair that reaches level + 1 (DS:0x1b87, 0x13d4e); without
@@ -20985,7 +20986,7 @@ static int md_scatter(const world_t*w,int s,int mode)
 {   int M=(w->level==0?U6_SURFACE_TILES:256)-1, x0=g_actx[s], y0=g_acty[s];
     for(int t=0;t<8;t++){ int nx=(x0+se_rand(1,4)+se_rand(1,4)-5)&M, ny=(y0+se_rand(1,4)+se_rand(1,4)-5)&M, ok;
         if(mode==1 && wrap_dist(nx,(int)w->px,M+1)<=5 && wrap_dist(ny,(int)w->py,M+1)<=5) continue;
-        g_mover=s; ok=mover_can_enter(w,nx,ny)&&!npc_occupied(s,nx,ny); g_mover=-1;
+        g_mover=s; ok=mover_can_enter(w,nx,ny)&&!npc_occupied(s,nx,ny)&&!(nx==(int)w->px&&ny==(int)w->py); g_mover=-1;   /* (the leader stands at the party's place) */
         if(ok){ g_actx[s]=(uint16_t)nx; g_acty[s]=(uint16_t)ny; return 1; } }
     return 0; }
 static int md_creature(const world_t*w,int on,int fr,int x,int y,int wt,int kept)
@@ -27505,6 +27506,12 @@ int main(int argc, char **argv)
                   if(ds>=0 && g_wobj[ds].alive) md_del_with(ds);
                   g_md_berry[a1][0]=(uint8_t)sv; g_alevel[a1]=(int8_t)lv; g_se_on=0; g_next_verb=0;
                   dbg_num("MD use from afar=", ds>=0 && far0 && far1 && near_); }
+                { int on_=0, made=0, k5=0; md_dream_enter(&w,0,1,0); while(g_scene && k5++<40) se_scene_key();   /* event 53: none on the party's tile */
+                  for(int t=0;t<8;t++){ md_dream_event(53);
+                    for(int a=2;a<U6_MAX_ACTORS;a++){ if(g_atile[a]==0xffff || !g_temp[a] || actor_objn(a)!=145) continue; made++;
+                        if(g_actx[a]==w.px && g_acty[a]==w.py && (int)g_actz[a]==g_cur_level) on_++;
+                        g_atile[a]=0xffff; g_temp[a]=0; } }
+                  dbg_num("MD dream creatures off the party=", made>0 && !on_); g_mdd.foes=0; if(g_mdd.on) md_dream_wake(&w); build_blocked(); }
                   { int e=g_anim_idx[0x6f], b0=g_md_belt, okb;               /* the belt (md_dream.md §4a): 8, 4, 2, 1 ticks a frame */
                     g_md_belt=0; g_msg[0]=0; md_belt_step(1);
                     okb=e>=0 && g_anim_sh[e]==3 && g_anim_m[e]==0x18 && !strstr(g_msg,"faster");

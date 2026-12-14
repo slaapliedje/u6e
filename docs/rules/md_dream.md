@@ -286,7 +286,9 @@ from beside the seedling, as players did (built 2026-12-14; before, a critical w
 converse.md §EVENT lists who calls them. "Deferred" runs once the talk has closed (converse.md §6e).
 - **52, 54:** the rescue (§8) of 92 / 82; deferred: you wake.
 - **53 (Wells):** the place's song again; the foe count 0; six creatures 145 made on the party's tile, each tried
-  in up to 8 places within 3 that it may stand on; placed: worktype 8 and the foe count + 1; not placed: deleted.
+  in up to 8 places within 3 that it may stand on (not the party's own tile: the leader stands there; until
+  2026-12-14 u6e could put one under the dream self, found by the bot); placed: worktype 8 and the foe count + 1;
+  not placed: deleted.
   None placed: `Aargh!`.
 - **55 (Carver):** actor 86 out of the world at (86, 86, 6); every temporary removed; into actor 0's pack 4
   wormsbane seeds (158), a ritual pod knife (242) and an empty bucket (160, frame 1) (one that cannot be given:
