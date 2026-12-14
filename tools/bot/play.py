@@ -116,8 +116,11 @@ class Player:
 
     def act(self, verb, d, what=''):
         """G)et, U)se or M)ove on the next tile that way: the direction acts at once (DOS: their cursor range is
-        0xFF, usecode_use.md), no Enter"""
-        self.key(verb); return self.key(d, what)
+        0xFF, usecode_use.md), no Enter; with MD's far-reaching power the direction walks a crosshair instead
+        (md_combat.md §5a), and Enter picks"""
+        self.key(verb); st = self.key(d, what)
+        if st.get('verb') == verb.upper() and verb.upper() in 'GUM': st = self.key('ret', what)
+        return st
 
     def at(self, d, what=''):
         """an armed verb's crosshair: a step that way and Enter"""

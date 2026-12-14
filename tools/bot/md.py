@@ -1645,12 +1645,165 @@ def hd_carver(p):
     if not tflag(p, CARVER) & 0x80: p.issue('talk', 'dream: Carver not rescued (flags 0x%02x)' % tflag(p, CARVER)); return False
     return True
 
+WELLS, WELLS_TP, WELLS_BOX = 82, (103, 57), (86, 6, 128, 47)
+DSTUFF, BERRY, PAINT, SPRAYER, EGUN, EROUNDS, REVOLVER, PROUNDS = 331, 73, 119, 129, 46, 60, 42, 57
+WELLS_KIT = (EGUN, EROUNDS, SPRAYER, PAINT, REVOLVER, PROUNDS, 55)        # (55 machete: UHS)
+
+def far_verb(p, verb, x, y, what):
+    """a verb on (x,y) through the crosshair, from where the dream self stands (the far-reaching power: md_use.md §2a,
+    md_look.md §5.1): the verb, the crosshair walked there, Enter"""
+    px, py = p.nav.pos(); p.idle(); st = p.key(verb)
+    for _ in range(16):                                              # (the crosshair g_tcur: cx, cy)
+        cx, cy = int(st.get('cx', 0)), int(st.get('cy', 0))
+        if (cx, cy) == (x - px, y - py): break
+        st = p.key('right' if cx < x - px else 'left' if cx > x - px else 'down' if cy < y - py else 'up')
+    st = p.key('ret', what); p.log('  %s: %r' % (what, st['msg'][-80:])); p.idle(); return st
+
+def reach_spot(p, x, y, r):
+    """a tile the party can walk to within r of (x,y), the nearest first; None"""
+    px, py = p.nav.pos()
+    goal = {(x + dx, y + dy) for dx in range(-r, r + 1) for dy in range(-r, r + 1) if (dx or dy) and p.nav.cost(x + dx, y + dy) is not None}
+    path = p.nav.route(px, py, goal, limit=40000) if goal else None
+    if path is None: return None
+    return path[-1] if path else (px, py)
+
+def hd_wells(p):
+    """Wells (82): his maze (114,32) holds dreamstuff, each a thing once U)sed (md_use.md §3an), a berry 73 (the
+    far-reaching power, §3af) and the green paint; dizzy tiles 465 turn the keys (md_dream.md §4c); UHS: everything
+    from the dreamstuff, the paint into the weed sprayer, the sprayer on the invisible ones (monster footprints 145
+    become proto martians 364: md_use.md §3al), the elephant gun on the rest; then Wells' talk (events 53, 54)"""
+    if tflag(p, WELLS) & 0x80: return True
+    if not in_box(p.nav.pos(), WELLS_BOX) and not dream_tp(p, *WELLS_TP, 'to Wells'): return False
+    def stuff(): return sorted((o for o in p.g.objects()[0] if o['obj'] == DSTUFF and in_box((o['x'], o['y']), WELLS_BOX)),
+                               key=lambda o: abs(o['x'] - p.nav.pos()[0]) + abs(o['y'] - p.nav.pos()[1]))
+    tried = set(); sneak0 = getattr(p, 'sneak', False); p.sneak = True    # (the creepers 374 are walked past)
+    def beside(x, y, what):
+        for _ in range(3):
+            p.walk(x, y, adj=True); px, py = p.nav.pos()
+            if (x - px, y - py) in VDIR: return VDIR[(x - px, y - py)]
+        p.log('  %s: not beside (%d,%d), at %s' % (what, x, y, p.nav.pos())); return None
+    for _ in range(30):                                              # every dreamstuff the dream self can stand beside
+        todo = [o for o in stuff() if (o['x'], o['y']) not in tried and reach_spot(p, o['x'], o['y'], 1)]
+        if not todo: break
+        o = todo[0]; tried.add((o['x'], o['y'])); d = beside(o['x'], o['y'], 'dreamstuff')
+        if d: st = p.act('u', d, 'dreamstuff'); p.log('  dreamstuff (%d,%d): %r' % (o['x'], o['y'], st['msg'][-60:])); p.idle()
+    b = next((o for o in p.g.objects()[0] if o['obj'] == BERRY and in_box((o['x'], o['y']), WELLS_BOX)), None)
+    if b and reach_spot(p, b['x'], b['y'], 1):
+        d = beside(b['x'], b['y'], 'the berry')
+        if d: st = p.act('u', d, 'the berry'); p.log('  the berry: %r' % st['msg'][-90:]); p.idle()
+    for o in stuff():                                                # the rest from afar
+        if abs(o['x'] - 89) <= 2 and abs(o['y'] - 31) <= 2: continue  # (the pocket's: below)
+        spot = reach_spot(p, o['x'], o['y'], 2)
+        if not spot: p.log('  dreamstuff (%d,%d): out of reach' % (o['x'], o['y'])); continue
+        p.walk(*spot); far_verb(p, 'u', o['x'], o['y'], 'dreamstuff from afar (%d,%d)' % (o['x'], o['y']))
+    p.log('  turn %s; the maze now: %s' % (p.g.state.get('mturn', 0), sorted((o['x'], o['y'], o['obj'], o.get('name', '')) for o in p.g.objects()[0]
+          if in_box((o['x'], o['y']), WELLS_BOX) and o['obj'] not in (424, 465, 462, 452, 453, 172))))
+    p.log('  carried: %s' % sorted((r['obj'], r.get('name'), r['qty']) for r in p.g.objects()[1]))
+    me = p.g.state['party'][0]['id']
+    def mine(on): return [r for r in p.g.objects()[1] if r['obj'] == on and r.get('own', 1) == me]
+    def lying(on): return [o for o in p.g.objects()[0] if o['obj'] == on and in_box((o['x'], o['y']), WELLS_BOX)]
+    for on in (SPRAYER, PAINT, REVOLVER, PROUNDS, 49):              # the gear the dreamstuff made, and the paint
+        for o in lying(on)[:1]:
+            if not mine(on) and reach_spot(p, o['x'], o['y'], 1): take(p, o['x'], o['y'], on)
+    r = min(8, p.g.state['party'][0].get('lvl', 1) + 1)              # the far reach: 1 + the level (md_use.md §1; G)et: in sight within 8)
+    def far(verb, x, y, what):
+        spot = reach_spot(p, x, y, 1) or reach_spot(p, x, y, r)
+        if not spot: p.log('  %s: no spot within %d of (%d,%d)' % (what, r, x, y)); return None
+        p.walk(*spot); return far_verb(p, verb, x, y, what)
+    spot = reach_spot(p, 89, 32, r)                                  # the bag and barrel lie in a pocket walled off (88-91, 30-33)
+    if spot: p.walk(*spot); p.idle()                                 # (and the view lists only what is near)
+    for o in lying(DSTUFF):
+        if abs(o['x'] - 89) <= 2 and abs(o['y'] - 31) <= 2: far('u', o['x'], o['y'], 'the pocket\'s dreamstuff (%d,%d)' % (o['x'], o['y']))
+    for o in lying(104)[:1]:                                         # the barrel: opened, its rounds out (md_use.md §3a)
+        if o['fr'] == 1: far('u', o['x'], o['y'], 'the barrel')
+    for o in lying(EROUNDS)[:1]:
+        if not mine(EROUNDS): far('g', o['x'], o['y'], 'the elephant gun rounds')
+    for o in lying(89)[:1]:                                          # the carpet bag with the elephant gun
+        if not mine(EGUN): far('g', o['x'], o['y'], 'the carpet bag')
+    p.log('  the pocket now: %s' % sorted((o['x'], o['y'], o['obj'], o['fr'], o.get('name', '')) for o in p.g.objects()[0] if 87 <= o['x'] <= 92 and 29 <= o['y'] <= 34))
+    p.sneak = sneak0
+    p.log('  the dream self carries: %s' % sorted((r['obj'], r.get('name'), r['qty'], r.get('in', 0)) for r in p.g.objects()[1] if r.get('own', 1) == me))
+    if not mine(SPRAYER) or not mine(PAINT) and not any(r.get('q') for r in mine(SPRAYER)):
+        p.issue('item', 'Wells: no sprayer or paint'); return False
+    if mine(PAINT):                                                  # rule 48: the paint into the sprayer (the dream self's, not a sleeper's)
+        se.to_top(p); st = p.use_pack(PAINT)
+        if st and asks_on(st) and se.rows_of(p, SPRAYER, own=me, inside=0): st = p.display_pick(se.rows_of(p, SPRAYER, own=me, inside=0)[0])
+        p.log('  the paint On the sprayer: %r' % (st and st['msg'][-80:])); se.to_top(p); p.idle()
+    gun = EGUN if mine(EGUN) and mine(EROUNDS) else REVOLVER if mine(REVOLVER) and mine(PROUNDS) else None   # (the bag lies past the reach)
+    if not gun: p.issue('item', 'Wells: no gun with rounds'); return False
+    p.log('  the gun: %d' % gun)
+    ready(p, SPRAYER, 1)
+    if not p.talk_to(WELLS, ['invi'], 'Wells'): p.issue('route', 'Wells: not reached'); return False
+    def foes(): return [a for a in p.g.actors() if a.get('on') in (145, 364) and a['hp'] > 0 and in_box((a['x'], a['y']), WELLS_BOX)]
+    held = SPRAYER; shots = 0; sneak0 = getattr(p, 'sneak', False); p.sneak = True   # (this loop picks the weapon: no general fight on the way)
+    for k in range(400):
+        fs = foes()
+        if not fs: break
+        x, y = p.nav.pos(); prints = [a for a in fs if a['on'] == 145]
+        want = SPRAYER if prints else gun
+        if want != held:                                             # one weapon at a time: the others off first (two hands)
+            p.g.objects(); unready(p, me, {SPRAYER, EGUN, REVOLVER, 49} - {want}, 'the hands free'); ready(p, want, 1); held = want
+        rng = 2 if held == SPRAYER else 9 if held == EGUN else 5 if held == REVOLVER else 1
+        tgt = sorted((a for a in (prints or fs)), key=lambda a: max(abs(a['x'] - x), abs(a['y'] - y)))[0]
+        if max(abs(tgt['x'] - x), abs(tgt['y'] - y)) > rng:
+            p.walk(tgt['x'], tgt['y'], adj=True); continue
+        st0 = p.key('a', 'attack'); st = p.aim_fire(tgt['x'] - x, tgt['y'] - y, '%s at %d (%s)' % ('spray' if held == SPRAYER else 'shoot', tgt['id'], tgt['on'])); shots += 1
+        if 'Out of ammunition' in st['msg'] and held == gun and gun != 49: p.log('  %d is out of rounds: the hatchet' % held); gun = 49
+        if k % 10 == 5: p.log('  shot %d: %r' % (k, st['msg'][-70:]))
+        if k < 3 or os.environ.get('MD_WELLS_DBG'): p.log('  shot %d at (%d,%d) from (%d,%d): after a: verb %r talk %s msg %r; after: verb %r cx %s cy %s msg %r' % (k, tgt['x'], tgt['y'], x, y, st0.get('verb'), st0.get('talk'), st0['msg'][-60:], st.get('verb'), st.get('cx'), st.get('cy'), st['msg'][-80:]))
+        if k % 10 == 0: p.log('  %d: %d shots; foes %s; hp %s' % (k, shots, [(a['id'], a['on'], a['x'], a['y'], a['hp']) for a in fs], p.g.state['party'][0]['hp']))
+    p.sneak = sneak0
+    if foes(): p.issue('fight', 'Wells: foes left %s' % [(a['id'], a['on'], a['hp']) for a in foes()]); return False
+    p.log('  the fight: %d shots, the dream self at %s HP' % (shots, p.g.state['party'][0]['hp']))
+    p.talk_to(WELLS, [], 'Wells'); wake_out(p)
+    p.log('  after Wells: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, WELLS)))
+    return bool(tflag(p, WELLS) & 0x80)
+
+CITY_TP, WAKE_TPS = (106, 61), ((57, 97), (57, 98), (57, 99), (61, 97), (61, 98), (61, 99), (61, 101))
+CITY = ((97, 'Prektesh', ['plag', 'aid', 'forg']), (100, 'Plashef', ['grow']), (101, 'Xaktsesh', ['plag']),
+        (98, 'Pukchep', ['plag']), (99, 'Chsheket', ['elys', 'argy']))
+
+def hd_city(p):
+    """the Martian city of the first dream (from the hub's teleporter (106,61) to (53,172)): its five Martians, each
+    talked to with the walkthrough's words; then a waking teleporter (st 0x24, md_dream.md §5) near (59,99)"""
+    p.log('  actor 96 flags 0x%02x (0x10 once 82, 84, 85, 86 are rescued: md_dream.md §8)' % tflag(p, 96))
+    if not in_box(p.nav.pos(), (25, 150, 70, 215)) and not dream_tp(p, *CITY_TP, 'to the city'): return False
+    for aid, who, words in CITY:
+        f0 = tflag(p, aid); r = p.talk_to(aid, words, who)
+        p.log('  %s (%d): flags 0x%02x -> 0x%02x; %s' % (who, aid, f0, tflag(p, aid), [(w, (t or '')[:60]) for w, t in (r or [])]))
+        if r is None: p.issue('route', 'city: %s not reached' % who)
+    for x, y in WAKE_TPS:
+        try:
+            if dream_tp(p, x, y, 'to wake'): break
+        except Exception as e: p.log('  wake (%d,%d): %s' % (x, y, e))
+    wake_out(p)
+    p.log('  after the city: L%d %s' % (p.g.state['L'], p.nav.pos()))
+    return p.g.state['L'] != 2
+
 def seg_hellasdreams(p, kw):
     """the first dream's rescues (md_walkthrough.md hellasdreams): each wakes the party; the machine again for the next"""
-    for who, fn in (('Lenin', hd_lenin), ('Tiffany', hd_tiffany), ('Carver', hd_carver)):
+    for who, fn in (('Lenin', hd_lenin), ('Tiffany', hd_tiffany), ('Carver', hd_carver), ('Wells', hd_wells), ('City', hd_city)):
         if p.g.state['L'] != 2 and not dream_enter(p): return
         if not fn(p): return
         p.idle(); p.nav.refresh(); hm_ck(p, 'hd_' + who.lower())
+
+def seg_wellsmap(p, kw):
+    """(dev) into the dream, through to Wells' maze: its map and its things"""
+    if p.g.state['L'] != 2 and not dream_enter(p): return
+    if not in_box(p.nav.pos(), (88, 8, 127, 46)) and not dream_tp(p, 103, 57, 'to Wells'): return
+    p.log('  at %s turn %s' % (p.nav.pos(), p.g.state.get('mturn', 0)))
+    area_map(p, 86, 6, 128, 47)
+    p.log('  things: %s' % sorted((o['x'], o['y'], o['obj'], o['fr'], o.get('q'), o.get('name', '')) for o in p.g.objects()[0] if 86 <= o['x'] <= 128 and 6 <= o['y'] <= 47))
+    p.log('  actors: %s' % [(a['id'], a['x'], a['y'], a.get('on'), a['hp']) for a in p.g.actors() if 86 <= a['x'] <= 128 and 6 <= a['y'] <= 47])
+
+def seg_wellsprobe(p, kw):
+    """(dev) Wells' maze: can the pocket (88-91, 30-33) be stepped into? each way from its edge tiles"""
+    if p.g.state['L'] != 2 and not dream_enter(p): return
+    if not in_box(p.nav.pos(), (88, 8, 127, 46)) and not dream_tp(p, 103, 57, 'to Wells'): return
+    for sx, sy in ((91, 33), (91, 34)):
+        for d in ('up', 'left', 'upleft', 'upright', 'downleft'):
+            p.walk(sx, sy); p.idle(); st = p.key(d, 'probe')
+            p.log('  from (%d,%d) %s: at %s turn %s msg %r' % (sx, sy, d, p.nav.pos(), st.get('mturn', 0), st['msg'][-50:]))
 
 def seg_gatecheck(p, kw):
     """dev: Olympus' gate before and after a save and a load (does the save keep event 6's move?)"""
@@ -1661,9 +1814,24 @@ def seg_gatecheck(p, kw):
     se.checkpoint(p, p.g.hd, p.g.out, 'gatetmp'); p.g.key('r', ctrl=True); p.key('1', 'slot 1'); st = p.key('ret', 'restore'); p.nav.refresh()
     p.log('  restored: %r' % st['msg'][-40:]); gates('after the load')
 
-SEGS = dict(stack=lambda p, kw: dev_stack(p), hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
+
+RING8 = [(0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1)]   # N first, clockwise (md_dream.md §4c)
+
+def unturned(g):
+    """a dream's turn (a 465 tile: `You feel dizzy...`) turns every direction key by eighths, walking, a verb's direction
+    and the crosshair alike (md_dream.md §4c), but not the display's cursor nor a talk: the key for the way wanted is
+    sent turned back, so the rest of the bot keeps meaning the way it says"""
+    orig = g.press
+    def press(code, *a, **k):
+        st = g.state or {}; t = st.get('mturn', 0)
+        if t and isinstance(code, str) and code in VDIR.values() and not st.get('pf') and not st.get('talk'):
+            v = {n: d for d, n in VDIR.items()}[code]
+            code = VDIR[RING8[(RING8.index(v) - t) & 7]]
+        return orig(code, *a, **k)
+    g.press = press
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -1681,6 +1849,7 @@ def main():
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGHUP, stop)
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
+    unturned(g)
     p.tough = os.path.exists(os.path.join(hd, 'BOTTOUGH.TXT'))           # no member hurt: no rests or flights for wounds
     if p.tough: p.rest_if_hurt = lambda *a, **k: False
     if os.environ.get('MD_WATCH_ACTOR'):                            # dev: report the key on which an actor disappears
