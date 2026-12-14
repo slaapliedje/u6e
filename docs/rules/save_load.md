@@ -175,10 +175,27 @@ in this order (each later step looks for what an earlier one produced):
    any party actor (own records preferred, single items preferred, a bag's contents accepted)
    is marked readied by that actor (0x18, x = actor). Records readied in the save but not
    live end up carried; items readied from a GET this session are found via step 1.
-4. **Dropped items** (`WOBJ_DIRTY_DROPPED`): every party-carried record of that obj_n +
-   quality (readied ones excluded) is relocated onto the map at the drop tile (loc 0, x/y,
-   z 0, frame); each keeps its own stack count — the pooled stack IS their union. The object
-   is then an ordinary on-map record (dirty → STATE), so a later GET flips it like any other.
+4. **Dropped items** (`WOBJ_DIRTY_DROPPED`): ONE carried record (readied ones excluded) held by
+   an actor whose records the file writer rebuilds from the pack (`g_pooled`, §6) is relocated
+   onto the map at the drop tile (loc 0, x/y, the level's z, frame). A thing matches by obj_n,
+   quality and count (a record's 0 reads as 1, as the pack reads it); a stack by obj_n alone, and
+   it takes the count dropped (low byte, then the quality byte). The holders' other records are
+   rebuilt from the live pack by the writer, so a part of a stack, or one of two like things, is
+   written once. When no record matches, the object is written as a new record (as step 0b): it
+   came into the pack after the template was loaded (given in a conversation, made), or it
+   changed after the drop. A holder (a bag, a pack: `is_holder`) is always written new, with
+   what it holds appended under it (`rows_to_map`): its old record would bring the contents it
+   had at the load along, a second copy of them. The old record and its contents, carried by a
+   pack actor, are left out by the writer. The object is then an ordinary on-map record (dirty → STATE), so a
+   later GET flips it like any other.
+   - **Until 2026-12-13** every matching record moved, each with its own count, and an object no
+     record matched was never written. Found by the bot in Martian Dreams: the panel dropped on
+     the Hellas cabinet and fastened with the wrench (its quality 1 → 0) was gone from every
+     later save, so the dream machine could not be used a second time. The same rule wrote a
+     dropped part of a stack with the whole stack's count, one of two like things twice, and a
+     bag carried since the load with its contents twice. Tests: check-md-use "save keeps a
+     dropped thing changed after", "save drops part of a stack", "save drops a bag's contents
+     once" (each fails on the old rule).
 5. **Actors**: party positions (aboard a boat: all at the boat), stats, experience; the ridden
    horse (absorbed) or the last dismounted horse gets its position; clock; created-avatar id.
    **The Savage Empire** also writes every other live actor's position (not the dead, already

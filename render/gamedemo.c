@@ -14519,14 +14519,17 @@ static int objects_reconcile(const world_t *w)
     for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a<1||a>=U6_MAX_ACTORS) continue;
         for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl])
             patched += sav_ready_item(d, n, a, g_aready[a][sl], in_party, U6_MAX_ACTORS); }
-    /* 4) dropped items: their carried records go onto the map where they lie (with this level's z);
-     *    from then on the object has an on-map record at its position like any other */
+    /* 4) dropped items: one carried record of the pack's actors goes onto the map where it lies (with
+     *    this level's z; a stack with the count dropped); none (it came into the pack after the load,
+     *    or its quality changed): a new record. From then on it is an on-map record like any other */
     for(int i=0;i<g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i];
         if(o->dirty!=WOBJ_DIRTY_DROPPED || !o->alive) continue;
         int frame=(int)o->tile - basetile(o->obj_n); if(frame<0) frame=0;
         int src=(o->origin!=WOBJ_PARENT_NONE && (o->origin&0x8000))?(o->origin&0x7fff):o->obj_n;   /* placed from a record of another type? */
-        if(sav_drop_item(d, n, src, o->quality, o->x, o->y, lv, frame, (src!=o->obj_n)?o->obj_n:-1, in_party, U6_MAX_ACTORS)>0){
-            o->dirty=WOBJ_DIRTY_STATE; o->origin=WOBJ_PARENT_NONE; patched++; } }
+        int st=is_stackable(src)?(int)(o->qty?o->qty:1):-1;   /* a holder is always new: its old record's contents would come along */
+        if(!is_holder(src) && sav_drop_item(d, n, src, o->quality, o->qty?o->qty:1, st, o->x, o->y, lv, frame, (src!=o->obj_n)?o->obj_n:-1, g_pooled, U6_MAX_ACTORS)>0){
+            o->dirty=WOBJ_DIRTY_STATE; o->origin=WOBJ_PARENT_NONE; patched++; }
+        else { o->dirty=WOBJ_DIRTY_NEW; o->origin=WOBJ_PARENT_NONE; } }
     patched+=reconcile_new(d,&n,surf,lv,0);
     return patched;
 }
@@ -26140,6 +26143,58 @@ int main(int argc, char **argv)
                 g_wobj[c].x=g_wobj[b].x; g_wobj[c].y=g_wobj[b].y; dbg_num("MD drop bucket takes ice=", md_store(b,c));
                 (void)md_dropped(&w,c,b,0,0); dbg_num("MD drop ice fills the bucket=", !g_wobj[c].alive && se_frame(b)==2);
                 g_wobj[b].obj_n=80; g_wobj[b].tile=(uint16_t)basetile(80); dbg_num("MD drop no pack in a pack=", !md_takes(b,81) && md_takes(b,57)); } }
+            { /* save_load.md §5 step 4: a dropped thing changed after the drop (the wrench on a dropped panel), part of a stack */
+              int tx=-1, ty=-1, ddx=0, ddy=0; static const int8_t D4[4][2]={{1,0},{-1,0},{0,1},{0,-1}};
+              for(int d=0;d<4&&tx<0;d++){ int x=(int)((w.px+D4[d][0])&1023), y=(int)((w.py+D4[d][1])&1023);
+                  if(world_is_passable(&w,x,y) && !obj_blocks_at(x,y) && objworld_at(&g_ow,x,y)<0 && npc_at(&w,x,y)<0){ tx=x; ty=y; ddx=D4[d][0]; ddy=D4[d][1]; } }
+              if(tx<0){ dbg_num("MD save keeps a dropped thing changed after=", 0); dbg_num("MD save drops part of a stack=", 0); }
+              else { int32_t so=sav_surface_off(g_savetmpl,g_savetmpl_len), c, n0; int k=-1, r=-1, D, n_=0, q_=0;
+                inv_add_objn(458,1); for(int q=0;q<g_ow.ninv;q++) if(g_ow.inv[q].obj_n==458) r=q;
+                if(r>=0){ g_ow.inv[r].quality=1; g_ow.inv[r].qty=4; g_inv_sel=r; g_count=0; g_msg[0]=0; (void)do_verb(&w,'D',ddx,ddy); }
+                D=objworld_at(&g_ow,tx,ty);
+                if(D>=0 && g_wobj[D].obj_n==458){ g_wobj[D].quality=0; (void)objects_reconcile(&w); c=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,tx,ty,458,&k);
+                    dbg_num("MD save keeps a dropped thing changed after=", c>=0 && g_savetmpl[c+2+k*8+7]==0 && g_savetmpl[c+2+k*8+6]==4);
+                    obj_destroy(D); (void)objects_reconcile(&w); }
+                else { dbg_num("MD save keeps a dropped thing changed after=", 0); Cconws("MD drop said: "); Cconws(g_msg); Cconws("\r\n"); }
+                int r0=objworld_count(&g_ow,132); inv_add_objn(132,7); r=-1; for(int q=0;q<g_ow.ninv;q++) if(g_ow.inv[q].obj_n==132) r=q;   /* rubles: in the save as a record of their own */
+                if(r>=0){ g_inv_sel=r; g_count=0; (void)do_verb(&w,'D',ddx,ddy); }
+                D=objworld_at(&g_ow,tx,ty);
+                if(D>=0 && g_wobj[D].obj_n==132){ (void)objects_reconcile(&w); (void)objworld_get(&g_ow,D); (void)objects_reconcile(&w);
+                    r=-1; for(int q=0;q<g_ow.ninv;q++) if(g_ow.inv[q].obj_n==132) r=q;
+                    if(r>=0){ g_inv_sel=r; g_count=3; (void)do_verb(&w,'D',ddx,ddy); g_count=0; }
+                    D=objworld_at(&g_ow,tx,ty); n0=g_savetmpl_len; (void)objects_reconcile(&w);
+                    so=sav_surface_off(g_savetmpl,g_savetmpl_len); c=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,tx,ty,132,&k);
+                    if(c>=0){ int cnt=g_savetmpl[c]|(g_savetmpl[c+1]<<8); for(int j=0;j<cnt;j++){ const uint8_t*rr=g_savetmpl+c+2+j*8;
+                        if((rr[0]&0x18)==0 && (rr[4]|((rr[5]&3)<<8))==132 && (rr[1]|((rr[2]&3)<<8))==tx && ((rr[2]>>2)|((rr[3]&15)<<6))==ty){ n_++; q_=rr[6]|(rr[7]<<8); } } }
+                    dbg_num("MD save drops part of a stack=", D>=0 && n_==1 && q_==3 && g_savetmpl_len==n0);
+                    if(D>=0) obj_destroy(D); if(objworld_count(&g_ow,132)>r0) (void)objworld_consume(&g_ow,132,objworld_count(&g_ow,132)-r0); (void)objects_reconcile(&w); }
+                else dbg_num("MD save drops part of a stack=", 0);
+                { int b=-1, bid, c0=objworld_count(&g_ow,112), nb=0, nk=0, D1, K1=-1, kid=-1; int32_t c1=-1; uint8_t ob[4]={0,0,0,0};
+                  /* a bag carried since the load with a candle in it, dropped: one candle on the map. The test leaves the save as it found it */
+                  inv_append(1,80,0,1); b=g_ow.ninv-1; bid=++g_inv_next; g_ow.inv[b].id=(uint16_t)bid; inv_append(1,112,0,1); g_ow.inv[g_ow.ninv-1].in=(uint16_t)bid;
+                  g_inv_sel=b; g_count=0; (void)do_verb(&w,'D',ddx,ddy); (void)objects_reconcile(&w);   /* on the map with its record and the candle's */
+                  D1=objworld_at(&g_ow,tx,ty); so=sav_surface_off(g_savetmpl,g_savetmpl_len); c1=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,tx,ty,80,&K1);
+                  if(D1>=0 && g_wobj[D1].obj_n==80 && c1>=0){ uint8_t*rb=g_savetmpl+c1+2+K1*8;   /* as a load leaves it: the record carried by actor 1, the candle under it; */
+                      memcpy(ob,rb,4); rb[0]=(uint8_t)((rb[0]&~0x18)|0x10); rb[1]=1; rb[2]=(uint8_t)(rb[2]&~3);    /* the pack holds both as rows, the map neither */
+                      for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)D1){ kid=j; g_wobj[j].parent=WOBJ_PARENT_NONE; }
+                      g_wobj[D1].alive=0; g_wobj[D1].dirty=0;
+                      inv_append(1,80,0,1); b=g_ow.ninv-1; bid=++g_inv_next; g_ow.inv[b].id=(uint16_t)bid; inv_append(1,112,0,1); g_ow.inv[g_ow.ninv-1].in=(uint16_t)bid;
+                      g_inv_sel=b; g_count=0; (void)do_verb(&w,'D',ddx,ddy); (void)objects_reconcile(&w);
+                      so=sav_surface_off(g_savetmpl,g_savetmpl_len); c=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,tx,ty,80,&k);
+                      if(c>=0){ int cnt=g_savetmpl[c]|(g_savetmpl[c+1]<<8); for(int j=0;j<cnt;j++){ const uint8_t*rr=g_savetmpl+c+2+j*8; int ry=(rr[2]>>2)|((rr[3]&15)<<6);
+                          if((rr[0]&0x18)==0 && (rr[4]|((rr[5]&3)<<8))==80 && (rr[1]|((rr[2]&3)<<8))==tx && ry==ty) nb++;
+                          if((rr[0]&0x18)==0x08 && (rr[4]|((rr[5]&3)<<8))==112 && ((((ry&0x3f)<<10)|(rr[1]|((rr[2]&3)<<8))))==k) nk++; } } }
+                  else Cconws("MD bag not on the map\r\n");
+                  dbg_num("MD save drops a bag's contents once=", nb==1 && nk==1);
+                  D=objworld_at(&g_ow,tx,ty);                               /* away: the dropped bag (its candle first: a holder's record goes once empty) */
+                  if(D>=0 && g_wobj[D].obj_n==80){ for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)D) obj_destroy(j); (void)objects_reconcile(&w); obj_destroy(D); (void)objects_reconcile(&w); }
+                  if(c1>=0 && D1>=0){ int cnt=g_savetmpl[c1]|(g_savetmpl[c1+1]<<8);   /* and the one from the load, back on the map and away the same way */
+                      for(int j=0;j<cnt;j++){ uint8_t*rr=g_savetmpl+c1+2+j*8; if((rr[0]&0x18)==0x10 && (rr[4]|((rr[5]&3)<<8))==80 && rr[1]==1 && !(rr[2]&3)){ memcpy(rr,ob,4); break; } }
+                      g_wobj[D1].alive=1; g_wobj[D1].dirty=WOBJ_DIRTY_STATE; if(kid>=0){ g_wobj[kid].parent=(uint16_t)D1; obj_destroy(kid); (void)objects_reconcile(&w); }
+                      obj_destroy(D1); (void)objects_reconcile(&w); }
+                  if(objworld_count(&g_ow,112)>c0) (void)objworld_consume(&g_ow,112,objworld_count(&g_ow,112)-c0);
+                  build_blocked(); so=sav_surface_off(g_savetmpl,g_savetmpl_len);
+                  dbg_num("MD save test leaves the save as it was=", objworld_at(&g_ow,tx,ty)<0 && sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,tx,ty,80,&k)<0); } } }
             { int g=-1, mx=0, my=0; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE){ g=i; break; }
               static const int8_t DD[4][2]={{1,0},{-1,0},{0,1},{0,-1}};
               for(int d=0;d<4&&!mx&&!my;d++){ int x1=(int)((w.px+DD[d][0])&1023), y1=(int)((w.py+DD[d][1])&1023), x2=(int)((w.px+2*DD[d][0])&1023), y2=(int)((w.py+2*DD[d][1])&1023);

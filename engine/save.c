@@ -385,26 +385,28 @@ int sav_ready_item(uint8_t *d, int32_t n, int actor, int obj_n, const uint8_t *i
     return 1;
 }
 
-int sav_drop_item(uint8_t *d, int32_t n, int obj_n, int quality, int x, int y, int z, int frame,
-                  int as_obj_n, const uint8_t *in_party, int nact)
+int sav_drop_item(uint8_t *d, int32_t n, int obj_n, int quality, int qty, int stack, int x, int y, int z,
+                  int frame, int as_obj_n, const uint8_t *holders, int nact)
 {
     int won = (as_obj_n >= 0) ? as_obj_n : obj_n;
-    rec_it it; uint8_t *r; int moved = 0;
+    rec_it it; uint8_t *r;
     it_start(&it, d, n);
     while ((r = it_next(&it))){
-        if (rec_obj_n(r) != obj_n || r[7] != (uint8_t)quality) continue;
+        if (rec_obj_n(r) != obj_n) continue;
+        if (stack < 0 && (r[7] != (uint8_t)quality || (r[6] ? r[6] : 1) != qty)) continue;
         int loc = r[0] & 0x18;
         if (loc != 0x10 && loc != 0x08) continue;      /* readied records stay with their wearer */
-        int direct; if (rec_holder(d, it.base, it.cnt, r, in_party, nact, &direct) < 0) continue;
+        int direct; if (rec_holder(d, it.base, it.cnt, r, holders, nact, &direct) < 0) continue;
         r[0] = (uint8_t)((r[0] & ~0x18) | 0x01);       /* location -> on the map, free to take again */
         r[1] = (uint8_t)(x & 0xff);
         r[2] = (uint8_t)(((x >> 8) & 3) | ((y & 0x3f) << 2));
         r[3] = (uint8_t)(((y >> 6) & 0x0f) | ((z & 0x0f) << 4));
         r[4] = (uint8_t)(won & 0xff);
         r[5] = (uint8_t)(((won >> 8) & 3) | ((frame & 0x3f) << 2));
-        moved++;
+        if (stack >= 0){ r[6] = (uint8_t)(stack & 0xff); r[7] = (uint8_t)((stack >> 8) & 0xff); }
+        return 1;
     }
-    return moved;
+    return 0;
 }
 
 /* Persist a TAKEN item: flip the on-map record at (x,y,obj_n) to IN-INVENTORY (status location

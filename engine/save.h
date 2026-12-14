@@ -81,11 +81,13 @@ int sav_unready_party(uint8_t *d, int32_t n, const uint8_t *in_party, int nact);
  * Returns 1 if a record was found. */
 int sav_ready_item(uint8_t *d, int32_t n, int actor, int obj_n, const uint8_t *in_party, int nact);
 
-/* D)rop persistence: relocate EVERY party-carried record of (obj_n, quality) onto the map at
- * (x,y,z) with `frame`. Each record keeps its own stack count — the pooled stack the player
- * dropped IS their union. Returns the number relocated. */
-int sav_drop_item(uint8_t *d, int32_t n, int obj_n, int quality, int x, int y, int z, int frame,
-                  int as_obj_n, const uint8_t *in_party, int nact);   /* as_obj_n <0 = keep (an inflated balloon: 420 -> 423) */
+/* D)rop persistence (save_load.md §5 step 4): relocate ONE carried record (not readied) held by a
+ * `holders` actor onto the map at (x,y,z) with `frame`. A thing (stack < 0) matches by obj_n,
+ * `quality` and its count `qty` (a record's 0 reads as 1); a stack (stack >= 0) by obj_n alone and
+ * takes `stack` as its count (qty16: low byte, then the quality byte). The holders' other records are
+ * rebuilt from the live pack by the file writer. Returns 1 if a record moved, 0 if none matched. */
+int sav_drop_item(uint8_t *d, int32_t n, int obj_n, int quality, int qty, int stack, int x, int y, int z,
+                  int frame, int as_obj_n, const uint8_t *holders, int nact);   /* as_obj_n <0 = keep (an inflated balloon: 420 -> 423) */
 
 /* Persist a TAKEN item: flip the on-map record at (x,y,obj_n) to in-inventory, owner `owner`.
  * Returns 1 if patched (no-ops for non-on-map records). */

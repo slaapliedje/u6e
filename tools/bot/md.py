@@ -1469,6 +1469,13 @@ TIFFANY, RUG, CAPE, BULL = 84, 161, 162, 398
 BELT_TP, CLIFF_TP, SHOP_TP = (102, 62), (57, 10), (60, 26)
 SHOP_SWITCH, SHOP_DOOR, SHOP_BOX = (55, 56), (57, 56), (30, 48, 64, 70)
 
+def wake_out(p, n=40):
+    """after a rescue: a conversation that opens by itself is answered to its end, then the waking"""
+    for _ in range(n):
+        if p.g.state['L'] != 2: break
+        st = p.key('space', 'the waking')
+        if st.get('talk'): p._converse(st['talk'], st, [], 'the rescued', True)
+
 def hd_tiffany(p):
     """Tiffany (84): the belt (102,62), the cliff (57,10), the china shop (60,26); the red throw rug readied becomes a red
     cape (md_combat.md); the switch (55,56) opens the shop's door (md_use.md §3u, kind 2); the cape dropped north of it
@@ -1491,14 +1498,13 @@ def hd_tiffany(p):
                  and not any((o['x'], o['y']) == (x, y) for o in p.g.objects()[0])), None)
     if not spot: p.issue('route', 'dream: no place for the cape north of the shop door'); return False
     if not drop_at(p, CAPE, spot[0], spot[1], 'the cape at (%d,%d)' % spot): p.issue('item', 'dream: the cape not dropped'); return False
-    walk_to(p, 44, 56, 'out of the minotaur\'s way')
+    walk_to(p, 51, 53, 'aside from the minotaur\'s way')
     for k in range(120):
         if p.g.state['L'] != 2 or tflag(p, TIFFANY) & 0x80: break
         st = p.key('space', 'the minotaur comes')
-        if k % 10 == 0: p.log('  %d: the minotaur %s; %r' % (k, [(a['x'], a['y']) for a in p.g.actors() if a.get('obj') == BULL], st['msg'][-60:]))
-    for _ in range(40):
-        if p.g.state['L'] != 2: break
-        p.key('space', 'the waking')
+        if st.get('talk'): p.log('  the talk opens: %d' % st['talk']); p._converse(st['talk'], st, [], 'the rescued', True); break
+        if k % 10 == 0: p.log('  %d: the minotaur %s; %r' % (k, [(a['x'], a['y']) for a in p.g.actors() if a.get('on') == BULL], st['msg'][-60:]))
+    wake_out(p)
     p.log('  after Tiffany: L%d %s, her flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, TIFFANY)))
     if not tflag(p, TIFFANY) & 0x80: p.issue('talk', 'dream: Tiffany not freed (flags 0x%02x)' % tflag(p, TIFFANY)); return False
     return True
