@@ -83,6 +83,7 @@ static int holds(cvm_t*vm,int n){ int lead=vm->g->nparty>0?vm->g->party_actor[0]
  * sets *out if `idx` is a system var; 0 if it's an ordinary local var. */
 static int sysvar(cvm_t*vm,uint32_t idx,int32_t*out){
     cvm_game_t*g=vm->g; int n;
+    if(g->dialect==CVM_DIALECT_SE) return 0;     /* SE/MD: plain variables the host sets at the talk's start (converse.md §6c, §6e) */
     switch(idx){
       case CVM_VAR_SEX:    *out=g->avatar_sex; return 1;
       case CVM_VAR_KARMA:  *out=g->karma; return 1;

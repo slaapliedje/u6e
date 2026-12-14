@@ -7123,6 +7123,18 @@ static void u6_talk(int id);
 /* The VM's first run, shared by every game's talk (converse.md): the world's state in, the run, the
  * name and opening text into the panel, what the script changed back out. `look` = keep the look
  * line before the first speech (SE prints it, converse.md §6c); else the text starts at the speech. */
+/* SE's and MD's talk start (converse.md §6c SE 0xf79e, §6e MD 0x57570): plain variables, set each time: 0-9 cleared,
+ * 0x0D the day, 0x11 the hour, 0x16 the month, 0x1D 0, 0x20 the speaker's worktype, 0x21-0x23 the party's x, y, level.
+ * SE: 0x17 a 1-8 variant for actors 0x40 and up (their names, scripts 64-70), 0x18 the party less the leader. MD: 0x10
+ * the Avatar's sex, 0x17 the whole party. (MD's 0x0A, 0x0E, 0x12, 0x18, 0x19, 0x1C: no script reads them.) */
+static void talk_vars_wou(int id)
+{   int d=1, m=1, y=0, a=id&0xff; if(g_wp) cur_date(g_wp,&d,&m,&y);
+    for(int i=0;i<10;i++) g_cg.var[i]=0;
+    g_cg.var[0x0d]=d; g_cg.var[0x11]=g_hour; g_cg.var[0x16]=m; g_cg.var[0x1d]=0; g_cg.var[0x20]=g_cg.worktype[a];
+    if(g_wp){ g_cg.var[0x21]=(int32_t)g_wp->px; g_cg.var[0x22]=(int32_t)g_wp->py; g_cg.var[0x23]=(int32_t)g_wp->level; }
+    if(IS_MD){ g_cg.var[0x10]=g_md_female?1:0; g_cg.var[0x17]=g_nparty; }
+    else { g_cg.var[0x18]=g_nparty>0?g_nparty-1:0;
+        g_cg.var[0x17]=a>=0x40?((a-0x40)&7)+1 : g_dos_slips?0 : g_cg.var[0x18]; } }   /* slip 33: below 0x40, the companions (Intanya, Kunawo) */
 static cvm_status talk_vm(int id,int32_t got,int look)
 {
     g_cg.kw_mark=1;
@@ -7130,6 +7142,7 @@ static cvm_status talk_vm(int id,int32_t got,int look)
     g_cg.join = g_gl!=&gl_u6 ? vm_join : 0;
     sync_party_in(); if(!g_cg.inv_count) sync_inv_in(); sync_carry_in(); sync_worktype_in(); sync_nearby_in(id);   /* persistent g_cg + real party + inventory + live worktypes + who is near */
     g_cg.hour=(uint8_t)g_hour;                   /* $T greeting word tracks the game clock */
+    if(g_cg.dialect==CVM_DIALECT_SE) talk_vars_wou(id);
     cvm_init(&g_cv,g_script_buf,got,&g_cg,id,g_avatar_name,g_avatar_title);
     cvm_status st=cvm_run(&g_cv);
     { int o=0; while(g_cv.npcname[o]&&o<31){ g_talk_name[o]=g_cv.npcname[o]; o++; } g_talk_name[o]=0; }
@@ -18039,11 +18052,10 @@ static void se_look_pack(const invitem_t*it)
     n=look_thing(n,on,it->tile,it->qty,0);
     (void)se_look_tail(n,on,(int)it->tile-basetile(on),it->quality,-1,it->id); }
 /* into the leader's pack, a holder with what it holds; 0 = refused */
-static int md_light_taken(int on);
 static int se_take(int idx,int a)
 {   int a0=g_ow.add_owner, ok; a=actor_real(a); if(a!=1) g_ow.add_owner=(uint8_t)a;   /* (into the taker's pack: the solo-swapped slot) */
     g_ow.no_merge=(uint8_t)is_holder(g_wobj[idx].obj_n);
-    g_ow.take_any=(uint8_t)(HAS_MD && md_light_taken(g_wobj[idx].obj_n));   /* weight 0, yet G)et takes it (md_look.md §5) */
+    g_ow.take_any=(uint8_t)IS_MD;   /* MD's callers (G)et, rule 2) apply DOS's own rules: no gettable filter (md_look.md §5) */
     ok=objworld_get(&g_ow,idx); g_ow.take_any=0;
     if(ok && g_ow.no_merge){ g_ow.inv[g_ow.ninv-1].id=(uint16_t)++g_inv_next; pack_takes_children(idx,g_ow.inv[g_ow.ninv-1].id,0); }
     g_ow.no_merge=0; g_ow.add_owner=(uint8_t)a0;
@@ -18175,7 +18187,6 @@ static void md_look_pack(const invitem_t*it)
     (void)md_look_tail(n,on,(int)it->tile-basetile(on),it->quality,it->qty,1); }
 /* MD's G)et (md_look.md §5) */
 static const uint16_t MD_LIGHT_TAKEN[]={57,58,59,60,63,64,91,93,92,107,131,73,74,75,77,331,24,132};
-static int md_light_taken(int on){ return on_list(MD_LIGHT_TAKEN,(int)(sizeof MD_LIGHT_TAKEN/sizeof*MD_LIGHT_TAKEN),on); }
 static int se_take(int idx,int a);
 static int md_get(world_t*w,int dx,int dy)
 {   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), a=use_actor(), hx, hy, far;
@@ -26245,6 +26256,8 @@ int main(int argc, char **argv)
             MDT("seed ripe",251,0,16,0,0,"It is ripe.");
             #undef MDT
             { g_transcript[0]=0; md_talk(2); dbg_num("MD talk runs the script=", strstr(g_transcript,"Yes, Avatar?")!=0); end_talk(); }
+            { talk_vars_wou(46);                                               /* the talk's start (converse.md §6e): the hour, the party */
+              dbg_num("MD talk vars=", g_cg.var[0x11]==g_hour && g_cg.var[0x17]==g_nparty && g_cg.var[0x10]==(g_md_female?1:0) && g_cg.var[0x23]==(int32_t)w.level); }
             { int d=obj_idx_at(711,476,152); dbg_num("MD event door found=", d>=0);
               if(d>=0){ g_wobj[d].dirty=0; md_event(7); dbg_num("MD event 7 opens the door=", (int)g_wobj[d].tile-basetile(152)==7 && g_wobj[d].dirty==WOBJ_DIRTY_STATE); } }
             { int gi=obj_idx_at(707,499,181);                                  /* event 6: the save keeps the moved gate */
@@ -26265,7 +26278,12 @@ int main(int argc, char **argv)
                   MDG(24,0); g_wobj[g].qty=15; (void)md_get(&w,1,0);
                   for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].obj_n==24) c1+=g_ow.inv[r].qty;
                   dbg_num("MD get dollars=", !g_wobj[g].alive && c1==c0+15 && !strstr(g_msg,"too much"));
-                  for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].obj_n==24 && g_ow.inv[r].qty>=15){ g_ow.inv[r].qty-=15; if(!g_ow.inv[r].qty) g_ow.inv[r]=g_ow.inv[--g_ow.ninv]; break; } } }
+                  for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].obj_n==24 && g_ow.inv[r].qty>=15){ g_ow.inv[r].qty-=15; if(!g_ow.inv[r].qty) g_ow.inv[r]=g_ow.inv[--g_ow.ninv]; break; } }
+                g=-1; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE && objworld_can_get(&g_ow,g_wobj[i].obj_n)){ g=i; break; }
+                if(g>=0){ int n0=g_ow.ninv;                                     /* a top tile (the motor on its holder) is taken too */
+                  MDG(314,3); (void)md_get(&w,1,0);
+                  dbg_num("MD get tracking motor=", !g_wobj[g].alive && g_ow.ninv==n0+1 && g_ow.inv[n0].obj_n==314 && !strstr(g_msg,"too much"));
+                  if(g_ow.ninv==n0+1) g_ow.ninv=n0; } }
               #undef MDG
             }
             { int b=-1,c=-1; for(int i=g_ow.nobjs-1;i>=0&&c<0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE){ if(b<0) b=i; else c=i; }
@@ -28102,6 +28120,10 @@ int main(int argc, char **argv)
                 for(k=0;k<g_ow.nobjs;k++) if(g_wobj[k].alive && g_wobj[k].obj_n==33 && g_wobj[k].x==w.px && g_wobj[k].y==w.py){ g1++; obj_destroy(k); }
                 dbg_num("SE talk new overflow ground=", r==1 && g1-g0==2 && pack_count(1,33)==p0);
                 r=se_vm_new(1,33,0,1); dbg_num("SE talk new pack=", r==1 && pack_count(1,33)==p0+1); pack_take(1,33,1); build_blocked(); }
+              /* the talk's start (converse.md §6c): the hour, the party's place, 0x17 a variant for actors 0x40 and up */
+              { int ok; talk_vars_wou(0x49);
+                ok=g_cg.var[0x17]==2 && g_cg.var[0x11]==g_hour && g_cg.var[0x21]==(int32_t)w.px && g_cg.var[0x22]==(int32_t)w.py && g_cg.var[0x18]==(g_nparty>0?g_nparty-1:0);
+                talk_vars_wou(33); dbg_num("SE talk vars=", ok && g_cg.var[0x17]==g_cg.var[0x18]); }
               /* THE POINTING DEVICE (§5x): carried by the leader, its tile shows the arrow to the level's target */
               { uint16_t px0=w.px, py0=w.py; int lv0=g_cur_level, ok=1; g_cur_level=0; pack_new(1,267,0,1);
                 static const int16_t P[3][3]={{368,300,4},{400,336,6},{380,320,5}};

@@ -155,7 +155,7 @@ kind 1 = the TALK item's own [lzw.md] container (SE), kind 0 = stored bytes.
 >                  every statement and value op the scripts use. Behaviour in play: NOT YET
 >                  compared against DOS running.
 > - Confidence   : probable (read from the code; not yet watched in DOSBox)
-> - Last updated : 2026-12-07 (NEW: what the pack refuses goes to the ground, variable 0x1D; 2026-11-10: who answers: the status flags, read again)
+> - Last updated : 2026-12-14 (the talk's variables); 2026-12-07 (NEW: what the pack refuses goes to the ground, variable 0x1D; 2026-11-10: who answers: the status flags, read again)
 
 SE's interpreter is U6's: the same byte classes, data pushes (0xD2/D3/D4), EVAL (0xA7), frames
 (IF/ELSE/ENDIF, KEYWORDS/ANSWER), keyword loop, data block, string variables and text tokens.
@@ -203,6 +203,17 @@ mode the game prints `Not in solo mode!`, except to actor 25 (Fabozz). The test 
 flag, not hit points: Huitlapacti (31) and Zipactriotl (55) start with 0 HP in the new-game objlist
 and talk. A paralysed actor is not refused here. (Re-read 2026-11-10 from the talk entry, image
 0x11998, after the bot's talk sweep found both silent.)
+
+**The talk's variables** (the talk start, image 0xf79e, read 2026-12-14; the variables are the words at DS:0xb5fa, so
+DS:-0x49cc is 0x1D). SE has no read-only system variables: each talk sets these, and the scripts may change them.
+Variables 0-9 are cleared; 0x0D := the day (1-28), 0x11 := the hour, 0x16 := the month (the clock's bytes DS:0x27ec,
+0x27eb, 0x27ed); 0x17 := for an actor 0x40 and up, ((actor - 0x40) & 7) + 1, else 0; 0x18 := the party count less 1
+(DS:0x9cf6); 0x1D := 0; 0x20 := the actor's worktype; 0x21, 0x22, 0x23 := the party's x, y and level (DS:0x27f4,
+0x27f6, 0x27f8). The others keep what they held. Scripts read: 0x17 (64-70: which of eight names a generic man or
+woman bears, from a data table; 33 Intanya and 56 Kunawo: as the companions' number, `a stranger` / `strangers`,
+which DOS's 0 for them never gives: slip 33 in se_deviations.md), 0x18, 0x1B (their own), 0x1D, 0x21-0x23 (7, 11:
+Rafkin asks whether the party stands in his lab). (Before 2026-12-14 u6e gave U6's read-only party counts for 0x17
+and 0x18 and nothing for the rest.)
 
 Census (68 scripts): statements a1 616, a2 619, a3 343, a4 208, a5 18, a6/a8 121, b0 1780, b6 191,
 b9 23, ba 15, bf 265, c9 2, cb 987, cd 28, d1 18, d6 3, d8 12, d9 3, db 2, ee 55, ef/f6 1185, f1/f2/ff
@@ -254,7 +265,20 @@ head's talk and closed it at once, so its words were never seen.
 > - Validated by : MD's scripts run in the SE dialect on the host (convvm: Johann, Nellie Bly, Dibbs, Sherman,
 >                  Chsheket); the census below. tools/md_scripts_check.sh (`make check-md-scripts`). `make check-md-use` (MD.PAK booted: Spector's script runs, event 7). Behaviour in play: NOT YET compared against DOS running.
 > - Confidence   : probable for what is listed as the same; the differences are being read
-> - Last updated : 2026-12-07 (first reading); 2026-12-13 (NEW's variable 0x1D, MD's own; IF/ELSE's byte scan)
+> - Last updated : 2026-12-07 (first reading); 2026-12-13 (NEW's variable 0x1D, MD's own; IF/ELSE's byte scan); 2026-12-14 (the talk's variables)
+
+**The talk's variables** (the talk start, overlay 0x57570, read 2026-12-14; the variables at DS:0xeb86, as SE's
+read the same way): 0-9 cleared; 0x0A := actor 1's effective dexterity (7d1:576); 0x0D := the day (DS:0x1676); 0x0E
+:= actor 1's word in the table DS:0x51ae; 0x10 := the Avatar's sex (DS:0x16a8, 1 a woman); 0x11 := the hour
+(DS:0x1675); 0x12 := 7d1:5c0 for actor 1; 0x16 := the month (DS:0x1677); 0x17 := the party count, the Avatar
+counted (DS:0x9cc0); 0x18 := how many of actors 0-255 pass 1b09:90b; 0x19 := actor 1's byte in DS:0x6dbe; 0x1C :=
+actor 1's effective strength (7d1:521); 0x1D := 0; 0x20 := the actor's worktype; 0x21-0x23 := the party's x, y,
+level (DS:0x167c, 0x167e, 0x1680). Scripts read 0x10, 0x11 (43 Melies, 46 Tiffany: `It is early morning!` under
+6, too dark over 18), 0x17 (4: a join under 5; 34, 58: `my friends`, `you and $Y`; 18, Dr. Blood, tests 0 and
+under 1 for a lone Avatar, which the count never is: DOS greets a lone Avatar `Greetings, my friends!` and says
+`All in your party are now well.`; kept), 0x1B (its own), 0x1D. Built: all but 0x0A, 0x0E, 0x12, 0x18, 0x19, 0x1C,
+which no script reads. (Before 2026-12-14 u6e set none of them, so Tiffany always found it early morning: found by
+the bot at the lens towers.)
 
 MD's interpreter is SE's. The statement switch (0x9C–0xDF, 68 entries, table cs:0x16ce) has the same handlers
 as SE's but for the calls they make: EVENT (0xD1) calls MD's own event routine, and 0xD8 another routine. The

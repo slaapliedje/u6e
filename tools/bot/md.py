@@ -2123,6 +2123,136 @@ ELY_TP = dict(earp=(145, 49), clemens=(148, 49), melies=(145, 55), lowell=(148, 
 DREAMERS = dict(lowell=80, melies=81, earp=83, clemens=87)    # (82, 84, 85, 86: the Hellas dreams); all eight: Tekapesh 0x10
 MELIES, MELIES_BOX, DSTUFF, FILM_DOOR = 81, (48, 80, 63, 103), 331, 8
 
+# ---- the polar lens towers (md_walkthrough.md towers; md_use.md §3ai rule 38, §3al rules 48-49, §3ak case 6) ----
+TIFFANY_P, CARVER_P, CANALS_HOLDER = 46, 48, 118       # the lens, the motor (Edison 57) and the vines (Carver 48): flag 0x80 each;
+BROKEN_LENS, TIFF_LENS, MOTOR, VINE, WKILLER, WSPRAYER = 204, 206, 314, 205, 128, 129   # aligned: actor 118's 0x20
+LENS_HOLDER, MOTOR_HOLDER, VINE_TOWER = (670, 277), (282, 273), (958, 258)   # the holder each goes on: frame 0 lens, frame 1 motor
+BROKEN_LENS_AT, BROKEN_MOTOR_AT, LENS_CABINET = (669, 278), (286, 277), (958, 265)
+
+def pack_rows(p, obj_n): return [r for r in p.g.objects()[1] if r['obj'] == obj_n]
+
+def tw_fetch(p, obj_n, at, what):
+    """the broken thing from beside its tower (carried already: nothing to do)"""
+    if pack_rows(p, obj_n): return True
+    if not walk_to(p, at[0], at[1], what, adj=True): return False
+    if not take(p, at[0], at[1], obj_n): p.issue('get', 'towers: no %s at %s' % (what, at)); return False
+    p.log('  %s carried: %s' % (what, [(r['own'], r['q']) for r in pack_rows(p, obj_n)])); return True
+
+STACKS = {24, 132, 57, 58, 59, 60, 63, 64, 107, 109, 131, 73, 74, 75, 76, 77, 78}   # (counted as one loose thing)
+def loose(p, m):
+    """member m's loose things as the pack counts them (converse.md §6c: a script's NEW refuses past 16): a stack one,
+    any other kind one each"""
+    return sum(1 if (r['obj'] in STACKS or r['qty'] <= 1) else r['qty'] for r in p.g.objects()[1] if r.get('own', 1) == m and not r.get('in', 0))
+
+def to_roomy(p, obj_n, what):
+    """what a script swaps (DELETE then NEW, onto the carrier) goes to the member with the most room first"""
+    r = [x for x in pack_rows(p, obj_n) if not x.get('in', 0)]
+    if not r: return
+    ids = [m['id'] for m in p.g.state['party']]; have = {m: loose(p, m) for m in ids}
+    best = min(ids, key=lambda m: (have[m], m))
+    p.log('  loose things: %s; %s on %d' % (have, what, r[0]['own']))
+    if have.get(r[0]['own'], 99) >= 14 and best != r[0]['own']: give_to(p, obj_n, best)
+
+def tw_edison(p):
+    """Edison (57) mends the broken motor (quality 0x02): `moto`, Y; a full pack and he keeps it until asked again"""
+    r = pack_rows(p, MOTOR)
+    if r and not (r[0]['q'] & 0x02): return True
+    e = p.g.where(EDISON)
+    if not e or e[2] != 0: p.issue('route', 'towers: Edison not on the surface (%s)' % (e,)); return False
+    if not walk_to(p, e[0], e[1], 'to Edison', adj=True): return False
+    to_roomy(p, MOTOR, 'the broken motor')
+    for words in (['moto', 'y'], ['moto'], ['name']):
+        out = p.talk_to(EDISON, words, 'Edison', yes=True) or []
+        for w, t in out[1:]: p.log('  Edison: %r -> %r' % (w, (t or '')[-160:]))
+        r = pack_rows(p, MOTOR); p.log('  the motor after Edison: %s' % [(x['own'], x['q']) for x in r])
+        if r and not r[0]['q'] & 0x02: return True
+    p.issue('talk', 'towers: Edison did not mend the motor'); return False
+
+def tw_tiffany(p):
+    """Tiffany (46) makes a new lens from the broken one, by day only: `brok` (or `lens`), Y"""
+    if pack_rows(p, TIFF_LENS): return True
+    if not pack_rows(p, BROKEN_LENS): p.issue('item', 'towers: no broken lens for Tiffany'); return False
+    h = p.g.state['min'] // 60
+    if not 7 <= h < 17: morning(p, 'Tiffany works by day')
+    t = p.g.where(TIFFANY_P)
+    if not t or t[2] != 0: p.issue('route', 'towers: Tiffany not on the surface (%s)' % (t,)); return False
+    if not walk_to(p, t[0], t[1], 'to Tiffany', adj=True): return False
+    to_roomy(p, BROKEN_LENS, 'the broken lens')
+    for words in (['brok', 'y'], ['lens', 'y'], ['fix', 'lens', 'y']):
+        out = p.talk_to(TIFFANY_P, words, 'Tiffany', yes=True) or []
+        for w, x in out[1:]: p.log('  Tiffany: %r -> %r' % (w, (x or '')[-160:]))
+        if pack_rows(p, TIFF_LENS): return True
+    p.issue('talk', 'towers: Tiffany made no lens'); return False
+
+def tw_install(p, obj_n, at, aid, what):
+    """U)se the tool On its lens holder (rule 38): flag 0x80 of aid"""
+    if flag(p, aid, 0x80): return True
+    rows = [r for r in pack_rows(p, obj_n) if not r.get('in', 0)]
+    if not rows: p.issue('item', 'towers: no %s to install' % what); return False
+    if not walk_to(p, at[0], at[1], what, adj=True): return False
+    st = use_on(p, rows[0], at[0], at[1], what)
+    if not flag(p, aid, 0x80): p.issue('use', 'towers: %s not installed: %r' % (what, st and st['msg'][-100:])); return False
+    return True
+
+def tw_vines(p):
+    """the weed sprayer, filled with weed killer (rule 48), On a vine at the vine tower (rule 49): Carver's flag 0x80"""
+    if flag(p, CARVER_P, 0x80): return True
+    if not walk_to(p, VINE_TOWER[0], VINE_TOWER[1], 'the vine tower', adj=True): return False
+    for _ in range(6):
+        if flag(p, CARVER_P, 0x80): break
+        gun = [r for r in pack_rows(p, WSPRAYER) if not r.get('in', 0)]
+        if not gun: p.issue('item', 'towers: no weed sprayer'); return False
+        if not gun[0]['qty'] or gun[0]['q'] != 0:
+            killer = [r for r in pack_rows(p, WKILLER) if not r.get('in', 0)]
+            if not killer: p.issue('item', 'towers: no weed killer'); return False
+            p.key('u'); st = p.display_pick(killer[0])
+            if st and asks_on(st): st = p.display_pick(gun[0])
+            p.log('  weed killer into the sprayer: %r' % (st and st['msg'][-80:])); p.idle(); continue
+        px, py = p.nav.pos()
+        vines = sorted(((o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == VINE), key=lambda t: max(abs(t[0] - px), abs(t[1] - py)))
+        if not vines: p.issue('use', 'towers: no vine near %s' % ((px, py),)); return False
+        x, y = vines[0]
+        use_on(p, gun[0], x, y, 'the sprayer on the vine (%d,%d)' % (x, y))
+    p.log('  Carver 0x80: %s' % flag(p, CARVER_P, 0x80))
+    if not flag(p, CARVER_P, 0x80): p.issue('use', 'towers: the vines stay'); return False
+    return True
+
+def tw_align(p):
+    """the lenses' panel (a cabinet of quality 6, md_use.md §3ak case 6): the time of day as hhmm aligns them (Lowell:
+    `entering the approximate time of day`): actor 118's flag 0x20, the scene (ice melts), a talk with actor 5"""
+    if flag(p, CANALS_HOLDER, 0x20): return True
+    x, y = LENS_CABINET
+    if not walk_to(p, x, y, 'the lenses\' panel', adj=True): return False
+    px, py = p.nav.pos(); d = VDIR.get((x - px, y - py))
+    st = p.act('u', d, 'the lenses\' panel'); p.log('  the panel: %r' % st['msg'][-80:])
+    if not st.get('mantra'): p.issue('use', 'towers: no Alignment coordinate: prompt (%r)' % st['msg'][-80:]); p.idle(); return False
+    m = p.g.state['min']; st = p.g.type('%d%02d' % (m // 60, m % 60)); p.log('  aligned at %02d:%02d: %r' % (m // 60, m % 60, st['msg'][-120:]))
+    for _ in range(40):                                                # the scene (MIDGAME6), then actor 5's talk
+        st = p.g.state
+        if st.get('scene') or st.get('cwait'): p.key('space', 'the scene'); continue
+        if st.get('talk'): p.key('esc', 'the talk'); continue
+        break
+    p.idle()
+    if not flag(p, CANALS_HOLDER, 0x20): p.issue('use', 'towers: the lenses are not aligned'); return False
+    return True
+
+def seg_towers(p, kw):
+    """the three polar lens towers mended (Peary, Lowell): the broken motor from (286,277) to Edison, the broken lens
+    from (669,278) to Tiffany, each installed on its holder; the vines killed; the lenses' panel set to the time of day"""
+    if flag(p, CANALS_HOLDER, 0x20): p.log('  the lenses are aligned already'); return
+    if not flag(p, EDISON, 0x80) and not tw_fetch(p, MOTOR, BROKEN_MOTOR_AT, 'the broken motor'): return
+    if not flag(p, TIFFANY_P, 0x80) and not pack_rows(p, TIFF_LENS) and not tw_fetch(p, BROKEN_LENS, BROKEN_LENS_AT, 'the broken lens'): return
+    hm_ck(p, 'tw_parts')
+    if not flag(p, EDISON, 0x80) and not tw_edison(p): return
+    if not flag(p, TIFFANY_P, 0x80) and not tw_tiffany(p): return
+    hm_ck(p, 'tw_mended')
+    if not tw_install(p, MOTOR, MOTOR_HOLDER, EDISON, 'the motor'): return
+    if not tw_install(p, TIFF_LENS, LENS_HOLDER, TIFFANY_P, 'the lens'): return
+    if not tw_vines(p): return
+    hm_ck(p, 'tw_fixed')
+    if not tw_align(p): return
+    p.log('  the ruby lenses are aligned: the ice melts')
+
 def ely_dream(p, who):
     """into the Elysium machine's dream and through the hall's teleporter to `who`'s dream: True there"""
     if p.g.state['L'] != 2:
@@ -2471,12 +2601,12 @@ def seg_elysiumdreams(p, kw):
         if not (st.get('scene') or st.get('cwait')): break
         p.key('space', 'the scene')
     p.idle(); p.nav.refresh()
-    t = p.actor(TEKAPESH)
-    p.log('  after event 10: Tekapesh %s; at %s L%d' % (t and (t['x'], t['y']), p.nav.pos(), p.g.state['L']))
-    if t and in_box((t['x'], t['y']), (290, 380, 340, 430)): p.issue('talk', 'elysium dreams: Tekapesh still here after his talk (event 10 not run?)'); return
+    t = p.g.where(TEKAPESH)                                            # taken out to (32,32,6); the humans 42-49 back
+    p.log('  after event 10: Tekapesh %s, Lowell %s; at %s L%d' % (t, p.g.where(42), p.nav.pos(), p.g.state['L']))
+    if not t or t[2] != 6: p.issue('talk', 'elysium dreams: Tekapesh not taken out after his talk (event 10 not run?)'); return
     hm_ck(p, 'ed_tekapesh')
 
-SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
