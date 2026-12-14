@@ -3972,6 +3972,7 @@ static void slot_swap(world_t*w,int m)
     ACTOR_SWAP(g_aac); ACTOR_SWAP(g_torch_fuel); ACTOR_SWAP(g_amaxhp); ACTOR_SWAP(g_aflee); ACTOR_SWAP(g_cmode); ACTOR_SWAP(g_aexp); ACTOR_SWAP(g_alevel);
     ACTOR_SWAP(g_poison); ACTOR_SWAP(g_paralyze); ACTOR_SWAP(g_protect); ACTOR_SWAP(g_curse); ACTOR_SWAP(g_charm); ACTOR_SWAP(g_ally);
     ACTOR_SWAP(g_abook); ACTOR_SWAP(g_amana); ACTOR_SWAP(g_amaxmana); ACTOR_SWAP(g_ainvis); ACTOR_SWAP(g_adead); ACTOR_SWAP(g_asleep);
+    ACTOR_SWAP(g_aready_id); ACTOR_SWAP(g_md_q); ACTOR_SWAP(g_md_n);          /* what the readied slots hold travels with them */
     { int mi=0; for(int p=0;p<g_nparty;p++) if(g_party[p].actor==m) mi=p;
       char t[16]; memcpy(t,g_party[0].name,16); memcpy(g_party[0].name,g_party[mi].name,16); memcpy(g_party[mi].name,t,16);
       int h=g_party[0].hp; g_party[0].hp=g_party[mi].hp; g_party[mi].hp=h; }
@@ -8950,7 +8951,8 @@ static int balloon_land(world_t*w)
 /* buckets (usecode_use.md): a well / a cow fills an empty bucket (178) with water (179) / milk (180) */
 static int use_actor(void){ return g_solo_on&&g_solo_m>0?g_solo_m:g_nparty?g_party[0].actor:1; }   /* who acts */
 static int use_actor_fwd(void){ return use_actor(); }
-static int carry_over(int a,int extra){ return g_weights && (int32_t)g_astr[a]*20<actor_carried(a)+extra; }   /* over the limit, in 0.1 stones */
+static int carry_over(int a,int extra){ int i=actor_real(a);           /* a: the real id (use_actor); its strength and pack sit in the solo-swapped slot */
+    return g_weights && (int32_t)g_astr[i]*20<actor_carried(i)+extra; }   /* over the limit, in 0.1 stones */
 /* SE's NEW (converse.md §6c: 0xa5d:0x21ac, the pack 0xb5fa): a stack at once, other kinds one by one; what the pack
  * refuses (16 loose things, a container always taken; or past strength x 20) is made at the actor's feet, unsaid */
 static int se_loose(int a){ int c=0; for(int k=0;k<g_ow.ninv;k++) if((g_ow.inv[k].owner?g_ow.inv[k].owner:1)==a && !g_ow.inv[k].in)
@@ -10767,7 +10769,7 @@ static int use_actor(void);
 /* MD: with the power, G)et, U)se and M)ove get a crosshair that reaches level + 1 (DS:0x1b87, 0x13d4e); without
  * it a direction acts on the next tile at once, as U6's cursor range 0xFF */
 static int md_far_cross(void){ return IS_MD && md_far_lv(use_actor()); }
-static int md_rad_safe(int a){ return md_far_lv(a) || a==6 || g_aready[a][EQ_ARM]==136 || g_aready[a][EQ_ARM2]==136; }
+static int md_rad_safe(int a){ int i=actor_real(a); return md_far_lv(a) || a==6 || g_aready[i][EQ_ARM]==136 || g_aready[i][EQ_ARM2]==136; }
 /* MD's strength and dexterity in a fight (0x8231, 0x8286; md_combat.md §3a): less 3 gasping for air, strength less 3
  * for one of actors 0-15 with a berry A count; an egg's creature's +3 (status 0x80) waits for MD's eggs */
 static int md_str(int a){ int v=g_astr[a]?g_astr[a]:10; if(g_md_gasp[a]) v-=3; if(a<16 && (g_md_berry[a][0]&0x0f)) v-=3; return v<1?1:v>30?30:v; }
@@ -17126,7 +17128,7 @@ static void bot_report(const world_t*w)
       n=bot_put(n," sk="); for(int s=0,c=0;s<SPELL_COUNT;s++){ int q=magic_spell_num(s), has=g_magic_demo?g_known[s]:0;   /* the known spells' numbers */
           for(int b=0;b<BOOK_SETS&&!has;b++) if(g_bookused[b]&&book_has(b+1,q)) has=1;
           if(has){ if(c++) n=bot_put(n,","); n=bot_num(n,q); } } }
-    n=bot_kv(n,"mantra",g_mantra); n=bot_kv(n,"inv",g_show_inv); n=bot_kv(n,"stat",g_show_status); n=bot_kv(n,"sa",g_status_actor); n=bot_kv(n,"pf",g_pan_focus); n=bot_kv(n,"pfx",g_pan_x); n=bot_kv(n,"pfy",g_pan_y); n=bot_kv(n,"ifst",g_inv_first); n=bot_kv(n,"ir",IVG_ROWS); if(g_iv_cont) n=bot_kv(n,"ic",g_iv_cont);   /* (only while one is open: the line has a fixed length) */
+    n=bot_kv(n,"mantra",g_mantra); n=bot_kv(n,"inv",g_show_inv); n=bot_kv(n,"stat",g_show_status); n=bot_kv(n,"sa",g_status_actor>=1?actor_real(g_status_actor):g_status_actor);   /* (a real id, as party= and @I own=) */ n=bot_kv(n,"pf",g_pan_focus); n=bot_kv(n,"pfx",g_pan_x); n=bot_kv(n,"pfy",g_pan_y); n=bot_kv(n,"ifst",g_inv_first); n=bot_kv(n,"ir",IVG_ROWS); if(g_iv_cont) n=bot_kv(n,"ic",g_iv_cont);   /* (only while one is open: the line has a fixed length) */
     { plat_mem_info_t mi_; plat_mem_get_info(&mi_); n=bot_kv(n,"cfree",(int)(((long)mi_.chip_size-(long)mi_.chip_used)/1024)); }
     n=bot_kv(n,"peer",g_peer_on); n=bot_kv(n,"more",g_msg_more); n=bot_kv(n,"cwait",(g_talking||g_mantra==6||g_mantra==8)?talk_waiting():0); n=bot_kv(n,"combat",g_combat_mode); n=bot_kv(n,"veh",g_veh_kind);
     n=bot_kv(n,"over",g_game_over); if(g_scene) n=bot_kv(n,"scene",g_scene); if(HAS_MD && g_md_turn) n=bot_kv(n,"mturn",g_md_turn);   /* (MD: the dream's turn, md_dream.md §4c) */   /* (only while one plays: the line has a fixed length) */ n=bot_kv(n,"gold",gold_total()); n=bot_kv(n,"karma",g_cg.karma); n=bot_kv(n,"rest",g_rest_stage);
@@ -18026,7 +18028,7 @@ static void se_look_pack(const invitem_t*it)
     (void)se_look_tail(n,on,(int)it->tile-basetile(on),it->quality,-1,it->id); }
 /* into the leader's pack, a holder with what it holds; 0 = refused */
 static int se_take(int idx,int a)
-{   int a0=g_ow.add_owner, ok; if(a!=1) g_ow.add_owner=(uint8_t)a;
+{   int a0=g_ow.add_owner, ok; a=actor_real(a); if(a!=1) g_ow.add_owner=(uint8_t)a;   /* (into the taker's pack: the solo-swapped slot) */
     g_ow.no_merge=(uint8_t)is_holder(g_wobj[idx].obj_n);
     ok=objworld_get(&g_ow,idx);
     if(ok && g_ow.no_merge){ g_ow.inv[g_ow.ninv-1].id=(uint16_t)++g_inv_next; pack_takes_children(idx,g_ow.inv[g_ow.ninv-1].id,0); }
@@ -18177,7 +18179,7 @@ static int md_get(world_t*w,int dx,int dy)
     g_verb_pts=3;
     if(far){ int lx,ly; md_sfx(50); missile_fly(w,tx,ty,hx,hy,g_wobj[idx].tile,&lx,&ly); fx_clear(w); }   /* it flies to the leader */
     if((on==448||on==449) && !md_rad_safe(a)){
-        g_poison[a]=1; n=msgcat(n,"OUCH. It is very hot.\n"); }
+        g_poison[actor_real(a)]=1; n=msgcat(n,"OUCH. It is very hot.\n"); }
     if(on==341){ int any=0;
         for(int j=0;j<g_ow.nobjs&&!any;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)idx) any=1;
         n=msgcat(n,"\nSearching the body, you find ");
@@ -18185,12 +18187,12 @@ static int md_get(world_t*w,int dx,int dy)
         if(!se_take(idx,a)) msgcat(n,"\nYou are carrying too much already.");
         build_blocked(); return 1; }
     if((on==411||on==458||on==314||on==206) && !(qual&1)){ msgcat(n,"Won't budge !"); g_verb_pts=0; return 0; }
-    if(on==110||on==112||on==114||on==116||on==118){
-        if(g_aready[a][EQ_ARM] && g_aready[a][EQ_ARM2]){ msgcat(n,"\nYour hands are full."); return 0; }
-        { int sl=equip_ready(g_aready[a],on), fu=on==110?180:qual>255?255:qual;
+    if(on==110||on==112||on==114||on==116||on==118){ int s=actor_real(a);    /* (the hands: the solo-swapped slot) */
+        if(g_aready[s][EQ_ARM] && g_aready[s][EQ_ARM2]){ msgcat(n,"\nYour hands are full."); return 0; }
+        { int sl=equip_ready(g_aready[s],on), fu=on==110?180:qual>255?255:qual;
           if(sl<0){ msgcat(n,"That is not possible."); return 0; }
-          g_torch_fuel[a]=(uint8_t)fu; g_md_q[a][sl]=(uint8_t)fu; g_md_n[a][sl]=0; }   /* the fuel burns in its hand (md_use.md §3f) */
-        obj_destroy(idx); equip_refold(a); build_blocked(); md_time_now(0); return 1; }
+          g_torch_fuel[s]=(uint8_t)fu; g_md_q[s][sl]=(uint8_t)fu; g_md_n[s][sl]=0; }   /* the fuel burns in its hand (md_use.md §3f) */
+        obj_destroy(idx); equip_refold(s); build_blocked(); md_time_now(0); return 1; }
     if(!se_take(idx,a)){ msgcat(n,"You are carrying too much already."); return 0; }
     if(on==256) msgcat(n,"The ice is melting.");
     return 1; }
@@ -18220,7 +18222,7 @@ static int md_drop_ok(const world_t*w,int tx,int ty,int top,int row)
 static int md_dropped(world_t*w,int slot,int top,int far,int n)
 {   wobj_t*o=&g_wobj[slot]; int on=o->obj_n, x=o->x, y=o->y, a=use_actor(), lost;
     (void)far;
-    if((on==448||on==449) && !md_rad_safe(a)){ g_poison[a]=1; n=msgcat(n,"\nOUCH. It is very hot."); }
+    if((on==448||on==449) && !md_rad_safe(a)){ g_poison[actor_real(a)]=1; n=msgcat(n,"\nOUCH. It is very hot."); }
     o->alive=0; lost=md_lost(w,x,y); o->alive=1;
     if(lost){ se_destroy_all(slot); md_sfx_sink(w,x,y); return 1; }
     if(on==256 && top>=0 && g_wobj[top].alive && g_wobj[top].obj_n==160 && se_frame(top)==0){   /* the ice melts into the bucket */
@@ -18231,7 +18233,7 @@ static int md_dropped(world_t*w,int slot,int top,int far,int n)
     return 1; }
 /* MD's M)ove (md_move.md §4-5): on the map, and from the pack */
 static int md_hot(int on){ int a=use_actor();               /* radium burns the leader unless it holds the tongs (md_look.md §5.5) */
-    if((on==448||on==449) && !md_rad_safe(a)){ g_poison[a]=1; return 1; } return 0; }
+    if((on==448||on==449) && !md_rad_safe(a)){ g_poison[actor_real(a)]=1; return 1; } return 0; }
 static int md_push_select(world_t*w,int dx,int dy)
 {   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), id, idx=-1, n, on; char nm[40];
     g_push_idx=-1; g_push_act=-1;
@@ -26246,6 +26248,10 @@ int main(int argc, char **argv)
                       ok=ch>=0 && cp==ch && kp>=0 && kp<kh; }
                   if(h>=0) obj_destroy(h); if(pl>=0) obj_destroy(pl); build_blocked(); (void)objects_reconcile(&w); }
               dbg_num("MD moved onto a tile on top in the save=", ok); }
+            if(g_nparty>=2){ /* movement_turns.md "Alone": the one playing alone lifts with its own strength and pack */
+              int m=g_party[1].actor, r1=(int)g_astr[1]*20-(int)actor_carried(1), rm=(int)g_astr[m]*20-(int)actor_carried(m), X=(r1+rm)/2, before, after, own;
+              before=carry_over(m,X); solo_begin(&w,m,1); after=carry_over(use_actor(),X); own=actor_real(use_actor())==1; solo_end(&w);
+              dbg_num("MD alone lifts with its own strength=", (r1==rm || before==after) && own); }
             { /* save_load.md §5 step 4: a dropped thing changed after the drop (the wrench on a dropped panel), part of a stack */
               int tx=-1, ty=-1, ddx=0, ddy=0; static const int8_t D4[4][2]={{1,0},{-1,0},{0,1},{0,-1}};
               for(int d=0;d<4&&tx<0;d++){ int x=(int)((w.px+D4[d][0])&1023), y=(int)((w.py+D4[d][1])&1023);

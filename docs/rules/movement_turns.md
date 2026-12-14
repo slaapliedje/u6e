@@ -142,6 +142,12 @@ fountain on one side only, taken. M)ove has the same rule for a pushed thing.
 **Alone, a member walks as its kind.** In solo mode the one who walks keeps its own walker rules: a mouse
 (Sherry) goes through mouse holes (213, 282, 310) as combat.md §7c has it for every mouse; that is how the
 Rune of Valor is reached. Until 2026-11-07 the leader always walked as the Avatar (found by the bot).
+It also lifts and carries as itself: G)et weighs what it carries against its own strength × 20, the thing goes
+into its own pack, and the radium test asks for the tongs in its own hands. (The engine swaps the member's
+data into the Avatar's slot while it plays alone, its readied things' fuel and charges with them; until
+2026-12-14 SE and MD's G)et weighed the Avatar's load and put the thing in the Avatar's pack. Found by the
+bot: in Martian Dreams no member could lift the grown Martian body. MDUSE self-test `MD alone lifts with its
+own strength`.)
 
 **The Savage Empire: open edges (2026-11-28).** Read from SE's GAME.EXE (the walker's test 0x130f:0x265,
 image 0x13355; the step by direction 0x1693c calls it; TILEFLAG's first 0x800 bytes are its tileflags1)
