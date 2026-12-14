@@ -3973,6 +3973,8 @@ static void slot_swap(world_t*w,int m)
     ACTOR_SWAP(g_poison); ACTOR_SWAP(g_paralyze); ACTOR_SWAP(g_protect); ACTOR_SWAP(g_curse); ACTOR_SWAP(g_charm); ACTOR_SWAP(g_ally);
     ACTOR_SWAP(g_abook); ACTOR_SWAP(g_amana); ACTOR_SWAP(g_amaxmana); ACTOR_SWAP(g_ainvis); ACTOR_SWAP(g_adead); ACTOR_SWAP(g_asleep);
     ACTOR_SWAP(g_aready_id); ACTOR_SWAP(g_md_q); ACTOR_SWAP(g_md_n);          /* what the readied slots hold travels with them */
+    ACTOR_SWAP(g_md_gasp); ACTOR_SWAP(g_md_freeze);
+    if(m<16){ uint8_t t_[2]; memcpy(t_,g_md_berry[1],2); memcpy(g_md_berry[1],g_md_berry[m],2); memcpy(g_md_berry[m],t_,2); }   /* MD: the berries' powers go with their eater */
     { int mi=0; for(int p=0;p<g_nparty;p++) if(g_party[p].actor==m) mi=p;
       char t[16]; memcpy(t,g_party[0].name,16); memcpy(g_party[0].name,g_party[mi].name,16); memcpy(g_party[mi].name,t,16);
       int h=g_party[0].hp; g_party[0].hp=g_party[mi].hp; g_party[mi].hp=h; }
@@ -10008,6 +10010,9 @@ static int se_list_frame(int on)
     if(on==0x14f) return 10;
     if(on==0x11c||on==0x121||on==0x126||on==0x129||on==0x12f||on==0x131) return 17;   /* a big creature's head */
     return 0; }
+/* a roster row -> its g_party index: the member played alone sits in slot 1 (combat.md §8) but keeps its place in the
+ * list, and the keys 1-8 and a click name the list's rows (DOS has no swap) */
+static int roster_slot(int row){ if(!g_solo_m) return row; int smi=member_index(g_solo_m); return row==0?smi:(row==smi?0:row); }
 static void draw_party_roster(uint8_t col)
 {
     if(IS_MD){ md_party_list(); return; }    /* MD's list (md_screen.md §4) */
@@ -10017,9 +10022,8 @@ static void draw_party_roster(uint8_t col)
     int se=IS_SE;                                           /* SE: rows from y 8, name below the HP (rules/se_screen.md §4) */
     if(!se && g_roster_first>0){ char c[2]={0x18,0}; ui_text(168,24,c,col); }
     if(!se && g_roster_first+5<g_nparty){ char c[2]={0x19,0}; ui_text(168,96,c,col); }
-    int smi=0; if(g_solo_m) smi=member_index(g_solo_m);
     for(int row=g_roster_first;row<g_nparty && row<g_roster_first+(se?7:5);row++){
-        int i=!g_solo_m?row:(row==0?smi:(row==smi?0:row));             /* a played companion keeps its place in the list */
+        int i=roster_slot(row);                                         /* a played companion keeps its place in the list */
         int yy=(se?8:26)+(row-g_roster_first)*16, a=g_party[i].actor;   /* below the sky strip */
         if(a>=0 && a<U6_MAX_ACTORS && g_atile[a]!=0xffff){ int on=se?actor_objn(a):-1;
             blit_tile(se?185:PANX+2, yy, on>0?(uint16_t)(basetile(on)+se_list_frame(on)):g_atile[a], 1); }
@@ -10380,14 +10384,14 @@ static void md_num(char*b,const char*pre,int v,int w)
 static void md_party_list(void)
 {   if(md_in_dream()){ md_inventory(); return; }   /* a dream: the only view is the dream self's inventory (md_dream.md §3) */
     md_top_box();
-    for(int k=0;k<g_nparty&&k<5;k++){ int a=g_party[k].actor, y=8+24*k; if(a<0||a>=U6_MAX_ACTORS) continue;
+    for(int k=0;k<g_nparty&&k<5;k++){ int i=roster_slot(k), a=g_party[i].actor, y=8+24*k; if(a<0||a>=U6_MAX_ACTORS) continue;
         int on=actor_objn(a); blit_tile(192,y,md_dt(0x110),1); if(on>0) blit_tile(192,y,md_fig(on),1);
         if(a<16){ const uint8_t*b=g_md_berry[a];
             if(b[0]&0x0f){ blit_tile(208,y,0x110,1); blit_tile(208,y,0x120,1); }
             if(b[0]>>4){ blit_tile(224,y,0x110,1); blit_tile(224,y,0x121,1); if(b[1]&0x0f) blit_tile(224,y,0x122,1); }
             else if(b[1]&0x0f){ blit_tile(224,y,0x110,1); blit_tile(224,y,0x122,1); } }
         char hb[8]; md_num(hb,"",g_ahp[a],3); ui_text(MDCELL(12,3*k+1),hb,md_hp_col(a));
-        const char*nm=g_party[k].name[0]?g_party[k].name:"?"; int n=0; while(nm[n]) n++;
+        const char*nm=g_party[i].name[0]?g_party[i].name:"?"; int n=0; while(nm[n]) n++;
         ui_text(MDCELL(9-n/2,3*k),nm,C_BLACK); } }
 /* the buttons at y 102 (GAME.EXE 0x20b61, 0x2195d): previous, the party, inventory or portrait, next; on the
  * inventory the combat mode box */
@@ -26328,6 +26332,15 @@ int main(int argc, char **argv)
               int m=g_party[1].actor, r1=(int)g_astr[1]*20-(int)actor_carried(1), rm=(int)g_astr[m]*20-(int)actor_carried(m), X=(r1+rm)/2, before, after, own;
               before=carry_over(m,X); solo_begin(&w,m,1); after=carry_over(use_actor(),X); own=actor_real(use_actor())==1; solo_end(&w);
               dbg_num("MD alone lifts with its own strength=", (r1==rm || before==after) && own); }
+            if(g_nparty>=2){ /* combat.md §8: the list keeps its order while one plays alone, and the keys 1-8 and a click name its
+                                rows; the berries' powers go with their eater (found by the bot: 1 after a companion's Solo played her again) */
+              int m=g_party[1].actor, ok; uint8_t b1=m<16?g_md_berry[m][0]:0, s1=g_md_berry[1][0];
+              if(m<16) g_md_berry[m][0]=0x20;
+              solo_begin(&w,m,1);
+              ok=actor_real(g_party[roster_slot(0)].actor)==1 && actor_real(g_party[roster_slot(1)].actor)==m && (m>=16 || g_md_berry[1][0]==0x20);
+              solo_end(&w); ok=ok && (m>=16 || g_md_berry[m][0]==0x20) && g_md_berry[1][0]==s1;
+              if(m<16) g_md_berry[m][0]=b1;
+              dbg_num("MD solo keys name the list=", ok); }
             { /* save_load.md §5 step 4: a dropped thing changed after the drop (the wrench on a dropped panel), part of a stack */
               int tx=-1, ty=-1, ddx=0, ddy=0; static const int8_t D4[4][2]={{1,0},{-1,0},{0,1},{0,-1}};
               for(int d=0;d<4&&tx<0;d++){ int x=(int)((w.px+D4[d][0])&1023), y=(int)((w.py+D4[d][1])&1023);
@@ -30324,7 +30337,7 @@ int main(int argc, char **argv)
                         compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
                     else if (a==0x1b) { if(g_pending_verb=='C'&&!g_free_cast){ g_msg[0]=0; msgcat(0,"nothing"); cast_finish(0); } else if(g_pending_verb=='X'){ if(g_se_on==SEON_MDLOC){ msgcat(msg_end(),"Location: nowhere."); g_se_on=0; } else if(g_se_on==SEON_MD||g_se_on==SEON_MDTO){ msgcat(msg_end(),g_se_on==SEON_MDTO?"To -\nnothing!":"On - nothing!"); g_se_on=0; } else msgcat(msg_end(),"\nOn nothing!"); } else g_msg[0]=0; g_tk_move=0; g_pending_verb=0; g_next_verb=0; g_free_cast=0; g_drop_pick=0; g_pan_focus=0; g_show_inv=0; compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }   /* cancel */
                 }
-                else if (a>='1' && a<='8' && a-'1'<g_nparty){ int act=g_party[a-'1'].actor, who=actor_real(act);   /* Solo: this one alone; 0 back to the party (combat.md §8) */
+                else if (a>='1' && a<='8' && a-'1'<g_nparty){ int act=g_party[roster_slot(a-'1')].actor, who=actor_real(act);   /* Solo: this one alone; 0 back to the party (combat.md §8) */
                     if(g_ahp[act]==0||g_asleep[act]||g_paralyze[act]||g_charm[act]){ char nb[20]; actor_name(act,nb,sizeof nb); int n=msgcat(0,nb); msgcat(n," fails to respond."); }
                     else if(g_veh_kind && g_veh_kind!=431) msgcat(0,"Not while aboard ship!");
                     else if(g_combat_mode) msgcat(0,"Not in combat mode!");
@@ -30423,7 +30436,7 @@ int main(int argc, char **argv)
             } else if (!g_talking && !g_casting && !g_save_menu && !g_show_inv &&
                        g_mx>=(IS_SE?183:IS_MD?184:PANX) && g_my>=RST_Y && g_my<RST_Y+(IS_SE?7*16:IS_MD?5*24:5*16)) {   /* a roster member: the figure opens the inventory, the name the portrait and stats (MD: rows 24 apart, md_screen.md §4) */
                 int row=g_roster_first+(g_my-RST_Y)/(IS_MD?24:16);
-                if (row>=0 && row<g_nparty){ g_status_actor=g_party[row].actor;
+                if (row>=0 && row<g_nparty){ g_status_actor=g_party[roster_slot(row)].actor;
                     if(g_mx<(IS_SE?203:IS_MD?208:PANX+18)){ g_inv_open=1; g_show_inv=1; } else g_show_status=1;
                     g_pending_verb=0; g_msg[0]=0; redraw=1; }
             } else {

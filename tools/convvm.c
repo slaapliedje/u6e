@@ -5,7 +5,7 @@
  * exchange. Validates the VM end-to-end (greeting, keyword loop, branching).
  *
  * Usage: convvm <CONVERSE.A> <npc> [kw1 kw2 ...]
- *        (env CVM_GOLD=n, CVM_INV=obj,obj,... seed the player first; CVM_ROOM=n the party's room, 0.1 stone; CVM_JOIN=n JOIN's answer (SE/MD: 2 = the party is full); CVM_FLAGS=npc=v,... talk flags)
+ *        (env CVM_GOLD=n, CVM_INV=obj,obj,... seed the player first; CVM_PARTY=a,b,... actors in the party; CVM_ROOM=n the party's room, 0.1 stone; CVM_JOIN=n JOIN's answer (SE/MD: 2 = the party is full); CVM_FLAGS=npc=v,... talk flags)
  *        convvm <TALK.LZC> <actor> [kw...]   Savage Empire: the item whose byte 1 is the actor
  *                                            (converse.md §6b), run in SE's dialect (§6c)
  */
@@ -71,6 +71,7 @@ int main(int argc,char**argv)
     { const char*e=getenv("CVM_JOIN"); if(e){ g_join_answer=atoi(e); g.join=fixed_join; } }
     { const char*e=getenv("CVM_FLAGS"); while(e&&*e){ int a=(int)strtol(e,(char**)&e,0); if(*e=='='){ e++; int v=(int)strtol(e,(char**)&e,0); if(a>=0&&a<256){ g.talk_flags[a]=(uint8_t)v; g.talk_flags_hi[a]=(uint8_t)(v>>8); } } if(*e==',') e++; else break; } }   /* npc=flags,... (SE: 16 bits) */   /* the party's free room, 0.1 stone (weights are 0 here) */
     { const char*e=getenv("CVM_WT"); if(e) g.worktype[npc&0xff]=(uint8_t)strtol(e,0,0); }   /* the speaker's live worktype */          /* seed the player: gold, carried obj_n list */
+    { const char*e=getenv("CVM_PARTY"); while(e&&*e){ int a=atoi(e); if(a>0&&a<256) g.in_party[a]=g.nearby[a]=1; e=strchr(e,','); if(e) e++; } }   /* actors in the party (and near the speaker) */
     { const char*e=getenv("CVM_INV"); while(e&&*e){ int o=atoi(e); if(o>0&&o<1024) g.player_obj[o]++; e=strchr(e,','); if(e) e++; } }
     cvm_t vm; cvm_init(&vm,d,len,&g,npc,"Avatar","milord");
 

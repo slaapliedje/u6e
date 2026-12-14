@@ -533,7 +533,10 @@ aboard and in combat. In Solo: `Not in solo mode!` at T)alk, ladders and holes, 
 mode.` at mounting; `You must be in party mode to enter.` at a moongate. A save, a load or a fall ends it.
 
 (Engine: whoever is played takes actor slot 1 and the Avatar its slot, since everything reads slot 1 as "the one at
-(px,py)"; they swap back before a save.)
+(px,py)"; they swap back before a save. The list keeps its order, as DOS's does (it has no swap): the keys 1-8 and a
+click name the list's rows, so 1 is the Avatar even while a companion is played (until 2026-12-14 the keys read the
+swapped slots and 1 played the companion again: found by the bot at MD's sprayer). MD's per-person states (the berries'
+powers, gasping, freezing) travel with the swap.)
 
 ## 8b. The turn order and every worktype, as DOS has them (read 2026-11-05)
 

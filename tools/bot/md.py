@@ -3736,6 +3736,92 @@ def th_gate(p):
         hm_ck(p, 'th_done'); p.log('  the gate of Argyre is down')
     finally: p.barge_q = None
 
+# ---- Argyre (md_walkthrough.md argyre; md_use.md §3ak case 5, §3al rule 51; Bernhardt's script 62) ----
+ROUGE, PIGMENT, RUBBER, BERNHARDT, LADY = 78, 123, 332, 62, 354
+ROUGE_AT = [(901, 663), (884, 629), (877, 631), (872, 646)]   # the clumps lying in Argyre (loose: G)et)
+SPRAY_AT, SPRAY_PANEL, SPRAY_CRATE = (73, 58), (76, 58), (77, 59)   # L4, the pumping station's west room (door (72,60)):
+                                                                    # the sprayer system 276 (walkable), its cabinet 457 q 5
+                                                                    # with the panel, the open crate holding two rubbers
+def treated(p): return any(a['id'] == CHSHEKET and 1456 <= (a.get('tile') or 0) < 1472 for a in p.g.actors())   # (the lady 354's tiles)
+
+def ar_berries(p, want=2):
+    """the rouge berries lying in Argyre (its east gate blown down)"""
+    if count(p, ROUGE) >= want or count(p, PIGMENT) or treated(p): return True
+    if p.g.state['L'] != 0: p.issue('route', 'argyre: on L%d for the berries' % p.g.state['L']); return False
+    for x, y in ROUGE_AT:
+        if count(p, ROUGE) >= want: break
+        try:
+            if not walk_to(p, x, y, 'to the rouge berries', adj=True): continue
+            if on_tile(p, x, y, ROUGE): take(p, x, y, ROUGE)
+        except NavError as e: p.log('  berries at (%d,%d): %s' % (x, y, e))
+        if p.foes(): p.fight(); p.idle()
+    p.log('  rouge berries: %d' % count(p, ROUGE))
+    if not count(p, ROUGE): p.issue('route', 'argyre: no rouge berries'); return False
+    hm_ck(p, 'ar_berries'); return True
+
+def ar_dye(p):
+    """Bernhardt with the metal woman beside her (her greeting's NPCNEARBY 6 sets her 0x08), `disg` (0x20), `roug`
+    (0x40), `roug` again with the berries carried: they become a pigment jar (123)"""
+    if count(p, PIGMENT) or treated(p): return True
+    if p.g.state['L'] != 0: p.issue('route', 'argyre: on L%d for Bernhardt' % p.g.state['L']); return False
+    if on_island(p): p.issue('route', 'argyre: on the island'); return False
+    via_chamber(p, COLONY_STAIRS, 'to Bernhardt')
+    out = talk_where(p, BERNHARDT, ['disg', 'roug', 'roug', 'bye'], 'Bernhardt')
+    if not count(p, PIGMENT):
+        p.issue('talk', 'argyre: Bernhardt made no pigment (her flags %02x): %r' % (p.g.flags().get(BERNHARDT, [0])[0], [(w, (t or '')[-80:]) for w, t in (out or [])]))
+        return False
+    hm_ck(p, 'ar_dye'); return True
+
+def ar_spray(p):
+    """down to the pumping station; a rubber from the crate and the pigment On the sprayer system (rule 51); Chsheket
+    alone onto the sprayer's tile, the Avatar alone to the panel: U)sed (case 5) she is treated (her shape 354, scene 8)"""
+    if treated(p): return True
+    if p.g.state['L'] != 4:
+        if p.g.state['L'] != 0: p.issue('route', 'argyre: on L%d for the pumping station' % p.g.state['L']); return False
+        fresh_day(p, 'to the pumping station')
+        via_chamber(p, PUMP_STAIRS, 'to the pumping station')
+        if not by(p, PUMP_STAIRS, 12) and not walk_to(p, PUMP_STAIRS[0], PUMP_STAIRS[1] + 3, 'to the pumping station', adj=True): return False
+        if not go_level(p, PUMP_STAIRS[0], PUMP_STAIRS[1], 4, 'down to the pumping station'):
+            p.issue('route', 'argyre: not down the stairs'); return False
+        hm_ck(p, 'ar_below')
+    md_torch(p)
+    if not count(p, RUBBER):
+        for _ in range(2):
+            if take(p, *SPRAY_CRATE, RUBBER): break
+            open_at(p, *SPRAY_CRATE, 284)
+    for obj_n, what in ((RUBBER, 'the rubber'), (PIGMENT, 'the pigment')):
+        rows = pod_rows(p, obj_n)
+        if not rows: p.issue('item', 'argyre: no %s for the sprayer' % what); return False
+        st = use_on(p, rows[0], SPRAY_AT[0], SPRAY_AT[1], what + ' on the sprayer')
+        p.log('  %s: %r' % (what, st and st['msg'][-90:]))
+    ids = [m['id'] for m in p.g.state['party']]
+    if CHSHEKET not in ids: p.issue('party', 'argyre: Chsheket is not in the party'); return False
+    try:
+        def members(): return [(a['id'], a['x'], a['y'], a.get('tile')) for a in p.g.actors() if a['id'] in ids]
+        st = p.key(str(ids.index(CHSHEKET) + 1), 'Chsheket alone'); p.solo = 'Solo' in st['msg']
+        p.log('  solo Chsheket: %r; members %s' % (st['msg'][-40:], members()))
+        walk_to(p, SPRAY_AT[0], SPRAY_AT[1], 'Chsheket under the sprayer')
+        p.log('  walked: at %s; members %s' % (p.nav.pos(), members()))
+        st = p.key('1', 'the Avatar alone'); p.solo = 'Solo' in st['msg']
+        p.log('  solo Avatar: %r; members %s' % (st['msg'][-40:], members()))
+        walk_to(p, SPRAY_PANEL[0], SPRAY_PANEL[1], 'to the panel', adj=True)
+        p.log('  by the panel: at %s; members %s' % (p.nav.pos(), members()))
+        st = use_at(p, *SPRAY_PANEL); m = st['msg']; p.log('  the panel: %r' % m[m.rfind('Use-'):][:200])
+        through_scene(p)
+    finally:
+        st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']; p.nav.refresh()
+    p.log('  Chsheket: %s' % [(a['id'], a.get('tile'), a['x'], a['y']) for a in p.g.actors() if a['id'] == CHSHEKET])
+    if not treated(p): p.issue('use', 'argyre: Chsheket not treated'); return False
+    hm_ck(p, 'ar_done'); return True
+
+def seg_argyre(p, kw):
+    """Chsheket disguised (md_walkthrough.md argyre): the rouge berries from Argyre, Bernhardt's pigment, the rubber and
+    the pigment in the pumping station's sprayer, Chsheket under it, its panel U)sed"""
+    if treated(p): p.log('  Chsheket is treated already'); return
+    for step in (ar_berries, ar_dye, ar_spray):
+        if not step(p): return
+    p.log('  Chsheket is treated')
+
 def ed_clemens(p):
     """Clemens (87): the Mississippi in the dream; the barge (its lever: the controller 418) between the sandbars
     (120: invisible but those with pages), 25 of the 33 pages (122) gathered, Clemens' talk makes them a book (88),
@@ -3855,7 +3941,7 @@ def seg_elysiumdreams(p, kw):
     if not t or t[2] != 6: p.issue('talk', 'elysium dreams: Tekapesh not taken out after his talk (event 10 not run?)'); return
     hm_ck(p, 'ed_tekapesh')
 
-SEGS = dict(stack=lambda p, kw: dev_stack(p), tflags=lambda p, kw: p.log('  talk flags: %s' % {a: '%02x' % v[0] for a, v in sorted(p.g.flags().items()) if v[0]}), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, metalwoman=seg_metalwoman, canals=seg_canals, iron=seg_iron, theft=seg_theft, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+SEGS = dict(stack=lambda p, kw: dev_stack(p), tflags=lambda p, kw: p.log('  talk flags: %s' % {a: '%02x' % v[0] for a, v in sorted(p.g.flags().items()) if v[0]}), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, metalwoman=seg_metalwoman, canals=seg_canals, iron=seg_iron, theft=seg_theft, argyre=seg_argyre, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
