@@ -2272,18 +2272,36 @@ def ed_lowell(p):
 
 CLEMENS, CLEM_BOX, PAGE, MANUSCRIPT, BARGE_CTL, BARGE_PART, MAILBOX = 87, (134, 6, 232, 72), 122, 88, 418, 417, (219, 68)
 LEVER_KEY = {(0, -1): 'up', (1, 0): 'right', (0, 1): 'down', (-1, 0): 'left'}
+RING = [(i, j) for i in range(-2, 3) for j in range(-2, 3) if (abs(i) == 2 and abs(j) <= 1) or (abs(j) == 2 and abs(i) <= 1)]   # hull centres with
+                                                                   # a tile straight beside one of its edge tiles
 POST_ISLAND = [(217, y) for y in range(66, 70)]                    # the post box's island, its west column (x 217-220, y 66-69)
+
+def sandbars():
+    """{(x, y)} of the sandbar markers (120) in Clemens' river: unseen (status 0x02 once the dream begins, md_dream.md
+    §6 the barge), they never move, and each stops the barge (md_vehicles.md §4: any thing below 461)"""
+    out = subprocess.run([os.path.join(ROOT, 'build', 'objfind'), REF, '120'], check=True, capture_output=True, text=True).stdout
+    return {(int(f[4]), int(f[5])) for f in (l.split() for l in out.splitlines())
+            if len(f) >= 8 and f[6] == '2' and f[7] == '-1' and in_box((int(f[4]), int(f[5])), CLEM_BOX)}
+
+def edge_of(i, j):
+    """the hull's edge tile (from its centre) straight beside a tile at (i, j) of RING from the centre"""
+    return ((1 if i > 0 else -1), j) if abs(i) == 2 else (i, (1 if j > 0 else -1))
 
 def barge_ctl(p):
     return next(((o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == BARGE_CTL and in_box((o['x'], o['y']), CLEM_BOX)), None)
 
+def barge_frame(p):
+    return next((o['fr'] for o in p.g.objects()[0] if o['obj'] == BARGE_CTL and in_box((o['x'], o['y']), CLEM_BOX)), None)
+
 def barge_plan(p, goal):
     """the fewest one-tile moves of the barge (its 3x3 hull about the controller, md_dream.md §6 the barge) to a centre
-    in goal: each hull tile water (the pass dump's bit 3) with nothing below 461 on it but the barge's own parts
+    in goal: each hull tile canal (the pass dump's bit 6: the dream's void counts) with nothing below 461 on it but the barge's own parts
     (md_vehicles.md §4: a sandbar, a page, dreamstuff stop it); a list of centres, or None"""
     S = p.nav.span
     bars = {(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] < 461 and o['obj'] not in (BARGE_PART, BARGE_CTL) and in_box((o['x'], o['y']), CLEM_BOX)}
-    ok = lambda cx, cy: all(p.nav.pm[(cy + j) * S + cx + i] & 8 and (cx + i, cy + j) not in bars for i in (-1, 0, 1) for j in (-1, 0, 1))
+    if not hasattr(p, 'sandbars'): p.sandbars = sandbars()
+    bars |= p.sandbars
+    ok = lambda cx, cy: all(p.nav.pm[(cy + j) * S + cx + i] & 0x40 and (cx + i, cy + j) not in bars for i in (-1, 0, 1) for j in (-1, 0, 1))
     start = barge_ctl(p); prev = {start: None}; q = [start]
     for c in q:
         if c in goal:
@@ -2299,8 +2317,9 @@ def barge_lever(p, key):
     """U)se the controller from the hull and push its lever (md_use.md §3ae): a direction, or any other key: centre"""
     c = barge_ctl(p); px, py = p.nav.pos(); d = VDIR.get((c[0] - px, c[1] - py))
     if not d: p.log('  the barge lever: not beside %s at %s' % (c, (px, py))); return False
-    p.act('u', d, 'the barge lever'); st = p.key(key, 'push the lever'); p.idle()
-    p.log('  the lever %s: %r; the barge at %s' % (key, st['msg'][-40:], barge_ctl(p)))
+    st0 = p.act('u', d, 'the barge lever'); st = p.key(key, 'push the lever'); p.idle()
+    p.log('  the lever %s: %r then %r (verb %r); the barge at %s, its frame %s' % (key, st0['msg'][-50:], st['msg'][-40:], st0.get('verb'),
+          barge_ctl(p), next((o['fr'] for o in p.g.objects()[0] if o['obj'] == BARGE_CTL and in_box((o['x'], o['y']), CLEM_BOX)), None)))
     return True
 
 def barge_go(p, path):
@@ -2314,20 +2333,28 @@ def barge_go(p, path):
         c = n
     for d, end in runs:
         if not barge_lever(p, LEVER_KEY[d]): return False
-        for _ in range(80):
+        still = 0
+        for _ in range(120):                                           # it moves on the turns a minute passes (md_vehicles.md §4)
             c = barge_ctl(p)
             if c == end: break
             p.key('space', 'a turn aboard'); p.idle()
-            if barge_ctl(p) == c: p.log('  the barge stopped at %s (for %s)' % (c, end)); break
+            if barge_ctl(p) != c: still = 0; continue
+            still += 1
+            if barge_frame(p) == 4 or still >= 8: p.log('  the barge stopped at %s (for %s), its frame %s' % (c, end, barge_frame(p))); break
         if not barge_lever(p, 'space'): return False
         if barge_ctl(p) != end: p.log('  the barge at %s, not %s' % (barge_ctl(p), end)); return False
     return True
 
 def barge_beside(p, tiles):
     """the hull moved so one of its edge tiles is beside one of tiles (none of them under it): True there"""
-    goal = {(t[0] + i, t[1] + j) for t in tiles for i in range(-2, 3) for j in range(-2, 3) if max(abs(i), abs(j)) == 2}
+    goal = {(t[0] + i, t[1] + j) for t in tiles for i, j in RING}
     path = barge_plan(p, goal)
-    if path is None: p.log('  the barge: no way from %s to beside %s' % (barge_ctl(p), tiles[:3])); return False
+    if path is None:
+        S = p.nav.span; c = barge_ctl(p)
+        bars = sorted((o['x'], o['y'], o['obj']) for o in p.g.objects()[0] if o['obj'] < 461 and o['obj'] not in (BARGE_PART, BARGE_CTL) and in_box((o['x'], o['y']), CLEM_BOX))
+        p.log('  the barge: no way from %s to beside %s; %d stops: %s' % (c, tiles[:3], len(bars), [b for b in bars if abs(b[0] - c[0]) < 8 and abs(b[1] - c[1]) < 8]))
+        for y in range(c[1] - 3, c[1] + 4): p.log('  canal %d: %s' % (y, ''.join('~' if p.nav.pm[y * S + x] & 0x40 else '#' for x in range(c[0] - 8, c[0] + 9))))
+        return False
     return barge_go(p, path)
 
 def ed_clemens(p):
@@ -2340,24 +2367,28 @@ def ed_clemens(p):
     p.log('  on the barge: controller %s, party at %s, pass bits there %s' % (c, p.nav.pos(), c and '%02x' % p.nav.pm[c[1] * p.nav.span + c[0]]))
     if not c: p.issue('route', 'clemens: no barge'); return False
     for _ in range(40):                                                # the pages, the nearest first (by the barge's way)
-        if count(p, PAGE) >= 25: break
+        if count(p, PAGE) >= 25 or count(p, MANUSCRIPT): break
         pages = [o for o in p.g.objects()[0] if o['obj'] == PAGE and in_box((o['x'], o['y']), CLEM_BOX)]
         if not pages: break
-        best = None
+        best = None; cl = p.actor(CLEMENS); c = barge_ctl(p)
+        rider = (cl['x'] - c[0], cl['y'] - c[1]) if cl else None          # Clemens rides a corner of the hull: not walked through
         for o in pages:
-            P = (o['x'], o['y']); path = barge_plan(p, {(P[0] + i, P[1] + j) for i in range(-2, 3) for j in range(-2, 3) if max(abs(i), abs(j)) == 2})
+            P = (o['x'], o['y']); path = barge_plan(p, {(P[0] - i, P[1] - j) for i, j in RING if edge_of(i, j) != rider})
             if path is not None and (best is None or len(path) < len(best[1])): best = (o, path)
         if not best: p.issue('route', 'clemens: no page within the barge\'s reach (%d carried, %d lying)' % (count(p, PAGE), len(pages))); return False
-        o, path = best; n0 = count(p, PAGE)
-        if not barge_go(p, path): continue
+        o, path = best; n0 = count(p, PAGE); c0 = barge_ctl(p)
+        if not barge_go(p, path):
+            if barge_ctl(p) == c0: p.issue('route', 'clemens: the barge does not move from %s' % (c0,)); return False
+            continue
         p.nav.refresh(); take(p, o['x'], o['y'], PAGE)
         p.log('  page at (%d,%d): %d carried' % (o['x'], o['y'], count(p, PAGE)))
         if count(p, PAGE) == n0: p.issue('item', 'clemens: the page at (%d,%d) not taken' % (o['x'], o['y'])); return False
-    if count(p, PAGE) < 25: p.issue('item', 'clemens: %d pages' % count(p, PAGE)); return False
+    if count(p, PAGE) < 25 and not count(p, MANUSCRIPT): p.issue('item', 'clemens: %d pages' % count(p, PAGE)); return False
     if not count(p, MANUSCRIPT):
-        out = p.talk_to(CLEMENS, ['page'], 'Clemens'); p.idle()
+        out = p.talk_to(CLEMENS, ['page', 'page'], 'Clemens'); p.idle()     # (his first meeting's `Where have you been?` takes any first word)
         p.log('  Clemens: book %d, pages %d' % (count(p, MANUSCRIPT), count(p, PAGE)))
         if not count(p, MANUSCRIPT): p.issue('talk', 'clemens: no book'); return False
+        if os.environ.get('MD_CLEM_CK'): checkpoint(p, p.g.hd, p.g.out, 'ed_clem_book')   # (dev) the barge's last leg again from here
     if not barge_beside(p, POST_ISLAND): p.issue('route', 'clemens: the post box island not reached (%s)' % (barge_ctl(p),)); return False
     p.nav.refresh()
     row = next((r for r in p.g.objects()[1] if r['obj'] == MANUSCRIPT), None)
@@ -2368,11 +2399,57 @@ def ed_clemens(p):
     if not tflag(p, CLEMENS) & 0x80: p.issue('talk', 'dream: Clemens not rescued (flags 0x%02x)' % tflag(p, CLEMENS)); return False
     return True
 
+EARP, WEST_BOX, AUCTIONEER, MARSHALL, DOLLARS, SABER, BODY = 83, (8, 16, 40, 58), 90, 92, 24, 56, 341
+
+def ed_earp(p):
+    """Earp (83): the Wild West. Arriving in the corral, the dream self carries dreamstuff holding a saber, and proto
+    martians (364) come (md_dream.md §6 the Wild West): the saber imagined (rule 53) and readied, the fight; the last
+    one down, the party's bodies lie in town holding dollars (§7 the Wild West's end): searched and the dollars taken;
+    the auctioneer (90) sells the grey (Marshall, 92) to a bid of 35 or more (Clanton gives up: the script's 0x0917);
+    Marshall told he is free: event 52, Earp rescued, you wake"""
+    if tflag(p, EARP) & 0x80: return True
+    if not in_box(p.nav.pos(), WEST_BOX) and not ely_dream(p, 'earp'): return False
+    me = p.g.state['party'][0]['id']
+    def worn(on): p.g.objects(); return any(r['obj'] == on for r in p.g.ready if r['id'] == me)
+    bodies = lambda: [o for o in p.g.objects()[0] if o['obj'] == BODY and in_box((o['x'], o['y']), WEST_BOX)]
+    p.log('  the Wild West: at %s, carried %s; creatures %s' % (p.nav.pos(), sorted(r['obj'] for r in p.g.objects()[1]),
+          [(a['id'], a.get('tile'), a['x'], a['y'], a['hp'], a.get('hostile')) for a in p.g.actors() if in_box((a['x'], a['y']), WEST_BOX) and a['id'] != me]))
+    if not bodies() and not count(p, DOLLARS):
+        if count(p, DSTUFF) and not count(p, SABER) and not worn(SABER):
+            st = p.use_pack(DSTUFF); p.log('  the dreamstuff: %r' % (st and st['msg'][-60:])); p.idle()
+        if count(p, SABER) and not worn(SABER): ready(p, SABER, me); p.idle()
+        p.log('  readied %s' % [r['obj'] for r in p.g.ready if r['id'] == me])
+        for _ in range(6):
+            if not p.foes(): break
+            p.fight(loot=False); p.idle()
+        for _ in range(20):                                            # the fade, `You wake up!`, `All your friends have been killed!`
+            if bodies(): break
+            p.key('space', 'the Wild West\'s end'); p.idle()
+        p.log('  after the fight: at %s; bodies %s' % (p.nav.pos(), [(o['x'], o['y']) for o in bodies()]))
+        if not bodies(): p.issue('combat', 'earp: no bodies after the fight (foes %s)' % [(a['id'], a['x'], a['y'], a['hp']) for a in p.foes()]); return False
+    for o in bodies():                                                 # each body searched (md_look.md §3), its dollars taken
+        if count(p, DOLLARS) >= 40: break
+        search_at(p, o['x'], o['y'])
+        for _ in range(3):
+            if not any(d['obj'] == DOLLARS and (d['x'], d['y']) == (o['x'], o['y']) for d in p.g.objects()[0]): break
+            take(p, o['x'], o['y'], DOLLARS)
+        p.log('  body at (%d,%d): %d dollars carried' % (o['x'], o['y'], count(p, DOLLARS)))
+    money = count(p, DOLLARS)
+    if money < 35: p.issue('item', 'earp: %d dollars, the grey needs 35' % money); return False
+    out = p.talk_to(AUCTIONEER, ['bid', 'grey', str(min(money, 36))], 'the auctioneer'); p.idle()
+    p.log('  the auction: %r; dollars left %d, Marshall\'s flags 0x%02x' % (out and out[-1][1][-120:], count(p, DOLLARS), tflag(p, MARSHALL)))
+    out = p.talk_to(MARSHALL, ['free'], 'Marshall'); p.idle()
+    p.log('  Marshall: %r' % (out and out[-1][1][-100:]))
+    wake_out(p)
+    p.log('  after Earp: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, EARP)))
+    if not tflag(p, EARP) & 0x80: p.issue('talk', 'dream: Earp not rescued (flags 0x%02x)' % tflag(p, EARP)); return False
+    return True
+
 def seg_elysiumdreams(p, kw):
     """the four Elysium dreams (the Elysium machine, quality 2, to the dream hall (147,52)): Melies, Lowell, Clemens, Earp;
     all eight dreamers rescued sets Tekapesh's flag 0x10 (md_dream.md §8)"""
     only = os.environ.get('MD_DREAM')
-    for who, fn in (('melies', ed_melies), ('lowell', ed_lowell), ('clemens', ed_clemens)):
+    for who, fn in (('melies', ed_melies), ('lowell', ed_lowell), ('clemens', ed_clemens), ('earp', ed_earp)):
         if only and who != only: continue
         if not fn(p): return
         p.idle(); p.nav.refresh(); hm_ck(p, 'ed_' + who)
