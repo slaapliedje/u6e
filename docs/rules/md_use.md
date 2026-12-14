@@ -100,8 +100,10 @@ the party's level, not dead (1c111):
   - open, nobody beside: it moves (5 or 7).
 So a door half-opens as someone comes up to it, opens as they step onto it, stays open while they stand beside it,
 and closes behind them in two steps. The moving and open frames can be walked through (TILEFLAG), the shut ones
-not. Until 2026-12-11 the engine had no such opening, so these doors stayed shut. Test hooks: `MD door opens as you
-come`, `MD door locked stays`.
+not. Until 2026-12-11 the engine had no such opening, so these doors stayed shut; until 2026-12-13 it ran only after a
+command or a vehicle's move, not after a step on foot or a Pass, so walking up to one left it shut (found by the bot at
+the power plant's oxium vault). Test hooks: `MD door opens as you come`, `MD door locked stays`, `MD door opens on a
+pass`.
 
 ### 3d. The gate (rule 70: gate 181; handler 0x60c93)
 Locked (quality bit 0x80): `It is apparently locked.` Else by frame:

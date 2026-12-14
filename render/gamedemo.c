@@ -9256,7 +9256,7 @@ static int player_step(world_t*w,int dx,int dy)
                 g_avatar_ovr=(uint16_t)(basetile(g_on.horse)+g_veh_face*2+g_veh_phase); }
             if(dx||dy){ static const int8_t D8[3][3]={{7,0,1},{6,-1,2},{5,4,3}}; int d=D8[(dy>0)-(dy<0)+1][(dx>0)-(dx<0)+1];   /* the step's way, 0 north clockwise */
                 if(d>=0){ g_facing[1]=(uint8_t)(((d+1)>>1)&3); g_walkf[1]^=1; g_amoved[1]=1; } }   /* he turns the way he goes, as everyone does (step_to) */
-            hazard_check(w,1); pay(1,g_walk_cost); followers_walk(w,0); sched_run(w); } }
+            hazard_check(w,1); pay(1,g_walk_cost); followers_walk(w,0); sched_run(w); if(IS_MD) md_view_turn(w); } }   /* MD: the view after the step (md_use.md §3c) */
     if(stepped) (void)step_triggers(w);
     else if((dx||dy) && !g_veh_kind) sfx_play(1,311);   /* a bump (sound_effects.md) */
     if(stepped) md_time_now(0);                         /* MD: the time routine after each step (md_rest.md §10) */
@@ -9266,6 +9266,7 @@ static int player_step(world_t*w,int dx,int dy)
 static int player_pass(world_t*w)
 {   if(g_veh_kind && g_veh_kind==g_on.balloon && g_wind!=WIND_CALM){ int cost=vehicle_try_move(w,0,0); if(cost>0){ vehicle_turns(w,cost); (void)step_triggers(w); return 1; } }
     g_pts[1]=0; sched_run(w); md_conveyor(w,1);         /* MD: Pass runs the conveyor */
+    if(IS_MD) md_view_turn(w);                          /* MD: the view after the turn (the powered doors, md_use.md §3c) */
     return 1; }
 
 /* horses (§4): a wandering horse actor at (x,y)? (its tile sits in obj 430's frame range) */
@@ -21511,7 +21512,10 @@ static int md_wt_act(const world_t*w,int i,int wt)
     default: pay(i,5); return 1; } }
 /* the bot's door list (bot_harness.md) for MD: the doors 152 and 222 and the closed hatch 421, which U)se turns
  * (md_use.md §3b rule 44: the frame's bit 1 flips); shut = its tile blocks; locked = quality bit 0x80 */
-static int md_bot_door(const wobj_t*o){ if(o->obj_n!=152 && o->obj_n!=222 && o->obj_n!=421) return -1;
+static int md_bot_door(const wobj_t*o){
+    if(o->obj_n==227 || o->obj_n==179)                    /* a powered door, not locked, opens for anyone beside it (md_use.md §3c): open */
+        return (!(o->quality&0x80) && (MD_POWER&(o->obj_n==227?0x04:0x10)))?0:-1;
+    if(o->obj_n!=152 && o->obj_n!=222 && o->obj_n!=421) return -1;
     int fr=((int)o->tile-basetile(o->obj_n))&3; if(o->quality&0x80) return 8+fr; return (g_tflags1[o->tile]&2)?4+fr:fr; }
 static const GameLayer gl_md = {
     .on=&objs_md, .asks_count=1, .cmode_next=se_cmode_next, .talk=md_talk, .bot_door=md_bot_door, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=md_load_reset,
@@ -26142,6 +26146,8 @@ int main(int argc, char **argv)
                     ok=f[0]==1 && f[1]==5 && f[2]==9 && f[3]==9 && f[4]==5 && f[5]==1 && f[6]==1 && MDFX_AT(0)==102;
                     dbg_num("MD door opens as you come=", ok);
                     MDU(227,3,0x80); MD_POWER=0x04; MDV(0); dbg_num("MD door locked stays=", se_frame(g)==3);
+                    MDU(227,1,0); MD_POWER=0x04; w.px=(uint16_t)ox; w.py=(uint16_t)((oy+1)&1023); (void)player_pass(&w);   /* a Pass beside it (not only a verb) */
+                    { int fp=se_frame(g); dbg_num("MD door opens on a pass=", fp==5 || fp==9); }
                     MDU(233,0,0); g_mdfx_amb=-1; MD_POWER=0x04; MDV(2); f[0]=g_mdfx_amb; MD_POWER=0; MDV(2); f[1]=g_mdfx_amb;
                     MDU(209,0,0); MDV(2); f[2]=g_mdfx_amb;
                     dbg_num("MD sfx ambient=", f[0]==22 && f[1]==-1 && f[2]==24);
