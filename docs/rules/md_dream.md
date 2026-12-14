@@ -233,7 +233,8 @@ cleared. "Made" objects are temporary unless kept. A failure to make prints `Aar
     wake** (§8).
 
 ## 8. Waking and the rescue
-**You wake** (2f5f:2a; the teleporter st 0x24, events 52/54/56, the nightmare, the bull):
+**You wake** (2f5f:2a; the teleporter st 0x24, events 52/54/56, the nightmare, the bull, the pod opened in
+Carver's dream (md_use.md §3ab)):
 1. the leaving step of §5 for the area, the temporaries removed and the foe count 0;
 2. the acting member := slot 0; actor 0 leaves the party, its things deleted; the turn 0; the foe count 0;
 3. **the clock := 08:00 on the wake date**;
@@ -243,7 +244,7 @@ cleared. "Made" objects are temporary unless kept. A failure to make prints `Aar
 6. the panel back to colour 220 and its tiles (§3); dreaming off; the inventory view member 0;
 7. the Avatar's worktype := 2 (slot 1's kept at 0x1d25); in combat, combat off; `You wake up.`; the morning tune.
 
-**The rescue** (2f5f:25, actor n; events 52, 54, 56, the bull): n 92 → 92 parked at (92, 92, 6) out of the world and
+**The rescue** (2f5f:25, actor n; events 52, 54, 56, the bull, the pod for 86): n 92 → 92 parked at (92, 92, 6) out of the world and
 n := 83. Actor n goes to the place of its first schedule entry; the dream teleporter (461) there and the obelisk
 (292) north of it are deleted (`Aargh!` for a missing one); n's talk flag 0x80. When 86, 84, 82 and 85 all have it,
 actor 96's flag 0x10; when 80-87 all have it, actor 32's (Tekapesh) flag 0x10.

@@ -19248,7 +19248,8 @@ static int md_h_pod(int n){   /* rule 20 (0x5b99d) */
     if(fr!=3){ msgcat(n,fr<3?"It is not fully grown.":"The pod is already open."); return 0; }
     x=g_wobj[s].x; y=g_wobj[s].y; q=g_wobj[s].quality;
     if(md_in_dream()){ md_set_fr(s,251,4); g_actx[86]=(uint16_t)x; g_acty[86]=(uint16_t)y; g_actz[86]=(uint8_t)g_wp->level; g_amoved[86]=1;   /* Carver's garden (md_dream.md §11) */
-        g_cg.talk_flags[86]|=0x88; build_blocked(); se_talk_open(86); return 1; }
+        g_cg.talk_flags[86]|=0x88; build_blocked();
+        g_md_defer=300; se_talk_open(86); if(!g_talking){ g_md_defer=0; md_dream_deferred(300); } return 1; }   /* then his rescue and you wake */
     obj_destroy(s); (void)temp_obj_new(251,4,x,y,q);                       /* opened, and temporary: not saved */
     (void)persist_obj_new(291,0,x,y,0); msgcat(n,"An unconscious Martian falls out of the pod.");
     g_cg.talk_flags[97]|=0x08; build_blocked(); return 1; }
@@ -21513,6 +21514,7 @@ static void md_dream_deferred(int d)
     switch(d){
     case 52: case 54: md_dream_wake(w); break;
     case 56: if((g_cg.talk_flags[85]&0x0c)==0x08){ md_dream_rescue(85); md_dream_wake(w); } break;
+    case 300: md_dream_rescue(86); md_dream_wake(w); break;                     /* the pod opened in Carver's dream (0x5ba48, 0x5ba4d) */
     case 101: (void)md_obelisk_pair(52,32,14,11,52,0xc1,52,34); break;
     case 102: if(!md_obelisk_pair(18,34,15,26,27,0xc5,19,35)) break;
         g_cg.talk_flags[104]&=0x01;
@@ -27479,6 +27481,12 @@ int main(int argc, char **argv)
                   for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].owner==MD_DOWN) ok=0;
                   dbg_num("MD dream wake=", ok);
                   dbg_num("MD dream light after waking=", md_ambient(&w)!=6 || (w.level==0 && clock_minutes(&w)>=400 && clock_minutes(&w)<=1080));
+                  { int f0=g_cg.talk_flags[86], pod, qx, qy; k=0; md_dream_enter(&w,0,1,0); while(g_scene && k++<40) se_scene_key();   /* the pod opened: */
+                    qx=(int)w.px+1; qy=(int)w.py; pod=temp_obj_new(251,3,qx,qy,0x10); g_mdu.on_idx=pod; g_msg[0]=0;   /* Carver's talk, then his rescue */
+                    ok=pod>=0 && g_mdd.on && md_h_pod(msg_end());                                              /* and you wake (0x5ba48, 0x5ba4d) */
+                    if(g_talking) end_talk();
+                    ok=ok && !g_mdd.on && (g_cg.talk_flags[86]&0x80) && strstr(g_msg,"You wake up.")!=0 && (g_actx[86]!=qx || g_acty[86]!=qy);   /* he went to his place */
+                    dbg_num("MD dream pod rescues=", ok); g_cg.talk_flags[86]=(uint8_t)f0; }
                   { int e=g_anim_idx[0x6f], b0=g_md_belt, okb;               /* the belt (md_dream.md §4a): 8, 4, 2, 1 ticks a frame */
                     g_md_belt=0; g_msg[0]=0; md_belt_step(1);
                     okb=e>=0 && g_anim_sh[e]==3 && g_anim_m[e]==0x18 && !strstr(g_msg,"faster");

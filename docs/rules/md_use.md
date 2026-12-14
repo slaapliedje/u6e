@@ -486,7 +486,9 @@ filled in the hole.`
 **Opening the pod (rule 20, 50 axe, 54 knife, 55 machete, 71 scythe, 72 saw, 242 martian ritual pod knife or 264
 martian scythe On a covered seed 251; 0x5b99d).**
 - In frame 3 (ripe) it opens (frame 4). In a dream (DS:0x16aa bit 0x10), actor 86 is put on the pod's tile, its
-  talk flags gain 0x88, and its conversation runs (md_dream.md). Else an unconscious Martian 291 is made on the pod's
+  talk flags gain 0x88, and its conversation runs (md_dream.md); after it, the rescue of 86 (2f5f:25, 0x5ba48) and
+  you wake (2f5f:2a, 0x5ba4d; md_dream.md §8). (Built 2026-12-14; before, the talk ran and the party stayed in the
+  garden: found by the bot.) Else an unconscious Martian 291 is made on the pod's
   tile, `An unconscious Martian falls out of the pod.`, the opened pod is made temporary (DOS's status bit 0x20: it
   is not saved), and actor 97's talk flags gain 0x08.
 - Below frame 3: `It is not fully grown.`; above: `The pod is already open.`
