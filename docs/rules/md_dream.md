@@ -86,6 +86,10 @@ The dream machine (the panel's case 4, md_use.md §3ak; the dream levers 2 and 3
   or a portrait shows actor 0's inventory. (GAME.EXE 0x2442d, 0x23a22, 0x23aaa, 0x23b2c.)
 - The leader's death text, the HP of the party list and the like name actor 0 (`yourself`'s name is the Avatar's).
 - After a load in a dream the panel comes back as above (the load routine 0x22f82).
+- **The light is level 6** (a radius of 6 about the leader, lighting.md §2): both ways into a dream (overlay 83
+  0x50f93 and 0x511f2, beside the dreaming bit) set the level of light (DS:0x167b) to 6, and the time routine's light
+  step leaves it alone while the dreaming bit is set (0x13903; md_use.md §3h), so no clock, level or readied light
+  changes it until you wake. Built 2026-12-14 (before, the dreams were dark: level 2 counted as underground).
 
 ## 4. Walking in a dream
 ### 4a. What the step finds (md_levels.md's list; the step 0x17ee6)
@@ -126,7 +130,7 @@ x = its quality, y = its quantity, the mode its frame.
    - 0x40: §6 *the cliff*; the move.
    - 0x85: §6 *the rooms* (first = the area was not 0x85, x, y); the move.
    - 0xa1: §6 *Wells*; the move.
-   - 0xa4: actor 87's talk flags keep only 0x01; actor 86 put at (111, 25, 2), frame 1, worktype 0, out of the
+   - 0xa4: actor 87's talk flags keep only 0x01; actor 86 put at (25, 111, 2) (the pod's tile: 1b09:1f52 takes the actor, x, y, level), frame 1, worktype 0, out of the
      world, alignment 0; the move.
    - 0xc0: actor 0's hit points := the Avatar's maximum, the panel redrawn, actor 0's things deleted; the move.
    - 0xc1: actor 107's talk flag 0x04; the obelisk north of the teleporter and the teleporter deleted; on a roll of
@@ -256,11 +260,19 @@ map in the 40 x 40 box from the view's corner; neither: it acts as the dust devi
 md_combat.md.)
 
 ## 10. The cave worm (worktype 0x18; overlay 84 0x5229c)
-It seeks the first pod plant (251) within 10: beside it (within 1 each way): sound 36, `The cave worm eats the pod
-plant!`, sound 5, the plant deleted, it pays 10. Else toward the plant, or the party when none: each of the eight
-steps scored 200 - 15 d (+50 within 1; d the distance to the target); a tile it cannot stand on -1000 (terrain
-flags & 6), -100 (& 8) or -50; around the tile, a 157 with frame above 0 -1000, frame 0 -5, a 158 -1. The best
-step (ties by a coin), none better than staying: a random direction. It pays 5.
+It seeks the first pod plant (251) in the 21 x 21 box about it (within 10): beside it (within 1 each way): sound 36,
+`The cave worm eats the pod plant!`, sound 5, the plant deleted, it pays 10. Else it walks toward the plant, or the
+party's tile when none is within 10. **A tile's score** (0x52186): 200 - 15 d, +50 when d is 1 or less (d the
+distance to the target); then the step test (0x10a4f) with damaging ground refused (DS:0x1435 = 1): it passes,
+nothing more; it passes only with damaging ground allowed: -50; it fails: the map tile's flags & 6 make the score
+-1000 outright, & 8 take 100, else 50. Then the things in the 3 x 3 about the tile: a wormsbane plant (157) in a
+frame above 0 makes the score -1000 outright, one in frame 0 takes 5, a wormsbane seed (158) takes 1, each.
+**The choice:** staying is scored the same way and is the mark; each of the eight directions in turn (north first,
+clockwise) that scores more takes it, one that scores the same takes it on a coin. When the best is below 0, a
+random direction instead; none chosen: it stays. The step (170d:2231); it pays 5. So a blooming wormsbane keeps
+every worm off the tiles beside it: one that can only come nearer through them waits. Built 2026-12-14 (before, a
+worm with no better step than staying walked at random, and staying was scored without the penalties, so a bloom
+did not hold it off). Self-tests `MD dream worm eats the pod`, `MD dream worm kept off by a bloom`.
 
 ## 11. The talk events and the deferred actions
 converse.md §EVENT lists who calls them. "Deferred" runs once the talk has closed (converse.md §6e).

@@ -20088,6 +20088,7 @@ static void md_burn_tick(const world_t*w){ (void)w;
  * none at night or below the surface; under 4 a light in a member's hands sets it to the light's own reach */
 static int md_ambient(const world_t*w){
     int di=clock_minutes(w), a=0, m=0;
+    if(g_mdd.on) return 6;                                        /* a dream: 6, left alone until you wake (0x13903; md_dream.md §3) */
     if(w->level<=0 && di>=400 && di<=1080) a=di<440?(di-400)/10+2:di>1040?(1080-di)/10+2:7;
     if(a<4){ for(int p=0;p<g_nparty;p++){ int x=g_party[p].actor; if(x<1||x>=U6_MAX_ACTORS) continue;
             for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[x][sl]){ int e=light_of(basetile(g_aready[x][sl])); if(e>m) m=e; } }
@@ -21168,7 +21169,7 @@ static int md_dream_special(world_t*w,int i,int st)
     case 0x40: md_area_cliff(w); break;
     case 0x85: md_area_rooms(w,area!=0x85,x,y); break;
     case 0xa1: md_area_wells(w); break;
-    case 0xa4: g_cg.talk_flags[87]&=0x01; md_out(86,111,25,2,1); break;
+    case 0xa4: g_cg.talk_flags[87]&=0x01; md_out(86,25,111,2,1); break;
     case 0xc0: md_dself_heal(); md_dself_clear(); break;
     case 0xc1: case 0xc5: case 0xe0:
         g_cg.talk_flags[st==0xc1?107:st==0xc5?106:108]|=0x04;
@@ -21355,22 +21356,32 @@ static void md_wt_bull(const world_t*w,int i)
     for(int oi=0;oi<(int)g_ow.nobjs;oi++){ const wobj_t*o=&g_wobj[oi]; if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=g_actx[i]||o->y!=g_acty[i]) continue;
         md_obj_wound(0,se_rand(1,10)+se_rand(1,10),oi); }
     pay(i,5); }
+/* a tile's score for the cave worm (overlay 84 0x52186): nearer the target better; ground it cannot take or a blooming
+ * wormsbane beside the tile worse (md_dream.md §10) */
+static int md_worm_score(const world_t*w,int i,int x,int y,int tx,int ty)
+{   int M=(w->level==0?U6_SURFACE_TILES:256)-1, dx=wrap_dist(x,tx,M+1), dy=wrap_dist(y,ty,M+1), d=dx>dy?dx:dy, s=200-15*d+(d<=1?50:0), ok, f;
+    g_mover=i; ok=mover_can_enter(w,x,y)&&!npc_occupied(i,x,y); g_mover=-1;
+    f=g_tflags[world_tile(w,x,y)&2047]&0x0e;
+    if(ok){ if(f&8) s-=50; }                                 /* damaging ground it may still take: the second test, -50 */
+    else if(f&6) return -1000; else s-=(f&8)?100:50;
+    for(int ey=-1;ey<=1;ey++) for(int ex=-1;ex<=1;ex++){ int k=obj_idx_at((x+ex)&M,(y+ey)&M,157);
+        if(k>=0){ if(se_frame(k)>0) return -1000; s-=5; }
+        if(obj_idx_at((x+ex)&M,(y+ey)&M,158)>=0) s-=1; }
+    return s; }
 static void md_wt_worm(const world_t*w,int i)
-{   int x=g_actx[i], y=g_acty[i], M=(w->level==0?U6_SURFACE_TILES:256)-1, p=-1, tx, ty, best=-30000, bd=-1;
+{   int x=g_actx[i], y=g_acty[i], M=(w->level==0?U6_SURFACE_TILES:256)-1, p=-1, tx, ty, best, bd=-1;
     for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->obj_n!=251) continue;
         if(wrap_dist(o->x,x,M+1)<=10 && wrap_dist(o->y,y,M+1)<=10){ p=j; break; } }
     if(p>=0 && wrap_dist(g_wobj[p].x,x,M+1)<=1 && wrap_dist(g_wobj[p].y,y,M+1)<=1){
         md_sfx(36); { int n=msg_tail(); msgcat(n,"The cave worm eats the pod plant!\n"); } md_sfx(5);
         md_del_with(p); build_blocked(); pay(i,10); return; }
     if(p>=0){ tx=g_wobj[p].x; ty=g_wobj[p].y; } else { tx=(int)w->px; ty=(int)w->py; }
-    for(int d=0;d<8;d++){ int nx=(x+D8X[d])&M, ny=(y+D8Y[d])&M, dx=wrap_dist(nx,tx,M+1), dy=wrap_dist(ny,ty,M+1), dist=dx>dy?dx:dy, s=200-15*dist;
-        if(dist<=1) s+=50;
-        { int f=g_tflags[world_tile(w,nx,ny)&2047]&0x0e; if(f&6) s-=1000; else if(f&8) s-=100; else if(npc_at(w,nx,ny)>=0) s-=50; }
-        for(int ey=-1;ey<=1;ey++) for(int ex=-1;ex<=1;ex++){ int k=obj_idx_at((nx+ex)&M,(ny+ey)&M,157); if(k>=0) s-=se_frame(k)>0?1000:5; if(obj_idx_at((nx+ex)&M,(ny+ey)&M,158)>=0) s-=1; }
+    best=md_worm_score(w,i,x,y,tx,ty);                         /* staying is the mark to beat; a tie goes by a coin */
+    for(int d=0;d<8;d++){ int s=md_worm_score(w,i,(x+D8X[d])&M,(y+D8Y[d])&M,tx,ty);
         if(s>best || (s==best && se_rand(0,1))){ best=s; bd=d; } }
-    { int stay=200-15*(wrap_dist(x,tx,M+1)>wrap_dist(y,ty,M+1)?wrap_dist(x,tx,M+1):wrap_dist(y,ty,M+1));
-      if(bd<0 || best<=stay) bd=se_rand(0,7); }
-    (void)try_dir(w,i,bd); pay(i,5); }
+    if(best<0) bd=se_rand(0,7);                                /* only when even the best is below 0: a random way */
+    if(bd>=0) (void)try_dir(w,i,bd);
+    pay(i,5); }
 
 /* the turn (§4c): a walking key's step (click 0), or a click's offset from the window's centre (click 1) */
 static void md_turned(int*dx,int*dy,int click)
@@ -27429,6 +27440,7 @@ int main(int argc, char **argv)
                      && (actor_objn(1)==343||actor_objn(1)==344) && g_actx[0]==ax0 && g_acty[0]==ay0 && g_mdd_np==np0;
                   for(int r=0;r<g_ow.ninv;r++) if((g_ow.inv[r].owner?g_ow.inv[r].owner:1)==1) ok=0;   /* actor 0 carries nothing */
                   dbg_num("MD dream enter=", ok);
+                  dbg_num("MD dream light 6=", md_ambient(&w)==6 && ambient_level(&w)==6);   /* lit, though level 2 (md_dream.md §3) */
                   { int x=0, y=-1, ok2; g_md_turn=4; md_turned(&x,&y,0); ok2=x==0&&y==1;
                     x=1; y=0; g_md_turn=2; md_turned(&x,&y,1); ok2=ok2&&x==0&&y==1;
                     x=0; y=-1; g_md_turn=1; md_turned(&x,&y,0); ok2=ok2&&x==1&&y==-1; g_md_turn=0;
@@ -27456,6 +27468,7 @@ int main(int argc, char **argv)
                   g_msg[0]=0; ok=ok && t>=0 && md_dream_step(&w)==1 && !g_mdd.on && w.px==ax0 && w.py==ay0 && g_nparty==np0 && strstr(g_msg,"You wake up.")!=0;
                   for(int r=0;r<g_ow.ninv;r++) if(g_ow.inv[r].owner==MD_DOWN) ok=0;
                   dbg_num("MD dream wake=", ok);
+                  dbg_num("MD dream light after waking=", md_ambient(&w)!=6 || (w.level==0 && clock_minutes(&w)>=400 && clock_minutes(&w)<=1080));
                   { int e=g_anim_idx[0x6f], b0=g_md_belt, okb;               /* the belt (md_dream.md §4a): 8, 4, 2, 1 ticks a frame */
                     g_md_belt=0; g_msg[0]=0; md_belt_step(1);
                     okb=e>=0 && g_anim_sh[e]==3 && g_anim_m[e]==0x18 && !strstr(g_msg,"faster");
@@ -27465,12 +27478,34 @@ int main(int argc, char **argv)
                     for(int a=2;a<U6_MAX_ACTORS;a++) if(g_atile[a]!=0xffff && actor_objn(a)==391 && g_temp[a]){ g_atile[a]=0xffff; g_ahp[a]=0; g_temp[a]=0; }
                     dbg_num("MD dream belt faster=", okb);
                     if(e>=0){ g_anim_sh[e]=1; g_anim_n[e]=g_anim_m[e]=6; } g_md_belt=(uint8_t)b0; build_blocked(); g_msg[0]=0; }
+                  { uint16_t sx=w.px, sy=w.py, cx=g_actx[86], cy=g_acty[86]; uint8_t cz=g_actz[86], cf=g_cg.talk_flags[87], ch=g_cg.talk_flags_hi[86];
+                    int ar=g_mdd.area, okc, t=temp_obj_new(461,0,w.px,w.py,0);   /* Carver's teleporter (st 0xa4): him on the pod's tile (25,111) */
+                    if(t>=0){ md_obj_set_status(t,0xa4); g_wobj[t].quality=14; g_wobj[t].qty=74; }
+                    okc=t>=0 && md_dream_step(&w)>=0 && g_actx[86]==25 && g_acty[86]==111 && g_actz[86]==2 && (g_cg.talk_flags_hi[86]&0x80) && w.px==14 && w.py==74;
+                    if(t>=0 && g_wobj[t].alive && g_wobj[t].obj_n==461) obj_destroy(t);
+                    g_actx[86]=cx; g_acty[86]=cy; g_actz[86]=cz; g_cg.talk_flags[87]=cf; g_cg.talk_flags_hi[86]=ch; g_mdd.area=(uint8_t)ar;
+                    w.px=sx; w.py=sy; build_blocked(); dbg_num("MD dream Carver on the pod=", okc); }
                   k=0; md_dream_enter(&w,0,1,0); while(g_scene && k++<40) se_scene_key();   /* the dreamstuff, the pod, the crystal */
                   { uint16_t sx=w.px, sy=w.py; int okb;                      /* the belt below the cliff (0x10ab9): the dream self only straight south */
                     w.px=60; w.py=21;
                     okb=world_tile(&w,60,21)==0x6f && world_tile(&w,60,22)==0x6f && world_step_ok(&w,60,21,60,22)
                         && !world_step_ok(&w,60,21,60,20) && !world_step_ok(&w,60,21,61,21) && !world_step_ok(&w,60,21,59,21) && !world_step_ok(&w,60,21,61,22);
                     w.px=sx; w.py=sy; dbg_num("MD dream belt south only=", okb); }
+                  { int PX=20, PY=104, pod=temp_obj_new(251,0,PX,PY,15), wm=md_hatch_creature(&w,PX+2,PY,366), okw=pod>=0&&wm>=0, near=0, k2;   /* the cave worm (md_dream.md §10) */
+                    if(okw){ md_set_wt(wm,0x18); build_blocked(); md_wt_worm(&w,wm);                     /* no wormsbane: beside the pod, then it eats */
+                      okw=wrap_dist(g_actx[wm],PX,256)<=1 && wrap_dist(g_acty[wm],PY,256)<=1; g_msg[0]=0; md_wt_worm(&w,wm);
+                      okw=okw && !g_wobj[pod].alive && strstr(g_msg,"The cave worm eats the pod plant!")!=0; }
+                    dbg_num("MD dream worm eats the pod=", okw);
+                    { int pl=temp_obj_new(157,1,PX,PY,15), okb=pl>=0;                                /* a bloom beside every way in: it waits two off */
+                      pod=temp_obj_new(251,0,PX,PY,15); okb=okb&&pod>=0&&wm>=0;
+                      if(okb){ g_actx[wm]=(uint16_t)(PX+2); g_acty[wm]=(uint16_t)PY; build_blocked();
+                          for(k2=0;k2<30;k2++){ md_wt_worm(&w,wm); if(wrap_dist(g_actx[wm],PX,256)<=1 && wrap_dist(g_acty[wm],PY,256)<=1) near=1; }
+                          okb=!near && g_wobj[pod].alive && wrap_dist(g_actx[wm],PX,256)<=3 && wrap_dist(g_acty[wm],PY,256)<=3; }
+                      dbg_num("MD dream worm kept off by a bloom=", okb);
+                      if(pl>=0 && g_wobj[pl].alive) obj_destroy(pl); }
+                    if(pod>=0 && g_wobj[pod].alive && g_wobj[pod].obj_n==251) obj_destroy(pod);
+                    if(wm>=0){ g_atile[wm]=0xffff; g_ahp[wm]=0; g_temp[wm]=0; }
+                    build_blocked(); g_msg[0]=0; }
                   { int hx=(w.px+1)&255, hy=w.py, h=temp_obj_new(455,0,hx,hy,1), d=-1, in=-1, gun=-1, dsl=0, ds2, c2, s2=-1, p, f70=g_cg.talk_flags[70];
                     g_md_berry[1][0]=0; g_msg[0]=0; (void)md_use_map(h); ok=strstr(g_msg,"You lack the mental power to affect the dreamstuff hoard.")!=0;
                     g_md_berry[1][0]=0x10; g_msg[0]=0; (void)md_use_map(h);

@@ -164,7 +164,8 @@ air checks are item 13f's.)
   off into the pack as anything does, its fuel kept.
 
 ### 3h. The level of light (0x138f8, at the end of the time routine)
-By the clock (minutes since midnight): before 6:40 and after 18:00, 0; 6:40-7:19 (minutes-400)/10+2; 7:20-17:20
+While dreaming (DS:0x16aa bit 0x10) none of this runs and the level stays as the dream set it, 6 (md_dream.md §3).
+Otherwise, by the clock (minutes since midnight): before 6:40 and after 18:00, 0; 6:40-7:19 (minutes-400)/10+2; 7:20-17:20
 7 (full); 17:21-18:00 (1080-minutes)/10+2. Below the surface (any level over 0): 0. Then, under 4, the
 brightest light any party member has readied sets it: the light bits of its tile (tile flags 2, bits 0-1): the
 lit torch, candle and candelabra 1, the lit oil lamp and lantern 2. The view lights a radius of the level about
