@@ -47,6 +47,8 @@ can tell the members are still listed.
 that one actor, the members aside. A talk's actor 1, its OBJINPARTY and its OBJCOUNT(1, ...) reach the dream self,
 as DOS's do; the save is written in DOS's layout (members listed, actor 0 after them). Checked 2026-12-11 against the
 census above (every actor on levels 2 and 3).
+The members set aside stand still, as DOS's: no worktype and no hourly schedule moves them (found by the bot
+2026-12-13: Dibbs, with his schedule, had walked home to (585,634) by the waking).
 
 ## 2. Going to sleep in a dream machine
 The dream machine (the panel's case 4, md_use.md §3ak; the dream levers 2 and 3, md_use.md rule 21) seats a member:

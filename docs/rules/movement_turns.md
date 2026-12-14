@@ -205,6 +205,28 @@ party's followers (§3c) and the walkers' path search judge a step from the tile
 asked of the destination alone there, and a follower stopped at a corridor of edge tiles the leader walked up (x
 374-375, y 188-197, south of plate 14). SEUSE self-test: `SE follower path up the bank`.
 
+**Martian Dreams: open edges, and no corner rule (2026-12-13).** Read from MD's GAME.EXE: the walker's test
+0x10a4f (104e:56f; its ground part 0x10d72-0x10edd), called by the leader's step (0x18219) once, for the
+destination. MD has SE's open edges (the same four bits, 141 of its map tiles carry them: cliff tops, walls, the
+dream world's platforms) and judges a step by the ground of cur and dst only. For an ordinary walker (none of the
+creature flags 0x100, 0x200, 0x400 at DS 2de5:0x1c6):
+
+1. dst has Wall (0x04): refused.
+2. dst Impassable: entered only through the edges facing the step: moving west needs its 0x40, east its 0x10,
+   north its 0x20, south its 0x80; a diagonal needs both of its parts' edges.
+3. cur Impassable: left only through its edges: west 0x10, east 0x40, north 0x80, south 0x20; a diagonal, both.
+4. Then the objects on dst (as before).
+
+**No corner rule:** the two tiles beside a diagonal are not read (the routine's diagonal flag, -0x14, is used
+only for a double-size creature, whose diagonal steps it refuses), so a diagonal between two solid tiles goes when
+dst allows it. U6's rule (above) is not MD's. When the step is refused and DS:0x1ba6 is set (not yet identified),
+the leader's step tries the diagonal's two straight parts (x alone when the x distance to DS:0x1bb2/0x1bb4 is the
+larger, else y first): not built. Seen in play: the first dream's hub (100,59) on level 2 reaches its teleporters
+only so: (98,60) (tile 203, 0xe2: open north, east and south) is entered from the east, and (98,61) from (99,60)
+diagonally between two solid tiles. Not yet read: a forced object's own edges (0x10f6e, 0x10ff8, 0x112f1: they
+look like SE's), the creature flag 0x8000 with 222c:5f on open ground (0x10e6f), Damaging ground (0x08) with
+DS:0x1435 (0x10edd); a forced object's tile keeps U6's rule in u6e until then.
+
 ## 5. Determinism / RNG
 All randomness goes through the engine rng_t (xorshift32), seeded per game, so
 logic tests reproduce exactly (enginetest verifies same-seed == same sequence).

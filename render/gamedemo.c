@@ -9363,6 +9363,18 @@ static int se_terrain_step(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int3
     if((dst&2) && se_shut_in(dst,dx,dy)) return 0;                   /* in through its open edge */
     if((cur&2) && se_shut_out(cur,dx,dy)) return 0;                  /* out through this one's (a forced object's own) */
     return 1; }
+/* Martian Dreams' step (GAME.EXE 0x10a4f's ground part, movement_turns.md "Martian Dreams: open edges"): SE's open
+ * edges, each part of a diagonal tested, and no corner rule (the tiles beside a diagonal are not read). A forced
+ * object's tile keeps U6's rule (-1) until MD's own reading of it (0x10f6e) is done */
+static int md_terrain_step(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int32_t ny)
+{   int span=w->level?256:U6_SURFACE_TILES, M=span-1, cur, dst, dx, dy;
+    if(force_pass_at(nx&M,ny&M) || force_pass_at(cx&M,cy&M)) return -1;
+    cur=g_tflags1[world_tile(w,cx,cy)]; dst=g_tflags1[world_tile(w,nx,ny)];
+    dx=(int)(((nx-cx)+span/2)&M)-span/2; dy=(int)(((ny-cy)+span/2)&M)-span/2;
+    if(dst&4) return 0;                                              /* Wall */
+    if((dst&2) && se_shut_in(dst,dx,dy)) return 0;                   /* in through the edges facing the step */
+    if((cur&2) && se_shut_out(cur,dx,dy)) return 0;                  /* out through this one's */
+    return 1; }
 static int se_can_enter(const world_t*w,int x,int y,int on){ return (monster_type_flags(on)&0x200)?se_swim_ok(w,x,y):-1; }   /* the swimmers (se_combat.md §4) */
 /* a member's look: a rider (307 at frame fr), or itself again */
 static void se_look_set(int a,int tile)
@@ -11507,8 +11519,10 @@ static int align_of(int i)
     if(g_ally[i]||g_charm[i]) return 0x40;
     if(g_align_hostile[i]||g_hostile[i]) return g_achaos[i]?0x60:0x20;
     return g_achaos[i]?0x60:g_agood[i]?0x40:0; }
+static int md_waiting(int i);
 static int wt_now(int i)
 {   if(i==1) return 2;
+    if(HAS_MD && md_waiting(i)) return 0;                     /* a member waiting while the Avatar dreams stands still (md_dream.md §1) */
     if(member(i)){ if(g_resting&&g_rest_guard>=0&&g_party[g_rest_guard].actor==i) return 0xc; if(g_solo_on) return 0; if(!g_combat_mode) return 1; if(g_aflee[i]) return 7; { int m=g_cmode[i]; return m<2||m>8?8:m; } }
     if(g_wt_force[i]) return g_wt_force[i]==WT_MOTIONLESS_FORCED?0:g_wt_force[i];
     if(g_summon[i]) return 8;
@@ -11867,7 +11881,7 @@ static void followers_walk(const world_t*w,int exact)
             pay(i,5); di++; } } }
 /* the hour: whoever begins a new schedule entry sets out for it */
 static void hour_tick(void)
-{   for(int i=2;i<0xe0;i++){ if(member(i)||g_atile[i]==0xffff) continue;
+{   for(int i=2;i<0xe0;i++){ if(member(i)||g_atile[i]==0xffff||(HAS_MD&&md_waiting(i))) continue;
         if(g_wt_force[i]==0x9b){ g_wt_force[i]=0; }
         if(g_actors[i].nsched<=0) continue;
         { int f=g_wt_force[i]; if(f&&f<0x80&&f!=7) continue;
@@ -20841,6 +20855,7 @@ static int md_actor_tile(int i)
  * aside (DOS keeps the members where they stand and makes actor 0 the acting member, §1). A save made in a dream is
  * written in DOS's layout: md_dream_unpack before, md_dream_pack after. */
 static struct { int actor, hp; char name[16]; } g_mdd_party[MAXPARTY]; static int g_mdd_np;
+static int md_waiting(int i){ if(!g_mdd.on) return 0; for(int k=1;k<g_mdd_np;k++) if(g_mdd_party[k].actor==i) return 1; return 0; }   /* a member set aside while dreaming */
 static invitem_t g_mdd_rows[OBJ_INV_MAX]; static int g_mdd_nrows;          /* the Avatar's things while it dreams */
 static struct { int16_t i; uint8_t st; } g_mdd_tst[8]; static int g_mdd_nt; /* the status of the teleporters made here */
 static void md_dream_swap01(void)
@@ -21522,7 +21537,7 @@ static int md_bot_door(const wobj_t*o){
     if(!(g_tflags1[o->tile]&2)) return fr;                /* open (passable), whatever its lock says: event 7 swings Legrande's locked door open */
     return (o->quality&0x80)?8+fr:4+fr; }
 static const GameLayer gl_md = {
-    .on=&objs_md, .asks_count=1, .cmode_next=se_cmode_next, .talk=md_talk, .bot_door=md_bot_door, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=md_load_reset,
+    .on=&objs_md, .terrain_step=md_terrain_step, .asks_count=1, .cmode_next=se_cmode_next, .talk=md_talk, .bot_door=md_bot_door, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=md_load_reset,
 };
 /* the SE/MD library tail: the portrait bank (CFAC, face(actor N) = slot N-1), each NPC's name and look
  * text (CTLK) and the scripts (CTSC) (portraits.md, converse.md §6b) — pointers into p..end */

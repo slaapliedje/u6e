@@ -44,6 +44,8 @@ def seg_where(p, kw):
     p.log('  party at L%d (%d,%d) day %s %02d:%02d: %s' % (st['L'], st['X'], st['Y'], st.get('day'), st['min'] // 60, st['min'] % 60,
           ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in st['party'])))
     want = {int(a) for a in who.split(',')} if who else set(kw)
+    for a in sorted(want) if who else ():
+        p.log('  %d anywhere: %s' % (a, p.g.where(a)))
     for a in sorted(p.g.actors(), key=lambda a: a['id']):
         if a['id'] in want: p.log('  %d %s at L%s (%d,%d)' % (a['id'], kw.get(a['id'], ('?',))[0], a.get('z', '?'), a['x'], a['y']))
 
@@ -943,6 +945,16 @@ def dev_tp(p):
     p.log('  through (%d,%d): L%d %s; msg %r' % (x, y, p.g.state['L'], p.nav.pos(), p.g.state['msg'][-120:]))
     reach_png(p)
 
+def dev_stack(p):
+    """(dev) MD_AT='x,y': the objects there in the dump's order, then again after a save and a restore"""
+    x, y = (int(v) for v in os.environ.get('MD_AT', '').split(','))
+    pile = lambda: [(o['obj'], o['fr'], o.get('q')) for o in p.g.objects()[0] if (o['x'], o['y']) == (x, y)]
+    p.log('  at (%d,%d): %s' % (x, y, pile()))
+    on = int(os.environ.get('MD_OBJ', '0'))
+    if on:
+        p.log('  %d on the map: %s' % (on, [(o['x'], o['y'], o['fr'], o.get('qty'), o.get('q')) for o in p.g.objects()[0] if o['obj'] == on]))
+        p.log('  %d carried: %s' % (on, [(r.get('own'), r.get('in'), r.get('qty'), r.get('q')) for r in p.g.objects()[1] if r['obj'] == on]))
+
 def dev_steps(p):
     """(dev) MD_STEPS='x,y:key,key,...': walk to (x,y), then each key, logging where the Avatar stands and the line"""
     at, keys = os.environ.get('MD_STEPS', '').split(':')
@@ -1216,14 +1228,15 @@ def change_level(p, near, lv, what):
     if not ok: p.issue('route', '%s: still on L%d at %s' % (what, p.g.state['L'], p.nav.pos()))
     return ok
 
-def drop_at(p, obj_n, x, y, what):
-    """D)rop the carried obj_n onto (x,y) beside the leader: D, the thing, the Location crosshair moved there, Enter"""
+def drop_at(p, obj_n, x, y, what, n=1):
+    """D)rop n of the carried obj_n onto (x,y) beside the leader: D, the thing, how many, the Location crosshair moved
+    there, Enter"""
     p.walk(x, y, adj=True); p.idle(); px, py = p.nav.pos()
     rows = [r for r in p.g.objects()[1] if r['obj'] == obj_n and not r.get('in', 0)]
     if not rows or max(abs(x - px), abs(y - py)) != 1: p.log('  %s: %s at %s' % (what, 'none loose' if not rows else 'not beside', (px, py))); return False
     p.key('d', 'drop'); st = p.display_pick(rows[0])
     if st is None: p.idle(); return False
-    if 'How many' in st['msg']: p.g.type('1'); st = p.g.state
+    if 'How many' in st['msg']: p.g.type(str(n)); st = p.g.state
     if 'Location' in st['msg']:
         if x != px: p.key('right' if x > px else 'left')
         if y != py: p.key('down' if y > py else 'up')
@@ -1368,6 +1381,11 @@ def hm_machine(p):
     if count(p, HEADGEAR): tool_on(p, HEADGEAR, *HELLAS_SEAT, 'the headgear on the dream machine')
     p.log('  the machine: %s' % sorted((o['obj'], o['fr'], o.get('q'), o['x'], o['y']) for o in p.g.objects()[0]
                                         if (o['x'], o['y']) in (HELLAS_UNIT, HELLAS_CABINET, HELLAS_SEAT)))
+    return dream_enter(p, 'hm_dream1')
+
+def dream_enter(p, ck=None):
+    """at the Hellas machine: the Avatar in the seat (289), Spector, solo, U)ses the panel (md_use.md §3ak case 4,
+    md_dream.md §2): the first dream, actor 0 at (100,59) L2"""
     def where(): return [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]
     st = p.key('1', 'the Avatar alone'); p.log('  solo 1: %r' % st['msg'][-40:])
     p.walk(*HELLAS_SEAT); p.idle(); p.log('  the Avatar in the seat: %s %s' % (p.nav.pos(), where()))
@@ -1381,7 +1399,9 @@ def hm_machine(p):
     ok = p.g.state['L'] == 2
     p.log('  the first dream: L%d %s' % (p.g.state['L'], p.nav.pos()))
     if not ok: p.issue('dream', 'hellas: no dream (L%d at %s)' % (p.g.state['L'], p.nav.pos()))
-    else: p.idle(); p.nav.refresh(); hm_ck(p, 'hm_dream1')
+    else:
+        p.idle(); p.nav.refresh()
+        if ck: hm_ck(p, ck)
     return ok
 
 def seg_hellasmachine(p, kw):
@@ -1394,6 +1414,102 @@ def seg_hellasmachine(p, kw):
     if not hm_olympus(p): return
     hm_machine(p)
 
+# ---- the first dream (md_walkthrough.md hellasdreams; md_dream.md) ----
+DREAM_HUB = (100, 59)
+LENIN, RUBLES, AZURITE, CANDLE = 85, 132, 425, 112
+LENIN_TP, LENIN_ROOM = (97, 62), (73, 74, 81, 81)
+
+def tflag(p, aid):
+    f = p.g.flags().get(aid); return f[0] if f else 0
+
+def dream_tp(p, x, y, what):
+    """step onto the dream teleporter at (x,y) (md_dream.md §4a, §5); True when it moved the party"""
+    p.walk(x, y); p.idle(); p.nav.refresh()
+    p.log('  %s: through (%d,%d) to L%d %s' % (what, x, y, p.g.state['L'], p.nav.pos()))
+    return p.nav.pos() != (x, y)
+
+def in_box(pos, box): return box[0] <= pos[0] <= box[2] and box[1] <= pos[1] <= box[3]
+
+def hd_lenin(p):
+    """Lenin (85): the rubles in 25 piles of 10, the 3 extra and the gem (the azurite, 425) given to him (event 56, his
+    script); his rescue wakes the party (md_dream.md §8, §11)"""
+    if tflag(p, LENIN) & 0x80: return True
+    if not in_box(p.nav.pos(), (66, 44, 92, 86)) and not dream_tp(p, *LENIN_TP, 'to Lenin'): return False
+    out = p.talk_to(LENIN, ['rubl', 'extr', 'gem'], 'Lenin', yes=False)
+    p.log('  Lenin: %s' % [(w, t[-90:]) for w, t in (out or [])])
+    x0, y0, x1, y1 = LENIN_ROOM
+    room = lambda: [o for o in p.g.objects()[0] if x0 <= o['x'] <= x1 and y0 <= o['y'] <= y1]
+    rub = [o for o in room() if o['obj'] == RUBLES]
+    if len(rub) != 25 or any((o['qty'] or 1) != 10 for o in rub):
+        for o in sorted(rub, key=lambda o: (o['y'], o['x'])): take(p, o['x'], o['y'], RUBLES)
+        have = sum(r['qty'] or 1 for r in p.g.objects()[1] if r['obj'] == RUBLES)
+        p.log('  rubles carried: %d' % have)
+        lx, ly = next(((a['x'], a['y']) for a in p.g.actors() if a['id'] == LENIN), (78, 77))
+        busy = {(o['x'], o['y']) for o in room()} | {(lx, ly)}
+        spots = [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1) if (x, y) not in busy and p.nav.cost(x, y) is not None]
+        piles = 0
+        for x, y in spots:
+            if piles == 25: break
+            if drop_at(p, RUBLES, x, y, 'ten rubles at (%d,%d)' % (x, y), 10): piles += 1
+        left = sum(r['qty'] or 1 for r in p.g.objects()[1] if r['obj'] == RUBLES)
+        p.log('  %d piles of 10 dropped; %d rubles kept' % (piles, left))
+        hm_ck(p, 'hd_lenin_piles')
+    for o in [o for o in room() if o['obj'] == AZURITE]: take(p, o['x'], o['y'], AZURITE)       # the gem, for the state
+    p.log('  carried: %d rubles, the gem %d' % (sum(r['qty'] or 1 for r in p.g.objects()[1] if r['obj'] == RUBLES), count(p, AZURITE)))
+    out = p.talk_to(LENIN, [], 'Lenin', yes=True)
+    p.log('  Lenin, done: %s' % [(w, t[-160:]) for w, t in (out or [])])
+    for _ in range(40):
+        if p.g.state['L'] != 2: break
+        p.key('space', 'the waking')
+    p.log('  after Lenin: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, LENIN)))
+    if not tflag(p, LENIN) & 0x80: p.issue('talk', 'dream: Lenin not rescued (flags 0x%02x)' % tflag(p, LENIN)); return False
+    return True
+
+TIFFANY, RUG, CAPE, BULL = 84, 161, 162, 398
+BELT_TP, CLIFF_TP, SHOP_TP = (102, 62), (57, 10), (60, 26)
+SHOP_SWITCH, SHOP_DOOR, SHOP_BOX = (55, 56), (57, 56), (30, 48, 64, 70)
+
+def hd_tiffany(p):
+    """Tiffany (84): the belt (102,62), the cliff (57,10), the china shop (60,26); the red throw rug readied becomes a red
+    cape (md_combat.md); the switch (55,56) opens the shop's door (md_use.md §3u, kind 2); the cape dropped north of it
+    draws the minotaur out to x 55 or more, y 55 or less: Tiffany is freed and the party wakes (md_dream.md §9)"""
+    if tflag(p, TIFFANY) & 0x80: return True
+    if in_box(p.nav.pos(), (94, 54, 110, 66)) and not dream_tp(p, *BELT_TP, 'the belt'): return False
+    if in_box(p.nav.pos(), (50, 0, 64, 12)) and not dream_tp(p, *CLIFF_TP, 'off the cliff'): return False
+    if not in_box(p.nav.pos(), SHOP_BOX) and not dream_tp(p, *SHOP_TP, 'into the china shop'): return False
+    if not in_box(p.nav.pos(), SHOP_BOX): p.issue('route', 'dream: not in the china shop: %s' % (p.nav.pos(),)); return False
+    hm_ck(p, 'hd_shop')
+    if not count(p, CAPE):
+        if not count(p, RUG): take(p, 36, 54, RUG)
+        ready(p, RUG, 1)
+        p.log('  the rug readied: rug %d, cape %d, readied %s' % (count(p, RUG), count(p, CAPE), [r['obj'] for r in p.g.ready if r['id'] == 1]))
+        unready(p, 1, (CAPE, RUG), 'the cape off')
+    door = lambda: [(o['obj'], o['fr'], o.get('q')) for o in p.g.objects()[0] if (o['x'], o['y']) == SHOP_DOOR]
+    st = use_at(p, *SHOP_SWITCH); p.log('  the switch: %r; the door %s' % (st['msg'][-80:], door())); p.idle(); p.nav.refresh()
+    area_map(p, 50, 48, 64, 68)
+    spot = next(((x, y) for y in (53, 52, 54, 51) for x in (57, 58, 56, 59) if p.nav.cost(x, y) is not None
+                 and not any((o['x'], o['y']) == (x, y) for o in p.g.objects()[0])), None)
+    if not spot: p.issue('route', 'dream: no place for the cape north of the shop door'); return False
+    if not drop_at(p, CAPE, spot[0], spot[1], 'the cape at (%d,%d)' % spot): p.issue('item', 'dream: the cape not dropped'); return False
+    walk_to(p, 44, 56, 'out of the minotaur\'s way')
+    for k in range(120):
+        if p.g.state['L'] != 2 or tflag(p, TIFFANY) & 0x80: break
+        st = p.key('space', 'the minotaur comes')
+        if k % 10 == 0: p.log('  %d: the minotaur %s; %r' % (k, [(a['x'], a['y']) for a in p.g.actors() if a.get('obj') == BULL], st['msg'][-60:]))
+    for _ in range(40):
+        if p.g.state['L'] != 2: break
+        p.key('space', 'the waking')
+    p.log('  after Tiffany: L%d %s, her flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, TIFFANY)))
+    if not tflag(p, TIFFANY) & 0x80: p.issue('talk', 'dream: Tiffany not freed (flags 0x%02x)' % tflag(p, TIFFANY)); return False
+    return True
+
+def seg_hellasdreams(p, kw):
+    """the first dream's rescues (md_walkthrough.md hellasdreams): each wakes the party; the machine again for the next"""
+    for who, fn in (('Lenin', hd_lenin), ('Tiffany', hd_tiffany)):
+        if p.g.state['L'] != 2 and not dream_enter(p): return
+        if not fn(p): return
+        p.idle(); p.nav.refresh(); hm_ck(p, 'hd_' + who.lower())
+
 def seg_gatecheck(p, kw):
     """dev: Olympus' gate before and after a save and a load (does the save keep event 6's move?)"""
     def gates(when):
@@ -1403,7 +1519,7 @@ def seg_gatecheck(p, kw):
     se.checkpoint(p, p.g.hd, p.g.out, 'gatetmp'); p.g.key('r', ctrl=True); p.key('1', 'slot 1'); st = p.key('ret', 'restore'); p.nav.refresh()
     p.log('  restored: %r' % st['msg'][-40:]); gates('after the load')
 
-SEGS = dict(dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+SEGS = dict(stack=lambda p, kw: dev_stack(p), hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
