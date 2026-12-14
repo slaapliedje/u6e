@@ -10,7 +10,7 @@
 > - Validated by : `make combattest` "MD ready classes", "MD places", "MD weapons", "MD armour" (equip.c and combat.c against the tables below);
 >                  `make check-md-use` `MD death ...` (§3m).
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-11 (§3m the leader falls); 2026-12-09 (§3 a blow, §4 the creature table); 2026-12-07 (§1 readying, §2 weapons and armour)
+> - Last updated : 2026-12-14 (§1 the winged shoes' path piece at (201,155), built; §5a the crosshair's measure); 2026-12-11 (§3m the leader falls); 2026-12-09 (§3 a blow, §4 the creature table); 2026-12-07 (§1 readying, §2 weapons and armour)
 
 ## 1. Readying (0x21e9c)
 
@@ -39,9 +39,12 @@
 4. What readying does besides:
    - the red throw rug (161) becomes a red cape (162) as it is readied;
    - the tongs (136): `The tongs will now protect your hands.`;
-   - the winged shoes (15) on level 2 (DS:0x1680 = 2) make actor-object 146 at (155,201) on that level
-     (0x1c1fe, the routine that places a temporary actor); if none can be made: `Aargh!`. What actor 146
-     is for: not yet read (§5).
+   - the winged shoes (15) on level 2 (DS:0x1680 = 2) make a temporary object 146 at (201,155) on that level
+     (0x220bb; the create routine 0x1c1fe, which takes the level, y, x, quantity, status and the object word,
+     pushed last to first: here 0x92, 0, 0, 0xc9, 0x9b). If none can be made: `Aargh!`. Object 146 (`something you
+     shouldn't`) is the hidden path of Lowell's dream: its tile forces passage (tileflags3 0x04) and is drawn
+     invisible. The Perseus arrival deletes the piece at (201,155) (md_dream.md §6), which leaves the arrival island
+     cut off; the shoes put it back. (Read as (155,201) until 2026-12-14, the push order taken the wrong way.)
 
 ## 2. Weapons and armour
 
@@ -451,7 +454,9 @@ The power is there when the member's A is not 0 and its level (the byte table at
 member has a level, so A alone decides. With it:
 - **The crosshair** (DS:0x1b87, 0x13d4e and the two verbs after it: G)et, U)se, M)ove): without the power the
   range is 0xff, a direction acting at once on the next tile (as U6's, usecode_use.md); with it the crosshair
-  walks, as far as level + 1.
+  walks, as far as level + 1 from the acting member, measured as the larger of the two distances across and
+  down (7d1:fb at 0x24813), not the distance table: so with reach 3 it may stand 3 across and 3 down, where
+  U)se's own test (the table) then says `Out of range!`. Built 2026-12-14 (before, the table).
 - **G)et** from more than one tile (0x6517): without the power `Out of range!` (sound 5); with it the thing must
   be within 8 in the line of sight (7d1:cfc, a flight of no tile and range 8), else `Blocked!` (sound 5); then
   sound 50, and it flies to the leader (md_look.md §5).
@@ -514,4 +519,3 @@ with its harm:
 
 ## 7. Open questions
 
-- The winged shoes' level-2 actor (obj 146, named "something you shouldn't"): what it does once made.

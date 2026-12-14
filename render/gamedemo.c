@@ -9373,22 +9373,32 @@ static int se_terrain_step(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int3
     if((dst&2) && se_shut_in(dst,dx,dy)) return 0;                   /* in through its open edge */
     if((cur&2) && se_shut_out(cur,dx,dy)) return 0;                  /* out through this one's (a forced object's own) */
     return 1; }
-/* Martian Dreams' step (GAME.EXE 0x10a4f's ground part, movement_turns.md "Martian Dreams: open edges"): SE's open
- * edges, each part of a diagonal tested, and no corner rule (the tiles beside a diagonal are not read). A forced
- * object's tile keeps U6's rule (-1) until MD's own reading of it (0x10f6e) is done */
+/* a forced object's own tile flags 1 at (x,y) (tileflags3 bit 0x04: the first found; a big thing's other cell, whose
+ * own tile the bucket does not hold, reads as open), -1 when none */
+static int md_forced_f1(int x,int y)
+{   if(!force_pass_at(x,y)) return -1;
+    int b=((y>>4)&(OBKT-1))*OBKT+((x>>4)&(OBKT-1));
+    for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ const wobj_t*o=&g_wobj[g_obkt_idx[k]];
+        if(o->alive && o->x==x && o->y==y && o->tile<2048 && (g_tflags3[o->tile]&0x04)) return g_tflags1[o->tile]; }
+    return 0; }
+/* Martian Dreams' step (GAME.EXE 0x10a4f, movement_turns.md "Martian Dreams: open edges"): two verdicts, leaving cur
+ * and entering dst, both needed. The ground gives each: SE's open edges, each part of a diagonal tested, and no corner
+ * rule (the tiles beside a diagonal are not read). Then a forced object under the walker makes leaving pass (0x10f13)
+ * and one on dst entering (0x1129d), each but for its own edges, both read with the leaving bits (0x10ff2, 0x112eb) */
 static int md_terrain_step(const world_t*w,int32_t cx,int32_t cy,int32_t nx,int32_t ny)
-{   int span=w->level?256:U6_SURFACE_TILES, M=span-1, cur, dst, dx, dy;
+{   int span=w->level?256:U6_SURFACE_TILES, M=span-1, cur, dst, dx, dy, in, out, fc, fd;
     if(g_mover<0 && md_in_dream() && world_tile(w,nx,ny)==0x6f){       /* the belt, for the dream self (0x10ab9; movement_turns.md §4): */
         int x=(int)(nx&M), y=(int)(ny&M);                              /* a 417 there passes unless a 292 is there too; else only the */
         if(obj_idx_at(x,y,417)>=0) return obj_idx_at(x,y,292)>=0?0:2;  /* step straight south passes, and nothing else is asked */
         return (x==(int)w->px && y==(int)w->py+1)?2:0; }
-    if(force_pass_at(nx&M,ny&M) || force_pass_at(cx&M,cy&M)) return -1;
     cur=g_tflags1[world_tile(w,cx,cy)]; dst=g_tflags1[world_tile(w,nx,ny)];
     dx=(int)(((nx-cx)+span/2)&M)-span/2; dy=(int)(((ny-cy)+span/2)&M)-span/2;
-    if(dst&4) return 0;                                              /* Wall */
-    if((dst&2) && se_shut_in(dst,dx,dy)) return 0;                   /* in through the edges facing the step */
-    if((cur&2) && se_shut_out(cur,dx,dy)) return 0;                  /* out through this one's */
-    return 1; }
+    in=!(dst&4) && !((dst&2) && se_shut_in(dst,dx,dy));             /* not a Wall; in through the edges facing the step */
+    out=!((cur&2) && se_shut_out(cur,dx,dy));                         /* out through this one's */
+    if((fc=md_forced_f1((int)(cx&M),(int)(cy&M)))>=0) out=!((fc&2) && se_shut_out(fc,dx,dy));   /* a hidden path, a plank: */
+    if(!out) return 0;
+    if((fd=md_forced_f1((int)(nx&M),(int)(ny&M)))>=0) in=!((fd&2) && se_shut_out(fd,dx,dy));   /* its own edges decide */
+    return in; }
 static int se_can_enter(const world_t*w,int x,int y,int on){ return (monster_type_flags(on)&0x200)?se_swim_ok(w,x,y):-1; }   /* the swimmers (se_combat.md §4) */
 /* a member's look: a rider (307 at frame fr), or itself again */
 static void se_look_set(int a,int tile)
@@ -20116,7 +20126,9 @@ static int md_use_pack(world_t*w,int on){
 /* MD: what readying does besides (md_combat.md §1.4): the red throw rug is worn as a red cape; the tongs speak */
 static void md_ready_on(int a,int on)
 {   if(on==161) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[a][sl]==161) g_aready[a][sl]=162;
-    if(on==136){ int n=(int)strlen(g_msg); msgcat(n,"\nThe tongs will now protect your hands."); } }
+    if(on==136){ int n=(int)strlen(g_msg); msgcat(n,"\nThe tongs will now protect your hands."); }
+    if(on==15 && g_wp && g_wp->level==2){ (void)md_mk(146,0,201,155,0,0); build_blocked(); } }   /* the winged shoes in a dream: the
+        hidden path's piece the Perseus arrival took away (md_dream.md §6), made again (0x220bb; md_combat.md §1.4) */
 /* MD: taking a thing off (0x221e8, 0x2213d; md_use.md §3g): the winged shoes will not come off; a lit torch burns
  * out; another burning light goes out, then comes off as anything does */
 static int md_take_off(int a,int sl){
@@ -21291,7 +21303,9 @@ static void md_dream_begin(void)
 {   world_t*w=(world_t*)g_wp; if(!w) return;
     int second=g_mdd_pend_second, q=g_mdd_pend_q, x, y, z, on=g_md_female?344:343;
     if(second){ x=53; y=38; z=3; } else if(q<=1){ x=100; y=59; z=2; } else { x=147; y=52; z=2; }
-    md_set_pic(0,on,1); g_ahp[0]=(uint8_t)md_avatar_max(); g_adead[0]=0; g_asleep[0]=0; g_paralyze[0]=0; md_set_align(0,0x40);
+    g_astr[0]=g_astr[1]; g_adex[0]=g_adex[1]; g_aint[0]=g_aint[1]; g_aexp[0]=g_aexp[1]; g_alevel[0]=g_alevel[1];   /* the Avatar's data copied to the dream self (7d1:11bb(1, 0); md_dream.md §2) */
+    g_cmode[0]=g_cmode[1]; g_amaxhp[0]=g_amaxhp[1];
+    md_set_pic(0,on,1); g_ahp[0]=(uint8_t)md_avatar_max(); g_pts[0]=(int8_t)g_adex[0]; g_adead[0]=0; g_asleep[0]=0; g_paralyze[0]=0; md_set_align(0,0x40);
     g_md_berry[0][0]=g_md_berry[0][1]=0; g_md_freeze[0]=g_md_gasp[0]=0;
     for(int sl=0;sl<EQ_NSLOTS;sl++){ g_aready[0][sl]=0; g_aready_id[0][sl]=0; }
     if(!second) g_md_dizzy=0;
@@ -27519,8 +27533,10 @@ int main(int argc, char **argv)
                     g_music_pref=pr; g_sound_off=so; }
                   g_hour=h0; g_combat_mode=cm; (void)lv; g_music_group=-1; g_se_next=-1; }
                 /* the dream world (rules/md_dream.md §12) */
-                { int np0=g_nparty, ax0=w.px, ay0=w.py, lv0=w.level, k=0, ok, t, nr0, dd, mm, yy;
+                { int np0=g_nparty, ax0=w.px, ay0=w.py, lv0=w.level, k=0, ok, t, nr0, dd, mm, yy, alv=g_alevel[1], ast=g_astr[1], aex=g_aexp[1];
+                  g_alevel[0]=1; g_astr[0]=5; g_aexp[0]=0;                    /* the new game's actor 0 */
                   g_msg[0]=0; md_dream_enter(&w,0,1,0); while(g_scene && k++<40) se_scene_key();
+                  dbg_num("MD dream self copies the Avatar=", g_mdd.on && g_alevel[1]==alv && g_astr[1]==ast && g_aexp[1]==aex && g_alevel[0]==alv && alv>1);
                   nr0=g_mdd_nrows;
                   ok=g_mdd.on && w.level==2 && w.px==100 && w.py==59 && g_nparty==1 && g_party[0].actor==1 && md_pan()==7
                      && (actor_objn(1)==343||actor_objn(1)==344) && g_actx[0]==ax0 && g_acty[0]==ay0 && g_mdd_np==np0;
@@ -27534,6 +27550,16 @@ int main(int argc, char **argv)
                   t=temp_obj_new(461,0,w.px,w.py,100); if(t>=0){ g_wobj[t].qty=61; md_obj_set_status(t,0xc4); }
                   ok=t>=0 && md_dream_step(&w)==1 && g_mdd.area==0xc4 && g_mdd.rx==100 && g_mdd.ry==61 && w.px==100 && w.py==61;
                   dbg_num("MD dream teleporter area=", ok);
+                  { int n0=0, n1=0, k=-1;                       /* the winged shoes readied in a dream: the path's piece (md_combat.md §1) */
+                    for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==146 && g_wobj[j].x==201 && g_wobj[j].y==155) n0++;
+                    g_msg[0]=0; md_ready_on(1,15);
+                    for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==146 && g_wobj[j].x==201 && g_wobj[j].y==155){
+                        n1++; if(g_wtemp[j>>3]&(1u<<(j&7))) k=j; }
+                    ok=w.level==2 && n1==n0+1 && k>=0 && force_pass_at(201,155) && !strstr(g_msg,"Aargh");
+                    if(k>=0) md_del_with(k); build_blocked();
+                    dbg_num("MD dream winged shoes path=", ok); }
+                  dbg_num("MD forced path diagonal=", w.level==2 && force_pass_at(196,155) && world_step_ok(&w,196,155,195,156)   /* off a hidden path */
+                          && world_step_ok(&w,195,156,196,155) && !world_step_ok(&w,196,155,196,154) && !world_step_ok(&w,199,155,199,156));   /* (movement_turns.md §4) */
                   (void)md_dream_go(&w,100,59,2); g_ahp[1]=0; g_msg[0]=0; (void)party_deaths(&w);
                   ok=g_mdd.on && g_ahp[1]==md_avatar_max() && w.px==100 && w.py==61 && strstr(g_msg,"You feel your dream consciousness returning.")!=0;
                   dbg_num("MD dream death respawn=", ok);
@@ -30170,7 +30196,7 @@ int main(int argc, char **argv)
                         g_pending_verb=0; (void)resolve_target(&w,pv,dx,dy); g_pending_verb=g_next_verb; g_next_verb=0; g_tcur_dx=g_tcur_dy=0; if(!g_casting) g_show_inv=0;
                         compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
                     else if ((g_pending_verb=='T'||g_pending_verb=='L'||g_pending_verb=='G'||g_pending_verb=='U'||g_pending_verb=='M'||g_pending_verb=='D'||g_pending_verb=='W'||g_pending_verb=='K'||g_pending_verb=='X'||(g_pending_verb=='C'&&!(g_cast_spell>=0&&g_cast_spell<SPELL_COUNT&&!strcmp(g_spells[g_cast_spell].name,"Wind Change")))) && (dx||dy)){ int nx=g_tcur_dx+dx, ny=g_tcur_dy+dy;   /* the verbs' crosshair walks the map window (usecode_use.md) */
-                        if(nx>=-VT/2 && nx<=VT/2 && ny>=-VT/2 && ny<=VT/2 && (!md_far_cross() || !(g_pending_verb=='G'||g_pending_verb=='U'||g_pending_verb=='M') || combat_dist(nx,ny)<=1+md_far_lv(use_actor()))){ g_tcur_dx=nx; g_tcur_dy=ny; }
+                        if(nx>=-VT/2 && nx<=VT/2 && ny>=-VT/2 && ny<=VT/2 && (!md_far_cross() || !(g_pending_verb=='G'||g_pending_verb=='U'||g_pending_verb=='M') || ((nx<0?-nx:nx)<=1+md_far_lv(use_actor()) && (ny<0?-ny:ny)<=1+md_far_lv(use_actor())))){   /* the larger of the two distances (7d1:fb) */ g_tcur_dx=nx; g_tcur_dy=ny; }
                         compose_cursor(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
                     else if (g_pending_verb=='O' && (dx||dy)){ int nx=g_tcur_dx+dx, ny=g_tcur_dy+dy;   /* the orb's Where: crosshair walks its 6x5 box (moongates.md §3) */
                         if(nx>=-3 && nx<=2 && ny>=-2 && ny<=2){ g_tcur_dx=nx; g_tcur_dy=ny; }

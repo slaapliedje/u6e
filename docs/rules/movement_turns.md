@@ -17,7 +17,7 @@ Tracked in: /docs/INDEX.md  ·  Milestone: M5
 >                  deterministic RNG. All pass.
 > - Confidence   : confirmed (movement mechanics) / PLACEHOLDER (passability
 >                  source) / guessed (exact turn-cost value).
-> - Last updated : 2026-12-02 (§4 a forced object sets the ground's verdict aside: the bridges both ways)
+> - Last updated : 2026-12-14 (§4 MD's forced objects: their own edges, no corner rule); 2026-12-02 (§4 a forced object sets the ground's verdict aside: the bridges both ways)
 
 ## 1. System
 The player occupies one surface tile (0..1023 on each axis, toroidal wrap). A
@@ -242,9 +242,28 @@ dst allows it. U6's rule (above) is not MD's. When the step is refused and DS:0x
 the leader's step tries the diagonal's two straight parts (x alone when the x distance to DS:0x1bb2/0x1bb4 is the
 larger, else y first): not built. Seen in play: the first dream's hub (100,59) on level 2 reaches its teleporters
 only so: (98,60) (tile 203, 0xe2: open north, east and south) is entered from the east, and (98,61) from (99,60)
-diagonally between two solid tiles. Not yet read: a forced object's own edges (0x10f6e, 0x10ff8, 0x112f1: they
-look like SE's), the creature flag 0x8000 with 222c:5f on open ground (0x10e6f), Damaging ground (0x08) with
-DS:0x1435 (0x10edd); a forced object's tile keeps U6's rule in u6e until then.
+diagonally between two solid tiles.
+
+**Forced objects (read 2026-12-14, 0x10f0a-0x11047 and 0x1129d-0x11344).** The routine keeps two verdicts, may
+leave (-0x20) and may enter (-0x22); the step goes when both hold (0x11547). The ground sets them as above. Then,
+for an ordinary walker:
+1. **The things under the walker**, in the tile's order (not the walker itself): a thing whose tile has tile flag
+   3 bit 0x10 and neither Impassable nor bit 0x04 is passed over; one without bit 0x04 (forced) is passed over too.
+   A forced one makes leaving pass, then, when its own tile is Impassable, takes it back unless its own edges are
+   open the way of the step (west 0x10, east 0x40, north 0x80, south 0x20: the leaving bits; a diagonal both).
+   With bit 0x10 the search ends there, else the next thing is read.
+2. Leaving refused: the step is refused.
+3. **The things on dst**: a forced one makes entering pass, then its own edges as in 1 (the same leaving bits,
+   0x112eb); with bit 0x10 the next thing is read, else the search ends. Other things there are the objects'
+   rule (blocking things, the pushed ones).
+
+So a hidden path (146, tile 686: flags 1 0x00, flags 3 0x14) under the walker lets it leave in any direction,
+diagonals included, and one on dst lets it enter from any side: Lowell's dream's way from (196,155) to (195,156)
+is such a diagonal off a path piece, past Venus's north rim (195,155) and the void (196,156), neither of which U6's
+corner test counts as open. Built 2026-12-14 (before, a forced object's tile
+kept U6's rule, whose corner test refused that diagonal; found by the bot). Self-test `MD forced path diagonal`.
+Not yet read: the creature flag 0x8000 with 222c:5f on open ground (0x10e6f), Damaging ground (0x08) with
+DS:0x1435 (0x10edd).
 
 ## 5. Determinism / RNG
 All randomness goes through the engine rng_t (xorshift32), seeded per game, so

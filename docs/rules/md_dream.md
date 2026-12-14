@@ -15,7 +15,7 @@
 > - Tools        : objdump -m i8086; scratch switch-table and string readers
 > - Validated by  : `make check-md-use` (`MD dream ...`, 11 tests); a panel dump; NOT YET compared with DOS on screen
 > - Confidence   : probable (read from the code)
-> - Last updated : 2026-12-11
+> - Last updated : 2026-12-14 (§2 the Avatar's data copied to the dream self)
 
 Implemented by: render/gamedemo.c (`md_dream_*`, `md_in_dream`). Per game: MD only.
 
@@ -61,9 +61,15 @@ The dream machine (the panel's case 4, md_use.md §3ak; the dream levers 2 and 3
    0x04 cleared) and the morning tune plays (md_music.md §3e). No dream world.
 3. **The Avatar — the first dream** (the machine's quality 0-1 and 2-up give the place):
    1. the scene MIDGAME4 (md_scenes.md routine 4); in solo mode, the party mode first;
-   2. actor 0 is made the Avatar's dream self: picture `yourself` (343; 344 for a female Avatar), frame 1; hit
-      points the Avatar's maximum; status bits kept only 0x18; good, in the party, the low five flag bits cleared;
-      its berry counts (DS:0x16b0, md_use.md §3af) cleared; worktype 2;
+   2. actor 0 is made the Avatar's dream self. First the Avatar's data is copied to it (7d1:11bb with 1, 0, at
+      0x50dfa and 0x5107d): the object flags (DS:0x3266), the picture word, the word at objlist 0x600, the status,
+      strength, dexterity, intelligence, experience, hit points, **level**, worktype, combat mode and the bytes at
+      objlist 0x10f1, 0x14f1 and 0x16f1; its movement count (DS:0x44c4) := 0. Then: picture `yourself` (343; 344 for
+      a female Avatar), frame 1; hit points the Avatar's maximum; the object flags kept only 0x18; good, in the
+      party, the low five status bits cleared; movement points := its dexterity; its berry counts (DS:0x16b0,
+      md_use.md §3af) cleared; worktype 2. So the dream self has the Avatar's level, and its far reach (md_combat.md
+      §5a) is the Avatar's: Lowell's dream needs it (the winged shoes lie 3 from the arrival). Built 2026-12-14
+      (before, the dream self kept the new game's actor 0: level 1, strength 5; found by the bot);
    3. the dizziness counter := 0;
    4. actor 0 to **(100, 59, 2)** when the quality is 0 or 1, else **(147, 52, 2)**; the view centred there;
    5. actor 0 joins as above (§1); the panel shows its inventory (§3);
@@ -185,7 +191,8 @@ cleared. "Made" objects are temporary unless kept. A failure to make prints `Aar
   (88, 32) with 16 rounds; a kept bottle of green at (126, 33); kept berries at (117, 33); kept dreamstuff at (115,
   33) holding a weed sprayer, at (117, 41) a revolver, at (118, 42) 24 pistol rounds (each only when missing).
 - **Perseus (after the move into 5):** actor 80's talk flags lose 0x21; put at (165, 164, 2), frame 9, out of the
-  world. The 146 at (201, 155) deleted. In x 118-206, y 152-204: winged shoes 15, Cupid's bow 40, hand mirror 147,
+  world. The 146 at (201, 155) deleted (the hidden path's piece off the arrival island; readying the winged shoes on
+  level 2 makes it again, md_combat.md §1). In x 118-206, y 152-204: winged shoes 15, Cupid's bow 40, hand mirror 147,
   map 150, note 151, blood 334, ichor 335, 336 deleted. Kept on level 2: the mirror at (193, 156), the bow at (193,
   155), the shoes at (199, 154), a map 150 quality 1 and a note 151 quality 8 at (193, 161). Actor 0's first berry
   count := 2. Creatures (worktype 8, kept): 403 at (176, 162); 379 frame 15 at (160, 163).
