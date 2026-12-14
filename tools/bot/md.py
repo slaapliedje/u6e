@@ -103,9 +103,46 @@ def arm(p):
     party = [m['id'] for m in p.g.state['party']]
     for obj, member in GUNS:
         if member > len(party) or (party[member - 1], obj) in have or not count(p, obj): continue
+        if obj in AMMO:
+            if not any(r['obj'] in AMMO[obj] for r in p.g.objects()[1]): continue   # no rounds for it anywhere: the blade stays
+            unready(p, party[member - 1], MELEE, 'the blade off for the gun')  # (a sledge hammer fills both hands)
         ready(p, obj, member)
     p.g.objects(); p.log('  readied: %s' % sorted((r['id'], r['obj']) for r in p.g.ready))
-    supply(p); md_modes(p)
+    supply(p)
+    for k, m in enumerate(p.g.state['party']):
+        if not loaded(p, m['id']): blade(p, k + 1)
+    md_modes(p)
+    p.shoot_range = 5 if loaded(p, 1) else 1             # the rifle reaches 9 (md_combat.md §2): shoot what is on screen
+
+MELEE = (56, 52, 55, 50, 49, 51, 54)                    # saber 25, sledge hammer 25, machete 20, axe 20, hatchet 15, ball-peen 10, knife 10 (md_combat.md §2)
+
+def unready(p, who, objs, why):
+    """take off what member `who` has readied of objs (into its pack), by the doll"""
+    for r in [r for r in p.g.ready if r['id'] == who and r['obj'] in objs]:
+        p.idle()
+        if p.g.state.get('inv') or p.g.state.get('pf'): p.key('f10', 'the display shut first')
+        st = p.doll_pick(who, r['slot'], md=True); p.log('  %s: %d off %d: %r' % (why, r['obj'], who, st and st['msg'][-40:])); p.idle()
+        if p.g.state.get('pf'): p.key('f10', 'shut the display')
+        p.g.objects()
+
+def blade(p, member):
+    """roster member `member`, with no rounds for a gun, readies the best blade the party carries (out of its bag first)"""
+    who = p.g.state['party'][member - 1]['id']
+    p.g.objects()
+    if any(r['id'] == who and r['obj'] in MELEE for r in p.g.ready): return True
+    unready(p, who, AMMO, 'the empty gun off')                               # (a rifle fills both hands: `No place to put!`)
+    own = lambda o: [r for r in p.g.objects()[1] if r['obj'] == o and r.get('own', 1) == who]
+    for o in sorted(MELEE, key=lambda o: not own(o)):                        # its own first: in the dark no one else is `here`
+        rows = [r for r in p.g.objects()[1] if r['obj'] == o]
+        if not rows: continue
+        if all(r.get('in', 0) for r in rows): take_out(p, o, 'the %s out of its bag' % rows[0].get('name', o))
+        ready(p, o, member); p.g.objects()
+        ok = any(r['id'] == who and r['obj'] == o for r in p.g.ready)
+        p.log('  %d, no rounds: a %s readied %s' % (who, rows[0].get('name', o), ok))
+        if ok:
+            if who == 1: p.shoot_range = 1                                    # a blade reaches the next tile only: close in
+            return True
+    return False
 
 AMMO = {41: (57,), 42: (57,), 43: (58,), 44: (59,), 45: (59, 58), 46: (60,), 47: (63,), 48: (64,)}   # md_combat.md §3: what each gun fires
 RANGE_MODE, ATTK_MODE = 4, 8                            # MD's modes CMND 2, RANGE 4, WILD 6, FLEE 7, ATTK 8 (MD_CMODE)
@@ -122,7 +159,7 @@ def supply(p, keep=10):
     p.g.objects()
     for m in p.g.state['party']:
         who = m['id']
-        if who == 1 or loaded(p, who): continue
+        if loaded(p, who): continue                                 # (the Avatar too: his A)ttack fires from his own pack)
         for g in [r['obj'] for r in p.g.ready if r['id'] == who and r['obj'] in AMMO]:
             for a in AMMO[g]:
                 rows = sorted((r for r in p.g.objects()[1] if r['obj'] == a and r.get('own', 1) != who and not r.get('in', 0)
@@ -436,19 +473,22 @@ STEP_LEVEL = (175, 163, 210, 178, 180, 197)    # the mine entrance and exit, the
 
 def level_changes():
     """{(z, x, y)} of every tile a step onto changes the level (the new game's objects, build/objfind): kept off every
-    walk unless one is the goal. The stairs' four tiles (the upper row leads) all count"""
+    walk unless one is the goal. Of the stairs' four tiles only those that move the party count (the arrival is on one)"""
     exe = os.path.join(ROOT, 'build', 'objfind')
     if not os.path.exists(exe): subprocess.run(['make', '-C', ROOT, 'objfind'], check=True, capture_output=True)
     out = subprocess.run([exe, REF] + [str(o) for o in STEP_LEVEL], check=True, capture_output=True, text=True).stdout
     tiles = set()
     for f in (l.split() for l in out.splitlines()):
         if len(f) < 8 or f[7] != '-1': continue
-        on, x, y, z = int(f[0]), int(f[4]), int(f[5]), int(f[6])
-        tiles |= {(z, x - dx, y - dy) for dx in (0, 1) for dy in (0, 1)} if on in (178, 180) else {(z, x, y)}
+        on, fr, x, y, z = int(f[0]), int(f[1]), int(f[4]), int(f[5]), int(f[6])
+        if on in (178, 180):                                    # the stairs move the party only from the tiles of parts p whose
+            tiles |= {(z, x - (q & 1), y - (q >> 1)) for q in range(4) if fr - q in (0, 1)}   # frame - p is 0 or 1 (md_levels.md §1)
+        else: tiles.add((z, x, y))
     return tiles
 
 def go_level(p, x, y, lv, what):
     """walk onto the level change at (x,y), in party mode (md_levels.md §1): True when the party is on level lv"""
+    if lv and not p.g.state['L']: md_light(p)                         # lit up top: in the dark below no one is `here` (se_here) to hand oil to
     for k in range(3):
         if p.g.state['L'] == lv: break
         se.gather(p)
@@ -481,6 +521,12 @@ def md_light(p):
     the lantern and a can of oil go to the next companion until one can hold it lit"""
     p.g.objects()
     if any(r['obj'] == LIT_LANTERN for r in p.g.ready): return True
+    for r in [r for r in p.g.ready if r['obj'] == LANTERN]:          # burnt out in a hand (117 again): taken off into the pack first
+        p.idle()
+        if p.g.state.get('inv') or p.g.state.get('pf'): p.key('f10', 'the display shut first')
+        st = p.doll_pick(r['id'], r['slot'], md=True); p.log('  the spent lantern off %d: %r' % (r['id'], st and st['msg'][-40:])); p.idle()
+        if p.g.state.get('pf'): p.key('f10', 'shut the display')
+        p.g.objects()
     for o, what in ((LANTERN, 'the lantern out of its bag'), (TINDER, 'the tinder box out of its bag'), (LAMP_OIL, 'the oil out of its bag')): take_out(p, o, what)
     def owner(o):
         return next((r.get('own', 1) for r in p.g.objects()[1] if r['obj'] == o and not r.get('in', 0)), None)
@@ -491,9 +537,12 @@ def md_light(p):
         tried.append(who); src = owner(LANTERN)
         if src != who:
             se.give_one(p, LANTERN, src, who); p.idle()
-            oil = owner(LAMP_OIL)
-            if oil is not None and oil != who and not count(p, LAMP_OIL, who): se.give_one(p, LAMP_OIL, oil, who); p.idle()
             if owner(LANTERN) != who: continue
+        oil = owner(LAMP_OIL)                                       # the oil burns from the holder's own pack: all of it there (a
+        if oil is not None and oil != who and not count(p, LAMP_OIL, who):   # pack thing moves only between members `here`: seen, within 4)
+            se.gather(p); p.idle(); give_to(p, LAMP_OIL, who); p.idle()
+            p.log('  oil to %d: %d there' % (who, count(p, LAMP_OIL, who)))
+        p.log('  oil: %s, for %d' % ([(r.get('own', 1), r.get('in', 0), r['qty']) for r in p.g.objects()[1] if r['obj'] == LAMP_OIL], who))
         st = se.use_on_pack(p, TINDER, LANTERN, 'the tinder box On the lantern (held by %d)' % who); p.idle()
         if p.g.state.get('pf'): p.key('f10', 'shut the display')
         p.g.objects()
@@ -587,13 +636,26 @@ def seg_go(p, kw):
         a = k.split(':')
         if a[0] == 'o': se.seg_objs(p, kw); continue
         if a[0] == 's': p.g.shot(a[1] + '.png'); continue                 # 's:name': a picture now
-        if a[0] == 'u':                                                   # 'u:obj_n:dir[:dir2]': U)se a carried thing On, To
+        if a[0] == 't': take_out(p, int(a[1]), 'obj %s out of its bag' % a[1]); continue   # 't:obj_n': out of its container
+        if a[0] == 'w':                                                   # 'w:x,y': walk there
+            try: p.walk(*map(int, a[1].split(',')))
+            except Exception as e: p.log('  keys w: %s' % e)
+            p.log('  keys %s: at %s' % (k, p.nav.pos())); continue
+        if a[0] == 'c':                                                   # 'c:r': the pass map around (. open, # shut, @ here)
+            r = int(a[1]); p.nav.refresh(); x0, y0 = p.nav.pos()
+            for yy in range(y0 - r, y0 + r + 1):
+                p.log('  pass %4d %s' % (yy, ''.join('@' if (xx, yy) == (x0, y0) else ('.' if p.nav.cost(xx, yy) is not None else '#')
+                                                    for xx in range(x0 - r, x0 + r + 1))))
+            p.log('  pass x from %d' % (x0 - r)); continue
+        if a[0] == 'p':                                                   # 'p:obj_n:dir[:dir2]': U)se a carried thing On, To
             st = p.use_pack(int(a[1]))
-            p.log('  keys u %s: %r verb %r' % (a[1], st and st['msg'][-60:], st and st.get('verb')))
+            p.log('  keys p %s: %r verb %r' % (a[1], st and st['msg'][-60:], st and st.get('verb')))
             for i, d in enumerate(a[2:]):
                 p.key(d, 'aim'); p.g.shot('go_u%d.png' % i); st = p.key('ret', 'pick')
-                p.log('  keys u %s %s: at %s %r verb %r' % (a[1], d, p.nav.pos(), st['msg'][-60:], st.get('verb')))
+                p.log('  keys p %s %s: at %s %r verb %r' % (a[1], d, p.nav.pos(), st['msg'][-60:], st.get('verb')))
             p.idle(); continue
+        if a[0] == 'K':                                                   # 'K:key': a key in a conversation (no idle after)
+            st = p.key(a[1], 'key'); p.log('  keys %s: ask=%s askc=%r conv %r' % (k, st.get('ask'), st.get('askc'), st.get('conv', '')[-160:])); continue
         if a[0] == 'k': st = p.key(a[1], 'key')
         else: st = p.act(a[0], a[1], 'act'); st = p.key(a[2], 'dir') if len(a) > 2 else st
         p.log('  keys %s: at %s %r' % (k, p.nav.pos(), st['msg'][-90:])); p.idle()
@@ -615,8 +677,496 @@ def seg_voucher(p, kw):
     if not voucher(p): p.issue('route', 'voucher: no note from Nathaniel')
     else: p.log('  the voucher: %s' % voucher(p)[0])
 
+GATE, GATE_OPEN = 181, (706, 499)         # Olympus' gate: event 6 moves the one at (707,499) here, frame 3 (converse.md)
+TALK_ROUND = ((51, 'Segal', ['name', 'job', 'righ', 'Marc', 'Hell', 'cana', 'iron', 'ore', 'Elys']),
+              (57, 'Edison', ['name', 'job', 'powe', 'towe', 'lens']),
+              (55, 'Curie', ['name', 'job', 'rese', 'radi', 'prot', 'worm', 'mine']),
+              (59, 'Legrande', ['name', 'job', 'brot', 'jean', 'mine']),
+              (53, 'Trippet', ['name', 'job', 'cana', 'barg', 'fix']),
+              (56, 'Roosevelt', ['name', 'job', 'caps', 'expe', 'sabo', 'powe']),
+              (61, 'Peary', ['name', 'job', 'powe', 'buil', 'expl', 'ice', 'lens']),
+              (62, 'Bernhardt', ['name', 'job']),
+              (52, 'Hearst', ['name']))
+
+def seg_olympus(p, kw):
+    """Olympus Mons (md_walkthrough.md §1 olympus): Nathaniel (54) asks for the signed note (Y/N: Y), checks the three
+    signatures and opens the gate (event 6); then the talk round (Segal, Edison, Curie, Legrande, Trippet, ...)"""
+    arm(p)
+    gate = lambda: [o for o in p.g.objects()[0] if o['obj'] == GATE and (o['x'], o['y']) == GATE_OPEN and o['fr'] == 3]
+    def guard(why):                                                 # creatures walked past follow the party, and any good person
+        for _ in range(3):                                          # is their foe (md_ai.md §2): Nathaniel's or Legrande's death
+            if not p.foes(): break                                  # turns Olympus on the party (md_combat.md §3j)
+            p.log('  %s: foes %s' % (why, [(a['id'], a['x'], a['y']) for a in p.foes()])); p.fight(); p.idle()
+    p.walk(*GATE_OPEN, near=4); p.idle(); guard('at the gate')
+    if not gate():
+        morning(p, 'olympus by day')                                # (at night he is off his post)
+        guard('at the gate by day')
+        for _ in range(2):
+            out = p.talk_to(NATHANIEL, ['bye'], 'Nathaniel', yes=True)
+            p.log('  Nathaniel: %s' % [(k, t[-240:]) for k, t in (out or [])])
+            p.idle()
+            if gate() or not out or 'cannot admit you' not in ' '.join(t for _, t in out): break
+            out = p.talk_to(NATHANIEL, ['proo'], 'Nathaniel')       # met, but he never gave the note (flag 3): ask again
+            p.log('  Nathaniel again: %r' % (out and out[-1][1][-140:]))
+    if not gate(): p.issue('route', 'olympus: the gate is shut (%s)' % [(o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == GATE]); return
+    def watch(when):                                                # Legrande's flag 0x02: actor 54 or 59 died, Olympus turns on
+        f = p.g.flags().get(59, (0, 0))[0]                          # the party (md_combat.md §6 the story)
+        who = {a['id']: (a['hp'], a['x'], a['y']) for a in p.g.actors() if a['id'] in (54, 59)}
+        if f & 0x02 or os.environ.get('MD_WATCH'): p.log('  %s: Legrande flags 0x%02x, 54/59 %s, msg %r' % (when, f, who, p.g.state['msg'][-120:]))
+    watch('after Nathaniel')
+    p.nav.refresh()                                                 # (the pass map still had the gate shut)
+    watch('after the refresh')
+    p.log('  the gate is open; the voucher kept: %s' % (not voucher(p)))
+    guard('inside the gate')
+    for who, name, words in TALK_ROUND:
+        guard('before %s' % name)
+        out = p.talk_to(who, words + ['bye'], name)
+        p.log('  %s: %s' % (name, [(k, t[-100:]) for k, t in (out or [])]))
+        watch('after %s' % name)
+
+YELLIN, SHERMAN, DUPREY = 26, 5, 25
+WRENCH, DRILL, DRILL_CART, DRILL_HEAD, CAVE_IN = 135, 440, 439, 441, 213
+SYRTIS = (199, 468)                     # outside the Syrtis Major mine: Yellin by the shack, the drill (194,470) and cart (194,468)
+SYRTIS_EXIT = (195, 113)                # the mine's way up (163, level 1) to (203,466)
+
+def morning(p, why):
+    """rest in the tent until sunrise when it is night (md_rest.md: 'Rest until sunrise?' before 7 or after 16), then
+    pass turns to 08:00, when the day's people are about"""
+    h = p.g.state['min'] // 60
+    if h < 8 or h >= 18:
+        if h >= 17 or h < 6: md_rest(p, 1.01, why, force=True)
+        for _ in range(200):
+            if 8 <= p.g.state['min'] // 60 < 18: break
+            p.key('space', 'wait for the morning')
+    p.log('  %s: %02d:%02d' % (why, p.g.state['min'] // 60, p.g.state['min'] % 60))
+
+def seg_syrtis(p, kw):
+    """Syrtis Major (md_walkthrough.md §1 syrtis): Yellin outside, his friends behind a cave-in in the mine. The drill
+    (440) out of its crate onto the drill cart (439), the wrench On it makes the drill's head (441: md_use.md §3w);
+    pushed straight (md_vehicles.md §1b, §2) onto the tile north of the mine entrance it goes down with the party
+    (md_levels.md §4), and in the mine it is pushed north up the track to the cave-in (213), which it drills away
+    (rule 39, md_use.md §3ai) a piece at a time. Sherman and Duprey, freed, and Yellin sign the voucher"""
+    arm(p)
+    if p.g.state['L'] == 0 and not drill_at(p):                     # (a restored game may be in the mine already)
+        p.walk(*SYRTIS); p.idle()
+        if p.foes(): p.fight(); p.idle()
+        morning(p, 'syrtis at dawn')
+        out = p.talk_to(YELLIN, ['cave', 'mine', 'dril', 'tool'], 'Yellin'); p.log('  Yellin: %s' % [(k, t[-90:]) for k, t in (out or [])])
+    if p.g.state['L'] == 0 and not drill_down(p): return
+    if not drill_through(p): return
+    p.nav.refresh()                                                 # (the cave in is gone: the route map is stale)
+    for who, name in ((SHERMAN, 'Sherman'), (DUPREY, 'Duprey')):
+        if p.g.state['L'] != 1: break
+        out = p.talk_to(who, ['name', 'sign'], name); p.log('  %s: %s' % (name, [(k, t[-90:]) for k, t in (out or [])]))
+    p.log('  party: %s' % [m['id'] for m in p.g.state['party']])
+    if p.g.state['L'] == 1 and not go_level(p, *SYRTIS_EXIT, 0, 'up out of the mine'): p.issue('route', 'syrtis: not out of the mine'); return
+    out = p.talk_to(YELLIN, ['sign'], 'Yellin'); p.log('  Yellin: %s' % [(k, t[-120:]) for k, t in (out or [])])
+    v = voucher(p); p.log('  the voucher: %s' % v)
+
+CAVE_COL = 188                          # the cave-in tunnel (x 187-189) north of the crossing (188,99) on level 1
+CAVE_TOP = 81                           # the cave-in fills y 82-86; Sherman (187,77) and Duprey (189,78) beyond
+
+def drill_through(p):
+    """the drill's head pushed from (195,111) north to the hall (y 98), west to the cave-in tunnel (x 188) and north
+    up it; a step refused means a cave in (213) in front: U)se the head (rule 39, md_use.md §3ai) drills it away"""
+    def step(d):
+        st = p.key(d, 'push'); p.log('  step %s: at %s, the drill %s %r' % (d, p.nav.pos(), drill_at(p), st['msg'][-50:])); return st
+    d = drill_at(p)
+    if not d: p.issue('route', 'syrtis: no drill in the mine'); return False
+    if d[0] == 195:
+        p.walk(195, d[1] + 1); p.idle()
+        while drill_at(p) and drill_at(p)[1] > 98:
+            y0 = drill_at(p)[1]; step('up')
+            if drill_at(p)[1] == y0: p.issue('route', 'syrtis: the drill stuck at %s' % (drill_at(p),)); return False
+        p.walk(196, 99); p.walk(196, 98); p.idle()
+        while drill_at(p) and drill_at(p)[0] > CAVE_COL:
+            x0 = drill_at(p)[0]; step('left')
+            if drill_at(p)[0] == x0: p.issue('route', 'syrtis: the drill stuck at %s' % (drill_at(p),)); return False
+    d = drill_at(p)
+    if d[0] != CAVE_COL: p.issue('route', 'syrtis: the drill not in the cave-in tunnel: %s' % (d,)); return False
+    if p.nav.pos() == (CAVE_COL + 1, d[1]):                          # just pushed it west: round it by hand (a walk
+        p.key('down', 'round the drill'); p.key('left', 'below it')  # would push it on)
+    elif p.nav.pos() != (CAVE_COL, d[1] + 1): p.walk(CAVE_COL, d[1] + 1); p.idle()
+    reach = lambda d: {(d[0] + i, d[1] - 1 + j) for i in (0, 1) for j in (0, 1)}   # a cave in is 2x2: its parts reach west and north
+    ahead = lambda d: [o for o in p.g.objects()[0] if o['obj'] == CAVE_IN and (o['x'], o['y']) in reach(d)]
+    for _ in range(40):
+        d = drill_at(p)
+        if d[1] <= CAVE_TOP: break
+        step('up')
+        if drill_at(p) != d: continue
+        if not ahead(d): p.issue('route', 'syrtis: the drill stuck at %s' % (d,)); return False
+        st = p.act('u', 'up', 'the drill'); p.log('  drill at %s: %r' % (d, st['msg'][-60:])); p.idle()
+    p.log('  the cave-in: %s left' % sorted((o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == CAVE_IN))
+    return drill_at(p)[1] <= CAVE_TOP
+
+def drill_at(p):
+    """(x, y, frame) of the drill's head in view, or None"""
+    d = [o for o in p.g.objects()[0] if o['obj'] == DRILL_HEAD]
+    return (d[0]['x'], d[0]['y'], d[0]['fr']) if d else None
+
+ODIR = {(1, 0): 'right', (-1, 0): 'left', (0, 1): 'down', (0, -1): 'up'}
+
+def drill_to(p, goal, tries=40):
+    """M)ove the drill's head (441) a tile at a time to goal, by a path round the people standing about (md_move.md:
+    M)ove takes a thing beside the mover one tile in any direction; md_vehicles.md §1c says where the head may stand):
+    the path is planned over the tiles a person may walk on, and a tile the head is refused is kept out of the next
+    plan"""
+    bad = set()
+    for _ in range(tries):
+        d = drill_at(p)
+        if not d or d[:2] == goal: return d
+        people = {(a['x'], a['y']) for a in p.g.actors()} | {p.nav.pos()}
+        ok = lambda t: t == goal or (t not in bad and t not in people and p.nav.cost(*t) is not None)
+        prev = {d[:2]: None}; q = [d[:2]]
+        while q and goal not in prev:
+            c = q.pop(0)
+            for v in ODIR:
+                t = (c[0] + v[0], c[1] + v[1])
+                if t not in prev and abs(t[0] - goal[0]) + abs(t[1] - goal[1]) <= 16 and ok(t): prev[t] = c; q.append(t)
+        if goal not in prev: p.log('  drill to %s: no way from %s (refused %s)' % (goal, d[:2], sorted(bad))); return d
+        t = goal
+        while prev[t] != d[:2]: t = prev[t]
+        v = (t[0] - d[0], t[1] - d[1]); px, py = p.nav.pos()
+        spots = [(d[0] + a, d[1] + b) for (a, b) in VDIR if (d[0] + a, d[1] + b) not in (t,) and (d[0] + a, d[1] + b) not in people | {(px, py)}]
+        spots = [s_ for s_ in spots if p.nav.cost(*s_) is not None]
+        if max(abs(px - d[0]), abs(py - d[1])) != 1 or (px, py) == t:
+            spots.sort(key=lambda s_: max(abs(s_[0] - px), abs(s_[1] - py)))
+            for s_ in spots:
+                try: p.walk(*s_); break
+                except NavError: continue
+            p.idle(); px, py = p.nav.pos()
+        if (d[0] - px, d[1] - py) not in VDIR: p.log('  drill: not beside it (%d,%d), it at %s' % (px, py, d[:2])); bad.add(t); continue
+        st = p.act('m', VDIR[(d[0] - px, d[1] - py)], 'the drill'); st = p.key(ODIR[v], 'to'); p.idle()
+        d1 = drill_at(p)
+        p.log('  drill %s -> %s: %s %r' % (d[:2], ODIR[v], d1 and d1[:2], st['msg'][-40:]))
+        if not d1 or d1[:2] == d[:2]: bad.add(t)
+    return drill_at(p)
+
+def drill_down(p):
+    """the drill built and taken into the Syrtis mine (md_use.md §3a, §3w; md_vehicles.md §1c, §2; md_levels.md §4):
+    the party waits off the way while the Avatar alone takes the oil off the drill's crate (194,470), opens it (the
+    drill comes out), moves the drill north onto the cart (194,468) and turns the wrench on it. The head is moved
+    out of the shack (its door is (198,469)) with M)ove, walked east to the track and north up it; in party mode
+    the last step north onto the entrance (203,465) pushes it onto (203,464) and takes it down to (195,111)"""
+    def act(v, d, d2=None, what=''):
+        st = p.act(v, d, what or v); st = p.key(d2, 'to') if d2 else st
+        p.log('  %s %s%s: at %s %r' % (v, d, (' ' + d2) if d2 else '', p.nav.pos(), st['msg'][-60:])); p.idle(); return st
+    def step(d):
+        d0 = drill_at(p); st = p.key(d, 'push'); d1 = drill_at(p)
+        p.log('  step %s: at %s, the drill %s %r' % (d, p.nav.pos(), d1, st['msg'][-40:]))
+        for w in range(12):
+            if not (d0 and d1 and d0[:2] == d1[:2]): break                # refused: what stands where it would go
+            dx, dy = {'right': (1, 0), 'left': (-1, 0), 'up': (0, -1), 'down': (0, 1)}[d]; t = (d0[0] + dx, d0[1] + dy)
+            who = [(a['id'], a.get('obj'), a['hp']) for a in p.g.actors() if (a['x'], a['y']) == t]
+            if w == 0: p.log('    ahead %s: things %s, people %s' % (t, [(o['obj'], o['fr'], o.get('name', '')) for o in p.g.objects()[0] if (o['x'], o['y']) == t], who))
+            if not who: break                                       # (a person walks on: Yellin about his post; wait a turn)
+            p.key('space', 'wait for %s to step aside' % (who,)); st = p.key(d, 'push'); d1 = drill_at(p)
+            if d1 and d1[:2] != d0[:2]: p.log('  step %s after %d waits: at %s, the drill %s' % (d, w + 1, p.nav.pos(), d1))
+        return st
+    p.walk(207, 472); p.idle()
+    p.key('1', 'the Avatar alone'); p.walk(195, 469); p.idle()
+    if not drill_at(p):
+        pile = lambda: [o['obj'] for o in p.g.objects()[0] if (o['x'], o['y']) == (194, 470)]
+        for _ in range(3):
+            if not pile() or pile()[-1] in (284, DRILL): break
+            act('g', 'downleft', what='take what lies on the crate')
+        if DRILL not in pile() and not any(o['obj'] == DRILL for o in p.g.objects()[0]): act('u', 'downleft', what='open the crate')
+        act('m', 'downleft', 'up', 'the drill north'); act('m', 'left', 'up', 'the drill onto the cart')
+        take_out(p, WRENCH, 'the wrench out of its bag')
+        st = tool_on(p, WRENCH, 194, 468, 'the wrench on the drill')
+        if not drill_at(p): p.issue('route', 'syrtis: no drill head (%r)' % (st and st['msg'][-60:])); return False
+    for o, xy in ((273, (196, 468)), (327, (197, 468))):             # the hammer and the pick lie on its way out: taken
+        if on_tile(p, *xy, o): take(p, *xy, o)
+    p.walk(195, 469); p.idle()
+    act('m', 'upleft', 'right'); act('m', 'up', 'right'); p.key('right', 'beside it'); act('m', 'up', 'right'); act('m', 'upright', 'down')
+    drill_to(p, (203, 467))                                         # out of the door, round whoever stands about (Yellin at his post)
+    d = drill_at(p)
+    if d and d[:2] == (203, 467):
+        p.walk(203, 468); p.idle()
+        st = p.key('0', 'party mode'); p.log('  party: %r' % st['msg'][-30:])
+        for _ in range(3):
+            if p.g.state['L'] == 1: break
+            step('up')
+    d = drill_at(p); ok = p.g.state['L'] == 1 and d and d[:2] == (195, 111)
+    if not ok: p.issue('route', 'syrtis: the drill did not go down: L%d at %s, the drill %s' % (p.g.state['L'], p.nav.pos(), d))
+    return ok
+
+# ---- the power plant (md_walkthrough.md §1 power; md_power.md) ------------------------------------
+PLANT_DOWN, PLANT_UP = (952, 451), (11, 96)            # the plant's west stairs (180 q19 at (952,452) -> (10,96) L5; up by the 178 at (11,97)):
+TOWERS_DOWN, TOWERS_UP = (989, 476), (93, 176)         # the upper row of the stairs' four tiles moves the party (md_levels.md §1); the east
+                                                       # stairs, by the towers (180 q21 at (989,477) / 178 q22 at (93,177))
+TORN_BELT, BELT, ROLLERS, FURNACE, COAL_PILE, SPOOL, TOWER_TOP, PLIERS = 143, 144, 192, 233, 444, 199, 201, 53
+TRIPPET, COKER, STOKER = 53, 112, 113
+TORN_AT, ROLLER_AT, SPOOL_AT, BELT_MIDDLE = (38, 99), (30, 99), (78, 97), (45, 97)
+FURNACES = ((58, 88), (60, 88), (62, 88), (64, 88))
+OXIUM_BINS = ((74, 89), (77, 89), (74, 92))             # the oxium vault east of Stoker's chamber (rule 50)
+TOWER_TOPS = ((982, 476), (994, 476), (982, 472))       # tower top (201) tiles with no cable on them, by the plant's east stairs
+
+def walk_to(p, x, y, what, **kw):
+    """p.walk, and when there is no route, the nearest tile the party can reach is told (and an issue): True if it got there"""
+    try: p.walk(x, y, **kw); p.idle(); return True
+    except NavError as e: p.issue('route', '%s: %s; %s' % (what, e, reach_report(p, x, y))); return False
+
+def dev_steps(p):
+    """(dev) MD_STEPS='x,y:key,key,...': walk to (x,y), then each key, logging where the Avatar stands and the line"""
+    at, keys = os.environ.get('MD_STEPS', '').split(':')
+    x, y = (int(v) for v in at.split(','))
+    if p.nav.pos() != (x, y): p.walk(x, y); p.idle()
+    p.log('  at %s' % (p.nav.pos(),))
+    for k in keys.split(','):
+        st = p.key(k, k); p.log('  %s: at %s %r; objects here %s' % (k, p.nav.pos(), st['msg'][-50:],
+              [(o['obj'], o['fr']) for o in p.g.objects()[0] if (o['x'], o['y']) == p.nav.pos()]))
+
+def door_test(p):
+    """(dev) the vault's south door (76,100): come up to it, pass a turn, step on"""
+    at = lambda: [(o['obj'], o['fr'], o.get('q')) for o in p.g.objects()[0] if (o['x'], o['y']) == (76, 100)]
+    p.walk(76, 102); p.idle(); p.log('  at %s: door %s, 115 %s' % (p.nav.pos(), at(), p.g.flags().get(115)))
+    st = p.key('up', 'to beside the door'); p.log('  at %s: door %s msg %r' % (p.nav.pos(), at(), st['msg'][-40:]))
+    st = p.key('space', 'a turn'); p.log('  at %s: door %s msg %r' % (p.nav.pos(), at(), st['msg'][-40:]))
+    st = p.key('up', 'onto the door'); p.log('  at %s: door %s msg %r' % (p.nav.pos(), at(), st['msg'][-40:]))
+    st = p.key('up', 'through'); p.log('  at %s: door %s msg %r' % (p.nav.pos(), at(), st['msg'][-40:]))
+
+def area_map(p, x0, y0, x1, y1):
+    """(dev) the nav's view of an area: # shut, D a door object, @ the party, A an actor, o a thing, . open; reached tiles lower case"""
+    from nav import DIRV
+    sx, sy = p.nav.pos(); seen = {(sx, sy)}; q = [(sx, sy)]; S = p.nav.span
+    for cx, cy in q:
+        if len(q) > 20000: break
+        for dx, dy in DIRV.values():
+            n = ((cx + dx) % S, (cy + dy) % S)
+            if n not in seen and p.nav.cost(*n) is not None and p.nav.step_ok(cx, cy, *n): seen.add(n); q.append(n)
+    objs = {}
+    for o in p.g.objects()[0]: objs.setdefault((o['x'], o['y']), []).append(o['obj'])
+    acts = {(a['x'], a['y']) for a in p.g.actors()}
+    rows = []
+    for yy in range(y0, y1 + 1):
+        r = ''
+        for xx in range(x0, x1 + 1):
+            t = (xx, yy); ob = objs.get(t, [])
+            c = '@' if t == (sx, sy) else 'A' if t in acts else 'D' if any(o in (179, 227, 152, 222, 421) for o in ob) else '#' if p.nav.cost(*t) is None else 'o' if ob else '.'
+            r += c if t not in seen or c in '@AD#' else ('r' if c == '.' else c.lower())
+        rows.append('%3d %s' % (yy, r))
+    p.log('  area %d-%d x %d-%d (. open, r reached, # shut, D door, A actor, o thing):\n%s' % (x0, x1, y0, y1, '\n'.join(rows)))
+    if os.environ.get('MD_PM'): p.log('  pm: %s' % [(t, p.nav.pm[t[1] * p.nav.span + t[0]], p.nav.cost(*t), (p.nav.level,) + t in p.nav.avoid) for t in (tuple(int(v) for v in q.split(',')) for q in os.environ['MD_PM'].split(';'))])
+    if os.environ.get('MD_ROUTE'):
+        p.nav.diag = 20; px, py = p.nav.pos()
+        for q in os.environ['MD_ROUTE'].split(';'):
+            t = tuple(int(v) for v in q.split(',')); r = p.nav.route(px, py, {t})
+            p.log('  route to %s: %s' % (t, r and (len(r), r[:6])))
+    p.log('  the nav\'s doors there: %s' % sorted((t, fr, p.nav.cost(*t), p.nav.pm[t[1] * p.nav.span + t[0]]) for t, fr in p.nav.doors.items() if x0 <= t[0] <= x1 and y0 <= t[1] <= y1))
+    for t, ob in sorted(objs.items()):
+        if x0 <= t[0] <= x1 and y0 <= t[1] <= y1 and any(o in (179, 227, 434, 226) for o in ob):
+            p.log('  door at %s: %s' % (t, [(o['obj'], o['fr'], o.get('q')) for o in p.g.objects()[0] if (o['x'], o['y']) == t]))
+
+def reach_report(p, x, y):
+    """(no route) how many tiles the party reaches, the one nearest (x,y), and the things about it"""
+    from nav import DIRV
+    sx, sy = p.nav.pos(); seen = {(sx, sy)}; q = [(sx, sy)]; S = p.nav.span
+    for cx, cy in q:
+        if len(q) > 20000: break
+        for dx, dy in DIRV.values():
+            n = ((cx + dx) % S, (cy + dy) % S)
+            if n not in seen and p.nav.cost(*n) is not None and p.nav.step_ok(cx, cy, *n): seen.add(n); q.append(n)
+    b = min(seen, key=lambda t: abs(t[0] - x) + abs(t[1] - y))
+    objs = [(o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if abs(o['x'] - b[0]) <= 2 and abs(o['y'] - b[1]) <= 2]
+    return '%d tiles reached, the nearest %s, things there %s' % (len(seen), b, objs)
+
+def flag(p, a, b):
+    """talk flag bits b (flags 0-7) of actor a: MD keeps the world's state there (md_power.md §1)"""
+    return bool(p.g.flags().get(a, (0, 0))[0] & b)
+
+def power_for_good(p): return flag(p, 115, 0x04) and not flag(p, 113, 0x08)
+
+def plant(p, down=PLANT_DOWN):
+    """down the plant's stairs (walked to first: the level change is stepped on from beside it), when on the
+    surface; an issue when it fails"""
+    if p.g.state['L'] == 5: return True
+    try: p.walk(down[0], down[1] + 3, near=2); p.idle()
+    except NavError as e: p.log('  to the plant: %s' % e)
+    ok = go_level(p, *down, 5, 'down into the power plant')
+    if not ok: p.issue('route', 'power: not down into the plant at %s' % (down,))
+    return ok
+
+def surface(p, up=PLANT_UP):
+    if p.g.state['L'] == 0: return True
+    try: p.walk(up[0], up[1] + 3, near=2); p.idle()
+    except NavError as e: p.log('  to the stairs up: %s; %s; shut by the moving %s' % (e, reach_report(p, up[0], up[1] + 3),
+                                  [(a['id'], a.get('obj'), a.get('name', ''), a['x'], a['y'], a.get('hostile'), a.get('wt')) for a in p.g.actors() if (a['x'], a['y']) in p.nav.moving]))
+    ok = go_level(p, *up, 0, 'up out of the power plant')
+    if not ok: p.issue('route', 'power: not up out of the plant at %s' % (up,))
+    return ok
+
+def pile_to_furnace(p, tries=8):
+    """a pile of coal shovelled into a furnace (rule 16, md_use.md §3ab): U)se's targets must be beside the shoveller
+    (md_use.md §2a), so the pile is first moved up beside a furnace, a hop at a time (rule 12: the pile to a free tile
+    beside the shoveller, up to two tiles on); True when the furnace took it"""
+    def free(t, objs, people): return t not in people and not any((o['x'], o['y']) == t for o in objs) and p.nav.cost(*t) is not None
+    for _ in range(tries):
+        objs, _ = p.g.objects(); people = {(a['x'], a['y']) for a in p.g.actors() if a['id'] != 1} 
+        furn = {(o['x'], o['y']) for o in objs if o['obj'] == FURNACE} or set(FURNACES)
+        piles = sorted(((o['x'], o['y']) for o in objs if o['obj'] == COAL_PILE), key=lambda t: min(max(abs(t[0] - f[0]), abs(t[1] - f[1])) for f in furn))
+        if not piles: p.log('  coal: no pile in view at %s' % (p.nav.pos(),)); return False
+        if all(t in people for t in piles): p.key('space', 'wait: someone on every pile'); continue   # (U)se's crosshair names who stands there)
+        P = next(t for t in piles if t not in people); near = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1])) == 1
+        prev = {P: None}; q = [P]; end = None                  # hops of the pile: P -> Q with a free stand S beside both
+        while q and not end:
+            c = q.pop(0)
+            for S in ((c[0] + a, c[1] + b) for (a, b) in VDIR):
+                if not free(S, objs, people) and S != p.nav.pos(): continue
+                F = next((f for f in furn if near(S, f)), None)
+                if F: end = (c, S, F); break
+                for Q in ((S[0] + a, S[1] + b) for (a, b) in VDIR):
+                    if Q in prev or Q == S or not free(Q, objs, people) or not near(S, Q): continue
+                    if max(abs(Q[0] - P[0]), abs(Q[1] - P[1])) > 12: continue
+                    prev[Q] = (c, S); q.append(Q)
+        if not end:
+            rows = []
+            for yy in range(87, 98):
+                rows.append(''.join('F' if (xx, yy) in furn else 'P' if (xx, yy) in piles else 'p' if (xx, yy) in people else '@' if (xx, yy) == p.nav.pos()
+                                    else '#' if p.nav.cost(xx, yy) is None else 'o' if any((o['x'], o['y']) == (xx, yy) for o in objs) else '.' for xx in range(54, 69)))
+            p.log('  coal: no way from %s to a furnace %s; x 54-68, y 87-97 (F furnace P pile p person # shut o thing):\n      %s' % (P, sorted(furn), '\n      '.join(rows)))
+            return False
+        c, S, F = end; hops = []
+        while prev[c]: hops.append((prev[c][0], prev[c][1], c)); c = prev[c][0]
+        hops.reverse()
+        frm, S, to = (hops[0] if hops else (end[0], end[1], end[2]))
+        try: p.walk(*S)
+        except NavError as e: p.log('  coal: no walk to %s: %s' % (S, e)); return False
+        p.idle(); px, py = p.nav.pos()
+        if (frm[0] - px, frm[1] - py) not in VDIR or (to[0] - px, to[1] - py) not in VDIR: p.log('  coal: at %s, not beside %s and %s' % ((px, py), frm, to)); continue
+        occ = {(a['x'], a['y']) for a in p.g.actors() if a['id'] != 1}        # the plant's workers walk about: again, just before
+        if frm in occ or (to in occ and to not in furn): p.key('space', 'wait: someone on the pile or where it goes'); continue
+        st = p.use_pack(SHOVEL)
+        if not st or not asks_on(st): p.log('  coal: the shovel %r' % (st and st['msg'][-60:])); p.idle(); return False
+        st = p.at(VDIR[(frm[0] - px, frm[1] - py)], 'on the coal')
+        if st.get('verb') == 'X': st = p.at(VDIR[(to[0] - px, to[1] - py)], 'to')
+        p.log('  coal %s -> %s from %s: %r' % (frm, to, (px, py), st['msg'][-70:])); p.idle()
+        if not hops: return flag(p, 115, 0x04)
+    return False
+
+COAL_PARK = (66, 90)                                    # the furnace corridor's east end: off the 2-tile gap at (60-61, 92) between
+                                                        # the piles below and the furnaces (Coker works the pile at (59,92))
+
+def coal_alone(p):
+    """the party parked at the corridor's east end, then the Avatar alone (solo: the others stand where they are,
+    out of the gap a pile must pass) shovels a pile into a furnace; party mode again after"""
+    try: p.walk(*COAL_PARK, near=1); p.idle()
+    except NavError as e: p.log('  coal: to the corridor end: %s' % e)
+    st = p.key('1', 'the Avatar alone'); p.solo = 'Solo' in st['msg']; p.log('  coal: solo %r' % st['msg'][-30:])
+    try: return pile_to_furnace(p)
+    finally:
+        st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']
+        if p.solo: p.issue('party', 'party mode refused after the coal: %r' % st['msg'][-40:])
+        p.nav.refresh()
+
+def oxium_bins(p, want=60):
+    """oxium from the bins of the vault east of Stoker's chamber (rule 50: twenty blobs a use), shared out"""
+    for x, y in OXIUM_BINS:
+        for _ in range(3):
+            if count(p, OXIUM) >= want: break
+            try: p.walk(x, y, adj=True)
+            except NavError as e: p.log('  oxium bin (%d,%d): %s; %s' % (x, y, e, reach_report(p, x, y))); break
+            px, py = p.nav.pos(); d = VDIR.get((x - px, y - py))
+            if not d: break
+            st = p.act('u', d, 'the oxium bin'); p.log('  oxium bin: %r' % st['msg'][-60:]); p.idle()
+            if 'handfuls' not in st['msg']: break
+    p.log('  oxium carried: %d' % count(p, OXIUM)); share(p, OXIUM, 10, 'oxium')
+
+SOUTH_WAY = ((945, 505), (880, 507), (820, 507), (760, 505), (712, 503))   # the plant <-> Olympus's south gate, ~30 tiles south of
+                                                       # the egg field at (817-839, 420-473) (md_eggs.md §2: eggs hatch in a 40x40
+                                                       # window round the party; jumping beans box a party in that cannot be hurt)
+
+def by_the_south(p, to_olympus=True):
+    """walk between the plant and Olympus round the south of the egg field (a leg that fails is logged and skipped)"""
+    for w in (SOUTH_WAY if to_olympus else SOUTH_WAY[::-1]):
+        x, y = p.nav.pos()
+        if to_olympus and x <= w[0] or not to_olympus and x >= w[0]: continue      # already past it
+        if not walk_to(p, w[0], w[1], 'the south way to %s' % (w,), near=3): p.log('  the south way: %s skipped' % (w,))
+
+def seg_power(p, kw):
+    """the power plant (md_walkthrough.md §1 power): the torn belt (143) from the plant to Trippet at Olympus, who
+    mends it (144); laid on the bare rollers (rule 46) it makes Coker's coal reach Stoker. A pile of coal shovelled into
+    a cold furnace (rule 16) runs the power on the coal only (it stops 1 turn in 7: md_power.md §2f), and the first
+    coal Stoker stokes from the repaired belt puts the underground power on for good (md_ai.md §11d). Then the cable
+    spool (199) to the towers: the Avatar, in rubber gloves, U)ses the pliers On it To a tower top (rule 8, §3z):
+    the surface power"""
+    arm(p)
+    lh = next((r['id'] for r in p.g.ready if r['obj'] in (LANTERN, LIT_LANTERN)), None)       # by day: all the lamp oil to the lantern's
+    if lh and count(p, LAMP_OIL) > count(p, LAMP_OIL, lh): give_to(p, LAMP_OIL, lh); p.idle()   # holder, for every relighting below
+    if not flag(p, 114, 0x04) and not count(p, BELT):
+        if not count(p, TORN_BELT):
+            if not plant(p) or not walk_to(p, *TORN_AT, 'power: to the torn belt', adj=True): return
+            take(p, *TORN_AT, TORN_BELT)
+            if not count(p, TORN_BELT): p.issue('route', 'power: no torn belt at %s' % (TORN_AT,)); return
+        if not surface(p): return
+        by_the_south(p)
+        morning(p, 'Trippet by day')
+        out = p.talk_to(TRIPPET, ['fix', 'bye'], 'Trippet'); p.log('  Trippet: %s' % [(k, t[-160:]) for k, t in (out or [])]); p.idle()
+        if not count(p, BELT): p.issue('route', 'power: Trippet did not mend the belt'); return
+    if power_for_good(p) and count(p, SPOOL): return towers(p)       # (from a checkpoint on: the plant is done)
+    if not plant(p): return
+    if not flag(p, 114, 0x04):
+        st = tool_on(p, BELT, *ROLLER_AT, 'the belt on the rollers'); p.idle()
+        if not flag(p, 114, 0x04): p.issue('route', 'power: the belt not laid (%r)' % (st and st['msg'][-60:])); return
+        checkpoint(p, p.g.hd, p.g.out, 'powerbelt')                                  # (dev: --from powerbelt power goes on from here)
+    for k in range(12):
+        if power_for_good(p): break
+        if not flag(p, 115, 0x04) and not coal_alone(p): p.issue('route', 'power: no coal into a furnace'); return
+        for t in range(60):                                     # by the furnaces the belt to Stoker (y 99, x 40-61) is in the conveyor's
+            if power_for_good(p) or not flag(p, 115, 0x04): break   # 40x40 area (md_power.md §2f): pass while it runs (1 turn in 7 it stops)
+            p.key('space', 'the coal along the belt')
+        lumps = sorted((o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == 447)
+        st = next(((a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] == STOKER), None)
+        p.log('  coal run %d: on %s, coal only %s, after %d turns; lumps %s, Stoker %s' % (k + 1, flag(p, 115, 0x04), flag(p, 113, 0x08), t, lumps, st))
+    if not power_for_good(p): p.issue('route', 'power: never on for good'); return
+    p.log('  the underground power is on for good'); p.idle()
+    if not os.path.isdir(ckpt_dir(p.g.out, 'poweron')): checkpoint(p, p.g.hd, p.g.out, 'poweron')   # (dev)
+    oxium_bins(p)                                                   # the vault's automatic door (227 at (76,96)) opens with the power
+    if not count(p, SPOOL):
+        take(p, *SPOOL_AT, SPOOL)
+        if not count(p, SPOOL): p.issue('route', 'power: no cable spool'); return
+        if not os.path.isdir(ckpt_dir(p.g.out, 'powerspool')): checkpoint(p, p.g.hd, p.g.out, 'powerspool')   # (dev)
+    towers(p)
+
+def towers(p):
+    """the cable spool up the east stairs to the towers (rule 8, md_use.md §3z): the surface power"""
+    if not surface(p, TOWERS_UP): return
+    if not os.path.isdir(ckpt_dir(p.g.out, 'powertowers')): checkpoint(p, p.g.hd, p.g.out, 'powertowers')   # (dev)
+    if not any(r['obj'] == RUBBER_GLOVES for r in p.g.ready if r['id'] == 1):
+        unready(p, 1, range(33, 40), 'other gloves off')            # they fill the hands slot (md_combat.md §1)
+        ready(p, RUBBER_GLOVES, 1)
+    if count(p, PLIERS) and not any(r['obj'] == PLIERS and not r.get('in', 0) for r in p.g.objects()[1]): take_out(p, PLIERS, 'the pliers out of the bag')
+    if not any(r['obj'] == SPOOL and r.get('own', 1) == 1 and not r.get('in', 0) for r in p.g.objects()[1]): give_to(p, SPOOL, 1)
+    px, py = p.nav.pos()                                            # rule 8's target: a tower top (201) or a live cable (215, the
+    near = sorted({(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (TOWER_TOP, 215)},   # stoke turns the compound's
+                  key=lambda t: max(abs(t[0] - px), abs(t[1] - py)))                              # 214 into 215: md_ai.md §11d)
+    p.log('  tower tops and live cables near: %s' % near[:8])
+    for x, y in near + [t for t in TOWER_TOPS if t not in near]:   # the Avatar acts (another member only talks: §3z)
+        if flag(p, 115, 0x10): break
+        try: p.walk(x, y, adj=True)
+        except NavError as e: p.log('  tower (%d,%d): %s' % (x, y, e)); continue
+        p.idle(); px, py = p.nav.pos(); d = VDIR.get((x - px, y - py))
+        if not d: p.log('  tower (%d,%d): at %s, not beside it' % (x, y, (px, py))); continue
+        st = p.use_pack(PLIERS)
+        if not st or not asks_on(st): p.log('  the pliers: %r' % (st and st['msg'][-60:])); p.idle(); continue
+        row = next((r for r in p.g.objects()[1] if r['obj'] == SPOOL and r.get('own', 1) == 1 and not r.get('in', 0)), None)
+        st = p.display_pick(row) if row else None
+        if st and st.get('verb') == 'X': st = p.at(d, 'to the tower top')
+        p.log('  the pliers on the spool to the tower (%d,%d): %r' % (x, y, st and st['msg'][-90:])); p.idle()
+    if not flag(p, 115, 0x10): p.issue('route', 'power: no surface power'); return
+    p.log('  the surface power is on')
+
+def seg_gatecheck(p, kw):
+    """dev: Olympus' gate before and after a save and a load (does the save keep event 6's move?)"""
+    def gates(when):
+        p.walk(708, 498, near=1); p.idle()
+        p.log('  %s: gates %s' % (when, [(o['obj'], o['fr'], o['x'], o['y'], o['q']) for o in p.g.objects()[0] if o['obj'] == GATE]))
+    gates('before the save')
+    se.checkpoint(p, p.g.hd, p.g.out, 'gatetmp'); p.g.key('r', ctrl=True); p.key('1', 'slot 1'); st = p.key('ret', 'restore'); p.nav.refresh()
+    p.log('  restored: %r' % st['msg'][-40:]); gates('after the load')
+
 SEGS = dict(smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
-            cooter=seg_cooter, voucher=seg_voucher, oxium=lambda p, kw: get_oxium(p), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
+            cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
 def main():
@@ -637,18 +1187,48 @@ def main():
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
     p.tough = os.path.exists(os.path.join(hd, 'BOTTOUGH.TXT'))           # no member hurt: no rests or flights for wounds
     if p.tough: p.rest_if_hurt = lambda *a, **k: False
+    if os.environ.get('MD_WATCH_ACTOR'):                            # dev: report the key on which an actor disappears
+        wa = int(os.environ['MD_WATCH_ACTOR']); key0 = p.key; seen = [False]
+        def key_w(k, what=''):
+            st = key0(k, what); here = any(a['id'] == wa for a in p.g.actors())
+            if seen[0] and not here:
+                p.log('  WATCH: actor %d gone after %r (%s) at %s: msg %r; near %s' % (wa, k, what, p.nav.pos(), st['msg'][-200:],
+                      [(a['id'], a['x'], a['y'], a['hp']) for a in p.g.actors() if max(abs(a['x'] - p.nav.pos()[0]), abs(a['y'] - p.nav.pos()[1])) <= 6]))
+            seen[0] = here; return st
+        p.key = key_w; p.nav.keyfn = lambda k: p.key(k, 'walk')
+    if os.environ.get('MD_WATCH_FLAG'):                             # dev: report the key on which a talk flag comes on (e.g. 59:2)
+        fa, fb = (int(x, 0) for x in os.environ['MD_WATCH_FLAG'].split(':')); key1 = p.key; was = [None]
+        def key_f(k, what=''):
+            st = key1(k, what); on = bool(p.g.flags().get(fa, (0, 0))[0] & fb)
+            if was[0] is False and on:
+                p.log('  WATCH: flag %d&0x%02x on after %r (%s) at %s L%d %s: msg %r; actors 54/59 %s' % (fa, fb, k, what, p.nav.pos(), p.g.state['L'], p.g.state.get('time'),
+                      st['msg'][-300:], [(a['id'], a['x'], a['y'], a['hp']) for a in p.g.actors() if a['id'] in (54, 59)]))
+            was[0] = on; return st
+        p.key = key_f; p.nav.keyfn = lambda k: p.key(k, 'walk')
+    def protect():                                                  # Nathaniel (54) or Legrande (59) killed by anyone turns Olympus on the
+        x, y = p.nav.pos()                                          # party (md_combat.md §3j): foes within reach of them are fought, tough or not
+        return any(a['id'] in (54, 59) and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 12 for a in p.g.actors())
+    p.protect_fn = protect
     p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: md_hazards(p) if p.g.state.get('foes') else set()
     p.shun = None                                       # the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door)
     p.nav.moving_fn = lambda: walking_trees(p)
     p.walk_stop = (lambda s: False) if p.tough else (lambda s: md_night(p, s))   # tough: the night's cold hurts no one
     keep_party(p); p.mark_stale = True; p.nav.lazy = True; p.nav.avoid |= level_changes()
+    p.nav.diag = 20                                     # diagonals, dear: the way out of the towers' stairs house is one (987,476)
     p.heal_up = lambda frac=0.6, tries=8: md_heal(p, frac, tries)
     fight0 = p.fight
     def fighting(*a, **k):
         f0 = getattr(p, 'fighting', False); p.fighting = True
+        if not f0 and any(r['id'] == 1 and r['obj'] in AMMO for r in p.g.ready) and not loaded(p, 1):   # `Out of ammunition!`: rounds
+            supply(p)                                                                                      # from the others, else a blade
+            if not loaded(p, 1): blade(p, 1)
         try: return fight0(*a, **k)
         finally: p.fighting = f0
     p.fight = fighting
+    def out_of_ammo():
+        p.log('  the Avatar is out of rounds mid-fight'); supply(p)
+        if not loaded(p, 1) and not blade(p, 1): p.issue('combat', 'the Avatar has no rounds and no blade')
+    p.out_of_ammo = out_of_ammo
     if not p.tough: p.rest_if_hurt = lambda frac=0.5, hours=8: md_rest(p, frac)
     if p.tough: p.heal_up = lambda *a, **k: 1
     p.shoot_range = 5                                   # the rifle reaches 9 (md_combat.md §2): shoot what is on screen

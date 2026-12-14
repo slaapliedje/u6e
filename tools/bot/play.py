@@ -144,7 +144,24 @@ class Player:
             x, y = self.nav.pos(); d = (a['x'] - x, a['y'] - y)
             if max(abs(d[0]), abs(d[1])) <= r: return d
             try: self.walk(a['x'], a['y'], near=r, max_steps=400)          # fights whatever attacks on the way
-            except NavError as e: self.log('  approach %d: %s' % (aid, e)); return None
+            except NavError as e:
+                from nav import DIRV
+                sx, sy = self.nav.pos(); seen = {(sx, sy)}; q = [(sx, sy)]; S = self.nav.span
+                for cx, cy in q:
+                    if len(q) > 3000: break
+                    for ddx, ddy in DIRV.values():
+                        n = ((cx + ddx) % S, (cy + ddy) % S)
+                        if n not in seen and self.nav.cost(*n) is not None and self.nav.step_ok(cx, cy, *n): seen.add(n); q.append(n)
+                ring = {(sx + ddx, sy + ddy): (self.nav.cost(sx + ddx, sy + ddy) is not None, (sx + ddx, sy + ddy) in self.nav.moving)
+                        for ddx in (-1, 0, 1) for ddy in (-1, 0, 1) if ddx or ddy}
+                self.log('  approach %d: %s; %d tiles reachable; around us (open, moving) %s; they at %s' % (aid, e, len(seen), ring, (a['x'], a['y'])))
+                return None
+        a = self.actor(aid)
+        x, y = self.nav.pos()
+        hs = [(h['id'], h['x'], h['y'], h['hp'], self.g.state['k'] - getattr(self, 'unhurt', {}).get(h['id'], -999), self.approach_path(h) is not None)
+              for h in self.g.actors() if h['id'] != 1 and h.get('hostile') and h['hp'] > 0 and max(abs(h['x'] - x), abs(h['y'] - y)) <= 8]
+        self.log('  approach %d: still at %s, they at %s; foes %s; hostiles (id x y hp keys-since-unhurt path) %s' % (aid, (x, y), a and (a['x'], a['y']),
+                 [(f['id'], f['x'], f['y'], f['hp']) for f in self.foes()], hs))
         return None
 
     def say(self, word):
@@ -265,6 +282,12 @@ class Player:
         return done
 
     # ---- combat ------------------------------------------------------------------------------
+    def foes_why(self):
+        """(dev) every hostile within 8 tiles: id, x, y, hp, keys since marked unhurt, shunned, path to it"""
+        x, y = self.nav.pos(); shun = getattr(self, 'shun', None)
+        return [(h['id'], h['x'], h['y'], h['hp'], self.g.state['k'] - getattr(self, 'unhurt', {}).get(h['id'], -999), bool(shun and shun(h)), self.approach_path(h) is not None)
+                for h in self.g.actors() if h['id'] != 1 and h.get('hostile') and h['hp'] > 0 and max(abs(h['x'] - x), abs(h['y'] - y)) <= 8]
+
     def foes(self):
         """hostile actors alive within 8 tiles that the party can walk up to, nearest first (a foe
         behind rock, or across water, is not a fight)"""
@@ -289,7 +312,7 @@ class Player:
         loot = loot and getattr(self, 'loot_ok', True)                 # the quest's chapters carry no spoils (bot_walkthrough.md)
         before = {o['i'] for o in self.g.objects()[0]} if loot else None
         if not self.g.state['combat']: self.key('b', 'combat on')
-        stale = turns = misses = 0; seen = {}; msgs = []; hp0 = {p['id']: p['hp'] for p in self.g.state['party']}
+        stale = turns = misses = gone0 = 0; seen = {}; msgs = []; hp0 = {p['id']: p['hp'] for p in self.g.state['party']}
         self.log('  fight at (%d,%d) L%d: %s' % (self.g.state['X'], self.g.state['Y'], self.g.state['L'],
                  ', '.join('#%d tile %d hp %d/%d' % (a['id'], a['tile'], a['hp'], a['max']) for a in self.foes())))
         while turns < max_turns:
@@ -300,7 +323,9 @@ class Player:
             if not fs: break
             total = sum(a['hp'] for a in fs)                    # hp of the foes in reach
             prev = sum(seen.get(a['id'], a['hp']) for a in fs)
-            stale = stale + 1 if total >= prev else 0
+            gone = len(set(seen) - {a['id'] for a in fs})                 # foes that left the fight (killed): progress too, when
+            stale = stale + 1 if total >= prev and gone <= gone0 else 0     # fresh ones keep coming (an egg field's hatchlings)
+            gone0 = gone
             for a in fs: seen[a['id']] = a['hp']
             if stale >= 40:
                 who = ', '.join('%d@%d,%d hp%d' % (a['id'], a['x'], a['y'], a['hp']) for a in fs[:4])
@@ -323,6 +348,7 @@ class Player:
                 st = self.aim_fire(dx, dy, 'attack %d' % f['id'])
                 misses = misses + 1 if 'Missed' in st['msg'] else 0
                 if 'not' in st['msg'].lower() and 'implemented' in st['msg'].lower(): self.issue('combat', 'attack: %r' % st['msg'])
+                if 'Out of ammunition' in st['msg'] and getattr(self, 'out_of_ammo', None): self.out_of_ammo()   # (MD) rounds from the others, else a blade
             else:
                 path = self.approach_path(f)
                 step = (path[0][0] - x, path[0][1] - y) if path else None
@@ -560,6 +586,8 @@ class Player:
         ignore = 0; lv = self.g.state['L']                     # foes in view that cannot be reached
         stop = getattr(self, 'walk_stop', None)                # a game's own reason to break off and go on (MD: night falls, camp)
         broke = []
+        prot = getattr(self, 'protect_fn', None); tried = set(); waits = [0]       # a game's people to keep alive (MD: Nathaniel, Legrande): foes near them are fought
+        guard = lambda s: bool(prot and s['foes'] and tuple(sorted(a['id'] for a in self.foes())) not in tried and prot())
         def stopped(s):
             if stop is not None and stop(s): broke.append(1); return True
             return False
@@ -571,25 +599,40 @@ class Player:
             if getattr(self, 'tough', False): near = lambda: []           # BOTTOUGH.TXT: no member can be hurt, so none is in danger
             if getattr(self, 'flee', False): near = lambda: []             # getting out (up a ladder): wounds don't stop it
             blocker = lambda bx, by: not sneak and any(a.get('hostile') and a['hp'] > 0 and (a['x'], a['y']) == (bx, by) for a in self.g.actors())
-            try: st = self.nav.goto(tx, ty, on_step=lambda s: stopped(s) or (s['foes'] > ignore and not sneak) or (hit(s) and near()), on_block=blocker, **kw)
+            try: st = self.nav.goto(tx, ty, on_step=lambda s: stopped(s) or (s['foes'] > ignore and not sneak) or guard(s) or (hit(s) and near()), on_block=blocker, **kw)
             except NavError:
+                x0, y0 = self.nav.pos()                                  # boxed in by foes (a sneaking walk keeps their tiles shut): fight
+                box = [a for a in self.foes() if max(abs(a['x'] - x0), abs(a['y'] - y0)) <= 2]   # those beside us, once a group
+                bs = tuple(sorted(a['id'] for a in box))
+                if box and ('box',) + bs not in tried:
+                    tried.add(('box',) + bs); self.log('  boxed in at %s: fighting %s' % ((x0, y0), [(a['id'], a['x'], a['y']) for a in box]))
+                    self.fight(); self.heal_up(); continue
+                near2 = [a for a in self.g.actors() if a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - x0), abs(a['y'] - y0)) <= 2]
+                if near2 and waits[0] < 20:                              # still boxed in (nimble foes, missed; now walked past): they move about, so
+                    waits[0] += 1; self.key('space', 'wait for a way'); continue   # a turn at a time until a way opens
                 if not self.clear_chests(): raise
                 continue
+            if os.environ.get('BOT_WALKDBG'): self.log('  walk loop: at %s to (%d,%d) foes %d ignore %d broke %s msg %r' % (self.nav.pos(), tx, ty, self.g.state['foes'], ignore, broke, self.g.state['msg'][-60:]))
             if broke: broke.clear(); continue                            # (the game saw to it: walk on)
             if hit(self.g.state) and near():                             # under fire: heal and go on, or give up the walk
                 if not self.heal_up(): raise Danger('members %s near death, foes %d in view, no heal' % (near(), self.g.state['foes']))
                 continue
-            if self.g.state['foes'] > ignore and getattr(self, 'sneak', False):   # unseen (the invisibility ring): walk on, never strike
+            g = guard(self.g.state)                                      # (the people to keep alive outrank sneaking)
+            if self.g.state['foes'] > ignore and getattr(self, 'sneak', False) and not g:   # unseen (the invisibility ring): walk on, never strike
                 ignore = self.g.state['foes']; continue
-            if not getattr(self, 'sneak', False) and (self.g.state['foes'] > ignore or (self.g.state['foes'] and any(max(abs(a['x'] - self.nav.pos()[0]), abs(a['y'] - self.nav.pos()[1])) <= 1 for a in self.foes()))):
+            if (not getattr(self, 'sneak', False) or g) and (self.g.state['foes'] > ignore or g or (self.g.state['foes'] and any(max(abs(a['x'] - self.nav.pos()[0]), abs(a['y'] - self.nav.pos()[1])) <= 1 for a in self.foes()))):
                 fs = self.foes(); sig = sorted((a['id'], a['hp']) for a in fs)
+                if g: self.log('  guarding: foes %s' % [(a['id'], a['x'], a['y'], a['hp']) for a in fs])
+                tried.add(tuple(sorted(a['id'] for a in fs)))
                 if fs:
                     self.fight(); self.heal_up(); self.cure_up(); self.rest_if_hurt()
                     after = sorted((a['id'], a['hp']) for a in self.foes())
                     ignore = self.g.state['foes'] if after and after == sig else 0   # a fight that changed nothing: walk on past them
                     if getattr(self, 'pass_unhurt', False) and not after and all(a['hp'] >= h for i, h in sig for a in self.g.actors() if a['id'] == i):
                         self.unhurt.update({i: self.g.state['k'] for i, _ in sig}); ignore = self.g.state['foes']   # gone out of reach unhurt (a swimmer): walked past from now on
-                else: ignore = self.g.state['foes']
+                else:
+                    ignore = self.g.state['foes']
+                    if os.environ.get('BOT_WALKDBG'): self.log('  walk: foes left be: %s' % self.foes_why())
                 if self.g.state['L'] != lv: return self.g.state     # the walk took us to another level
                 continue
             if self.g.state['foes'] < ignore: ignore = self.g.state['foes']
@@ -608,7 +651,7 @@ class Player:
         st = self.g.state
         if not st.get('pf'): st = self.key('tab', 'the display')
         ids = [m['id'] for m in st['party']]
-        if own not in ids: return None
+        if own not in ids: self.log('  display_pick: holder %d not in the party %s' % (own, ids)); return None
         for _ in range(10):
             if st.get('sa') == own or st.get('sa') not in ids: break
             st = self.key('plus' if ids.index(own) > ids.index(st['sa']) else 'minus', 'the holder')
@@ -630,7 +673,10 @@ class Player:
     DOLL = ((0xc8, 0x10), (0xb0, 0x18), (0xe0, 0x28), (0xe0, 0x18), (0xb0, 0x38), (0xb0, 0x28), (0xe0, 0x38), (0xc8, 0x40))
     # the figure's places (@E slot order: head, neck, body, arm, arm2, hand, hand2, foot), SE's 8 px to the right
 
-    def doll_pick(self, who, slot, se=False):
+    MD_DOLL = ((208, 16), (184, 24), (232, 24), (184, 40), (232, 40), (184, 56), (232, 56), (208, 64))
+    # MD's places by the engine's slot (md_screen.md §4, GAME.EXE 0x21137): head, neck, body, main hand, off hand, gloves, legs, feet
+
+    def doll_pick(self, who, slot, se=False, md=False):
         """the display's crosshair onto a readied place of member who's figure and Enter (equipment.md §5: a verb armed,
         it acts on the readied thing); the crosshair steps 16 px from the first pack cell (0xf8,0x20) and picks at +4"""
         st = self.g.state
@@ -641,7 +687,7 @@ class Player:
             if st.get('sa') == who or st.get('sa') not in ids: break
             st = self.key('plus' if ids.index(who) > ids.index(st['sa']) else 'minus', 'the holder')
         if st.get('sa') != who: self.log('  doll: shows %s, not %d (pf %s inv %s)' % (st.get('sa'), who, st.get('pf'), st.get('inv'))); return None
-        sx, sy = self.DOLL[slot]; sx += 8 if se else 0
+        sx, sy = self.MD_DOLL[slot] if md else self.DOLL[slot]; sx += 8 if se and not md else 0
         tx = next(x for x in range(0xf8, 0xaf, -16) if sx <= x + 4 < sx + 16)
         ty = next(y for y in range(0x00, 0x60, 16) if sy <= y + 4 < sy + 16)
         for _ in range(20):

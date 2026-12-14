@@ -40,8 +40,9 @@ def peace(p):
 def checkpoint(p, hd, out, name):
     """run.checkpoint, made sure: a stray key ('1' with the slot page not open puts the Avatar alone) is undone and
     the save tried again; an issue if it never says saved"""
-    p.idle(); peace(p)
+    p.idle()
     for t in range(3):
+        peace(p)                                        # (each try: a foe's blow while waiting puts it back on)
         _checkpoint(p, hd, out, name); msg = p.g.state['msg']
         if 'saved' in msg.lower(): return True
         if 'Solo' in msg: p.key('0', 'party mode')
@@ -336,7 +337,8 @@ def keep_party(p):
             path = p.nav.route(x, y, goal) if goal else None
             if not path or len(path) <= leg: break
             wx, wy = path[leg - 1]
-            orig(wx, wy)
+            orig(wx, wy, near=1)                                            # (beside the leg's end will do: a creature that never
+                                                                            # moved stood on one on MD's walk to Olympus, (660,368))
             nx, ny = p.nav.pos()
             if p.g.state['L'] != lv or max(abs(nx - wx), abs(ny - wy)) > 3: return p.g.state      # a level change or a jump ends it
             if backs >= 12: leg = LEG; continue
@@ -688,9 +690,9 @@ def give_one(p, obj_n, src, who):
     """M)ove one obj_n from member src's pack to member who (equipment.md §5 M)ove: the display's crosshair on it,
     Enter, 1 for a stack, the crosshair on the holder, Enter)"""
     rows = [r for r in p.g.objects()[1] if r['obj'] == obj_n and r.get('own', 1) == src and not r.get('in', 0)]
-    if not rows: return False
+    if not rows: p.log('  give %d: none loose with %d' % (obj_n, src)); return False
     p.idle(); p.key('m', 'move'); st = p.display_pick(rows[0])
-    if st is None: p.idle(); return False
+    if st is None: p.log('  give %d from %d: not picked' % (obj_n, src)); p.idle(); return False
     if 'How many' in st['msg']: p.g.type('1')
     st = p.aim_at(who, 'to the holder'); p.idle()
     p.log('  %s from %d to %d: %r' % (rows[0].get('name', obj_n), src, who, st['msg'][-40:]))

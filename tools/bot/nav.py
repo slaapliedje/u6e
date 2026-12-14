@@ -16,10 +16,11 @@ class NavError(Exception): pass
 class Nav:
     def __init__(self, game, log=print):
         self.g, self.log = game, log
-        self.level = None; self.temp = {}; self.denied = set(); self.avoid = set(); self.goal_tile = None
+        self.level = None; self.temp = {}; self.denied = set(); self.told = set(); self.avoid = set(); self.goal_tile = None
         self.moving = set(); self.moving_fn = None                  # things that walk and block (MD's walking trees): shut, read again each plan
         self.hazard = set(); self.hazard_fn = None                  # tiles near a foe to keep away from (costly, not shut)    # tiles a guard refuses ("Passage denied!") stay shut
         self.keyfn = game.key                                  # Player routes it through its checks
+        self.diag = 0                                          # (MD) a diagonal step's extra cost, 0 = none: U6's corner rule
 
     def refresh_if_stale(self, secs=60):
         """refresh unless the last dump is under secs old on this level, in a game that asks for it (SE's and MD's bots:
@@ -72,6 +73,10 @@ class Nav:
         """the step's own test (SE's open edges); a door is the door's matter"""
         d = ((nx - x + self.span // 2) % self.span - self.span // 2, (ny - y + self.span // 2) % self.span - self.span // 2)
         if d in DBIT:                                               # a diagonal (SE): never through a door
+            if self.edges is None and self.diag:                    # (MD) U6's rule: one of the two tiles beside it open (movement_turns.md §4)
+                S = self.span; a, b = (nx, y), (x, ny)
+                op = lambda t: (self.doors[t] < 4) if t in self.doors else bool(self.pm[t[1] * S + t[0]] & 1)
+                return (nx, ny) not in self.doors and (x, y) not in self.doors and (op(a) or op(b))
             return self.edges is not None and (nx, ny) not in self.doors and (x, y) not in self.doors and bool(self.edges[y * self.span + x] & DBIT[d])
         if self.edges is None or (nx, ny) in self.doors: return True
         return bool(self.edges[y * self.span + x] & EBIT[d])
@@ -93,11 +98,11 @@ class Nav:
             n += 1
             if n > limit: break
             if gc > best.get((x, y), 1 << 30): continue
-            for dx, dy in (list(DIRV.values()) + list(DBIT) if self.edges is not None else DIRV.values()):
+            for dx, dy in (list(DIRV.values()) + list(DBIT) if self.edges is not None or self.diag else DIRV.values()):
                 nx, ny = (x + dx) % S, (y + dy) % S
                 c = self.cost(nx, ny, keys)
                 if c is None or not self.step_ok(x, y, nx, ny): continue
-                if dx and dy: c += 3                                # a diagonal (SE's stepping stones): dearer than two straight steps
+                if dx and dy: c += self.diag or 3                   # a diagonal (SE's stepping stones; MD's, only where nothing straight goes)
                 ng = gc + (c or 1)
                 if ng < best.get((nx, ny), 1 << 30):
                     best[(nx, ny)] = ng; came[(nx, ny)] = (x, y)
@@ -186,6 +191,11 @@ class Nav:
                     self.denied.add((self.level, nx, ny)); self.log('  (%d,%d): %r, keeping off it' % (nx, ny, st['msg'][-40:])); break
                 self.log('  step %s (%d,%d)->(%d,%d) failed: at (%d,%d) pm=%d door=%s msg=%r' % (d, x, y, nx, ny, st['X'], st['Y'],
                          self.pm[ny * self.span + nx], self.doors.get((nx, ny)), st['msg'][:60]))
+                if fails == 3 and (nx, ny) not in self.told:              # what stands there (once a tile): the map says passable
+                    self.told.add((nx, ny))
+                    self.log('    on (%d,%d): things %s, people %s' % (nx, ny,
+                             [(o['obj'], o['fr'], o.get('name', '')) for o in self.g.objects()[0] if (o['x'], o['y']) == (nx, ny)],
+                             [(a['id'], a.get('obj'), a.get('fr')) for a in self.g.actors() if (a['x'], a['y']) == (nx, ny)]))
                 if not refreshed and any((a['x'], a['y']) == (nx, ny) for a in self.g.actors()):
                     refreshed = None                                    # someone stands there: wait, then go round (a fresh pass map, minutes on SE's surface, would not help)
                     if fails <= 2: self.keyfn('space'); break
