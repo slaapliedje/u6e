@@ -70,6 +70,7 @@ def tool_on(p, tool, x, y, what):
     return st                                                    #  'To -' question, which the caller answers)
 
 HOLDERS = (80, 83, 85, 86, 87, 89, 104, 284, 304)       # bags, chests, trunks, crates, the open barrel (md_use.md §3a)
+ROOFS = (186,)                                           # the greenhouse's glass roof lies over its piles
 
 def take(p, x, y, obj_n, tries=10):
     """G)et obj_n from the pile at (x,y): G)et takes the pile's top (objblk.md "Stacks"), so a thing above it that is not
@@ -79,7 +80,7 @@ def take(p, x, y, obj_n, tries=10):
     for _ in range(tries):
         p.walk(x, y, adj=True); px, py = p.nav.pos(); d = VDIR.get((x - px, y - py))
         if not d: p.log('  take %d: not beside (%d,%d)' % (obj_n, x, y)); continue
-        pile = [o for o in p.g.objects()[0] if (o['x'], o['y']) == (x, y)]
+        pile = [o for o in p.g.objects()[0] if (o['x'], o['y']) == (x, y) and o['obj'] not in ROOFS]   # (G)et steps past a roof)
         if not any(o['obj'] == obj_n for o in pile): p.log('  take %d: none at (%d,%d)' % (obj_n, x, y)); return False
         top = pile[-1]
         if top['obj'] == obj_n or top['obj'] in HOLDERS:
@@ -490,27 +491,33 @@ def level_changes():
         else: tiles.add((z, x, y))
     return tiles
 
-def go_level(p, x, y, lv, what):
-    """walk onto the level change at (x,y), in party mode (md_levels.md §1): True when the party is on level lv"""
+def go_level(p, x, y, lv, what, there=None):
+    """walk onto the level change at (x,y), in party mode (md_levels.md §1): True when the party is on level lv (there:
+    when that says so instead, for an alien chamber, which stays on the surface)"""
+    done = there or (lambda: p.g.state['L'] == lv)
     if lv and not p.g.state['L']: md_light(p)                         # lit up top: in the dark below no one is `here` (se_here) to hand oil to
-    for k in range(3):
-        if p.g.state['L'] == lv: break
+    tried = set()
+    for k in range(4):
+        if done(): break
         se.gather(p)
         p.nav.refresh_if_stale(); px, py = p.nav.pos()                 # to a tile beside it the route reaches (the level changes are kept
         side = [(x - dx, y - dy) for (dx, dy) in VDIR if p.nav.cost(x - dx, y - dy) is not None]   # off every route), then the step on
         side.sort(key=lambda t: max(abs(t[0] - px), abs(t[1] - py)))
         for t in side:
+            if t in tried and len(tried) < len(side): continue          # (a side that did nothing: the next one)
             if max(abs(t[0] - px), abs(t[1] - py)) > 1 and p.nav.route(px, py, {t}) is None: continue
+            tried.add(t)
             try:
                 if (px, py) != t: p.walk(*t)
                 p.idle(); se.gather(p); p.idle()
                 if p.nav.pos() != t: p.walk(*t); p.idle()
-                p.key(VDIR[(x - t[0], y - t[1])], what)
+                st = p.key(VDIR[(x - t[0], y - t[1])], what)
+                if there: p.log('  %s: stepped from %s: %r at %s' % (what, t, st['msg'][-80:], p.nav.pos()))
             except NavError as e: p.log('  %s: by %s: %s' % (what, t, e)); continue
             break
         else: p.log('  %s: no tile beside (%d,%d) is reached' % (what, x, y))
         p.idle()
-    ok = p.g.state['L'] == lv
+    ok = done()
     p.log('  %s: L%d %s' % (what, p.g.state['L'], p.nav.pos()))
     if ok: p.nav.refresh()
     if ok and lv: md_light(p)                                       # below ground: unseen things can't be moved or fought
@@ -1228,20 +1235,21 @@ def change_level(p, near, lv, what):
     if not ok: p.issue('route', '%s: still on L%d at %s' % (what, p.g.state['L'], p.nav.pos()))
     return ok
 
-def drop_at(p, obj_n, x, y, what, n=1):
-    """D)rop n of the carried obj_n onto (x,y) beside the leader: D, the thing, how many, the Location crosshair moved
-    there, Enter"""
+def drop_at(p, obj_n, x, y, what, n=1, own=None):
+    """D)rop n of the carried obj_n (own: that member's) onto (x,y) beside the leader: D, the thing, how many, the
+    Location crosshair moved there, Enter"""
     p.walk(x, y, adj=True); p.idle(); px, py = p.nav.pos()
-    rows = [r for r in p.g.objects()[1] if r['obj'] == obj_n and not r.get('in', 0)]
+    rows = [r for r in p.g.objects()[1] if r['obj'] == obj_n and not r.get('in', 0) and (own is None or r.get('own', 1) == own)]
     if not rows or max(abs(x - px), abs(y - py)) != 1: p.log('  %s: %s at %s' % (what, 'none loose' if not rows else 'not beside', (px, py))); return False
     p.key('d', 'drop'); st = p.display_pick(rows[0])
     if st is None: p.idle(); return False
     if 'How many' in st['msg']: p.g.type(str(n)); st = p.g.state
-    if 'Location' in st['msg']:
+    loc = 'Location' in st['msg']
+    if loc:
         if x != px: p.key('right' if x > px else 'left')
         if y != py: p.key('down' if y > py else 'up')
         st = p.key('ret', 'there')
-    p.log('  %s: %r' % (what, st['msg'][-60:])); p.idle()
+    p.log('  %s: %r (asked for the place: %s; cursor %s,%s)' % (what, st['msg'][-60:], loc, st.get('cx'), st.get('cy'))); p.idle()
     return any(o['obj'] == obj_n and (o['x'], o['y']) == (x, y) for o in p.g.objects()[0])
 
 def tongs_on(p, on=True):
@@ -1794,7 +1802,8 @@ def seg_hellasdreams(p, kw):
 # ---- growing a Martian (md_walkthrough.md pod; md_use.md §3ab, §3ae, §3j, §3ak; the cluebook's "Growing a Martian") ----
 CACHE_DOOR, CACHE_SEEDS = (220, 620), ((218, 618), (221, 618), (218, 619), (221, 619))
 FERT_AT = ((213, 615), (210, 617))        # the greenhouse: potash 235 in frame 3 nitrogen, 1 phosphorous, 0 potash mixture
-POD_BUCKET, FOUNTAIN, POD_SCYTHE = (213, 611), (177, 610), (206, 625)
+POD_BUCKET, FOUNTAIN, POD_SCYTHE, GREENHOUSE_IN = (213, 611), (177, 610), (206, 625), (212, 613)
+POD_NEAR = (CACHE_DOOR[0], CACHE_DOOR[1] + 3)                            # where the pod is planted, near the seed cache
 OIL, POTASH, SEED, COVERED, BUCKET, UNCON = 124, 235, 252, 251, 160, 291
 POD_BLADES = (242, 54, 264, 55, 50, 71, 72)
 PREKTESH = 97
@@ -1813,14 +1822,16 @@ def use_on(p, row, x, y, what):
     return st
 
 def pod_gear(p):
-    """the bucket (213,611), the greenhouse's three mixtures, a blade for the pod, the oil out of the backpack"""
+    """the bucket (213,611), the greenhouse's three mixtures, a blade for the pod, the oil out of the backpack (inside
+    the greenhouse first: under its roof nothing is in view from outside)"""
+    p.walk(*GREENHOUSE_IN); p.idle()
     if not count(p, BUCKET): take(p, *POD_BUCKET, BUCKET)
     for x, y in FERT_AT:
         for _ in range(3):
             if not on_tile(p, x, y, POTASH): break
             if not take(p, x, y, POTASH): break
-    if not any(count(p, b) for b in POD_BLADES): take(p, *POD_SCYTHE, 264)
     if rows_of(p, OIL) and not pod_rows(p, OIL): take_out(p, OIL, 'the oil out of the backpack')
+    if not any(count(p, b) for b in POD_BLADES): take(p, *POD_SCYTHE, 264)
     p.log('  pod gear: %s' % [(r['obj'], r.get('fr'), r.get('name'), r.get('own')) for r in p.g.objects()[1]
                               if r['obj'] in (BUCKET, POTASH, OIL, SHOVEL, 267) + POD_BLADES])
     return count(p, BUCKET) and count(p, SHOVEL) + count(p, 267) and pod_rows(p, OIL) and all(pod_rows(p, POTASH, f) for f in (3, 1, 0))
@@ -1829,7 +1840,12 @@ def pod_seed(p):
     """the seed cache's door (220,620) is rusted shut: the oil on it (md_use.md §3j), the door opened, a healthy seed
     (frame 0) taken"""
     st = use_on(p, pod_rows(p, OIL)[0], *CACHE_DOOR, 'the oil on the cache door') if pod_rows(p, OIL) else None
-    st = use_at(p, *CACHE_DOOR); p.log('  the cache door: %r' % st['msg'][-60:]); p.idle()
+    p.idle(); p.nav.refresh()                                      # (an automatic door: it opens as you come, not by hand)
+    p.walk(CACHE_DOOR[0], CACHE_DOOR[1] + 1); p.idle()
+    for _ in range(3):
+        if p.nav.pos()[1] <= CACHE_DOOR[1]: break
+        p.key('up', 'through the cache door'); p.idle()
+    p.nav.refresh(); p.log('  at the cache: %s' % (p.nav.pos(),))
     for x, y in CACHE_SEEDS:
         if pod_rows(p, SEED, 0): break
         if any(o['obj'] == SEED and o['fr'] == 0 for o in p.g.objects()[0] if (o['x'], o['y']) == (x, y)): take(p, x, y, SEED)
@@ -1845,18 +1861,26 @@ def pod_plant(p):
             for dy in (-r, r) if abs(dx) != r else range(-r, r + 1):
                 x, y = px0 + dx, py0 + dy
                 if p.nav.cost(x, y) is None or any((o['x'], o['y']) == (x, y) for o in p.g.objects()[0]): continue
+                lead = p.g.state['party'][0]['id']
+                if any(max(abs(a['x'] - x), abs(a['y'] - y)) <= 2 for a in p.g.actors() if a['id'] != lead and a.get('z', p.g.state['L']) == p.g.state['L']): continue
                 st = tool_on(p, shovel, x, y, 'dig at (%d,%d)' % (x, y))
                 if not st or not on_tile(p, x, y, HOLE): continue
                 piles = [(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == DIRT and max(abs(o['x'] - x), abs(o['y'] - y)) <= 2]
                 drop_at(p, SEED, x, y, 'the seed onto the hole')
-                px, py = p.nav.pos()
+                p.log('  the hole %s holds %s; piles %s; seeds in view %s, carried %d; at %s' % ((x, y), [o.get('name') for o in p.g.objects()[0] if (o['x'], o['y']) == (x, y)], piles,
+                      [(o['x'], o['y'], o['fr']) for o in p.g.objects()[0] if o['obj'] == SEED and max(abs(o['x'] - x), abs(o['y'] - y)) <= 3], count(p, SEED), p.nav.pos()))
                 for qx, qy in piles:
-                    if max(abs(qx - px), abs(qy - py)) > 1: continue
-                    st = tool_on(p, shovel, qx, qy, 'the shovel on the pile')
-                    if st and st.get('verb') == 'X':
-                        d = VDIR.get((x - px, y - py))
-                        if d: st = p.at(d, 'the pile onto the seed'); p.log('  bury: %r' % st['msg'][-60:])
-                    p.idle()
+                    spots = [(qx + a, qy + b) for a in (-1, 0, 1) for b in (-1, 0, 1) if (a, b) != (0, 0)
+                             and max(abs(qx + a - x), abs(qy + b - y)) == 1 and (qx + a, qy + b) != (x, y) and p.nav.cost(qx + a, qy + b) is not None]
+                    if not spots: continue
+                    p.walk(*spots[0]); p.idle(); px, py = p.nav.pos()
+                    dp, dh = VDIR.get((qx - px, qy - py)), VDIR.get((x - px, y - py))
+                    if not dp or not dh: continue
+                    st = p.use_pack(shovel)
+                    if st and asks_on(st): st = p.at(dp, 'the shovel on the pile')
+                    if st and st.get('verb') == 'X': st = p.at(dh, 'the pile onto the seed')
+                    p.log('  bury from %s: %r; people near %s' % ((px, py), st and st['msg'][-80:],
+                          [(a['id'], a['x'], a['y']) for a in p.g.actors() if max(abs(a['x'] - x), abs(a['y'] - y)) <= 2])); p.idle()
                     if on_tile(p, x, y, COVERED): return (x, y)
                 p.issue('route', 'pod: the seed not covered at (%d,%d)' % (x, y)); return None
     p.issue('route', 'pod: nowhere to dig near %s' % ((px0, py0),)); return None
@@ -1889,19 +1913,134 @@ def pod_wait(p, x, y, days=14):
 def seg_pod(p, kw):
     """grow a Martian body (md_walkthrough.md pod): the seed from the rusted cache, planted, fed and watered, ripe in
     nine days or so; the pod cut; Prektesh told in the dream (`bodi`: his flag 0x10); the body onto the machine's seat
-    and the panel: Prektesh in it (actor 33)"""
+    and the panel: Prektesh in it (actor 33). From a later checkpoint it goes on where that left off"""
+    objs = p.g.objects()[0]
+    if any(o['obj'] == UNCON for o in objs) or tflag(p, PREKTESH) & 0x08: pod_body(p); return
+    ripe = [(o['x'], o['y']) for o in objs if o['obj'] == COVERED and o['fr'] >= 3]
+    if ripe:
+        if pod_cut(p, *ripe[0]): hm_ck(p, 'pod_cut'); pod_body(p)
+        return
     if not pod_gear(p): p.issue('route', 'pod: gear missing'); return
     if not pod_seed(p): p.issue('route', 'pod: no healthy seed'); return
-    p.walk(HELLAS_SEAT[0] + 6, HELLAS_SEAT[1] + 3); p.idle()
-    at = pod_plant(p)
+    p.walk(CACHE_DOOR[0], CACHE_DOOR[1] + 2); p.idle()                  # out of the cache: dig in the open nearby
+    st = p.key('1', 'the Avatar alone'); p.solo = 'Solo' in st['msg']; p.log('  plant: solo %r' % st['msg'][-30:])
+    try: at = pod_plant(p)                                             # (alone: no follower steps onto the pile or the hole)
+    finally:
+        st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']
+        if p.solo: p.issue('party', 'party mode refused after planting: %r' % st['msg'][-40:])
+        p.nav.refresh()
     if not at: return
+    p.log('  the mound tile before the save: %s' % [(o['i'], o['obj']) for o in p.g.objects()[0] if (o['x'], o['y']) == at])
     hm_ck(p, 'pod_planted')
     if not pod_feed(p, *at): p.issue('route', 'pod: the mound not fed and watered at %s' % (at,)); return
     if not pod_wait(p, *at): return
-    blade = next(b for b in POD_BLADES if count(p, b))
-    st = tool_on(p, blade, *at, 'the blade on the pod')
-    p.log('  the pod: %r; Prektesh flags 0x%02x' % (st and st['msg'][-60:], tflag(p, PREKTESH)))
+    hm_ck(p, 'pod_ripe')
+    if not pod_cut(p, *at): return
     hm_ck(p, 'pod_cut')
+    pod_body(p)
+
+def pod_cut(p, x, y):
+    """the ripe pod cut (rule 20): the party led a few tiles off, then the Avatar alone beside it (no follower on the pod)"""
+    p.walk(x, y + 5, near=2); p.idle()
+    st = p.key('1', 'the Avatar alone'); p.solo = 'Solo' in st['msg']
+    try:
+        blade = next(b for b in POD_BLADES if count(p, b))
+        st = tool_on(p, blade, x, y, 'the blade on the pod')
+    finally:
+        st2 = p.key('0', 'party mode'); p.solo = 'Party' not in st2['msg']; p.nav.refresh()
+    body = [(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == UNCON]
+    p.log('  the pod: %r; Prektesh flags 0x%02x; a body at %s' % (st and st['msg'][-70:], tflag(p, PREKTESH), body))
+    if not body: p.issue('route', 'pod: no unconscious Martian after the cut'); return False
+    return True
+
+BODY_WT = 250                                                         # the unconscious Martian (TILEFLAG), tenths of a stone
+TILE_WT = {}
+def obj_wt(on):
+    """a kind's weight in tenths of a stone, from the user's TILEFLAG (bytes 0x1000 on: one per kind)"""
+    if not TILE_WT:
+        d = open(os.path.join(REF, 'TILEFLAG'), 'rb').read()
+        TILE_WT.update({i: d[0x1000 + i] for i in range(1024)})
+    return TILE_WT.get(on, 0)
+
+def pod_unload(p, aid, need, bx, by):
+    """member aid sets its heaviest loose things down beside (bx,by) until it has room for `need` more; the
+    [((x,y), obj_n)] set down"""
+    m = next(q for q in p.g.state['party'] if q['id'] == aid)
+    room = m.get('lim', 0) - m.get('wt', 0); out = []
+    if room >= need: return out
+    rows = sorted((r for r in p.g.objects()[1] if r.get('own', 1) == aid and not r.get('in')),
+                  key=lambda r: -obj_wt(r['obj']) * (r.get('qty') or 1))
+    spots = [(bx + dx, by + dy) for dy in (1, 2, -1) for dx in (-1, 0, 1)
+             if (dx, dy) != (0, 0) and p.nav.cost(bx + dx, by + dy) is not None and not any((o['x'], o['y']) == (bx + dx, by + dy) for o in p.g.objects()[0])]
+    for r in rows:
+        if room >= need or not spots: break
+        if r['obj'] in (UNCON,) + HOLDERS: continue
+        n = r.get('qty') or 1; x, y = spots[0]
+        if drop_at(p, r['obj'], x, y, 'set down %s' % r.get('name'), n, own=aid): out.append(((x, y), r['obj'])); room += obj_wt(r['obj']) * n
+    p.log('  member %d set down %s, room now %d' % (aid, out, room))
+    return out
+
+def pod_body(p):
+    """Prektesh told in the dream (`bodi`: his flag 0x10, md_use.md §3ak case 4), the party woken; the body onto the
+    machine's seat (289 at (171,611)) and the panel used: Prektesh's body (scene 5, actor 33's talk)"""
+    if not tflag(p, PREKTESH) & 0x10:
+        if not dream_enter(p): return False
+        if not in_box(p.nav.pos(), (25, 150, 70, 215)) and not dream_tp(p, *CITY_TP, 'to the city'): return False
+        r = p.talk_to(PREKTESH, ['bodi'], 'Prektesh')
+        p.log('  Prektesh: %s; flags 0x%02x' % ([(w, (t or '')[:70]) for w, t in (r or [])], tflag(p, PREKTESH)))
+        if not wake_self(p): p.issue('dream', 'pod: still dreaming after telling Prektesh'); return False
+        p.idle(); p.nav.refresh(); hm_ck(p, 'pod_told')
+    if not tflag(p, PREKTESH) & 0x10: p.issue('route', 'pod: Prektesh not told (flags 0x%02x)' % tflag(p, PREKTESH)); return False
+    bx, by = next(((o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == UNCON), (None, None))
+    if bx is None:                                                     # (woken at the machine: the pod's place is out of view)
+        p.walk(*POD_NEAR, near=3); p.idle()
+        bx, by = next(((o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == UNCON), (None, None))
+    if bx is None: p.issue('route', 'pod: the body is not in view'); return False
+    party = p.g.state['party']
+    p.log('  loads: %s' % [(m['id'], m.get('wt'), m.get('lim')) for m in party])
+    k, m = max(enumerate(party, 1), key=lambda e: e[1].get('lim', 0) - e[1].get('wt', 0))
+    stash = pod_unload(p, m['id'], BODY_WT, bx, by)                       # (the member with most room sets spare things down)
+    st = p.key(str(k), 'member %d alone' % k); p.solo = 'Solo' in st['msg']
+    take(p, bx, by, UNCON, tries=2)
+    p.log('  member %d (%d) alone: %r; the body carried %d' % (k, m['id'], st['msg'][-30:], count(p, UNCON)))
+    if not count(p, UNCON):
+        st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']; p.nav.refresh()
+        p.issue('route', 'pod: nobody can lift the body (%s)' % [(q['id'], q.get('wt'), q.get('lim')) for q in p.g.state['party']]); return False
+    try:
+        if not drop_at(p, UNCON, *HELLAS_SEAT, 'the body onto the seat'): p.issue('route', 'pod: the body not onto the seat'); return False
+        st = use_at(p, *HELLAS_CABINET); m = st['msg']; p.log('  the panel: %r' % m[m.rfind('Use-'):][:240])
+        for _ in range(40):
+            if st.get('talk'):
+                out = p._converse(st['talk'], st, ['bye', 'bye', 'job', 'dyin', 'soil', 'alte'], 'Prektesh in his body', True)   # (he falls ill at the first bye; then job)
+                for w, t in out[:3] + out[-3:]: p.log('  his talk: %r -> %r' % (w, (t or '')[-160:]))
+                break
+            if not (st.get('scene') or st.get('cwait')): break
+            st = p.key('space', 'the scene')
+        st = p.g.state
+        for _ in range(12):                                            # (his talk ends in questions of his own: answered to its end)
+            if not st.get('talk'): break
+            p.log('  the talk goes on: ask=%s askc=%r conv %r' % (st.get('ask'), st.get('askc'), st.get('conv', '')[-200:]))
+            st = p.say('bye') if st.get('ask') and not st.get('askc') else p.key('y' if st.get('askc') else 'space', 'his talk')
+    finally:
+        st2 = p.key('0', 'party mode'); p.solo = 'Party' not in st2['msg']; p.nav.refresh()
+    p.idle()
+    for _ in range(3):                                                 # (`Not everyone is here.`: the carrier walks back to the others first)
+        if p.g.state['party'][0]['id'] == 1: break
+        av = p.g.where(1)
+        if av and av[2] == p.g.state['L']:
+            try: p.walk(av[0], av[1], near=2)
+            except NavError as e: p.log('  back to the party: %s' % e)
+        p.idle(); st2 = p.key('0', 'party mode'); p.solo = 'Party' not in st2['msg']
+        p.log('  party mode: %r at %s' % (st2['msg'][-60:], p.nav.pos()))
+    if p.g.state['party'][0]['id'] != 1: p.issue('party', 'pod: still alone after the panel (%s)' % [m['id'] for m in p.g.state['party']])
+    p.nav.refresh()
+    for (x, y), on in stash:                                           # the spare things back
+        take(p, x, y, on)
+    p33 = p.g.where(33)
+    p.log('  after the panel: actor 33 at %s; Prektesh at %s; party %s' % (p33, p.g.where(PREKTESH), [m['id'] for m in p.g.state['party']]))
+    if not p33 or p33[2] != 0: p.issue('route', 'pod: Prektesh\'s body (actor 33) not on the surface'); return False
+    hm_ck(p, 'pod_done')
+    return True
 
 def seg_wellsmap(p, kw):
     """(dev) into the dream, through to Wells' maze: its map and its things"""
@@ -1937,7 +2076,43 @@ def seg_gatecheck(p, kw):
     se.checkpoint(p, p.g.hd, p.g.out, 'gatetmp'); p.g.key('r', ctrl=True); p.key('1', 'slot 1'); st = p.key('ret', 'restore'); p.nav.refresh()
     p.log('  restored: %r' % st['msg'][-40:]); gates('after the load')
 
-SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+HELLAS_CHAMBER, ELYSIUM_PLACE = (202, 658), (314, 378)    # the chamber piece with q 3 by Hellas, and where it leads (md_levels.md §2)
+TEKAPESH, ELYSIUM_DOOR, POWER_UP = 32, (319, 404), 0x10   # (the surface power: actor 115's flag 0x10, md_power.md)
+ELYSIUM_GATE = (315, 387)                                 # the city's north gate, two halves (frames 1 and 5): U)se slides the west one aside (md_use.md §3d)
+
+def open_gate(p, at, what):
+    """U)se the gate half at `at` from the north (md_use.md §3d: frame 1 becomes 3 and moves a tile west; a locked one
+    says so): True once its tile is open to the route"""
+    for half in (at, (at[0] + 1, at[1])):                              # (a half drawn two tiles wide covers its neighbour too)
+        if p.nav.cost(*at) is not None: return True
+        try: p.walk(half[0], half[1] - 1); p.idle()
+        except NavError as e: p.log('  %s: %s' % (what, e)); return False
+        st = p.act('u', VDIR[(0, 1)], what); p.idle(); p.nav.refresh()
+        p.log('  %s: %r; gates %s' % (what, st['msg'][-60:], [(o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == GATE]))
+    return p.nav.cost(*at) is not None
+
+def by(p, at, d=3):
+    x, y = p.nav.pos(); return p.g.state['L'] == 0 and max(abs(x - at[0]), abs(y - at[1])) <= d
+
+def seg_elysium(p, kw):
+    """Tekapesh's leave for the Elysium machine: the alien chamber by Hellas (q 3; the surface power on) to Elysium, then
+    `bett` and Y to Tekapesh (32), who asks only Prektesh's flag 0x04 (the panel set it; Prektesh stays at Hellas): his
+    flag 0x04 and the door to the machine (319,404) open (event 11, converse.md)"""
+    if flag(p, TEKAPESH, 0x04): p.log('  Tekapesh has agreed already'); return
+    if not flag(p, 115, POWER_UP): p.issue('route', 'elysium: the surface power is off'); return
+    if not flag(p, 33, 0x04): p.issue('route', 'elysium: Prektesh has no body yet'); return
+    if not by(p, ELYSIUM_PLACE, 40):
+        if p.g.state['L']: p.issue('route', 'elysium: not on the surface (L%d)' % p.g.state['L']); return
+        if not go_level(p, *HELLAS_CHAMBER, 0, 'the chamber to Elysium', there=lambda: by(p, ELYSIUM_PLACE)):
+            p.issue('route', 'elysium: the chamber did not lead to Elysium (%s)' % (p.nav.pos(),)); return
+    if not open_gate(p, ELYSIUM_GATE, 'the Elysium gate'): p.issue('route', 'elysium: the gate stays shut'); return
+    out = p.talk_to(TEKAPESH, ['bett', 'y'], 'Tekapesh', yes=True) or []
+    for w, t in out[1:]: p.log('  Tekapesh: %r -> %r' % (w, (t or '')[-200:]))
+    door = [(o['fr'], o.get('q')) for o in p.g.objects()[0] if o['obj'] == 152 and (o['x'], o['y']) == ELYSIUM_DOOR]
+    p.log('  Tekapesh 0x04 %s; the door at %s: %s' % (flag(p, TEKAPESH, 0x04), ELYSIUM_DOOR, door))
+    if not flag(p, TEKAPESH, 0x04): p.issue('talk', 'elysium: Tekapesh did not agree')
+
+SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
