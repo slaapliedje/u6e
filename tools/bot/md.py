@@ -48,6 +48,9 @@ def seg_where(p, kw):
         p.log('  %d anywhere: %s' % (a, p.g.where(a)))
     for a in sorted(p.g.actors(), key=lambda a: a['id']):
         if a['id'] in want: p.log('  %d %s at L%s (%d,%d)' % (a['id'], kw.get(a['id'], ('?',))[0], a.get('z', '?'), a['x'], a['y']))
+    fl = p.g.flags()                                                  # the dreamers 80-87 (0x80 rescued; md_dream.md §8), 96, Tekapesh 32
+    f0 = lambda a: fl.get(a, (0, 0))[0]
+    p.log('  dreamers: %s; 96 %#x; Tekapesh %#x' % (' '.join('%d:%#x' % (a, f0(a)) for a in range(80, 88)), f0(96), f0(32)))
 
 # ---- the route (docs/design/md_walkthrough.md) -----------------------------------------------
 PRYBAR, CRATE, TRUNK, HATCH, BROKEN_HATCH = 102, 86, 87, 427, 428
@@ -1391,9 +1394,10 @@ def hm_machine(p):
                                         if (o['x'], o['y']) in (HELLAS_UNIT, HELLAS_CABINET, HELLAS_SEAT)))
     return dream_enter(p, 'hm_dream1')
 
-def dream_enter(p, ck=None):
-    """at the Hellas machine: the Avatar in the seat (289), Spector, solo, U)ses the panel (md_use.md §3ak case 4,
-    md_dream.md §2): the first dream, actor 0 at (100,59) L2"""
+def dream_enter(p, ck=None, seat=None, cabinet=None):
+    """at a dream machine (Hellas', or seat/cabinet given: Elysium's): the Avatar in the seat (289), Spector, solo, U)ses
+    the panel (md_use.md §3ak case 4, md_dream.md §2): the first dream, actor 0 at (100,59) L2 (Elysium's: (147,52))"""
+    HELLAS_SEAT, HELLAS_CABINET = seat or globals()['HELLAS_SEAT'], cabinet or globals()['HELLAS_CABINET']
     def where(): return [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]
     st = p.key('1', 'the Avatar alone'); p.log('  solo 1: %r' % st['msg'][-40:])
     p.walk(*HELLAS_SEAT); p.idle(); p.log('  the Avatar in the seat: %s %s' % (p.nav.pos(), where()))
@@ -1665,7 +1669,8 @@ def far_verb(p, verb, x, y, what):
         cx, cy = int(st.get('cx', 0)), int(st.get('cy', 0))
         if (cx, cy) == (x - px, y - py): break
         st = p.key('right' if cx < x - px else 'left' if cx > x - px else 'down' if cy < y - py else 'up')
-    st = p.key('ret', what); p.log('  %s: %r' % (what, st['msg'][-80:])); p.idle(); return st
+    at = (st.get('cx'), st.get('cy'))
+    st = p.key('ret', what); p.log('  %s: %r (crosshair %s, wanted %s)' % (what, st['msg'][-80:], at, (x - px, y - py))); p.idle(); return st
 
 def reach_spot(p, x, y, r):
     """a tile the party can walk to within r of (x,y), the nearest first; None"""
@@ -2112,7 +2117,267 @@ def seg_elysium(p, kw):
     p.log('  Tekapesh 0x04 %s; the door at %s: %s' % (flag(p, TEKAPESH, 0x04), ELYSIUM_DOOR, door))
     if not flag(p, TEKAPESH, 0x04): p.issue('talk', 'elysium: Tekapesh did not agree')
 
-SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+# ---- the Elysium dreams (md_walkthrough.md elysiumdreams; md_dream.md §5-§8; the cluebook's Elysium Dream Hall) ----
+ELY_SEAT, ELY_CABINET, ELY_HUB = (315, 403), (317, 401), (147, 52)
+ELY_TP = dict(earp=(145, 49), clemens=(148, 49), melies=(145, 55), lowell=(148, 55))   # the hall's four teleporters
+DREAMERS = dict(lowell=80, melies=81, earp=83, clemens=87)    # (82, 84, 85, 86: the Hellas dreams); all eight: Tekapesh 0x10
+MELIES, MELIES_BOX, DSTUFF, FILM_DOOR = 81, (48, 80, 63, 103), 331, 8
+
+def ely_dream(p, who):
+    """into the Elysium machine's dream and through the hall's teleporter to `who`'s dream: True there"""
+    if p.g.state['L'] != 2:
+        if not by(p, ELY_SEAT, 40): p.issue('route', 'elysium dreams: not at Elysium (%s)' % (p.nav.pos(),)); return False
+        if not dream_enter(p, seat=ELY_SEAT, cabinet=ELY_CABINET): return False
+    return dream_tp(p, *ELY_TP[who], 'to %s' % who)
+
+def room_of(x, y): return (x & ~7, y & ~7)
+
+def melies_target(x, y, door):
+    """the room's dreamstuff (its top wall) or its door (map tile 8, the bottom wall): x 4 into the room, in the last
+    room (56,96) the top or bottom of the party's column (md_dream.md §6 the rooms)"""
+    rx, ry = room_of(x, y)
+    tx = (57 if x <= 58 else 61) if (rx, ry) == (56, 96) else rx + 4
+    return tx, ry + (7 if door else 0)
+
+def melies_plan(p, door):
+    """the fewest steps to a tile beside the door, by a tile beside the dreamstuff first unless door (the oil carried):
+    a step onto a teleporter (461) goes on to its (quality, quantity), the next room, narrower (a (0,0) one crushes);
+    figures and walls block. [(the tile stepped onto, where it leads)], a (None, pos) entry where the oil is taken"""
+    tp = {(o['x'], o['y']): (o['q'], o['qty']) for o in p.g.objects()[0] if o['obj'] == 461 and in_box((o['x'], o['y']), MELIES_BOX)}
+    ids = {m['id'] for m in p.g.state['party']}
+    busy = {(a['x'], a['y']) for a in p.g.actors() if a['id'] not in ids}
+    S = p.nav.span; floor = lambda x, y: bool(p.nav.pm[y * S + x] & 1)
+    beside = lambda c, d: max(abs(c[0] - melies_target(*c, d)[0]), abs(c[1] - melies_target(*c, d)[1])) == 1
+    start = (p.nav.pos(), door); prev = {start: None}; q = [start]
+    for st in q:
+        c, h = st
+        if h and beside(c, True):
+            path = []
+            while prev[st]: s0, n = prev[st]; path.append((n, st[0])); st = s0
+            return path[::-1]
+        if not h and beside(c, False) and (c, True) not in prev: prev[(c, True)] = (st, None); q.append((c, True))
+        for dx, dy in VDIR:
+            n = (c[0] + dx, c[1] + dy)
+            if not in_box(n, MELIES_BOX) or n in busy or not floor(*n): continue
+            if dx and dy and not p.nav.step_ok(c[0], c[1], *n): continue
+            to = tp.get(n, n)
+            if to == (0, 0) or (to, h) in prev: continue
+            prev[(to, h)] = (st, n); q.append((to, h))
+    return None
+
+def melies_oil(p):
+    """U)se the dreamstuff beside (`You imagine` the oil: md_use.md §3an) and take the oil"""
+    px, py = p.nav.pos(); tx, ty = melies_target(px, py, False); d = VDIR[(tx - px, ty - py)]
+    st = p.act('u', d, 'the dreamstuff'); p.log('  the dreamstuff: %r' % st['msg'][-60:]); p.idle()
+    st = p.act('g', d, 'the oil'); p.log('  the oil: %r; carried %d' % (st['msg'][-60:], count(p, POTASH))); p.idle()
+    if not count(p, POTASH): p.issue('item', 'melies: no oil (%s)' % [(o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (DSTUFF, POTASH)])
+    return count(p, POTASH) > 0
+
+def melies_go(p):
+    """walk the plan key by key, the oil taken on the way, planning again whenever the party is not where the plan
+    says: True beside the door with the oil"""
+    for _ in range(4):
+        path = melies_plan(p, count(p, POTASH) > 0)
+        if path is None: p.issue('route', 'melies: no way to the door from %s (oil %d)' % (p.nav.pos(), count(p, POTASH))); return False
+        p.log('  melies: %s' % [n if n == to else (n, to) for n, to in path])
+        for n, to in path:
+            if n is None:
+                if not melies_oil(p): return False
+                continue
+            px, py = p.nav.pos(); st = p.key(VDIR[(n[0] - px, n[1] - py)], 'a step'); p.idle()
+            if p.nav.pos() != to: p.log('  melies: at %s, not %s (%r)' % (p.nav.pos(), to, st['msg'][-60:])); p.nav.refresh(); break
+        else: return True
+    return False
+
+def ed_melies(p):
+    """Melies (81): six rooms, each narrower; a step onto one of the hidden teleporters closes the walls in (the next
+    room), and the dreamstuff and the rusted door are in each. U)se the dreamstuff (`You imagine` the oil, potash
+    frame 4: md_use.md §3an), take it, and pour it on the door (map tile 8: §3j rule 60): his talk, his rescue, you wake"""
+    if tflag(p, MELIES) & 0x80: return True
+    if not in_box(p.nav.pos(), MELIES_BOX) and not ely_dream(p, 'melies'): return False
+    if not melies_go(p): return False
+    px, py = p.nav.pos(); tx, ty = melies_target(px, py, True)
+    row = next(r for r in p.g.objects()[1] if r['obj'] == POTASH)
+    st = use_on(p, row, tx, ty, 'the oil on the door')
+    if st and st.get('talk'): p._converse(st['talk'], st, [], 'Melies', True)
+    wake_out(p)
+    p.log('  after Melies: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, MELIES)))
+    if not tflag(p, MELIES) & 0x80: p.issue('talk', 'dream: Melies not rescued (flags 0x%02x)' % tflag(p, MELIES)); return False
+    return True
+
+LOWELL, LOWELL_BOX, SHOES, CUPID, MIRROR, CANAL_WORM = 80, (116, 150, 207, 206), 15, 40, 147, 379
+NEPTUNE = (155, 158, 164, 168)               # the canal worm 379's planet (it starts at (160,163), md_dream.md §6)
+NINTH = (119, 202)                  # the ninth planet: the mirror signals Lowell from x 118-120, y 202-204 (md_use.md §3n rule 69)
+
+def ed_lowell(p):
+    """Lowell (80): the solar system as islands in the void, joined by hidden paths (146, forced passable). The arrival
+    island is cut off: the winged shoes taken from afar (the arrival gives the far reach: berry count 2) and readied
+    put the path back (md_combat.md §1); Cupid's bow and the hand mirror from the third island; the bow charms
+    Neptune's canal worm; from the ninth planet the mirror signals Lowell (rule 69): his talk, his rescue, you wake"""
+    if tflag(p, LOWELL) & 0x80: return True
+    if not in_box(p.nav.pos(), LOWELL_BOX) and not ely_dream(p, 'lowell'): return False
+    me = p.g.state['party'][0]['id']; p.log('  the dream self: %s at %s' % (p.g.state['party'][0], p.nav.pos()))
+    p.log('  creatures here: %s' % [(a['id'], a.get('obj'), a['x'], a['y'], a['hp'], a.get('hostile')) for a in p.g.actors() if in_box((a['x'], a['y']), LOWELL_BOX) and a['id'] != me])
+    lying = lambda on: next((o for o in p.g.objects()[0] if o['obj'] == on and in_box((o['x'], o['y']), LOWELL_BOX)), None)
+    def worn(on): p.g.objects(); return any(r['obj'] == on for r in p.g.ready if r['id'] == me)   # (objects() reads the readied list)
+    if not worn(SHOES):
+        o = lying(SHOES)
+        if o and not count(p, SHOES): far_verb(p, 'g', o['x'], o['y'], 'the winged shoes from afar')
+        if not count(p, SHOES): p.issue('item', 'lowell: the winged shoes not taken (%s)' % (o,)); return False
+        ready(p, SHOES, 1); p.idle(); p.nav.refresh()
+        if not worn(SHOES): p.issue('item', 'lowell: the winged shoes not readied'); return False
+    if os.environ.get('MD_PROBE'):                                     # (dev) each step west, one key at a time
+        for t in ((202, 155), (201, 155), (200, 155), (199, 155), (198, 155), (197, 155), (196, 155), (195, 156), (194, 156)):
+            px, py = p.nav.pos(); d = VDIR.get((t[0] - px, t[1] - py))
+            if not d: p.log('  probe: at %s, %s not beside' % ((px, py), t)); break
+            st = p.key(d, 'step to %s' % (t,)); p.idle(); p.log('  probe: %s -> %s %r' % (t, p.nav.pos(), st['msg'][-40:]))
+        p.nav.refresh(); S = p.nav.span
+        for y in range(153, 159): p.log('  pass %d: %s' % (y, ' '.join('%02x' % p.nav.pm[y * S + x] for x in range(192, 206))))
+        if p.nav.edges is not None:
+            for y in range(153, 159): p.log('  edge %d: %s' % (y, ' '.join('%02x' % p.nav.edges[y * S + x] for x in range(192, 206))))
+        return False
+    for on, what in ((CUPID, "Cupid's bow"), (MIRROR, 'the hand mirror')):
+        o = lying(on)
+        if not count(p, on) and not worn(on) and o: take(p, o['x'], o['y'], on)
+        if not count(p, on) and not worn(on): p.issue('item', 'lowell: no %s' % what); return False
+    if not worn(CUPID): ready(p, CUPID, 1); p.idle()
+    p.log('  carried %s, readied %s' % (sorted(r['obj'] for r in p.g.objects()[1]), [r['obj'] for r in p.g.ready if r['id'] == me]))
+    s0 = getattr(p, 'sneak', False); p.sneak = True                    # past Jupiter's spot of fire (403, 255 HP): never fought
+    try:
+        for _ in range(8):                                             # to the ninth planet; Neptune's worm shot until it moves off
+            if in_box(p.nav.pos(), (118, 202, 120, 204)): break
+            try: p.walk(*NINTH); p.idle(); p.log('  to the ninth planet: at %s' % (p.nav.pos(),))
+            except NavError as e:
+                w = next((a for a in p.g.actors() if a.get('hostile') and a['hp'] > 0 and in_box((a['x'], a['y']), NEPTUNE)), None)
+                p.log('  to the ninth planet: %s; the worm %s' % (e, w))
+                if not w: p.log('  %s' % reach_report(p, *NINTH)); break
+                at = (w['x'], w['y'])
+                p.walk(w['x'], w['y'], adj=True)
+                for k in range(12):                                    # "After several shots, the worm retreated" (the cluebook)
+                    w = next((a for a in p.g.actors() if a['id'] == w['id']), None)
+                    if not w or w['hp'] <= 0 or (w['x'], w['y']) != at: break
+                    px, py = p.nav.pos(); d = VDIR.get((w['x'] - px, w['y'] - py))
+                    if not d: break
+                    st = p.act('a', d, 'the bow on the worm'); p.idle()
+                    p.log('  the bow on the worm (%d): %r; worm %s' % (k, st['msg'][-60:], w and (w['x'], w['y'], w['hp'])))
+                p.nav.refresh()
+    finally: p.sneak = s0
+    if not in_box(p.nav.pos(), (118, 202, 120, 204)): p.issue('route', 'lowell: the ninth planet not reached (%s)' % (p.nav.pos(),)); return False
+    st = p.use_pack(MIRROR); p.log('  the mirror: %r' % (st and st['msg'][-80:]))
+    if st and st.get('talk'): p._converse(st['talk'], st, [], 'Lowell', True)
+    wake_out(p)
+    p.log('  after Lowell: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, LOWELL)))
+    if not tflag(p, LOWELL) & 0x80: p.issue('talk', 'dream: Lowell not rescued (flags 0x%02x)' % tflag(p, LOWELL)); return False
+    return True
+
+CLEMENS, CLEM_BOX, PAGE, MANUSCRIPT, BARGE_CTL, BARGE_PART, MAILBOX = 87, (134, 6, 232, 72), 122, 88, 418, 417, (219, 68)
+LEVER_KEY = {(0, -1): 'up', (1, 0): 'right', (0, 1): 'down', (-1, 0): 'left'}
+POST_ISLAND = [(217, y) for y in range(66, 70)]                    # the post box's island, its west column (x 217-220, y 66-69)
+
+def barge_ctl(p):
+    return next(((o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == BARGE_CTL and in_box((o['x'], o['y']), CLEM_BOX)), None)
+
+def barge_plan(p, goal):
+    """the fewest one-tile moves of the barge (its 3x3 hull about the controller, md_dream.md §6 the barge) to a centre
+    in goal: each hull tile water (the pass dump's bit 3) with nothing below 461 on it but the barge's own parts
+    (md_vehicles.md §4: a sandbar, a page, dreamstuff stop it); a list of centres, or None"""
+    S = p.nav.span
+    bars = {(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] < 461 and o['obj'] not in (BARGE_PART, BARGE_CTL) and in_box((o['x'], o['y']), CLEM_BOX)}
+    ok = lambda cx, cy: all(p.nav.pm[(cy + j) * S + cx + i] & 8 and (cx + i, cy + j) not in bars for i in (-1, 0, 1) for j in (-1, 0, 1))
+    start = barge_ctl(p); prev = {start: None}; q = [start]
+    for c in q:
+        if c in goal:
+            path = []
+            while c != start: path.append(c); c = prev[c]
+            return path[::-1]
+        for d in LEVER_KEY:
+            n = (c[0] + d[0], c[1] + d[1])
+            if n not in prev and in_box(n, CLEM_BOX) and ok(*n): prev[n] = c; q.append(n)
+    return None
+
+def barge_lever(p, key):
+    """U)se the controller from the hull and push its lever (md_use.md §3ae): a direction, or any other key: centre"""
+    c = barge_ctl(p); px, py = p.nav.pos(); d = VDIR.get((c[0] - px, c[1] - py))
+    if not d: p.log('  the barge lever: not beside %s at %s' % (c, (px, py))); return False
+    p.act('u', d, 'the barge lever'); st = p.key(key, 'push the lever'); p.idle()
+    p.log('  the lever %s: %r; the barge at %s' % (key, st['msg'][-40:], barge_ctl(p)))
+    return True
+
+def barge_go(p, path):
+    """the hull along path, a straight run at a time: the lever that way, turns passed until the controller is at the
+    run's end (it moves a tile each turn: md_vehicles.md §4), then the lever to centre"""
+    runs, c = [], barge_ctl(p)
+    for n in path:
+        d = (n[0] - c[0], n[1] - c[1])
+        if runs and runs[-1][0] == d: runs[-1][1] = n
+        else: runs.append([d, n])
+        c = n
+    for d, end in runs:
+        if not barge_lever(p, LEVER_KEY[d]): return False
+        for _ in range(80):
+            c = barge_ctl(p)
+            if c == end: break
+            p.key('space', 'a turn aboard'); p.idle()
+            if barge_ctl(p) == c: p.log('  the barge stopped at %s (for %s)' % (c, end)); break
+        if not barge_lever(p, 'space'): return False
+        if barge_ctl(p) != end: p.log('  the barge at %s, not %s' % (barge_ctl(p), end)); return False
+    return True
+
+def barge_beside(p, tiles):
+    """the hull moved so one of its edge tiles is beside one of tiles (none of them under it): True there"""
+    goal = {(t[0] + i, t[1] + j) for t in tiles for i in range(-2, 3) for j in range(-2, 3) if max(abs(i), abs(j)) == 2}
+    path = barge_plan(p, goal)
+    if path is None: p.log('  the barge: no way from %s to beside %s' % (barge_ctl(p), tiles[:3])); return False
+    return barge_go(p, path)
+
+def ed_clemens(p):
+    """Clemens (87): the Mississippi in the dream; the barge (its lever: the controller 418) between the sandbars
+    (120: invisible but those with pages), 25 of the 33 pages (122) gathered, Clemens' talk makes them a book (88),
+    the book into the post box (84) at (219,68) on its island at the river's end: he is rescued and you wake"""
+    if tflag(p, CLEMENS) & 0x80: return True
+    if not in_box(p.nav.pos(), CLEM_BOX) and not ely_dream(p, 'clemens'): return False
+    p.nav.refresh(); c = barge_ctl(p)
+    p.log('  on the barge: controller %s, party at %s, pass bits there %s' % (c, p.nav.pos(), c and '%02x' % p.nav.pm[c[1] * p.nav.span + c[0]]))
+    if not c: p.issue('route', 'clemens: no barge'); return False
+    for _ in range(40):                                                # the pages, the nearest first (by the barge's way)
+        if count(p, PAGE) >= 25: break
+        pages = [o for o in p.g.objects()[0] if o['obj'] == PAGE and in_box((o['x'], o['y']), CLEM_BOX)]
+        if not pages: break
+        best = None
+        for o in pages:
+            P = (o['x'], o['y']); path = barge_plan(p, {(P[0] + i, P[1] + j) for i in range(-2, 3) for j in range(-2, 3) if max(abs(i), abs(j)) == 2})
+            if path is not None and (best is None or len(path) < len(best[1])): best = (o, path)
+        if not best: p.issue('route', 'clemens: no page within the barge\'s reach (%d carried, %d lying)' % (count(p, PAGE), len(pages))); return False
+        o, path = best; n0 = count(p, PAGE)
+        if not barge_go(p, path): continue
+        p.nav.refresh(); take(p, o['x'], o['y'], PAGE)
+        p.log('  page at (%d,%d): %d carried' % (o['x'], o['y'], count(p, PAGE)))
+        if count(p, PAGE) == n0: p.issue('item', 'clemens: the page at (%d,%d) not taken' % (o['x'], o['y'])); return False
+    if count(p, PAGE) < 25: p.issue('item', 'clemens: %d pages' % count(p, PAGE)); return False
+    if not count(p, MANUSCRIPT):
+        out = p.talk_to(CLEMENS, ['page'], 'Clemens'); p.idle()
+        p.log('  Clemens: book %d, pages %d' % (count(p, MANUSCRIPT), count(p, PAGE)))
+        if not count(p, MANUSCRIPT): p.issue('talk', 'clemens: no book'); return False
+    if not barge_beside(p, POST_ISLAND): p.issue('route', 'clemens: the post box island not reached (%s)' % (barge_ctl(p),)); return False
+    p.nav.refresh()
+    row = next((r for r in p.g.objects()[1] if r['obj'] == MANUSCRIPT), None)
+    st = use_on(p, row, *MAILBOX, 'the book into the post box')
+    if st and st.get('talk'): p._converse(st['talk'], st, [], 'Clemens', True)
+    wake_out(p)
+    p.log('  after Clemens: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, CLEMENS)))
+    if not tflag(p, CLEMENS) & 0x80: p.issue('talk', 'dream: Clemens not rescued (flags 0x%02x)' % tflag(p, CLEMENS)); return False
+    return True
+
+def seg_elysiumdreams(p, kw):
+    """the four Elysium dreams (the Elysium machine, quality 2, to the dream hall (147,52)): Melies, Lowell, Clemens, Earp;
+    all eight dreamers rescued sets Tekapesh's flag 0x10 (md_dream.md §8)"""
+    only = os.environ.get('MD_DREAM')
+    for who, fn in (('melies', ed_melies), ('lowell', ed_lowell), ('clemens', ed_clemens)):
+        if only and who != only: continue
+        if not fn(p): return
+        p.idle(); p.nav.refresh(); hm_ck(p, 'ed_' + who)
+
+SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
