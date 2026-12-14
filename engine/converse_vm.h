@@ -72,6 +72,8 @@ typedef struct {
     uint8_t  dialect;
     uint8_t  talk_flags_hi[256]; /* SE: flags 8-15 (a second byte per actor)   */
     void    (*event)(int n);     /* SE: EVENT(n), 0xD1 — the host runs scripted event n */
+    uint8_t  new_md;           /* MD's NEW (converse.md §6c): variable 0x1D set beforehand forbids the ground; after, 1 = failed */
+    uint8_t  new_no_ground;    /* during inv_new: a thing the pack refuses fails, nothing made on the ground (MD) */
 } cvm_game_t;
 #define CVM_DIALECT_U6 0
 #define CVM_DIALECT_SE 1

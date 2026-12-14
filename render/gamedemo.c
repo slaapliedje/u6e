@@ -6677,7 +6677,7 @@ static void resolve_name(int id, char *out, int cap)
         got=u6lzw_decompress(e,elen,g_script_buf,(int32_t)sizeof g_script_buf); }
     if(got<=0) return;
     cvm_game_t cg; cvm_game_init(&cg,1);
-    if(!IS_U6) cg.dialect=CVM_DIALECT_SE;
+    if(!IS_U6) cg.dialect=CVM_DIALECT_SE; cg.new_md=(uint8_t)(IS_MD!=0);
     cvm_init(&g_cv,g_script_buf,got,&cg,id,g_avatar_name,g_avatar_title);
     cvm_run(&g_cv);
     int o=0; while(g_cv.npcname[o]&&o<cap-1){ out[o]=g_cv.npcname[o]; o++; } out[o]=0;
@@ -7097,7 +7097,7 @@ static void se_talk_open(int id)
     if(got<=0){
         if(!g_setsc_off){ se_talk_plain(id); g_talking=1; g_await_input=0; g_inlen=0; g_inbuf[0]=0; return; }
         msgcat(0,"No response."); return; }
-    g_cg.dialect=CVM_DIALECT_SE; g_cg.event=IS_MD?md_event:se_event; g_cg.per_ten=per_ten; g_cg.portrait_npc=-1;
+    g_cg.dialect=CVM_DIALECT_SE; g_cg.new_md=(uint8_t)(IS_MD!=0); g_cg.event=IS_MD?md_event:se_event; g_cg.per_ten=per_ten; g_cg.portrait_npc=-1;
     cvm_status st=talk_vm(id,got,1);
     if(g_cg.portrait_npc>=0) g_talk_face=g_cg.portrait_npc;
     g_talking=1;
@@ -8952,7 +8952,8 @@ static int se_vm_new(int a,int on,int q,int n)
     for(k=0;k<(st?1:n);k++){ int cnt=st?n:1;
         if((se_loose(a)<16||is_container(on)) && !carry_over(a,obj_weight10(on,cnt))){
             g_add_to=a; g_cg.player_objq[on]=(uint8_t)(st?0:q); inv_add_objn(on,cnt); g_cg.player_objq[on]=0; g_add_to=1; }
-        else { int i; se_actor_xy(a,&x,&y); i=persist_obj_new(on,0,x,y,st?0:q); if(i<0) return 0;
+        else { int i; if(g_cg.new_no_ground) return 0;                  /* MD: variable 0x1D set: refused, nothing made */
+            se_actor_xy(a,&x,&y); i=persist_obj_new(on,0,x,y,st?0:q); if(i<0) return 0;
             g_wobj[i].qty=(uint16_t)(st?cnt:0); build_blocked(); } }
     return 1; }
 static int fill_bucket(int filled)
@@ -18608,6 +18609,17 @@ static int md_obj_on(int x,int y,int skip)
     for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k]; const wobj_t*o=&g_wobj[j];
         if(j!=skip && o->alive && o->parent==WOBJ_PARENT_NONE && o->x==x && o->y==y) return j; }
     return -1; }
+/* the map things on (x,y), larger things' parts included, in the tile iterator's order (1b09:7d8 / 1b09:32a): the
+ * tile's own, then those east (tileflags2 0x80), south (0x40) and south-east (both) that reach it. Each one's index
+ * goes in out[], its part number (0-3) in pt[]; the count is returned (at most max) */
+static int md_covering(const world_t*w,int x,int y,int*out,int*pt,int max)
+{   static const int8_t PX[4]={0,1,0,1}, PY[4]={0,0,1,1}; int M=md_span(w)-1, n=0;
+    for(int p=0;p<4&&n<max;p++){ int ax=(x+PX[p])&M, ay=(y+PY[p])&M, b=((ay>>4)&(OBKT-1))*OBKT+((ax>>4)&(OBKT-1));
+        for(int k=g_obkt_start[b];k<g_obkt_start[b+1]&&n<max;k++){ int j=g_obkt_idx[k]; const wobj_t*o=&g_wobj[j];
+            if(!o->alive || o->parent!=WOBJ_PARENT_NONE || o->x!=ax || o->y!=ay) continue;
+            if(p){ int f2=g_tflags[o->tile&2047]; if(((p&1)&&!(f2&0x80)) || ((p&2)&&!(f2&0x40))) continue; }
+            out[n]=j; pt[n]=p; n++; } }
+    return n; }
 /* may map object idx stand on the one tile (x,y)? (106b8 for a thing, md_vehicles.md §1c) The map tile must lack
  * tileflags1 0x02, 0x04 and 0x08; then each thing there, larger things' parts included (the part's tile is the
  * thing's tile less its part number), in turn: the drill's head and the wheelbarrow pass the mine entrance's
@@ -18615,19 +18627,16 @@ static int md_obj_on(int x,int y,int skip)
  * breakthrough part (tileflags3 0x04) decides, free unless impassable (an ignored one lets the look go on);
  * any other part that is impassable or 0x08 refuses. A person there refuses (its kind's flag 0x100: unread) */
 static int md_stand1(const world_t*w,int idx,int x,int y)
-{   static const int8_t PX[4]={0,1,0,1}, PY[4]={0,0,1,1};
-    int M=md_span(w)-1, on=g_wobj[idx].obj_n, ok=!(g_tflags1[world_tile(w,x,y)]&0x0e);
+{   int on=g_wobj[idx].obj_n, ok=!(g_tflags1[world_tile(w,x,y)]&0x0e), c[32], cp[32], n;
     if(md_anyone_at(w,x,y)) return 0;
-    for(int p=0;p<4;p++){ int ax=(x+PX[p])&M, ay=(y+PY[p])&M, b=((ay>>4)&(OBKT-1))*OBKT+((ax>>4)&(OBKT-1));
-        for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k], pt, f1, f3; const wobj_t*o=&g_wobj[j];
-            if(j==idx || !o->alive || o->parent!=WOBJ_PARENT_NONE || o->x!=ax || o->y!=ay) continue;
-            if(p){ int f2=g_tflags[o->tile&2047]; if(((p&1)&&!(f2&0x80)) || ((p&2)&&!(f2&0x40))) continue; }
-            if((on==441||on==268) && o->obj_n==175) continue;
-            pt=(o->tile-p)&2047; f1=g_tflags1[pt]; f3=g_tflags3?g_tflags3[pt]:0;
-            if((f3&0x10) && !(f1&0x02) && !(f3&0x04)) continue;
-            if(f3&0x04){ ok=!(f1&0x02); if(!(f3&0x10)) return ok; }
-            else if(f1&0x0a) ok=0;
-            if(!ok) return 0; } }
+    n=md_covering(w,x,y,c,cp,32);
+    for(int k=0;k<n;k++){ int j=c[k], pt, f1, f3; const wobj_t*o=&g_wobj[j];
+        if(j==idx || ((on==441||on==268) && o->obj_n==175)) continue;
+        pt=(o->tile-cp[k])&2047; f1=g_tflags1[pt]; f3=g_tflags3?g_tflags3[pt]:0;
+        if((f3&0x10) && !(f1&0x02) && !(f3&0x04)) continue;
+        if(f3&0x04){ ok=!(f1&0x02); if(!(f3&0x10)) return ok; }
+        else if(f1&0x0a) ok=0;
+        if(!ok) return 0; }
     return ok; }
 /* 104e7 for a thing: one tile, or a larger thing's two (tileflags2 0x40: and the tile north; 0x80: and the tile
  * west); the wheelbarrow and the drill's head always one */
@@ -18638,14 +18647,10 @@ static int md_stand(const world_t*w,int idx,int x,int y)
 /* a surface there (0x5913): the first part on (x,y) that is a surface (tileflags3 0x02) says yes, an impassable
  * one before it no */
 static int md_surface(const world_t*w,int x,int y)
-{   static const int8_t PX[4]={0,1,0,1}, PY[4]={0,0,1,1}; int M=md_span(w)-1;
-    for(int p=0;p<4;p++){ int ax=(x+PX[p])&M, ay=(y+PY[p])&M, b=((ay>>4)&(OBKT-1))*OBKT+((ax>>4)&(OBKT-1));
-        for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k], pt; const wobj_t*o=&g_wobj[j];
-            if(!o->alive || o->parent!=WOBJ_PARENT_NONE || o->x!=ax || o->y!=ay) continue;
-            if(p){ int f2=g_tflags[o->tile&2047]; if(((p&1)&&!(f2&0x80)) || ((p&2)&&!(f2&0x40))) continue; }
-            pt=(o->tile-p)&2047;
-            if(g_tflags3 && (g_tflags3[pt]&0x02)) return 1;
-            if(g_tflags1[pt]&0x02) return 0; } }
+{   int c[32], cp[32], n=md_covering(w,x,y,c,cp,32);
+    for(int k=0;k<n;k++){ int pt=(g_wobj[c[k]].tile-cp[k])&2047;
+        if(g_tflags3 && (g_tflags3[pt]&0x02)) return 1;
+        if(g_tflags1[pt]&0x02) return 0; }
     return 0; }
 static int md_free_for(const world_t*w,int idx,int x,int y){ return md_stand(w,idx,x,y) || md_surface(w,x,y); }
 /* the push check (0x6aec, §1): 0 it goes, 1 `Blocked!`, 2 `It won't go in that direction!` */
@@ -19420,7 +19425,8 @@ static int md_h_drill_head(int n){   /* rule 39 (0x5fa09) */
     fx=g_wobj[d].x; fy=g_wobj[d].y;
     if(fr==1) fx--; else if(fr==3) fy--; else if(fr==4) fx++; else fy++;
     fx&=m; fy&=m;
-    for(int j=0;j<g_ow.nobjs&&s<0;j++) if(g_wobj[j].alive && g_wobj[j].x==fx && g_wobj[j].y==fy && (g_wobj[j].obj_n==445||g_wobj[j].obj_n==446||g_wobj[j].obj_n==213)) s=j;
+    { int c[32], cp[32], nc=md_covering(g_wp,fx,fy,c,cp,32);                 /* parts included: a 2x2 cave in reaches it */
+      for(int k=0;k<nc&&s<0;k++){ int o=g_wobj[c[k]].obj_n; if(o==445||o==446||o==213) s=c[k]; } }
     if(s<0){ int t=world_tile(g_wp,fx,fy);
         if(t>=240&&t<=251) ore=442;
         else { msgcat(n,"There is nothing to drill into."); md_sfx(5); return 0; } }   /* what stands there is struck: item 13e */
@@ -26691,6 +26697,9 @@ int main(int argc, char **argv)
                     dbg_num("MD use drill ore=", ok);
                     for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive&&(g_wobj[j].obj_n==443||g_wobj[j].obj_n==442)&&md_wrap(g_wobj[j].x-ox)>=-1&&md_wrap(g_wobj[j].x-ox)<=1&&md_wrap(g_wobj[j].y-oy)>=-1&&md_wrap(g_wobj[j].y-oy)<=1) obj_destroy(j);
                     build_blocked();
+                    { int cv=persist_obj_new(213,3,(ox+2)&1023,oy,0); build_blocked();   /* a 2x2 cave in whose part is in front */
+                      g_msg[0]=0; g_se_on=0; (void)md_use_map(g); ok=cv>=0 && !g_wobj[cv].alive;
+                      dbg_num("MD use drill a cave in's part=", ok); if(cv>=0 && g_wobj[cv].alive) obj_destroy(cv); build_blocked(); }
                     #undef MDNEAR
                     #undef MDTL
                     #undef MDAT

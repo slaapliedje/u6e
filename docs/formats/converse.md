@@ -254,7 +254,7 @@ head's talk and closed it at once, so its words were never seen.
 > - Validated by : MD's scripts run in the SE dialect on the host (convvm: Johann, Nellie Bly, Dibbs, Sherman,
 >                  Chsheket); the census below. tools/md_scripts_check.sh (`make check-md-scripts`). `make check-md-use` (MD.PAK booted: Spector's script runs, event 7). Behaviour in play: NOT YET compared against DOS running.
 > - Confidence   : probable for what is listed as the same; the differences are being read
-> - Last updated : 2026-12-07 (first reading)
+> - Last updated : 2026-12-07 (first reading); 2026-12-13 (NEW's variable 0x1D, MD's own; IF/ELSE's byte scan)
 
 MD's interpreter is SE's. The statement switch (0x9C–0xDF, 68 entries, table cs:0x16ce) has the same handlers
 as SE's but for the calls they make: EVENT (0xD1) calls MD's own event routine, and 0xD8 another routine. The
@@ -264,6 +264,21 @@ value-op switch has the same 41 cases (table cs:0xf6d); six handlers differ from
 |----|---------------------------|
 | 0x9A CANCARRY | the room is the effective strength × 200 (a routine, 0x7d1:0x521: strength, −3 with flag 0x40, −3 more for actors 1–15 when the low nibble of their word at DS:0x16b0 is set, +3 with flag 0x80, then 1–30); SE reads the strength itself |
 | 0xCA JOIN | the join routine (overlay 91 entry 0, 0x57ff5) is SE's (0xf8d:0x290) without SE's three exceptions: already in the party → 0; five rows of the party list counting everyone (SE does not count Aiela 2, Yunapotli 11 or Johann 5, and lets them join a full party) → 2 when none is left; DS:0x167a (SE DS:0x27f2, the member who moves alone) equal to the party count → 1; otherwise the actor joins and the answer is 0. Scripts test the answer: Dibbs (5) says "There seems to be an adequate number of people in your group already." on 2. The engine's `vm_join` answers for SE and MD; answer 1 is not built (its condition is being read) |
+
+**NEW (0xB9) is not SE's** (read 2026-12-13: the statement 0x5a214, the give routine 1b09:2837 = 0x1d8c7; the
+variables are the words at DS:-0x147a, so DS:-0x1440 is variable 0x1D). The give reads variable 0x1D *before* it
+works: when the pack refuses a thing (0x1c37e returns -1) and 0x1D is not 0, the give stops and fails (-1), nothing
+made; when 0x1D is 0, the thing is made on the ground at the actor's feet (0x1c1fe), as in SE. After the give,
+0x1D := **1 if it failed, 0 if not** (SE: 1 if given). So a script sets 0x1D to 1 before NEW to ask "only into the
+pack", then reads 1 as "no room": Nathaniel's voucher (`He sees that you don't even have an empty pocket…`, flag 4;
+else `He gives you the note.`, flag 3), Jean's Masonic symbol, the pilot's cap in the dream. Until 2026-12-13 the
+engine kept SE's rule for MD, so every such give took the "no room" branch: Nathaniel never set flag 3 and the gate
+never opened, Jean's symbol was made twice.
+
+**IF and ELSE pass over bytes, not blocks** (SE 0x1138f / 0x113f5, MD 0x5a106 / 0x5a16c; usecode_vm.md §3a): a
+false IF goes on past the first ELSE (0xA3) or ENDIF (0xA2) after it, an ELSE reached while running past the first
+ENDIF; on the way a JUMP's four bytes, a 0xD3 literal's one and a 0xD4 literal's two are stepped over, nothing
+else is looked at (no nesting count, keyword lists inside not seen). ENDIF itself does nothing.
 
 With calls compared as calls (a near call in SE where MD calls through an overlay stub), INPARTY, OBJINPARTY, LEAVE
 and 0xD7 are SE's. Two rules are MD's own, both for the dream (md_dream.md §1): the actor-argument mapper

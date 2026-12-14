@@ -65,6 +65,7 @@ int main(int argc,char**argv)
 
     cvm_game_t g; cvm_game_init(&g,0xC0FFEE);
     if(se){ g.dialect=CVM_DIALECT_SE; g.event=on_event; }
+    if(se && (getenv("CVM_MD") || strstr(path,"MARTIAN") || strstr(path,"martian"))) g.new_md=1;   /* MD's NEW (converse.md §6c) */
     { const char*e=getenv("CVM_GOLD"); if(e) g.gold=atoi(e); }
     { const char*e=getenv("CVM_ROOM"); if(e) g.party_room=atoi(e); }
     { const char*e=getenv("CVM_JOIN"); if(e){ g_join_answer=atoi(e); g.join=fixed_join; } }

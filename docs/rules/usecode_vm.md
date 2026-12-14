@@ -19,7 +19,7 @@ Tracked in: /docs/INDEX.md  ·  Milestone: M4 (spike) / M6 (full VM)
 > - Confidence   : confirmed (core: tokenise, expression eval, IF/ELSE/ENDIF,
 >                  keyword loop, flags/vars/party/RNG); partial (game-mutation
 >                  opcodes give/join/heal/karma are recognised but stubbed).
-> - Last updated : 2026-11-07 (the quest flag is written; the cheat menu)
+> - Last updated : 2026-11-07 (the quest flag is written; the cheat menu); 2026-12-13 (§3a SE/MD's IF/ELSE scan)
 
 ## 1. System
 NPC dialog is driven by a per-NPC bytecode script (usecode). The conversation
@@ -92,6 +92,17 @@ step; the conversation semantics themselves are complete.
 **Coroutine API**: `cvm_run()` executes until CVM_ASK (needs a keyword) or
 CVM_DONE; the caller shows `cvm_text()`, calls `cvm_input(keyword)`, repeats.
 Portable C — the SAME VM runs on the host (tests) and the 68000.
+
+### 3a. Savage Empire's and Martian Dreams' IF / ELSE (read 2026-12-13)
+DOS SE and MD (statements SE 0x1138f / 0x113f5, MD 0x5a106 / 0x5a16c) keep no IF frames. A false IF passes over
+the bytes after it, one by one, to just past the first ELSE (0xA3) or ENDIF (0xA2); an ELSE met while running passes
+to just past the first ENDIF. A JUMP (0xB0) takes its four place bytes with it, a 0xD3 literal its one byte, a 0xD4
+literal its two; nothing else is read, so IFs do not nest and a keyword list inside a skipped branch is not seen.
+ENDIF does nothing. The engine (converse_vm.c `se_skip`, the SE dialect) does this; inside a keyword section that is
+not running, IF, ELSE and ENDIF do nothing. The frame model (§3 item 2) stays for U6 and for the keyword loop.
+Before, a skipped branch holding a Y/N keyword list (Nathaniel's "have you brought the signed note?", reached only
+when he has given the note) left a keyword frame open, so the ELSE after it never ran and the talk ended at his
+greeting; a frame left that way also cost Chsheket and another her farewell at `bye`.
 
 ### Data block + input (IMPLEMENTED)
 - A conversation can carry a **data block** (a region of the script at a byte

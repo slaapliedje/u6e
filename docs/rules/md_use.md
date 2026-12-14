@@ -25,7 +25,8 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 > - Validated by : `make check-md-use` (MD use ... wants)
 > - Confidence   : probable (read, not yet watched in DOS)
 > - Last updated : 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
->                  manuscript and the mirror §3n; the spittoon, slippers, buckets, valve and air bottle §3o-§3s; the instruments §3t)
+>                  manuscript and the mirror §3n; the spittoon, slippers, buckets, valve and air bottle §3o-§3s; the instruments §3t;
+>                  2026-12-13: the drill finds a larger thing's part in front, §3ai)
 
 ## 1. The front (0x261ac)
 
@@ -650,7 +651,9 @@ md_deviations.md 5); none: `You cannot install it there.` Installed: the tool is
 quality 0, and the flag 0x80 set (actor 46 for the lens, 57 for the motor).
 
 **The drill (rule 39, the drill's head 441 used; 0x5fa09).** Sound 16. The head faces by its frame: 1 west, 3
-north, 4 east, any other south; the tile in front is searched for iron ore 445, a vein of coal 446 or a cave in 213.
+north, 4 east, any other south; the tile in front is searched for iron ore 445, a vein of coal 446 or a cave in 213
+with the tile iterator (1b09:7d8 / 1b09:32a), so a larger thing whose part covers that tile is found too: the cave
+ins at Syrtis are 2x2 (frame 3, tile 951, tileflags2 0xd0), and each one reaches the tiles west and north of it.
 - None: a rock wall there (map tile 240-251, 222c:a4) gives a pile of rocks 442; else the drill strikes what stands
   there (7d1:be1 picks it; 7d1:274c, 40: item 13e), and with nothing `There is nothing to drill into.` (sound 5).
 - Iron ore gives a pile of iron ore 443, a vein of coal a pile of coal 444; a cave in gives nothing.

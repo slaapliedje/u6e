@@ -15,4 +15,9 @@ want "" "party: 5" 5 join                                               # Dibbs 
 want "CVM_JOIN=2" "adequate number of people" 5 join                    # ... not into a full party (JOIN's answer 2)
 want "" "Nellie Bly" 3 name
 want "" "Homestead Steel" 58 job
+want "" "He gives you the note" 54 proo                                 # NEW into the pack: 0x1D = 0 (converse.md §6e) ...
+want "" "npc54=0x0009" 54 proo                                          # ... so flag 3, not 4
+want "CVM_FLAGS=54=0x01" "I cannot admit you" 54 name                   # met, no note: the ELSE past a Y/N list (usecode_vm.md §3a)
+want "CVM_FLAGS=54=0x09,5=0x08,25=0x08,26=0x08 CVM_INV=151" "paperwork is in order" 54 y   # the signed voucher
+want "" "presses his Masonic symbol into your hand" 60 name             # Jean's gift goes into the pack
 [ $fail = 0 ] && echo "MD scripts: ALL PASS" || { echo "MD scripts: FAIL"; exit 1; }

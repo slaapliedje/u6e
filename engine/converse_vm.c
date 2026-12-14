@@ -11,6 +11,11 @@
  * for a keyword; JUMP loops back to ASK; BYE ends.
  */
 #include "converse_vm.h"
+#if !defined(U6E_ONLY_U6)          /* (a U6-only program never runs the SE dialect: ruleset.h's HAS_SE / HAS_MD) */
+#define CVM_SE_IF 1
+#else
+#define CVM_SE_IF 0
+#endif
 
 /* ---- opcode constants (subset we act on) -------------------------------- */
 enum {
@@ -420,9 +425,17 @@ static void do_ctrl(cvm_t*vm){
                      vm->g->mutations++; } break;
       case OP_NEW:{ int np=npc_num(vm,ARG()); uint32_t o=ARG(), ql=ARG(); uint32_t q=ARG();  /* npc,obj,qual,quant */
                     int ok=1;
+#if CVM_SE_IF
+                    vm->g->new_no_ground=(uint8_t)(vm->g->new_md && vm->g->var[0x1d]!=0);   /* MD: 0x1D set = no ground */
+#endif
                     if(vm->g->inv_new) ok=vm->g->inv_new(actor_of(vm,np),(int)(o&0x3ff),(int)ql,(int)q);
                     else if(is_player(vm,np)) add(vm,o,ql,(int32_t)q);
-                    if(vm->g->dialect==CVM_DIALECT_SE) vm->g->var[0x1d]=ok;   /* SE: NEW's outcome in variable 0x1D (§6c) */
+#if CVM_SE_IF
+                    vm->g->new_no_ground=0;
+                    if(vm->g->dialect==CVM_DIALECT_SE) vm->g->var[0x1d]=vm->g->new_md?!ok:ok;   /* NEW's outcome in variable 0x1D (§6c): SE 1 = given, MD 1 = failed */
+#else
+                    (void)ok;
+#endif
                     vm->g->mutations++; } break;
       case OP_DELETE:{ int np=npc_num(vm,ARG()); uint32_t o=ARG(); uint32_t dq=ARG(); uint32_t q=ARG();  /* npc,obj,qual,quant */
                        if(vm->g->inv_del){ vm->g->inv_del(actor_of(vm,np),(int)(o&0x3ff),dq?(int)dq:-1,(int)q); vm->g->mutations++; break; }
@@ -472,6 +485,17 @@ void cvm_input(cvm_t*vm,const char*keyword){
 
 const char *cvm_text(const cvm_t*vm){ return vm->out; }
 
+/* SE/MD's IF and ELSE (usecode_vm.md §3a; SE 0x1138f/0x113f5, MD 0x5a106/0x5a16c): the bytes after are passed over
+ * one by one (a JUMP's 4-byte place, a 0xD3 literal's byte and a 0xD4 literal's two with them) up to the first ELSE
+ * or ENDIF (a false IF) or the first ENDIF (an ELSE reached while running): no nesting, keyword lists not seen */
+#if CVM_SE_IF
+static void se_skip(cvm_t*vm,int to_else){
+    while(vm->pc<vm->len){ uint8_t b=vm->s[vm->pc++];
+        if((to_else && b==OP_ELSE) || b==OP_ENDIF) return;
+        if(b==OP_JUMP) vm->pc+=4; else if(b==0xd3) vm->pc+=1; else if(b==0xd4) vm->pc+=2; }
+}
+#endif
+
 cvm_status cvm_run(cvm_t*vm){
     long steps=0;                       /* guard against malformed JUMP loops */
     vm->outlen=0; vm->out[0]='\0';
@@ -484,6 +508,12 @@ cvm_status cvm_run(cvm_t*vm){
             if(running(vm)) print_text(vm,vm->s+start,vm->pc-start);
         } else if(is_ctrl(b)){
             collect_input(vm);
+#if CVM_SE_IF
+            if(vm->g->dialect==CVM_DIALECT_SE){ uint32_t c=vm->in[0].v;           /* SE/MD: IF/ELSE/ENDIF by DOS's scan */
+                if(c==OP_IF||c==OP_ELSE||c==OP_ENDIF){
+                    if(running(vm)){ if(c==OP_IF){ if(!(vm->nin>1 && vm->in[1].v)) se_skip(vm,1); } else if(c==OP_ELSE) se_skip(vm,0); }
+                    continue; } }
+#endif
             do_frame(vm,(uint8_t)vm->in[0].v);
             if(running(vm)){
                 if(vm->in[0].v==OP_ASK || vm->in[0].v==OP_ASKC){ vm->answer_mode=0; vm->input_mode=1; vm->out[vm->outlen]='\0';   /* ASKC: one of the listed characters (§6c) */
