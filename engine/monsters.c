@@ -107,6 +107,7 @@ static const se_mon_t *se_mon(int obj_n){
     unsigned n = rules_game() == RULES_MD ? sizeof MD_MON / sizeof MD_MON[0] : sizeof SE_MON / sizeof SE_MON[0];
     for (unsigned i = 0; i < n; i++) if (t[i].obj_n == obj_n) return &t[i];
     return 0; }
+int monster_has_row(int obj_n){ return se_rows() && se_mon(obj_n) != 0; }
 int monster_type_flags(int obj_n){ const se_mon_t *m = se_rows() ? se_mon(obj_n) : 0; return m ? m->flags : rules_game() == RULES_MD ? 0x1000 : 0; }   /* MD: no row reads 0x1000 (md_combat.md §4) */
 
 /* MD's remains (0x83d1; md_combat.md §3j): what a dead one of obj_n becomes, own = the frame it died in; 0 = nothing */

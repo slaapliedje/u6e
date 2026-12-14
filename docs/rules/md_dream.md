@@ -273,6 +273,10 @@ random direction instead; none chosen: it stays. The step (170d:2231); it pays 5
 every worm off the tiles beside it: one that can only come nearer through them waits. Built 2026-12-14 (before, a
 worm with no better step than staying walked at random, and staying was scored without the penalties, so a bloom
 did not hold it off). Self-tests `MD dream worm eats the pod`, `MD dream worm kept off by a bloom`.
+A worm struck down to critical runs (worktype 7, FLEE: md_combat.md §3e): it walks away from the party and, more
+than 7 tiles from the leader, stands still without healing; within 7 it heals 1 in 4 turns and, back at a quarter
+of its hit points, takes up 0x18 again. The worms never strike. So the dream self can hold them off bare-handed
+from beside the seedling, as players did (built 2026-12-14; before, a critical worm kept coming).
 
 ## 11. The talk events and the deferred actions
 converse.md §EVENT lists who calls them. "Deferred" runs once the talk has closed (converse.md §6e).

@@ -185,6 +185,13 @@ plays before the flight; it goes as far as the weapon's range toward the target 
   (§3h); a creature with flag 0x04 that dealt it paralyzes 1 time in 4 (`<Name> paralyzed!`, actor flag 0x02), unless the victim is one of the unharmed (3g); and, when still alive
   and hurt, how bad it looks: hit points × 4 / its most, 0 `<Name> critical!`, 1 `heavily`, 2 `lightly`, 3
   `barely`, then ` wounded.` for a creature whose row has 0x4000 or 0x80, else ` damaged.` (0xa199).
+  **Critical, it runs** (0xa223, only from the blow routine 0xa353, for one still alive): working at 0xd it and
+  the actor its quality names (a rockworm's head and its base) work at 0x11; working at 0, 1, 2, 6, 0xe, 0x11 or
+  0x19 nothing changes; otherwise, when it has no creature row or its row has 0x80 or 0x4000, its effective
+  intelligence (§5d's 0x82d0) is 5 or more and it is not monster footprints (145), its current worktype becomes
+  7, FLEE (md_ai.md §6), until it heals back to a quarter of its hit points. A party member takes up its combat
+  mode again at its next turn (md_ai.md §1), so on a member it has no lasting effect. So a cave worm beaten to
+  critical runs from the party and stops going for Carver's pod until it heals (md_dream.md §10).
 
 ### 3f. The flash (0x8f7d; the freeze ray's 0x9088)
 
@@ -205,7 +212,8 @@ Only on the party's level, and only a damage of 0 or more.
   - Harm 0: when a roll of 6-100 is not above the damage, it bleeds (§3i) (not actor 0 while DS:0x16d4 is 0xe0;
     actor 0 then never drops below 1 hit point either).
   - At or below its hit points' worth: it dies (§3j). Else the damage comes off; a creature with flag 0x40 would
-    split (`<name> divides!`; no row has it).
+    split (`<name> divides!`; no row has it). One still alive changes its worktype (the current one, DS:0x46d0;
+    the saved one stays; the jump table at 7d1:23cd): working at 9 or 11 it now works at 8, at 10 or 12 at 0x1b.
 - A **thing** that can be broken (DS:0xe5c: 179 closed door, 388 glow worm, 307 devil pod, 300 devil plant, 217
   glass pitcher), with hit points in its quantity (not 0): harm 1 and 2 hurt only the plants (DS:0xe86: 205 vine,
   408 tree, 168 Porcupod, 170 flower, 171 hard-shelled plant, 300 devil plant, 307 devil pod, 299 hedge). It
@@ -268,9 +276,7 @@ itself into them. What the player sees is the same.
 Waiting:
 - a thrown weapon (none of MD's weapons reaches past one tile without being in the missile table, so it never
   happens in play);
-- the wound's worktype switch (read: one that lives on, working at 9 or 11, then works at 8; at 10 or 12, at
-  0x1b), the words' change on `critical!` (fleeing), and worktype 0xa0 of §3h (built as U6's fighting back,
-  0x9b): all wait until MD's worktypes are read, since the engine reads worktypes with U6's meanings;
+- worktype 0xa0 of §3h (built as U6's fighting back, 0x9b);
 - 1534:906 (actors 103 and 109 struck), 7d1:632c (actor 64 struck); 7d1:5caf (read: combat mode comes on by
   itself when a strength-based creature strikes a member while the party is not in combat mode: every member
   back to its combat worktype, the first able member taken in hand, the panel's combat sign; it waits for

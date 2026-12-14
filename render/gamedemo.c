@@ -20139,11 +20139,20 @@ static void md_blood(int x,int y,int fl)
         if(o->obj_n>=334&&o->obj_n<=336) old=i; }
     if(old>=0){ g_wobj[old].obj_n=(uint16_t)on; g_wobj[old].tile=(uint16_t)(basetile(on)+se_rand(0,2)); return; }
     (void)temp_obj_new(on,se_rand(0,2),x,y,0); }
+/* critical, it runs (0xa223; §3e): the current worktype only, the saved one stays for FLEE's return */
+static void md_crit_runs(int a)
+{   int wt=wt_now(a), on=actor_objn(a);
+    if(member(a)) return;                                            /* a member takes up its combat mode again (md_ai.md §1) */
+    if(wt==0xd){ int b=g_md_link[a]; wt_apply(a,0x11); if(b>0&&b<U6_MAX_ACTORS&&g_atile[b]!=0xffff) wt_apply(b,0x11); return; }   /* a rockworm goes home */
+    if(wt==0||wt==1||wt==2||wt==6||wt==0xe||wt==0x11||wt==0x19) return;
+    if(monster_has_row(on) && !(md_rowf(a)&0x4080)) return;
+    if(md_int(a)<5 || on==145) return;
+    wt_apply(a,7); }
 /* how bad it looks (0xa199; §3e) */
 static void md_words(int a)
 {   int mx=g_amaxhp[a]?g_amaxhp[a]:1, lv=((int)g_ahp[a]*4)/mx; if(lv>=4||!g_ahp[a]) return;
     int n=msg_tail(); n=msg_name(n,a);
-    if(lv==0){ msgcat(n," critical!"); return; }
+    if(lv==0){ msgcat(n," critical!"); md_crit_runs(a); return; }
     n=msgcat(n,lv==1?" heavily":lv==2?" lightly":" barely"); msgcat(n,(md_rowf(a)&0x4080)?" wounded.":" damaged."); }
 /* the words for a death (0x92fe; §3j) */
 static void md_death_words(int a)
@@ -20209,7 +20218,8 @@ static void md_wound(int mode,int dmg,int def,int att)
         if(member(def)) sync_party_hp();
         else { int gain=md_kill_exp(def); g_charm[def]=0; g_ally[def]=0; g_md_xexp=0; actor_die(def); gain+=g_md_xexp; g_md_xexp=0; if(att>=1&&att<U6_MAX_ACTORS) grant_exp(att,gain); }
         return; }
-    g_ahp[def]=(uint8_t)(hp-dmg); if(member(def)) sync_party_hp(); }
+    g_ahp[def]=(uint8_t)(hp-dmg); if(member(def)) sync_party_hp();
+    { int wt=wt_now(def); if(wt==9||wt==11) wt_apply(def,8); else if(wt==10||wt==12) wt_apply(def,0x1b); } }   /* the wound's switch (7d1:23cd; §3g) */
 /* DOS's roll (26ce:27): the bounds unsigned, swapped when the top is the lower */
 static int md_roll(int lo,int hi){ unsigned a=(uint16_t)lo, b=(uint16_t)hi; if(b<a){ unsigned t=a; a=b; b=t; } return (int)a+se_rand(0,(int)(b-a)); }
 /* MD's harmful things (0x12382; md_combat.md §6): what the thing at g_hz_obj does to actor a standing on it */
@@ -27503,6 +27513,13 @@ int main(int argc, char **argv)
                           okb=!near && g_wobj[pod].alive && wrap_dist(g_actx[wm],PX,256)<=3 && wrap_dist(g_acty[wm],PY,256)<=3; }
                       dbg_num("MD dream worm kept off by a bloom=", okb);
                       if(pl>=0 && g_wobj[pl].alive) obj_destroy(pl); }
+                    if(wm>=0){ int mx=g_amaxhp[wm]?g_amaxhp[wm]:30, okr, okh;           /* critical, it runs (0xa223), then heals back to its own work */
+                      g_ahp[wm]=(uint8_t)(mx/4>1?mx/4-1:1); g_msg[0]=0; md_words(wm);
+                      okr=wt_now(wm)==7 && g_wt_keep[wm]==0x18 && strstr(g_msg,"critical!")!=0;
+                      md_set_wt(wm,9); g_ahp[wm]=(uint8_t)mx; md_wound(0,1,wm,1); okh=wt_now(wm)==8;   /* the wound's switch: 9 works at 8 */
+                      md_set_wt(wm,0x0c); md_wound(0,1,wm,1); okh=okh && wt_now(wm)==0x1b;           /* 0xc at 0x1b */
+                      md_set_wt(wm,0x19); g_ahp[wm]=1; md_words(wm); okr=okr && wt_now(wm)==0x19;      /* a tentacle stays */
+                      dbg_num("MD critical runs=", okr); dbg_num("MD wound switch=", okh); md_set_wt(wm,0x18); }
                     if(pod>=0 && g_wobj[pod].alive && g_wobj[pod].obj_n==251) obj_destroy(pod);
                     if(wm>=0){ g_atile[wm]=0xffff; g_ahp[wm]=0; g_temp[wm]=0; }
                     build_blocked(); g_msg[0]=0; }
