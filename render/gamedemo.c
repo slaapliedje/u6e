@@ -11923,7 +11923,10 @@ static void sched_settle(void)
         if(g_wt0[i]<0x80&&g_wt0[i]!=7){ g_wt_force[i]=g_wt0[i]?g_wt0[i]:WT_MOTIONLESS_FORCED; continue; }
         if(g_wt0[i]>=0x8b&&g_wt0[i]!=0x81&&g_wt0[i]!=(uint8_t)npc_worktype(i)) g_wt_force[i]=g_wt0[i];   /* a code a script gave it stays till its schedule moves on */
         if(g_wt0[i]==0x81){ g_sched_st[i]=1; g_sched_pending=1; continue; }
-        if(sched_dest(i,&dx,&dy,&dz)&&(g_actx[i]!=dx||g_acty[i]!=dy||g_actz[i]!=dz)){ g_sched_st[i]=1; g_sched_pending=1; } else if(g_wt0[i]==0x91||npc_worktype(i)==0x91) g_asleep[i]=255; }
+        if(IS_SE||IS_MD){                                         /* DOS reads the worktypes back as saved (md_ai.md §1b): only one on its way */
+            if(g_wt0[i]>=0x82&&g_wt0[i]<=0x86){ g_sched_st[i]=1; g_sched_pending=1; continue; } }   /* goes on to its place; Cooter stays in the mine */
+        else if(sched_dest(i,&dx,&dy,&dz)&&(g_actx[i]!=dx||g_acty[i]!=dy||g_actz[i]!=dz)){ g_sched_st[i]=1; g_sched_pending=1; continue; }
+        if(g_wt0[i]==0x91||npc_worktype(i)==0x91) g_asleep[i]=255; }
     for(int i=1;i<U6_MAX_ACTORS;i++) g_pts[i]=(int8_t)(g_adex[i]?g_adex[i]:1); }
 static int able(int i){ return g_ahp[i]>0&&!g_asleep[i]&&!g_paralyze[i]&&!g_dragged[i]&&!g_charm[i]; }
 /* the next to act; -1 = nobody has points */

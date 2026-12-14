@@ -15,7 +15,7 @@ Implemented by: /render gamedemo.c (gl_md `wt_act` = `md_wt_act`; `md_nearest_fo
 > - Tools        : objdump (8086), the RE workspace's mdread.py and twin.py.
 > - Validated by : `make check-md-use` "MD ai ..." (§12); not watched in DOS
 > - Confidence   : probable (read from the code)
-> - Last updated : 2026-12-11
+> - Last updated : 2026-12-13 (§1b, watched in DOS)
 
 ## 1. The switch (0x19ce2)
 
@@ -49,6 +49,25 @@ it (md_eggs.md §3) is wild only in a fight. Otherwise its worktype picks:
 | anything else | pays 5 |
 
 When the routine spent no points it pays 10, as in U6.
+
+## 1b. Schedules and a loaded game
+
+> Provenance: the hourly routine 0x1ae6d, the pass that serves worktype 0x81 (0x1a755) and its "put at the place"
+> 0x189df (the move 0x1cfe2) read 2026-12-13; then WATCHED in DOS (DOSBox-X, GAME.EXE, a new game with its clock set
+> in the objlist, turns passed, saved, the objlist read back).
+
+- A load takes the worktypes back as saved (objlist 0x11f1); it sends nobody anywhere. An actor whose only entry is
+  a placeholder stays where the objlist has it: **Cooter (24)**, whose one entry is (1,1,1) worktype 0x89, was still
+  at (93,202) on level 1 with 0x90 after DOS ran from 23:57 to 00:09; so were the dreamers 42-49 at (1..6,1),
+  whose entries are their homes in the Martian city.
+- On the hour, 0x1ae6d marks an actor 0x81 (go to the entry's place) when an entry has that hour and day, the
+  actor is not in the party, its worktype is 0x80 or more (or 7), and its word at DS:0x9cc4 is not 0. 0x1a755 then
+  puts up to three 0x81 actors a pass at their places at once (0x189df) and gives them the entry's worktype.
+  Watched: Yellin (26), far from the party, kept (206,470) and 0x90 from 05:57 to 06:13 although his 06:00 entry is
+  (201,469); so the DS:0x9cc4 word is read as "loaded near the party" (probable, its writer not read).
+- Ours: a load keeps every SE and MD actor where the save has it, except one saved on its way (0x81-0x86), which
+  goes on to its place. The hourly change for actors far from the party is still U6's (they move to a new entry's
+  place); to be made DOS's (§Status).
 
 ## 2. The parts shared by the fights
 
@@ -259,5 +278,7 @@ Not yet tested: the corner walk, the dust devil, the tentacle sinking and rising
 Coker's and Stoker's walks (the bot phase).
 
 ## Status
+2026-12-13: §1b's load rule built (Cooter stayed out of reach of the bot, md_walkthrough.md cooter); still U6's: the
+hourly move of actors far from the party (listed in md_deviations.md).
 2026-12-11: §1-§11e built (§11e and the dust devil's minotaur with the dream world, md_dream.md), the hook `make
 check-md-use` passing.

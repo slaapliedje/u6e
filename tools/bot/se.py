@@ -2517,14 +2517,18 @@ def main():
     try:
         wake(p)                                                       # the fresh boot's talk first: keys sent into it would answer him
         if ck: restore(p, ck); wake(p)                                # a save from before his talk opens it again
+        failed = ''
         for s in segs:
-            if s.startswith('save:'): checkpoint(p, hd, out, s[5:]); continue
-            log('== segment %s' % s); ts = time.time()
+            if s.startswith('save:'):
+                if failed: log('== no checkpoint %s: the chapter before it failed (%s)' % (s[5:], failed)); continue
+                checkpoint(p, hd, out, s[5:]); continue
+            log('== segment %s' % s); ts = time.time(); n0 = len(p.issues)
             try: SEGS[s](p, kw)
             except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
             if getattr(p, 'ended', False): log('== %s: the game has ended (%.0fs)' % (s, time.time() - ts)); break
             far = far_members(p, 8) if s not in ('passmap', 'edges', 'where', 'gear', 'actors', 'state', 'follow', 'give', 'keys', 'reach') else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
+            failed = ', '.join(i['kind'] for i in p.issues[n0:] if i['kind'] in ('route', 'crash'))
             st = g.state
             log('== %s done in %.0fs: L%d (%d,%d) keys %d issues %d chiefs %s' % (s, time.time() - ts, st['L'], st['X'], st['Y'], st['k'],
                 len(p.issues), [CHIEFS[c] for c in chiefs(p)] if s not in ('smoke', 'talk') else '-'))

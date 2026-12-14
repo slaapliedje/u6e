@@ -144,12 +144,13 @@ class Nav:
             goal = {((tx + dx) % self.span, (ty + dy) % self.span) for dx, dy in DIRV.values()} if adj else {(tx, ty)}
         goal = {t for t in goal if self.cost(t[0], t[1], keys) is not None}
         if not goal: raise NavError('no walkable tile at/next to (%d,%d)' % (tx, ty))
-        steps = fails = replans = 0; refreshed = False
+        steps = fails = replans = 0; refreshed = False; was = None
         if near and self.pos() in goal: return self.g.state
         while self.pos() not in goal:
             if steps >= max_steps: raise NavError('too many steps to (%d,%d)' % (tx, ty))
             x, y = self.pos()
-            replans += 1
+            if was is not None and (x, y) != was: replans = 0           # a replan after progress (foes moving by the way) is not a failure
+            was = (x, y); replans += 1
             if replans > 60: raise NavError('cannot get to (%d,%d): replanned 60 times' % (tx, ty))
             if self.hazard_fn: self.hazard = self.hazard_fn()
             if self.moving_fn: self.moving = self.moving_fn()

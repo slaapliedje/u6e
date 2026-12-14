@@ -503,6 +503,7 @@ def seg_cooter(p, kw):
     """the Coprates Chasma mine (md_walkthrough.md §1 cooter): Cooter (24) `rewa`, `map`, `stas`, `cach` (his stash is
     buried; event 5 sends him home); the ammonoids by the way are fought; then the stash dug up for the power plant's map"""
     arm(p)
+    if p.g.state['L'] == 0 and not p.tough: md_rest(p, 0.9, 'before the trip')   # the way to the mine crosses the sextellegers' ground
     if p.g.state['L'] == 0 and not go_level(p, *COPRATES_IN, 1, 'into the Coprates mine'): p.issue('route', 'cooter: no way into the mine'); return
     w = p.g.where(COOTER); p.log('  Cooter at %s' % (w,))
     out = p.talk_to(COOTER, ['rewa', 'map', 'stas', 'cach'], 'Cooter')
@@ -511,9 +512,23 @@ def seg_cooter(p, kw):
     if not go_level(p, *COPRATES_OUT, 0, 'out of the mine'): p.issue('route', 'cooter: no way out'); return
     dig_stash(p)
 
+def seg_go(p, kw):
+    """dev: walk toward MD_GO x,y (MD_STEPS steps at most), then list what is near and take a picture"""
+    tx, ty = map(int, os.environ['MD_GO'].split(','))
+    if os.environ.get('MD_IN') and p.g.state['L'] == 0: go_level(p, *COPRATES_IN, 1, 'into the Coprates mine')   # dev: start in the mine
+    try: p.nav.goto(tx, ty, max_steps=int(os.environ.get('MD_STEPS', '400')))
+    except Exception as e: p.log('  go: %s' % e)
+    p.log('  go: at %s' % (p.nav.pos(),)); se.seg_objs(p, kw); p.g.shot('go.png')
+    for k in filter(None, os.environ.get('MD_KEYS', '').split(';')):      # dev: keys after the walk, e.g. 'k:up;m:up:up'
+        a = k.split(':')
+        if a[0] == 'k': st = p.key(a[1], 'key')
+        else: st = p.act(a[0], a[1], 'act'); st = p.key(a[2], 'dir') if len(a) > 2 else st
+        p.log('  keys %s: at %s %r' % (k, p.nav.pos(), st['msg'][-90:])); p.idle()
+    if os.environ.get('MD_KEYS'): se.seg_objs(p, kw); p.g.shot('go2.png')
+
 SEGS = dict(smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, oxium=lambda p, kw: get_oxium(p), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
-            reach=se.seg_reach, passmap=se.seg_passmap)       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
+            reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
 def main():
     args = sys.argv[1:]; ck = None
@@ -521,7 +536,7 @@ def main():
     out = os.path.abspath(args[0]); segs = args[1:] or ['smoke']
     hd = os.path.abspath(os.environ.get('BOT_MD_HD', os.path.join(ROOT, 'build', 'md-bot')))
     os.makedirs(out, exist_ok=True)
-    prepare(hd, tough='talk' in segs, start=os.environ.get('MD_START'))
+    prepare(hd, tough='talk' in segs or bool(os.environ.get('MD_TOUGH')), start=os.environ.get('MD_START'))   # MD_TOUGH=1: the quests, not the fights
     if ck:
         for f in CKPT_FILES: shutil.copyfile(os.path.join(ckpt_dir(out, ck), f), os.path.join(hd, f))
     logf = open(os.path.join(out, 'run.log'), 'a')
@@ -531,10 +546,12 @@ def main():
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGHUP, stop)
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
+    p.tough = os.path.exists(os.path.join(hd, 'BOTTOUGH.TXT'))           # no member hurt: no rests or flights for wounds
+    if p.tough: p.rest_if_hurt = lambda *a, **k: False
     p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: md_hazards(p) if p.g.state.get('foes') else set()
     p.shun = None                                       # the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door)
     p.nav.moving_fn = lambda: walking_trees(p)
-    p.walk_stop = lambda s: md_night(p, s)
+    p.walk_stop = (lambda s: False) if p.tough else (lambda s: md_night(p, s))   # tough: the night's cold hurts no one
     keep_party(p); p.mark_stale = True; p.nav.lazy = True; p.nav.avoid |= level_changes()
     p.heal_up = lambda frac=0.6, tries=8: md_heal(p, frac, tries)
     fight0 = p.fight
@@ -543,20 +560,28 @@ def main():
         try: return fight0(*a, **k)
         finally: p.fighting = f0
     p.fight = fighting
-    p.rest_if_hurt = lambda frac=0.5, hours=8: md_rest(p, frac)
+    if not p.tough: p.rest_if_hurt = lambda frac=0.5, hours=8: md_rest(p, frac)
+    if p.tough: p.heal_up = lambda *a, **k: 1
     p.shoot_range = 5                                   # the rifle reaches 9 (md_combat.md §2): shoot what is on screen
+    if p.tough:                                          # tough: no foe can hurt, so walk on past them; the tiles they stand on stay shut
+        p.nav.hazard_fn = None; p.sneak = True               # (a creeping cactus field: they never move, so walking into them loops for ever)
+        p.nav.moving_fn = lambda: walking_trees(p) | {(a['x'], a['y']) for a in p.g.actors() if a.get('hostile') and a['hp'] > 0}
     t0 = time.time()
     try:
         try: g.state = g.wait(lambda l: l.startswith('@S'), 8)       # the first report once play begins
         except TimeoutError: pass
         if ck: restore(p, ck)
+        failed = ''
         for s in segs:
-            if s.startswith('save:'): checkpoint(p, hd, out, s[5:]); continue
-            log('== segment %s' % s); ts = time.time()
+            if s.startswith('save:'):
+                if failed: log('== no checkpoint %s: the chapter before it failed (%s)' % (s[5:], failed)); continue
+                checkpoint(p, hd, out, s[5:]); continue
+            log('== segment %s' % s); ts = time.time(); n0 = len(p.issues)
             try: SEGS[s](p, kw)
             except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
             far = far_members(p, 8) if s not in ('where',) else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
+            failed = ', '.join(i['kind'] for i in p.issues[n0:] if i['kind'] in ('route', 'crash'))
             st = g.state
             log('== %s done in %.0fs: L%d (%d,%d) keys %d issues %d' % (s, time.time() - ts, st['L'], st['X'], st['Y'], st['k'], len(p.issues)))
     finally:

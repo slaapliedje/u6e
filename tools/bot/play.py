@@ -568,6 +568,7 @@ class Player:
             sneak = getattr(self, 'sneak', False)
             near = (lambda: [i for i in self.near_death() if i == 1]) if sneak else self.near_death   # sneaking: only the Avatar's own danger stops the walk
             if getattr(self, 'brave', False): near = lambda: [i for i in self.near_death() if i == 1]   # the last fight: only the Avatar's own danger stops the walk; the party fights on
+            if getattr(self, 'tough', False): near = lambda: []           # BOTTOUGH.TXT: no member can be hurt, so none is in danger
             if getattr(self, 'flee', False): near = lambda: []             # getting out (up a ladder): wounds don't stop it
             blocker = lambda bx, by: not sneak and any(a.get('hostile') and a['hp'] > 0 and (a['x'], a['y']) == (bx, by) for a in self.g.actors())
             try: st = self.nav.goto(tx, ty, on_step=lambda s: stopped(s) or (s['foes'] > ignore and not sneak) or (hit(s) and near()), on_block=blocker, **kw)

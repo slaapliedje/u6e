@@ -7,7 +7,7 @@ user's choices.
 > Provenance
 > - Derived from: reading MD's GAME.EXE. The rule specs named in each row cite the routines read.
 > - Validated by: `make check-md-use` checks each fix below.
-> - Last updated: 2026-12-11
+> - Last updated: 2026-12-13
 
 ## Fixed by the user's rule (dos-slips-intent, 2026-11-12): DOS's own slips we don't copy
 
@@ -49,5 +49,9 @@ back at each slip's site.
 
 ## Not yet as DOS (to build)
 
-None (2026-12-11: the last rows, the dream's party list, the capsule fall's quit and the ending's Avatar picture,
-closed).
+| Difference | Where | What DOS does |
+|---|---|---|
+| On the hour, an actor far from the party whose schedule names that hour goes to the entry's place | md_ai.md §1b | Marks only actors whose DS:0x9cc4 word is set (read as: loaded near the party); a far one keeps its place and worktype (watched 2026-12-13: Yellin over 06:00) |
+
+(2026-12-11: the dream's party list, the capsule fall's quit and the ending's Avatar picture closed. 2026-12-13: a
+load no longer sends actors to their schedule's place, md_ai.md §1b; the hourly row above found with it.)
