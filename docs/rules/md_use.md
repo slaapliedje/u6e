@@ -32,8 +32,10 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 
 1. The thing under the cursor; an actor gives way to the thing under it, and so does a thing whose tile has
    tile flag 3 bit 0x10 (as SE). None: `nothing!`
-2. Its name and a new line. Not carried: in reach (the distance at most 1, or the far-reaching power's reach,
-   md_look.md §5.1; from afar sound 50), else `Out of range!`
+2. Its name and a new line. Not carried: in reach, else `Out of range!` (no sound). The reach is measured from the
+   acting member (DS:0x4ea4 at DS:0x167a; 7d1:35a8) and is 1, plus that member's level when its berry count A is
+   not 0 (0x262bf: the far-reaching power, md_combat.md §5a); no line of sight is asked. From afar (over 1) sound
+   50 (0x26326). Built 2026-12-14 (before, only the next tile: found by the bot in Wells' dream).
 3. The leader turns to it; the dispatch (§2); then the leader pays 5 movement points.
 
 ## 2. The dispatch (0x25f0d)

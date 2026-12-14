@@ -9637,6 +9637,7 @@ static int use_usable(int on){
     for(unsigned i=0;i<sizeof u/sizeof*u;i++) if(u[i]==on) return 1;
     return 0; }
 static int do_verb_at(world_t*w,int verb,int dx,int dy);
+static int md_far_lv(int a);
 static int book_from_children(int idx){ int set=book_new(); for(int j=0;j<g_ow.nobjs;j++){ const wobj_t*c=&g_wobj[j]; if(!c->alive && c->parent==(uint16_t)idx && ON_IS(c->obj_n,g_on.spell)) book_add(set,c->quality); } return set; }
 static int32_t actor_carried(int a);
 static int missile_reaches(const world_t*w,int x0,int y0,int x1,int y1);
@@ -9674,7 +9675,12 @@ static int do_verb(world_t*w,int verb,int dx,int dy)
     else if(g_gl->use_ground){ if(dx<-1||dx>1||dy<-1||dy>1){ msgcat(n,"Out of range!"); g_verb_pts=0; return 0; }
         g_verb_pts=5; return g_gl->use_ground(w,tx,ty,n); }
     else { msgcat(n,USE_NOTHING); g_verb_pts=0; return 0; }
-    if(dx<-1||dx>1||dy<-1||dy>1){ msgcat(n,"\n\nOut of range!"); g_verb_pts=0; return 0; }
+    if(IS_MD){ int a_=use_actor(), ax_, ay_, d_;   /* MD: from the acting member, 1 plus the level with the far-reaching power (0x262bf; md_use.md §1) */
+        if(!actor_pos(a_,&ax_,&ay_)){ ax_=(int)w->px; ay_=(int)w->py; }
+        d_=combat_dist(tx-ax_,ty-ay_);
+        if(d_>1+md_far_lv(a_)){ msgcat(n,"\n\nOut of range!"); g_verb_pts=0; return 0; }
+        if(d_>1) md_sfx(50); }                                      /* from afar (0x26326) */
+    else if(dx<-1||dx>1||dy<-1||dy>1){ msgcat(n,"\n\nOut of range!"); g_verb_pts=0; return 0; }
     g_msg_append=1; g_use_take=idx; int r=do_verb_at(w,verb,dx,dy); g_use_take=-1; g_msg_append=0;
     return r;
 }
@@ -27487,6 +27493,18 @@ int main(int argc, char **argv)
                     if(g_talking) end_talk();
                     ok=ok && !g_mdd.on && (g_cg.talk_flags[86]&0x80) && strstr(g_msg,"You wake up.")!=0 && (g_actx[86]!=qx || g_acty[86]!=qy);   /* he went to his place */
                     dbg_num("MD dream pod rescues=", ok); g_cg.talk_flags[86]=(uint8_t)f0; }
+                { int a1=use_actor(), sv=g_md_berry[a1][0], lv=g_alevel[a1], ds, far0, far1, near_;   /* U)se from afar (0x262bf; md_use.md §1) */
+                  ds=temp_obj_new(331,0,(int)w.px+2,(int)w.py,0);
+                  g_md_berry[a1][0]=(uint8_t)(sv&0xf0); if(!g_alevel[a1]) g_alevel[a1]=1; g_msg[0]=0; g_se_on=0;
+                  (void)do_verb(&w,'U',2,0); far0=strstr(g_msg,"Out of range!")!=0 && strstr(g_msg,"You imagine")==0;
+                  g_md_berry[a1][0]=(uint8_t)((sv&0xf0)|1); g_msg[0]=0; g_se_on=0;
+                  (void)do_verb(&w,'U',2,0); far1=strstr(g_msg,"You imagine")!=0;
+                  g_md_berry[a1][0]=(uint8_t)(sv&0xf0); g_alevel[a1]=1; g_msg[0]=0; g_se_on=0;
+                  near_=1; { int d2=temp_obj_new(331,0,(int)w.px+3,(int)w.py,0); g_md_berry[a1][0]=(uint8_t)((sv&0xf0)|1);
+                    (void)do_verb(&w,'U',3,0); near_=strstr(g_msg,"Out of range!")!=0; if(d2>=0 && g_wobj[d2].alive) md_del_with(d2); }
+                  if(ds>=0 && g_wobj[ds].alive) md_del_with(ds);
+                  g_md_berry[a1][0]=(uint8_t)sv; g_alevel[a1]=(int8_t)lv; g_se_on=0; g_next_verb=0;
+                  dbg_num("MD use from afar=", ds>=0 && far0 && far1 && near_); }
                   { int e=g_anim_idx[0x6f], b0=g_md_belt, okb;               /* the belt (md_dream.md §4a): 8, 4, 2, 1 ticks a frame */
                     g_md_belt=0; g_msg[0]=0; md_belt_step(1);
                     okb=e>=0 && g_anim_sh[e]==3 && g_anim_m[e]==0x18 && !strstr(g_msg,"faster");
