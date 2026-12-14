@@ -195,7 +195,7 @@ class Nav:
                     self.told.add((nx, ny))
                     self.log('    on (%d,%d): things %s, people %s' % (nx, ny,
                              [(o['obj'], o['fr'], o.get('name', '')) for o in self.g.objects()[0] if (o['x'], o['y']) == (nx, ny)],
-                             [(a['id'], a.get('obj'), a.get('fr')) for a in self.g.actors() if (a['x'], a['y']) == (nx, ny)]))
+                             [(a['id'], a.get('obj', a.get('on')), a.get('fr')) for a in self.g.actors() if (a['x'], a['y']) == (nx, ny)]))
                 if not refreshed and any((a['x'], a['y']) == (nx, ny) for a in self.g.actors()):
                     refreshed = None                                    # someone stands there: wait, then go round (a fresh pass map, minutes on SE's surface, would not help)
                     if fails <= 2: self.keyfn('space'); break

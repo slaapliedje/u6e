@@ -14713,9 +14713,17 @@ static int do_save(const world_t *w)
                 d[off+0x400+i*2]=(uint8_t)(g_se_don[i]&0xff); d[off+0x401+i*2]=(uint8_t)(((g_se_don[i]>>8)&3)|(g_se_dfr[i]<<2)); }
             else if(IS_SE && g_se_dl[i]==2) sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], 6);   /* none: on level 6 (0xa5d:0x19bf) */
             else sav_set_actor_pos(d, off, i, 0, 0, 0); } }
-    if(IS_SE)                                 /* SE: everyone else where they are now (a script's move, EVENT 175, lasts: save_load.md §5) */
+    if(g_gl->ol_talk)                         /* SE/MD: everyone else where they are now (a script's move, EVENT 175, MD's people put out of the world, lasts: save_load.md §5) */
         for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && !g_adead[i] && !g_temp[i] && g_actz[i]!=0xff && !is_party_member(i))
             sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], g_actz[i]);
+    if(g_gl->ol_talk)                         /* SE/MD: the creature slots 192-254 as they are: a kept creature (made, not temporary: MD's minotaur, SE's */
+        for(int i=192;i<U6_MAX_ACTORS;i++){   /* helper beast) whole, every other slot empty, as the games start them (save_load.md §5) */
+            uint8_t *ob=d+off+0x400+i*2; int on, fr;
+            if(g_adead[i] || is_party_member(i)) continue;
+            if(g_atile[i]!=0xffff && !g_temp[i] && (on=actor_objn(i))>0){ fr=(int)g_atile[i]-basetile(on); if(fr<0||fr>63) fr=0;
+                ob[0]=(uint8_t)(on&0xff); ob[1]=(uint8_t)(((on>>8)&3)|(fr<<2));
+                sav_set_actor_stats(d,off,i,g_ahp[i],g_astr[i],g_adex[i],g_aint[i]); sav_set_actor_exp(d,off,i,g_aexp[i]); d[off+0xff1+i]=(uint8_t)g_alevel[i]; }
+            else ob[0]=ob[1]=0; }
     sav_set_alcohol(d, off+OL_GLOB, g_alcohol);
     if(IS_MD){ d[off+0x1d05]=g_md_dizzy; d[off+0x1d27]=g_md_female; memcpy(d+off+0x1d2f, g_md_berry, sizeof g_md_berry);   /* formats/objlist.md §4b */
         d[off+0x1d29]=(uint8_t)(dream?d[off+0x1d29]|0x10:d[off+0x1d29]&~0x10); d[off+0x1d2d]=(uint8_t)g_md_turn; d[off+0x1d2e]=0;   /* the dream (md_dream.md §1) */
@@ -27200,7 +27208,19 @@ int main(int argc, char **argv)
                 int ld=load_game(&w);
                 dbg_num("MD save round trip=", sv && ld && g_cmode[2]==7 && g_alevel[2]==5 && g_rest_counter==9 && g_cg.talk_flags_hi[5]==0x40 && g_cg.talk_flags[118]==t118 && clock_minutes(&w)==mod0);
                 dbg_num("MD save keeps the unknown block=", same);
-                dbg_num("MD save berries and dizziness=", g_md_berry[2][0]==0x35 && g_md_berry[15][1]==0x07 && g_md_dizzy==3); }
+                dbg_num("MD save berries and dizziness=", g_md_berry[2][0]==0x35 && g_md_berry[15][1]==0x07 && g_md_dizzy==3);
+                { int M=md_span(&w)-1, kx=((int)w.px+3)&M, ky=(int)w.py, tx=((int)w.px-3)&M, s1, s2, ok, kept=-1, temp=0, a=-1, ax=0, ay=0, az=0;   /* a kept creature and a moved person last */
+                  for(int i=2;i<160&&a<0;i++) if(g_atile[i]!=0xffff && !g_adead[i] && !is_party_member(i) && !g_temp[i]){ a=i; ax=g_actx[i]; ay=g_acty[i]; az=g_actz[i]; }
+                  s1=md_creature(&w,398,-1,kx,ky,0x16,1); s2=md_creature(&w,398,-1,tx,ky,8,0);
+                  if(a>=0){ g_actx[a]=(uint16_t)kx; g_acty[a]=(uint16_t)((ky+2)&M); g_actz[a]=(uint8_t)w.level; }
+                  ok=s1>=0 && s2>=0 && do_save(&w) && load_game(&w);
+                  for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && actor_objn(i)==398){ if(g_actx[i]==kx && g_acty[i]==ky && !g_temp[i] && npc_live_worktype(i)==0x16) kept=i; else temp++; }
+                  dbg_num("MD save keeps a kept creature=", ok && kept>=0 && temp==0);
+                  dbg_num("MD save keeps a moved person=", ok && a>=0 && g_actx[a]==kx && g_acty[a]==((ky+2)&M));
+                  if(kept>=0) md_gone(kept);
+                  if(a>=0){ g_actx[a]=(uint16_t)ax; g_acty[a]=(uint16_t)ay; g_actz[a]=(uint8_t)az; }
+                  ok=do_save(&w) && load_game(&w); for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && actor_objn(i)==398) ok=0;
+                  dbg_num("MD save frees a gone creature's slot=", ok && (a<0 || (g_actx[a]==ax && g_acty[a]==ay))); } }
             if(g_savetmpl && w.level==0){ int x0=w.px, y0=w.py, all, pw=g_cg.talk_flags[115];   /* the level changes (rules/md_levels.md §7) */
                 #define MDAT(X,Y) do{ g_msg[0]=0; g_msg_append=0; teleport_party(&w,(X),(Y)); }while(0)
                 MDAT(128,140); { int c=persist_obj_new(86,0,128,140,0); (void)c; } build_blocked();

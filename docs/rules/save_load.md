@@ -205,6 +205,19 @@ in this order (each later step looks for what an earlier one produced):
    Without it a load put the head back in the cave with its talk flag already set. Found
    2026-12-04 by the bot (se_walkthrough.md, fabozz). U6 keeps writing only the above: its
    people walk their schedules from where the save last had them.
+   **Martian Dreams** writes the same, since 2026-12-14: its scenes put people out of the world
+   for good (md_dream.md §5, "Put … out of the world"); before, a load put Tiffany back from
+   (55,61) in the china shop to where the template had her.
+   **The creature slots 192-254 (SE and MD)** are written as they stand: a live creature that
+   is not temporary (a kept one, its temporary bit 0x20 cleared: MD's minotaur in the china
+   shop, MD's scene creatures, SE's helper beast) whole, its object word (kind and frame), HP,
+   strength, dexterity, intelligence, experience and level, besides the place, worktype and
+   status above; every other slot (a temporary, one gone) empty, as all three games' start
+   saves have them. DOS's objlist holds every actor, so a kept creature survives a load there.
+   Until 2026-12-14 the object word was never written: the minotaur made on entering the
+   china shop was gone after a load, and the bull rescue could not happen (found by the bot,
+   md_walkthrough.md hellasdreams). check-md-use: "save keeps a kept creature", "save keeps a
+   moved person", "save frees a gone creature's slot".
 
 Region walked by steps 3-4: the actor-inventory chunk, the eggs chunk and the 64 surface
 chunks (`[4, surface_end)`), ~10 k records; container links are chunk-local record indices.

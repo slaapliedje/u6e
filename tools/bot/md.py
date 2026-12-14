@@ -1422,9 +1422,17 @@ LENIN_TP, LENIN_ROOM = (97, 62), (73, 74, 81, 81)
 def tflag(p, aid):
     f = p.g.flags().get(aid); return f[0] if f else 0
 
-def dream_tp(p, x, y, what):
-    """step onto the dream teleporter at (x,y) (md_dream.md §4a, §5); True when it moved the party"""
-    p.walk(x, y); p.idle(); p.nav.refresh()
+def dream_tp(p, x, y, what, sneak=False):
+    """step onto the dream teleporter at (x,y) (md_dream.md §4a, §5); True when it moved the party. sneak: walk on past
+    foes, never stopping to strike (the belt's mother steps south after you and hurts only when her step is blocked)"""
+    if p.g.state['L'] != 2: p.issue('route', 'dream: awake before %s (L%d %s)' % (what, p.g.state['L'], p.nav.pos())); return False
+    s0 = getattr(p, 'sneak', False); p.sneak = sneak
+    try:
+        p.walk(x, y, adj=True); p.idle(); px, py = p.nav.pos(); d = VDIR.get((x - px, y - py))   # beside it, then one step:
+        if d: p.key(d, 'onto the teleporter'); p.idle()                                           # no walk goes on past the jump
+        else: p.walk(x, y); p.idle()
+        p.nav.refresh()
+    finally: p.sneak = s0
     p.log('  %s: through (%d,%d) to L%d %s' % (what, x, y, p.g.state['L'], p.nav.pos()))
     return p.nav.pos() != (x, y)
 
@@ -1468,6 +1476,8 @@ def hd_lenin(p):
 TIFFANY, RUG, CAPE, BULL = 84, 161, 162, 398
 BELT_TP, CLIFF_TP, SHOP_TP = (102, 62), (57, 10), (60, 26)
 SHOP_SWITCH, SHOP_DOOR, SHOP_BOX = (55, 56), (57, 56), (30, 48, 64, 70)
+BELT_BOX = (50, 16, 70, 31)                             # the belt below the cliff (terrain 0x6f)
+CLOSET_STAND, CAPE_SPOT = (56, 52), (58, 52)            # north of the shop door: the bull at x>=55, y<=55 beside the cape
 
 def wake_out(p, n=40):
     """after a rescue: a conversation that opens by itself is answered to its end, then the waking"""
@@ -1482,23 +1492,25 @@ def hd_tiffany(p):
     draws the minotaur out to x 55 or more, y 55 or less: Tiffany is freed and the party wakes (md_dream.md §9)"""
     if tflag(p, TIFFANY) & 0x80: return True
     if in_box(p.nav.pos(), (94, 54, 110, 66)) and not dream_tp(p, *BELT_TP, 'the belt'): return False
-    if in_box(p.nav.pos(), (50, 0, 64, 12)) and not dream_tp(p, *CLIFF_TP, 'off the cliff'): return False
+    if in_box(p.nav.pos(), (50, 0, 64, 12)) and not dream_tp(p, *CLIFF_TP, 'off the cliff', sneak=True): return False
+    if p.g.state['L'] != 2: p.issue('route', 'dream: awake on the way to the china shop (L%d %s)' % (p.g.state['L'], p.nav.pos())); return False
+    for _ in range(12):                                 # the belt (60,16)-(60,31): the dream self steps only south on it
+        if not in_box(p.nav.pos(), BELT_BOX): break     # (movement_turns.md §4 "The belt"), onto the china shop's teleporter
+        p.key('down', 'down the belt'); p.idle(); p.nav.refresh()
+    p.log('  the belt walked: L%d %s' % (p.g.state['L'], p.nav.pos()))
     if not in_box(p.nav.pos(), SHOP_BOX) and not dream_tp(p, *SHOP_TP, 'into the china shop'): return False
     if not in_box(p.nav.pos(), SHOP_BOX): p.issue('route', 'dream: not in the china shop: %s' % (p.nav.pos(),)); return False
     hm_ck(p, 'hd_shop')
-    if not count(p, CAPE):
-        if not count(p, RUG): take(p, 36, 54, RUG)
-        ready(p, RUG, 1)
-        p.log('  the rug readied: rug %d, cape %d, readied %s' % (count(p, RUG), count(p, CAPE), [r['obj'] for r in p.g.ready if r['id'] == 1]))
-        unready(p, 1, (CAPE, RUG), 'the cape off')
+    if not count(p, CAPE) and not count(p, RUG): take(p, 36, 54, RUG)   # a rug draws nothing: the bull wanders (§9)
     door = lambda: [(o['obj'], o['fr'], o.get('q')) for o in p.g.objects()[0] if (o['x'], o['y']) == SHOP_DOOR]
     st = use_at(p, *SHOP_SWITCH); p.log('  the switch: %r; the door %s' % (st['msg'][-80:], door())); p.idle(); p.nav.refresh()
-    area_map(p, 50, 48, 64, 68)
-    spot = next(((x, y) for y in (53, 52, 54, 51) for x in (57, 58, 56, 59) if p.nav.cost(x, y) is not None
-                 and not any((o['x'], o['y']) == (x, y) for o in p.g.objects()[0])), None)
-    if not spot: p.issue('route', 'dream: no place for the cape north of the shop door'); return False
-    if not drop_at(p, CAPE, spot[0], spot[1], 'the cape at (%d,%d)' % spot): p.issue('item', 'dream: the cape not dropped'); return False
-    walk_to(p, 51, 53, 'aside from the minotaur\'s way')
+    if not walk_to(p, *CLOSET_STAND, 'through the shop door'): return False   # the closet north of it, x 56-58, y 52-54
+    if not count(p, CAPE):                              # the cape made only here: carried, it draws the bull at the carrier
+        ready(p, RUG, 1); p.g.objects()
+        p.log('  the rug readied: rug %d, cape %d, readied %s' % (count(p, RUG), count(p, CAPE), [r['obj'] for r in p.g.ready if r['id'] == 1]))
+        unready(p, 1, (CAPE, RUG), 'the cape off')
+    if not drop_at(p, CAPE, *CAPE_SPOT, 'the cape at (%d,%d)' % CAPE_SPOT): p.issue('item', 'dream: the cape not dropped'); return False
+    walk_to(p, *CLOSET_STAND, 'aside from the minotaur\'s way')   # off its line from the door (57,56) to the cape
     for k in range(120):
         if p.g.state['L'] != 2 or tflag(p, TIFFANY) & 0x80: break
         st = p.key('space', 'the minotaur comes')
@@ -1579,6 +1591,7 @@ def main():
     fight0 = p.fight
     def fighting(*a, **k):
         f0 = getattr(p, 'fighting', False); p.fighting = True
+        if not hasattr(p.g, 'ready'): p.g.objects()                                                       # (fresh from a restore)
         if not f0 and any(r['id'] == 1 and r['obj'] in AMMO for r in p.g.ready) and not loaded(p, 1):   # `Out of ammunition!`: rounds
             supply(p)                                                                                      # from the others, else a blade
             if not loaded(p, 1): blade(p, 1)
