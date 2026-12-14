@@ -8,7 +8,7 @@
 > - Tools        : objdump (8086), the RE workspace's mdread.py / fndiff.py / twin.py; tools/objsurvey
 > - Validated by : `make check-md-use` (the game booted on MD.PAK on an emulated Falcon; §6)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-14 (§5 the light things and top tiles go into the pack); 2026-12-08 (the sprayer's flag is Bernhardt's talk flag)
+> - Last updated : 2026-12-14 (§2 the broken strap: Spector's talk; §5 the light things and top tiles go into the pack); 2026-12-08 (the sprayer's flag is Bernhardt's talk flag)
 
 Implemented in render/gamedemo.c (`md_look`, `md_look_pack`, `md_counted`, `md_get`), the gl_md game layer.
 
@@ -49,7 +49,7 @@ does.) Looking at a thing that is counted (§4) with a count of 0 makes its coun
   | 172 marker flag, on level 0 only | quality 1-12: the place's name (Coprates Chasma, Arsia Mons, Pavonis Mons, Ascraeus Mons, Alber Tholus, Elysium Mons, Hecates Tholus, Terra Sirenum, Noctis Labyrinthus, Deuteronicus Mensae, Syrtis Major Planum, Olympus Mons); over 12 `Aargh!`. Then the leader's place as latitude and longitude: L = (y − 512) × 240 / 1024 (whole, toward 0), ` LS ` above 0, ` -LN ` below, ` 0 ` at 0; G = (x − 512) × 360 / 1024: when G is 180, −180 or 0, `G` and a new line; then G above 0: ` (180−G)W` and a new line; G below 0: ` (G+180)E` and a new line |
   | 232 brass plaque | quality 1: `Test Plaque`; over 1: `Aargh!`; 0 nothing |
   | 333 cannon | quality not 0: `The cannon will fire steel cannon balls.` |
-  | 460 broken strap | sets flag DS:0x6ec8 bit 0x40 and starts a scene (0x576d7 with 0, 2, 1); not yet read |
+  | 460 broken strap | actor 2's talk flag 0x40 (DS:0x6ec8) and his talk (the talk entry 2f83:34 = 0x576d7 with 0, 2, 1: Spector's `The phlogistonite must have been stolen!`); the search below is skipped (0x5882-0x58a0) |
 
   Then the search (§3) when it is a container beside the leader.
 
@@ -114,14 +114,14 @@ line, then:
   world was checked yet.
 - Not built: G)et from afar (the power belongs with MD's powers, item 13e: the engine says `Out of range!`);
   the leader's effective strength (plain strength is used).
-- Not built: the obelisk's picture, the broken strap's scene, and turning the leader to face an adjacent target
+- Not built: the obelisk's picture, and turning the leader to face an adjacent target
   (as SE, se_look.md §7).
 
 ## 7. Test hook
 
 `make check-md-use` (MDUSE.BIN staged, MD.PAK booted): `MD look lamp fuel`, `lamp empty`, `candle plenty`,
 `lantern low`, `wheelbarrow`, `rail car empty`, `door rusted`, `door locked`, `ray gun`, `cabinet`, `panel loose`,
-`panel in pack`, `seed ripe`, `look counted`, `get panel won't budge`, `get ice melts`, `get radium burns`. Not tested by a want: the marker flag's latitude, the search, the body.
+`panel in pack`, `seed ripe`, `look counted`, `look strap Spector talks` (the strap in the pack: the flag, his talk), `get panel won't budge`, `get ice melts`, `get radium burns`. Not tested by a want: the marker flag's latitude, the search, the body.
 
 ## Status
 

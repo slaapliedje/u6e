@@ -18153,6 +18153,10 @@ static int md_look_tail(int n,int on,int fr,int q,int qty,int inpack)
     if(on==232) return q==1?msgcat(n,"Test Plaque"):q>1?msgcat(n,"Aargh!"):n;
     if(on==333) return q?msgcat(n,"The cannon will fire steel cannon balls."):n;
     return n; }
+/* the broken strap looked at: actor 2's talk flag 0x40 and his talk (2f83:34 with 0, 2, 1), no search (md_look.md §2) */
+static int md_look_strap(int on)
+{   if(on!=460) return 0;
+    g_cg.talk_flags[2]|=0x40; se_talk_open(2); return 1; }
 static int md_search(int idx,int n)
 {   int on=g_wobj[idx].obj_n, any=0;
     if(!md_container(on) || (on<337 && g_wobj[idx].tile!=basetile(on))) return 0;
@@ -18184,13 +18188,15 @@ static int md_look(world_t*w,int dx,int dy)
     if(md_counted(on) && !g_wobj[idx].qty) g_wobj[idx].qty=1;
     n=look_thing(n,on,t,g_wobj[idx].qty,0);
     n=md_look_tail(n,on,t-basetile(on),g_wobj[idx].quality,g_wobj[idx].qty,0);
+    if(md_look_strap(on)) return 0;
     se_leader_pos(&hx,&hy);
     if(tx-hx<-1||tx-hx>1||ty-hy<-1||ty-hy>1) return 0;
     return md_search(idx,n); }
 static void md_look_pack(const invitem_t*it)
 {   int n=msgcat(0,"You see "), on=it->obj_n;
     n=look_thing(n,on,it->tile,it->qty,0);
-    (void)md_look_tail(n,on,(int)it->tile-basetile(on),it->quality,it->qty,1); }
+    (void)md_look_tail(n,on,(int)it->tile-basetile(on),it->quality,it->qty,1);
+    (void)md_look_strap(on); }
 /* MD's G)et (md_look.md §5) */
 static const uint16_t MD_LIGHT_TAKEN[]={57,58,59,60,63,64,91,93,92,107,131,73,74,75,77,331,24,132};
 static int se_take(int idx,int a);
@@ -26263,6 +26269,10 @@ int main(int argc, char **argv)
             MDT("seed ripe",251,0,16,0,0,"It is ripe.");
             #undef MDT
             { g_transcript[0]=0; md_talk(2); dbg_num("MD talk runs the script=", strstr(g_transcript,"Yes, Avatar?")!=0); end_talk(); }
+            { invitem_t it; uint8_t f2=g_cg.talk_flags[2]; memset(&it,0,sizeof it); it.obj_n=460; it.tile=(uint16_t)basetile(460);   /* the strap (md_look.md §2) */
+              g_transcript[0]=0; md_look_pack(&it);
+              dbg_num("MD look strap Spector talks=", (g_cg.talk_flags[2]&0x40) && g_talking && g_talk_actor==2 && strstr(g_transcript,"stolen")!=0);
+              end_talk(); g_cg.talk_flags[2]=f2; }
             { talk_vars_wou(46);                                               /* the talk's start (converse.md §6e): the hour, the party */
               dbg_num("MD talk vars=", g_cg.var[0x11]==g_hour && g_cg.var[0x17]==g_nparty && g_cg.var[0x10]==(g_md_female?1:0) && g_cg.var[0x23]==(int32_t)w.level); }
             { int d=obj_idx_at(711,476,152); dbg_num("MD event door found=", d>=0);
