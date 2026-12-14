@@ -18,7 +18,7 @@ Implemented by: /render gamedemo.c (`md_step_levels`, `md_level_change`, `md_gat
 > - Tools        : objdump (8086), the RE workspace's mdread.py and twin.py; tools/objfind.
 > - Validated by : `make check-md-use` "MD level ..." (§7); not watched in DOS
 > - Confidence   : probable (read from the code, not watched in DOS)
-> - Last updated : 2026-12-11
+> - Last updated : 2026-12-13 (§4: the drill's head arrives in frame 3)
 
 ## 1. What changes the level (the step, 0x17ee6)
 After the leader's step, DOS goes through every object on the leader's tile, the parts of larger objects included
@@ -97,8 +97,9 @@ The dissolve is the one moongates.md §6 describes (the driver's entry 0x48, whi
 
 ## 4. What travels with the party
 - Through the ground (175) or the ice (210): every object on the tile north of the object's base tile (x, y-1) is
-  moved to the tile north of the destination (x', y'-1, the new level). An object 441 among them shows three
-  frames on (its frame + 3).
+  moved to the tile north of the destination (x', y'-1, the new level). An object 441 (the drill's head) among
+  them is set to frame 3, facing north (0x15e30 replaces the frame bits with 0xc00; read as "frame + 3" until
+  2026-12-13, which drew the coal pile's picture: 441 has six frames).
 - Through the mine exit (163): every object on the tile south (x, y+1) goes to (x', y'+2).
 The iteration stops if the iterator is on a larger object's part (DS:0x14f2 not 0).
 

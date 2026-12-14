@@ -15442,7 +15442,7 @@ static int md_level_change(world_t*w,int idx)
         msgcat(0,"Not enough memory to change level."); return 1; }
     g_cur_level=w->level;
     { int span2=(z==0)?U6_SURFACE_TILES:256, ty=(on==163?y+2:y-1)&(span2-1);
-      for(int k=0;k<nb;k++){ int fr=bes[k].fr+(bes[k].on==441?3:0), i=persist_obj_new(bes[k].on,fr,x,ty,bes[k].q); if(i>=0) g_wobj[i].qty=bes[k].qty; } }
+      for(int k=0;k<nb;k++){ int fr=bes[k].on==441?3:bes[k].fr, i=persist_obj_new(bes[k].on,fr,x,ty,bes[k].q); if(i>=0) g_wobj[i].qty=bes[k].qty; } }
     build_blocked();
     g_md_eggs_tele=lv0==3 && q==3 && on!=197 && !(g_cg.talk_flags[102]&0x10);   /* (DS:0x13f0) */
     md_arrive(w,mode); g_md_eggs_tele=0;
@@ -18608,6 +18608,46 @@ static int md_obj_on(int x,int y,int skip)
     for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k]; const wobj_t*o=&g_wobj[j];
         if(j!=skip && o->alive && o->parent==WOBJ_PARENT_NONE && o->x==x && o->y==y) return j; }
     return -1; }
+/* may map object idx stand on the one tile (x,y)? (106b8 for a thing, md_vehicles.md §1c) The map tile must lack
+ * tileflags1 0x02, 0x04 and 0x08; then each thing there, larger things' parts included (the part's tile is the
+ * thing's tile less its part number), in turn: the drill's head and the wheelbarrow pass the mine entrance's
+ * ground (175); an ignored part (tileflags3 0x10) that is neither impassable nor a breakthrough passes; a
+ * breakthrough part (tileflags3 0x04) decides, free unless impassable (an ignored one lets the look go on);
+ * any other part that is impassable or 0x08 refuses. A person there refuses (its kind's flag 0x100: unread) */
+static int md_stand1(const world_t*w,int idx,int x,int y)
+{   static const int8_t PX[4]={0,1,0,1}, PY[4]={0,0,1,1};
+    int M=md_span(w)-1, on=g_wobj[idx].obj_n, ok=!(g_tflags1[world_tile(w,x,y)]&0x0e);
+    if(md_anyone_at(w,x,y)) return 0;
+    for(int p=0;p<4;p++){ int ax=(x+PX[p])&M, ay=(y+PY[p])&M, b=((ay>>4)&(OBKT-1))*OBKT+((ax>>4)&(OBKT-1));
+        for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k], pt, f1, f3; const wobj_t*o=&g_wobj[j];
+            if(j==idx || !o->alive || o->parent!=WOBJ_PARENT_NONE || o->x!=ax || o->y!=ay) continue;
+            if(p){ int f2=g_tflags[o->tile&2047]; if(((p&1)&&!(f2&0x80)) || ((p&2)&&!(f2&0x40))) continue; }
+            if((on==441||on==268) && o->obj_n==175) continue;
+            pt=(o->tile-p)&2047; f1=g_tflags1[pt]; f3=g_tflags3?g_tflags3[pt]:0;
+            if((f3&0x10) && !(f1&0x02) && !(f3&0x04)) continue;
+            if(f3&0x04){ ok=!(f1&0x02); if(!(f3&0x10)) return ok; }
+            else if(f1&0x0a) ok=0;
+            if(!ok) return 0; } }
+    return ok; }
+/* 104e7 for a thing: one tile, or a larger thing's two (tileflags2 0x40: and the tile north; 0x80: and the tile
+ * west); the wheelbarrow and the drill's head always one */
+static int md_stand(const world_t*w,int idx,int x,int y)
+{   int M=md_span(w)-1, on=g_wobj[idx].obj_n, sz=g_tflags[g_wobj[idx].tile&2047]&0xc0;
+    if(on==268||on==441||sz==0||sz==0xc0) return md_stand1(w,idx,x,y);
+    return md_stand1(w,idx,x,y) && (sz==0x40?md_stand1(w,idx,x,(y-1)&M):md_stand1(w,idx,(x-1)&M,y)); }
+/* a surface there (0x5913): the first part on (x,y) that is a surface (tileflags3 0x02) says yes, an impassable
+ * one before it no */
+static int md_surface(const world_t*w,int x,int y)
+{   static const int8_t PX[4]={0,1,0,1}, PY[4]={0,0,1,1}; int M=md_span(w)-1;
+    for(int p=0;p<4;p++){ int ax=(x+PX[p])&M, ay=(y+PY[p])&M, b=((ay>>4)&(OBKT-1))*OBKT+((ax>>4)&(OBKT-1));
+        for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k], pt; const wobj_t*o=&g_wobj[j];
+            if(!o->alive || o->parent!=WOBJ_PARENT_NONE || o->x!=ax || o->y!=ay) continue;
+            if(p){ int f2=g_tflags[o->tile&2047]; if(((p&1)&&!(f2&0x80)) || ((p&2)&&!(f2&0x40))) continue; }
+            pt=(o->tile-p)&2047;
+            if(g_tflags3 && (g_tflags3[pt]&0x02)) return 1;
+            if(g_tflags1[pt]&0x02) return 0; } }
+    return 0; }
+static int md_free_for(const world_t*w,int idx,int x,int y){ return md_stand(w,idx,x,y) || md_surface(w,x,y); }
 /* the push check (0x6aec, §1): 0 it goes, 1 `Blocked!`, 2 `It won't go in that direction!` */
 static int md_push_check(const world_t*w,int idx,int x,int y,int e)
 {   int M=md_span(w)-1, tx=(x+MD_E8X[e])&M, ty=(y+MD_E8Y[e])&M, on=g_wobj[idx].obj_n;
@@ -18623,7 +18663,7 @@ static int md_push_check(const world_t*w,int idx,int x,int y,int e)
         if(obst || (trk<0 && !md_track_ground(world_tile(w,tx,ty)))) return 1;
         if(trk<0) return 0;
         { int tf=se_frame(trk), n=g_wobj[trk].obj_n; return ((fr&1)==tf||tf==2||n==412||n==175||n==163)?0:2; } }
-    if(!push_stand(w,-1,idx,tx,ty)){                                                /* §1b: not free */
+    if(!md_free_for(w,idx,tx,ty)){                                                 /* §1b: not free (§1c) */
         if(on==441){ static const uint8_t F[8]={3,4,4,5,5,1,1,3}; int f=F[e];
             if((e==0||e==7) && obj_idx_at(x,(y+1)&M,175)>=0) f=5;
             md_set_fr(idx,441,f); }
@@ -18632,7 +18672,7 @@ static int md_push_check(const world_t*w,int idx,int x,int y,int e)
     if(on==268||on==441) return 2;
     { int e2=(e+1)&7, x2=(x+MD_E8X[e2])&M, y2=(y+MD_E8Y[e2])&M;
       if(e==7 && g_dos_slips){ x2=(x-1)&M; y2=(y-23)&M; }                          /* slip 19: past the x table's end */
-      return (push_stand(w,-1,idx,(x+MD_E8X[e-1])&M,(y+MD_E8Y[e-1])&M) || push_stand(w,-1,idx,x2,y2))?0:1; } }
+      return (md_free_for(w,idx,(x+MD_E8X[e-1])&M,(y+MD_E8Y[e-1])&M) || md_free_for(w,idx,x2,y2))?0:1; } }
 static int md_line(const char*s){ int n=msg_end(); if(n && g_msg[n-1]!='\n') n=msgcat(n,"\n"); return msgcat(n,s); }   /* a line of its own */
 /* a rail car that landed on canal water from (fx,fy) (the mover's part, §3; slip 20: DOS never gets here) */
 static void md_car_lands(const world_t*w,int idx,int fx,int fy)
@@ -27061,7 +27101,15 @@ int main(int argc, char **argv)
                 dbg_num("MD level chamber needs power=", strstr(g_msg,"The alien device doesn't seem to be functioning.")!=0 && w.px==317);
                 g_cg.talk_flags[115]=(uint8_t)(pw|0x10); MDAT(317,378); (void)md_step_levels(&w);
                 dbg_num("MD level chamber=", w.level==0 && w.px==717 && w.py==506);
-                g_cg.talk_flags[115]=(uint8_t)pw; MDAT(x0,y0);
+                g_cg.talk_flags[115]=(uint8_t)pw;
+                { int d; MDAT(203,466); d=persist_obj_new(441,3,203,465,0); build_blocked();   /* the drill's head into the Syrtis mine (§4; md_vehicles.md §1c) */
+                  dbg_num("MD level drill onto the entrance=", d>=0 && md_push_check(&w,d,203,465,0)==0);
+                  if(d>=0){ md_obj_move(d,203,464); build_blocked(); }
+                  MDAT(203,465); (void)md_step_levels(&w); d=obj_idx_at(195,111,441);
+                  dbg_num("MD level drill goes down=", w.level==1 && w.px==195 && w.py==112 && d>=0 && se_frame(d)==3);
+                  if(d>=0){ obj_destroy(d); build_blocked(); }
+                  (void)se_level_go(&w,x0,y0,0,-1); }
+                MDAT(x0,y0);
                 #undef MDAT
             }
             if(w.level==0){ int heard=0, h0=g_hour, f70=g_cg.talk_flags[70], ex=(w.px+12)&1023;   /* the eggs (rules/md_eggs.md §7) */
@@ -27319,7 +27367,7 @@ int main(int argc, char **argv)
                     dbg_num("MD vehicle rail across=", strstr(g_msg,"It won't go in that direction!")!=0 && g_wobj[car].x==x1 && g_wobj[car].y==y && md_push_check(&w,car,x1,y,4)==2);
                     obj_destroy(trk); build_blocked();
                     dbg_num("MD vehicle rail no track=", md_push_check(&w,car,x1,y,2)==1 && md_push_check(&w,car,x1,y,1)==2);
-                    for(int e=1;e<8&&b<0;e+=2) if(push_stand(&w,-1,car,(x1+MD_E8X[e])&1023,(y+MD_E8Y[e])&1023)) b=e;
+                    for(int e=1;e<8&&b<0;e+=2) if(md_free_for(&w,car,(x1+MD_E8X[e])&1023,(y+MD_E8Y[e])&1023)) b=e;
                     g_wobj[car].obj_n=268; g_wobj[car].tile=(uint16_t)basetile(268);
                     dbg_num("MD vehicle barrow diagonal=", b>=0 && md_push_check(&w,car,x1,y,b)==2 && md_push_check(&w,car,x1,y,2)==0);
                     g_wobj[car].obj_n=410; g_wobj[car].tile=(uint16_t)basetile(410); trk=temp_obj_new(414,0,x2,y,0); build_blocked();

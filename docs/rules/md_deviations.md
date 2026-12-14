@@ -52,6 +52,8 @@ back at each slip's site.
 | Difference | Where | What DOS does |
 |---|---|---|
 | On the hour, an actor far from the party whose schedule names that hour goes to the entry's place | md_ai.md §1b | Marks only actors whose DS:0x9cc4 word is set (read as: loaded near the party); a far one keeps its place and worktype (watched 2026-12-13: Yellin over 06:00) |
+| A pushed thing never shares a tile with a person | md_vehicles.md §1c | A person of a kind with the creature table's flag 0x100 (2de5:1c6) lets it share; which kinds carry the flag was not read |
 
 (2026-12-11: the dream's party list, the capsule fall's quit and the ending's Avatar picture closed. 2026-12-13: a
-load no longer sends actors to their schedule's place, md_ai.md §1b; the hourly row above found with it.)
+load no longer sends actors to their schedule's place, md_ai.md §1b; the hourly row above found with it. Also
+2026-12-13: a pushed thing's free tile is DOS's own test, md_vehicles.md §1c; the person row found with it.)

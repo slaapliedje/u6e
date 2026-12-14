@@ -2,7 +2,7 @@
 
 > Provenance
 > - Derived from : the user's own DOS Martian Dreams GAME.EXE (md.bin), read in the RE workspace outside this repo:
->                  the push check 0x6aec (M)ove's caller 0x73cf), the no-diagonal list 100b:222 (0x102d2), the step
+>                  the push check 0x6aec (M)ove's caller 0x73cf), the stand test 104e:7 (0x104e7) and its one-tile part 0x106b8, the surface 0x5913, the no-diagonal list 100b:222 (0x102d2), the step
 >                  test 0x10a4f (its push part 0x11065-0x1129a, the push carried out 0x114ae-0x1150b), the object
 >                  mover 1b09:1f52 (0x1cfe2; its rail car part 0x1d259-0x1d416), the water test 222c:8, the track
 >                  ground test 222c:33, the barge module (segment 0x3ce: the queue 0x3ed1/0x3edc, the sweep 0x3f41,
@@ -15,9 +15,9 @@
 > - Tools        : objdump -m i8086; scratch string and table readers
 > - Validated by  : `make check-md-use` (`MD vehicle ...`); NOT YET compared with DOS on screen
 > - Confidence   : probable (read from the code)
-> - Last updated : 2026-12-11
+> - Last updated : 2026-12-13 (§1c: the stand test 104e:7 / 106b8 and the surface 0x5913 read)
 
-Implemented by: render/gamedemo.c (`md_push_check`, `md_lead_step` (MD's lead-step hook), `md_car_lands`, `md_barge_sweep`
+Implemented by: render/gamedemo.c (`md_push_check`, `md_stand`/`md_stand1`/`md_surface` (§1c), `md_lead_step` (MD's lead-step hook), `md_car_lands`, `md_barge_sweep`
 (from `md_status_tick`)). Per game: MD only.
 
 The eighths: 0 north, 1 north-east, 2 east, 3 south-east, 4 south, 5 south-west, 6 west, 7 north-west (DS:0xae and
@@ -42,7 +42,7 @@ that direction!`). M)ove (md_move.md §3a step 10) prints the words for 1 and 2.
 Nothing else is asked: the car needs no passable terrain, only its track.
 
 ### 1b. Anything else
-1. The tile ahead free (the object-may-stand test 104e:7, or 0x5913): a straight eighth gives 0. A diagonal one
+1. The tile ahead free (§1c): a straight eighth gives 0. A diagonal one
    gives 2 for the wheelbarrow 268, object 441 (and the rail car, which never comes here: 100b:222's list); else 0
    when either of the two straight tiles beside the way is free, else 1.
 2. Not free: 1. Object 441 also turns: by the eighth, 0 or 7: frame 5 if ground (175) lies south of where it
@@ -51,6 +51,34 @@ Nothing else is asked: the car needs no passable terrain, only its track.
 **DOS's slip (north-west):** the two tiles beside a diagonal way are read at the eighth before and after it, from
 the x and y tables. For 7 the one after is the eighth 8, past the x table's end: DOS reads (x - 1, y - 23) instead of
 the tile north (x, y - 1). The engine tests the tile north (the evident intent; md_deviations.md 19).
+
+### 1c. "Free" for a thing (104e:7, 106b8; the surface 0x5913)
+A tile is free for a pushed thing when the thing may stand there (104e:7) or a surface lies there (0x5913).
+
+**May stand (104e:7).** The wheelbarrow and the drill's head (441) are tested on the one tile, as is any thing
+whose tile has neither or both of tileflags2's size bits (0x40, 0x80). Otherwise a thing with 0x40 needs that tile
+and the one north of it, a thing with 0x80 that tile and the one west of it. (Objects 359-361 take a path of their
+own, by frame; they are never pushed and it was not read.)
+
+**One tile (106b8, for a thing).** The map tile must lack tileflags1 0x02, 0x04 and 0x08. Then each thing on the
+tile is looked at in turn (the tile iterator 1b09:7d8 / 1b09:32a, larger things' parts included: the part's tile is
+the thing's tile less its part number, DS:0x14f2), the pushed thing itself passed over:
+- the wheelbarrow and the drill's head pass over the ground (175) of a mine entrance;
+- a part that is ignored (tileflags3 0x10) and neither impassable (tileflags1 0x02) nor a breakthrough
+  (tileflags3 0x04) is passed over;
+- a breakthrough part decides: free unless it is impassable; an ignored breakthrough lets the look go on while the
+  answer is yes, any other ends it;
+- any other part makes the tile not free if it is impassable or has tileflags1 0x08;
+- a person there makes it not free unless its kind has the creature table's flag 0x100 (2de5:1c6 by 1649:a; which
+  kinds carry it was not read; the engine lets no person share the tile).
+The look ends at the first "not free".
+
+**A surface (0x5913).** The first part on the tile whose tileflags3 has 0x02 makes it a surface; an impassable part
+(tileflags1 0x02) met first ends the look with no.
+
+This is how the drill's head goes into the Syrtis mine: pushed north up the track from the entrance's ground at
+(203,465) it passes the entrance's own parts on (203,464), and the party's step onto the entrance takes it down
+(md_levels.md §4).
 
 ## 2. Walking pushes (the step test 0x10a4f)
 When the stepping actor is the party's leader, the terrain of the tile it steps to lets it through, and on that tile
