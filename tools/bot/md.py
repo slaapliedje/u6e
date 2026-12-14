@@ -255,17 +255,20 @@ def in_party(p, aid): return any(m['id'] == aid for m in p.g.state['party'])
 BLOOD = 18
 TENT = 106
 
-def tent_spot(p, r=12):
+def tent_spot(p, r=12, alone=False):
     """the nearest reachable party place (x, y) whose tent box x-1..x+1, y-2..y holds no thing and no actor and whose
-    ground is open (md_use.md §3m; the bot reads 'no thing at all', a little stricter than DOS's exceptions)"""
+    ground is open (md_use.md §3m; the bot reads 'no thing at all', a little stricter than DOS's exceptions); alone: no
+    one outside the party within 5 tiles either (md_rest.md §2: `<name> is too near to set up camp.`)"""
     p.nav.refresh_if_stale(); x, y = p.nav.pos(); S = p.nav.span
     taken = {(o['x'], o['y']) for o in p.g.objects()[0]}
-    taken |= {(a['x'], a['y']) for a in p.g.actors() if a['id'] not in {m['id'] for m in p.g.state['party']}}
+    others = [(a['x'], a['y']) for a in p.g.actors() if a['id'] not in {m['id'] for m in p.g.state['party']} and a['hp'] > 0]
+    taken |= set(others)
     cand = sorted(((x + dx) % S, (y + dy) % S) for dx in range(-r, r + 1) for dy in range(-r, r + 1))
     cand.sort(key=lambda t: abs(t[0] - x) + abs(t[1] - y))
     for cx, cy in cand:
         box = [((cx + a) % S, (cy + b) % S) for a in (-1, 0, 1) for b in (-2, -1, 0)]
         if any(t in taken for t in box) or any(p.nav.cost(*t) is None for t in box): continue
+        if alone and any(max(abs(ox - cx), abs(oy - cy)) <= 6 for ox, oy in others): continue
         if p.nav.route(x, y, {(cx, cy)}, limit=5000) is not None: return cx, cy
     return None
 
@@ -273,10 +276,48 @@ SHUN = (359, 360)          # sextellegers: a 35-point blow against members of 50
 
 def shun_md(a): return a.get('on') in SHUN
 
+CACTUS = 383              # creeping cactus: damage 25 a blow, slow (md_combat.md §4): walked around, not fought
+
 def md_hazards(p, r=6):
     """the tiles within r of a living sextelleger: dear to walk through, not shut"""
     return {((a['x'] + dx) % 1024, (a['y'] + dy) % 1024) for a in p.g.actors() if a['hp'] > 0 and shun_md(a)
             for dx in range(-r, r + 1) for dy in range(-r, r + 1)}
+
+def cacti(p):
+    """the creeping cacti about: they hatch from eggs as the 40 x 40 window comes near (md_eggs.md §2) and are in
+    the F2 dump from then on, seen or not (at night, unseen till beside them); they creep, slowly. Read again when the
+    party has moved 8 tiles"""
+    if p.g.state['L'] != 0: return set()
+    if not hasattr(p, 'cacti_at'): p.cacti_at = set(); p.cacti_from = None
+    here = p.nav.pos()
+    if p.cacti_from is None or cheb(here, p.cacti_from) >= 8:
+        p.cacti_from = here; n = len(p.cacti_at)
+        p.cacti_at = {(a['x'], a['y']) for a in p.g.actors() if a.get('on') == CACTUS and a['hp'] > 0}   # (they creep: where they are now)
+        if len(p.cacti_at) != n: p.log('  creeping cacti known: %d' % len(p.cacti_at))
+    return p.cacti_at
+
+CACTUS_EGGS = ((130, 408), (130, 440), (131, 435), (137, 430), (138, 407), (192, 394), (315, 651), (320, 475), (324, 636),
+               (325, 468), (329, 473), (331, 636), (331, 659), (340, 652), (619, 531), (619, 534), (622, 531), (622, 534),
+               (643, 379), (643, 385), (650, 380), (650, 385), (690, 960), (691, 970), (694, 568), (694, 571), (697, 570),
+               (700, 563), (751, 516), (820, 429), (844, 636), (955, 556))
+# the surface's eggs of creeping cacti (the new game's, 466 holding 383): each makes 1-20 when it hatches, as the 40 x 40
+# window takes it in (md_eggs.md §2-3); they creep after the party (25 a blow). Four by (620,532) on the way from Olympus
+# to the pumping station made 27 at once. A route keeps out of the window's reach of them where it can.
+NEST_R = 20
+NESTS = {((x + dx) % 1024, (y + dy) % 1024) for x, y in CACTUS_EGGS for dx in range(-NEST_R, NEST_R + 1) for dy in range(-NEST_R, NEST_R + 1)}
+
+def cactus_dear(p, r=3):
+    """the tiles within r of a cactus: dear (the followers trail the leader by a tile or two; at night the cacti are
+    unseen till beside them), and the cactus nests' reach (hatching)"""
+    if p.g.state['L'] != 0: return set()
+    return NESTS | {((x + dx) % 1024, (y + dy) % 1024) for x, y in cacti(p) for dx in range(-r, r + 1) for dy in range(-r, r + 1)}
+
+def cactus_ring(p):
+    """the tiles beside each living creeping cactus about, shut (it strikes what passes); the party's own tile stays
+    open"""
+    if p.g.state['L'] != 0: return set()
+    here = p.nav.pos()
+    return {((x + dx) % 1024, (y + dy) % 1024) for x, y in cacti(p) for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - {here}
 
 def walking_trees(p):
     """the tiles of the trees in view that walk (408 frame 3, impassable: a walking tree's, md_ai.md 0x17); they move
@@ -321,6 +362,32 @@ def md_night(p, s=None):
     finally: p.camping = False
     return True
 
+def stow_radium(p):
+    """radium carried loose (a block 448, chips 449) poisons its carrier each minute (md_rest.md §11), and a poisoned
+    sleeper loses hours x 2 hit points (§9): into the lead box (139), where it is harmless"""
+    for o in (RCHIPS, RADIUM):
+        for _ in range(3):
+            if not [r for r in pack_rows(p, o) if not r.get('in', 0)]: break
+            if not count(p, LEAD_BOX): p.log('  radium %d loose, no lead box' % o); return False
+            se.gather(p); p.idle()
+            who = next(r.get('own', 1) for r in pack_rows(p, o) if not r.get('in', 0))
+            box = next(r.get('own', 1) for r in pack_rows(p, LEAD_BOX))
+            if box != who:                                             # (a container carried by another: `That container belongs to someone else!`)
+                h = p.g.state['min'] // 60
+                if p.g.state['L'] or not 7 <= h < 19: md_light(p); se.gather(p, r=1, turns=20); p.idle()   # (in the dark no one is here)
+                se.give_one(p, LEAD_BOX, box, who); p.idle()
+                if "isn't here" in p.g.state['msg'][-30:] and p.g.where(box):   # the leader beside the box's carrier: within 4, its tile seen
+                    bx, by_, _ = p.g.where(box); x, y = p.nav.pos()
+                    p.log('  lead box: %d at %s, the leader at %s' % (box, (bx, by_), (x, y)))
+                    p.walk(bx, by_, adj=True); p.idle()
+                    se.give_one(p, LEAD_BOX, box, who); p.idle()
+            tongs = who == 1 and count(p, TONGS) and tongs_on(p)       # (bare hands: `OUCH. It is very hot.`, burnt and poisoned, md_use.md)
+            try: ok = se.put_in(p, o, LEAD_BOX, 'the radium (%d) into the lead box' % o)
+            finally:
+                if tongs: tongs_on(p, False)
+            if not ok: break
+    return not any(r for o in (RCHIPS, RADIUM) for r in pack_rows(p, o) if not r.get('in', 0))
+
 def md_rest(p, frac=0.5, why='hurt', force=False):
     """sleep in the folded tent (md_rest.md: MD has no R)est key; U)se the tent, refused with foes within 39 tiles or
     combat mode on); the tent comes out of the backpack first; the obelisks' dream answered (Player.rest_out).
@@ -336,6 +403,14 @@ def md_rest(p, frac=0.5, why='hurt', force=False):
     if not rows_of(p, TENT): p.log('  rest: no tent'); return False
     peace(p)
     if not rows_of(p, TENT, inside=0): take_out(p, TENT, 'the tent out of the backpack')
+    stow_radium(p)
+    t = 0
+    for t in range(150):                                               # poison lifts 1 minute in 26 awake (md_rest.md §11); asleep a
+        h = p.g.state['min'] // 60                                     # failed roll costs hours x 2 hit points (§9): wait it out first,
+        if p.g.state['L'] == 0 and not 7 <= h < 18: break              # but not out in the night's cold (§10: none while resting)
+        if not p.poisoned() or p.g.state['foes']: break
+        p.key('space'); p.idle()
+    if t: p.log('  rest: waited %d turns for the poison (%s)' % (t, p.poisoned()))
     hp0 = ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in hurt)
     for _ in range(4):
         st = p.use_pack(TENT)
@@ -348,6 +423,14 @@ def md_rest(p, frac=0.5, why='hurt', force=False):
             try: p.nav.goto(*spot, max_steps=300)
             except Exception as e: p.log('  rest: to %s: %s' % (spot, e)); return False
             p.log('  rest: to %s' % (spot,)); continue
+        if 'too near to set up camp' in tail:                         # someone outside the party within 5 tiles (md_rest.md §2)
+            p.idle(); spot = tent_spot(p, 24, alone=True)
+            if not spot: p.log('  rest: no spot away from people'); return False
+            try: p.nav.goto(*spot, max_steps=400)
+            except Exception as e: p.log('  rest: to %s: %s' % (spot, e)); return False
+            p.log('  rest: away from people, to %s' % (spot,)); continue
+        if 'sleep anyway' in tail:                                    # a member poisoned (md_rest.md §3): sleep all the same
+            st = p.key('y', 'sleep anyway'); tail = st['msg'][-60:]
         if 'foes are near' in tail:                                   # within 39 tiles, if not in view
             p.idle()
             if retreat(p, 60): continue
@@ -768,6 +851,20 @@ WRENCH, DRILL, DRILL_CART, DRILL_HEAD, CAVE_IN = 135, 440, 439, 441, 213
 SYRTIS = (199, 468)                     # outside the Syrtis Major mine: Yellin by the shack, the drill (194,470) and cart (194,468)
 SYRTIS_EXIT = (195, 113)                # the mine's way up (163, level 1) to (203,466)
 
+def fresh_day(p, why, by=12):
+    """a long surface walk starts in the morning: after `by` o'clock, turns pass to 17:00 and the tent is pitched for
+    the night (morning); the cold and the dark (cacti unseen till beside them) are the night's"""
+    if p.g.state['L'] != 0 or getattr(p, 'tough', False): return
+    h = p.g.state['min'] // 60
+    if 7 <= h < by: return
+    for _ in range(400):
+        h = p.g.state['min'] // 60
+        if h >= 17 or h < 7 or p.g.state['foes']: break
+        p.key('space', 'wait for the evening')
+    h = p.g.state['min'] // 60
+    if h >= 17 or h < 6: md_rest(p, 1.01, why + ': the night', force=True)   # ('Rest until sunrise?' from 17:00, md_rest.md §5)
+    morning(p, why + ': a fresh day')
+
 def morning(p, why):
     """rest in the tent until sunrise when it is night (md_rest.md: 'Rest until sunrise?' before 7 or after 16), then
     pass turns to 08:00, when the day's people are about"""
@@ -946,7 +1043,13 @@ TOWER_TOPS = ((982, 476), (994, 476), (982, 472))       # tower top (201) tiles 
 
 def walk_to(p, x, y, what, **kw):
     """p.walk, and when there is no route, the nearest tile the party can reach is told (and an issue): True if it got there"""
-    try: p.walk(x, y, **kw); p.idle(); return True
+    near = 1 if kw.get('adj') else kw.get('near', 0)
+    try:
+        for _ in range(4):                                             # a walk broken off (foes came into view: MD's cacti, one
+            p.walk(x, y, **kw); p.idle()                               # after another) is taken up again from where it stopped
+            if cheb(p.nav.pos(), (x, y)) <= near + 1 or p.g.state['L'] != kw.get('L', p.g.state['L']): return True
+            p.log('  %s: stopped at %s, %d off: on again' % (what, p.nav.pos(), cheb(p.nav.pos(), (x, y))))
+        return cheb(p.nav.pos(), (x, y)) <= near + 1
     except NavError as e: p.issue('route', '%s: %s; %s' % (what, e, reach_report(p, x, y))); return False
 
 def reach_png(p):
@@ -2340,6 +2443,7 @@ def off_island(p):
     if not change_level(p, ISLAND_STAIRS, 4, 'down off the island'): return False
     return change_level(p, TUNNEL_EAST, 0, 'up into the colony')
 
+EAST_AMMO = ((890, 634, CRATE), (891, 634, CRATE), (891, 637, CRATE), (897, 635, TRUNK))   # by the east chamber (845,661): rifle and pistol rounds
 COLONY_AMMO = ((717, 450, None), (733, 459, 83), (733, 461, 87), (707, 469, None))   # Olympus' houses: rifle rounds in a
         # backpack and a brass chest (83), pistol rounds in a steamer trunk (87) and a small pouch (mksave); the chest and the
         # trunk are shut (frame 1): U)se opens them and what they hold comes out (md_use.md §3a)
@@ -2375,6 +2479,8 @@ def via_chamber(p, goal, what):
     pos = p.nav.pos()
     src = min(CH_AT, key=lambda c: cheb(pos, CH_AT[c])); dst = min(CH_AT, key=lambda c: cheb(goal, CH_AT[c]))
     if src == dst or cheb(pos, CH_AT[src]) + cheb(CH_AT[dst], goal) + 40 >= cheb(pos, goal): return False
+    h = p.g.state['min'] // 60
+    if not getattr(p, 'tough', False) and not 7 <= h < 17: morning(p, what + ': by day')   # (the night's cold wounds the walkers, md_rest.md §10a)
     ok = go_level(p, *CH_PIECE[src][dst], 0, '%s: the chamber %d to %d' % (what, src, dst), there=lambda: by(p, CH_AT[dst]))
     if not ok: p.log('  %s: the chamber %d did not lead to %d (%s)' % (what, src, dst, p.nav.pos()))
     return ok
@@ -2382,7 +2488,7 @@ def via_chamber(p, goal, what):
 def restock(p, want=40):
     """rounds from Olympus' houses (MD has no theft rule) for the guns, when the party carries fewer than want rifle
     rounds: opened or searched out onto the tile, taken, then each gun readied (arm)"""
-    if count(p, 59) + count(p, 57) >= want: arm(p); return True
+    if count(p, 59) + count(p, 57) >= want and count(p, 59) >= 30: arm(p); return True   # (the rifle's rounds: the Avatar's gun)
     if not on_island(p) and p.g.state['L'] == 0: via_chamber(p, COLONY_STAIRS, 'restock')
     if on_island(p) or p.g.state['L'] != 0: p.log('  restock: not in the colony'); return False
     for x, y, holder in COLONY_AMMO:
@@ -2394,7 +2500,23 @@ def restock(p, want=40):
         for a in (59, 57):
             while any(o['obj'] == a and (o['x'], o['y']) == (x, y) for o in p.g.objects()[0]):
                 if not take(p, x, y, a): break
-    if count(p, TORCH) < 6 and not count(p, LAMP_OIL):
+    if count(p, 59) + count(p, 57) < want or count(p, 59) < 30:        # Olympus' boxes emptied: the cache by the east chamber
+        via_chamber(p, EAST_AMMO[0][:2], 'restock east')               # (four boxes, some 250 rounds; one crate nailed: the pry bar)
+        if cheb(p.nav.pos(), EAST_AMMO[0][:2]) < 60:
+            try: walk_to(p, EAST_AMMO[0][0], EAST_AMMO[0][1], 'to the east cache', adj=True)   # (the boxes listed only near: the 40 x 40 window)
+            except NavError as e: p.log('  restock east: %s' % e)
+            for x, y, holder in EAST_AMMO:
+                try:
+                    box = on_tile(p, x, y, holder)
+                    if box and box[0].get('fr') == 2 and holder == CRATE and count(p, PRYBAR): tool_on(p, PRYBAR, x, y, 'pry the crate at (%d,%d)' % (x, y))
+                    box = on_tile(p, x, y, holder)
+                    if box and box[0].get('fr') == 1: open_at(p, x, y, holder)
+                except NavError as e: p.log('  restock east: %s' % e); continue
+                for a in (59, 57):
+                    while any(o['obj'] == a and (o['x'], o['y']) == (x, y) for o in p.g.objects()[0]):
+                        if not take(p, x, y, a): break
+        else: p.log('  restock east: not there (%s)' % (p.nav.pos(),))
+    if count(p, TORCH) < 6 and not count(p, LAMP_OIL) and p.g.state['L'] == 0 and cheb(p.nav.pos(), COLONY_TORCHES) < 40:
         try:
             box = on_tile(p, *COLONY_TORCHES, CRATE)
             if box and box[0].get('fr') == 1: open_at(p, *COLONY_TORCHES, CRATE)
@@ -2457,6 +2579,7 @@ def mw_heartstone(p):
         c = p.g.where(CUTTER) or (CUTTER_AT[0], CUTTER_AT[1], 4)
         use_on(p, rows[0], c[0], c[1], 'the radium chips on Cutter')
         tongs_on(p, False)
+        stow_radium(p)                                                 # (he takes one chip of the three)
         if not flag(p, CUTTER, 0x08): p.issue('use', 'metal woman: Cutter has no radium'); return False
     to_roomy(p, AZURITE, 'the azurite')
     talk_where(p, CUTTER, ['fash', 'azur'], 'Cutter')
@@ -2551,7 +2674,8 @@ def seg_metalwoman(p, kw):
     p.log('  Chsheket joins')
 
 # ---- the canals (md_walkthrough.md canals; md_use.md §3r rule 72; md_power.md §2g the steam jets) ----
-PUMP_STAIRS, PUMP_FOOT, VALVE_AT = (552, 428), (94, 41), (18, 44)
+PUMP_STAIRS, PUMP_FOOT, VALVE_AT = (552, 427), (94, 41), (18, 44)   # (the stairs down 180 at (552,428) in frame 3: only their upper
+                                                                    # row takes the party down, md_levels.md §1; the way up lands on (551,427))
 
 def through_scene(p, n=60):
     """page through a scene and the talks after it"""
@@ -2571,7 +2695,10 @@ def seg_canals(p, kw):
     if not flag(p, CANALS_HOLDER, 0x20): p.issue('flag', 'canals: no water pressure (the lenses not aligned)'); return
     if p.g.state['L'] != 4:
         if p.g.state['L'] != 0: p.issue('route', 'canals: on L%d' % p.g.state['L']); return
+        if count(p, 59) + count(p, 57) < 40 or count(p, 59) < 30: restock(p)   # (the rifle ran dry among the cacti on the way)
+        fresh_day(p, 'to the pumping station')                         # (165 tiles from Olympus' chamber past cactus fields: by day)
         via_chamber(p, PUMP_STAIRS, 'to the pumping station')
+        hm_ck(p, 'cn_set_out')
         if not by(p, PUMP_STAIRS, 12) and not walk_to(p, PUMP_STAIRS[0], PUMP_STAIRS[1] + 3, 'to the pumping station', adj=True): return
         if not go_level(p, PUMP_STAIRS[0], PUMP_STAIRS[1], 4, 'down to the pumping station'): p.issue('route', 'canals: not down the stairs'); return
     hm_ck(p, 'cn_below')
@@ -3005,10 +3132,11 @@ def main():
         x, y = p.nav.pos()                                          # party (md_combat.md §3j): foes within reach of them are fought, tough or not
         return any(a['id'] in (54, 59) and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 12 for a in p.g.actors())
     p.protect_fn = protect
-    p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: md_hazards(p) if p.g.state.get('foes') else set()
-    p.shun = None                                       # the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door)
+    p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: (md_hazards(p) if p.g.state.get('foes') else set()) | cactus_dear(p)
+    p.shun = lambda a: a.get('on') == CACTUS            # the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door);
+                                                        # a cactus, slow and 25 a blow: walked around (the way to the pumping station)
     p.loot_ok = False                                   # MD's beasts carry nothing worth having, and the loot walk has no eye for foes (the summit)
-    p.nav.moving_fn = lambda: walking_trees(p)
+    p.nav.moving_fn = lambda: walking_trees(p) | cactus_ring(p)
     p.walk_stop = (lambda s: False) if p.tough else (lambda s: md_night(p, s))   # tough: the night's cold hurts no one
     keep_party(p); p.mark_stale = True; p.nav.lazy = True; p.nav.avoid |= level_changes()
     p.nav.diag = 20                                     # diagonals, dear: the way out of the towers' stairs house is one (987,476)

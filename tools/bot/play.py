@@ -603,14 +603,14 @@ class Player:
             if stop is not None and stop(s): broke.append(1); return True
             return False
         for _ in range(30):
-            hit = lambda s: s['foes'] or ' hits ' in s['msg'] or ' kills ' in s['msg']   # a foe out of view can still strike the rear
+            hit = lambda s: s['foes'] or ' hits ' in s['msg'] or ' kills ' in s['msg'] or 'freezing!' in s['msg']   # a foe out of view can still strike the rear; MD's night cold
             sneak = getattr(self, 'sneak', False)
             near = (lambda: [i for i in self.near_death() if i == 1]) if sneak else self.near_death   # sneaking: only the Avatar's own danger stops the walk
             if getattr(self, 'brave', False): near = lambda: [i for i in self.near_death() if i == 1]   # the last fight: only the Avatar's own danger stops the walk; the party fights on
             if getattr(self, 'tough', False): near = lambda: []           # BOTTOUGH.TXT: no member can be hurt, so none is in danger
             if getattr(self, 'flee', False): near = lambda: []             # getting out (up a ladder): wounds don't stop it
             blocker = lambda bx, by: not sneak and any(a.get('hostile') and a['hp'] > 0 and (a['x'], a['y']) == (bx, by) for a in self.g.actors())
-            beside = lambda s: bool(ignore and s['foes'] and not sneak) and any(a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - s['X']), abs(a['y'] - s['Y'])) <= 1 for a in self.g.actors())   # one walked past comes up beside
+            beside = lambda s: bool(ignore and s['foes'] and not sneak) and any(a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and not (getattr(self, 'shun', None) and self.shun(a)) and max(abs(a['x'] - s['X']), abs(a['y'] - s['Y'])) <= 1 for a in self.g.actors())   # one walked past comes up beside
             try: st = self.nav.goto(tx, ty, on_step=lambda s: stopped(s) or (s['foes'] > ignore and not sneak) or guard(s) or (hit(s) and near()) or beside(s), on_block=blocker, **kw)
             except NavError:
                 x0, y0 = self.nav.pos()                                  # boxed in by foes (a sneaking walk keeps their tiles shut): fight
@@ -619,14 +619,17 @@ class Player:
                 if box and ('box',) + bs not in tried:
                     tried.add(('box',) + bs); self.log('  boxed in at %s: fighting %s' % ((x0, y0), [(a['id'], a['x'], a['y']) for a in box]))
                     self.fight(); self.heal_up(); continue
-                near2 = [a for a in self.g.actors() if a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - x0), abs(a['y'] - y0)) <= 2]
+                near2 = [a for a in self.g.actors() if a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - x0), abs(a['y'] - y0)) <= 2
+                         and not (getattr(self, 'shun', None) and self.shun(a))]   # (a shunned one is not waited out: MD's cacti only creep closer)
                 if near2 and waits[0] < 20:                              # still boxed in (nimble foes, missed; now walked past): they move about, so
                     waits[0] += 1; self.key('space', 'wait for a way'); continue   # a turn at a time until a way opens
                 if not self.clear_chests(): raise
                 continue
             if os.environ.get('BOT_WALKDBG'): self.log('  walk loop: at %s to (%d,%d) foes %d ignore %d broke %s msg %r' % (self.nav.pos(), tx, ty, self.g.state['foes'], ignore, broke, self.g.state['msg'][-60:]))
             if broke: broke.clear(); continue                            # (the game saw to it: walk on)
-            if hit(self.g.state) and near():                             # under fire: heal and go on, or give up the walk
+            shun = getattr(self, 'shun', None)                           # only shunned foes about (MD's slow cacti): walk on, away
+            only_shunned = shun and not any(a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and not shun(a) for a in self.g.actors())
+            if hit(self.g.state) and near() and not only_shunned:        # under fire: heal and go on, or give up the walk
                 if not self.heal_up(): raise Danger('members %s near death, foes %d in view, no heal' % (near(), self.g.state['foes']))
                 continue
             g = guard(self.g.state)                                      # (the people to keep alive outrank sneaking)
@@ -648,6 +651,8 @@ class Player:
                 if self.g.state['L'] != lv: return self.g.state     # the walk took us to another level
                 continue
             if self.g.state['foes'] < ignore: ignore = self.g.state['foes']
+            if shun and only_shunned and self.nav.pos() != (tx, ty) and max(abs(self.nav.pos()[0] - tx), abs(self.nav.pos()[1] - ty)) > (1 if kw.get('adj') else kw.get('near', 0)):
+                ignore = max(ignore, self.g.state['foes']); continue          # stopped by a shunned one coming into view: on
             return st
         return self.g.state
 

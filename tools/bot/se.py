@@ -330,7 +330,7 @@ def keep_party(p):
         return fetch(p, orig)                                        # caught or jammed (a follower moves only beside those before it): each fetched in solo
     def walk(tx, ty, **kw):
         if getattr(p, 'solo', False): return orig(tx, ty, **kw)              # one member alone: nobody follows
-        lv = p.g.state['L']; leg = LEG; backs = 0
+        lv = p.g.state['L']; leg = LEG; backs = 0; replans = 0
         for _ in range(120):
             x, y = p.nav.pos()
             if max(abs(tx - x), abs(ty - y)) <= leg: break
@@ -340,8 +340,12 @@ def keep_party(p):
             path = p.nav.route(x, y, goal) if goal else None
             if not path or len(path) <= leg: break
             wx, wy = path[leg - 1]
-            orig(wx, wy, near=1)                                            # (beside the leg's end will do: a creature that never
+            try: orig(wx, wy, near=1)                                       # (beside the leg's end will do: a creature that never
                                                                             # moved stood on one on MD's walk to Olympus, (660,368))
+            except NavError as e:                                           # the leg's end shut by what came into view since the plan
+                replans += 1                                                # (MD's cacti): the whole way planned again from here
+                if replans > 3: raise
+                p.log('  leg to (%d,%d) shut (%s): planned again' % (wx, wy, str(e)[:60])); continue
             nx, ny = p.nav.pos()
             if p.g.state['L'] != lv or max(abs(nx - wx), abs(ny - wy)) > 3: return p.g.state      # a level change or a jump ends it
             if backs >= 12: leg = LEG; continue
