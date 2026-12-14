@@ -26195,6 +26195,20 @@ int main(int argc, char **argv)
                   if(objworld_count(&g_ow,112)>c0) (void)objworld_consume(&g_ow,112,objworld_count(&g_ow,112)-c0);
                   build_blocked(); so=sav_surface_off(g_savetmpl,g_savetmpl_len);
                   dbg_num("MD save test leaves the save as it was=", objworld_at(&g_ow,tx,ty)<0 && sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,tx,ty,80,&k)<0); } } }
+            { /* a new thing on a holder's tile goes on top of it in the save, the holder's contents still linked (objblk.md "Stacks") */
+              int P=-1, ch=-1, nw, ok1=0, ok2=0, ok3=0; int32_t so=sav_surface_off(g_savetmpl,g_savetmpl_len), c1, c2; int kp=-1, kn=-1, kk;
+              for(int j=0;j<g_ow.nobjs&&P<0;j++){ const wobj_t*o=&g_wobj[j]; if(o->alive || o->parent==WOBJ_PARENT_NONE || o->parent>=g_ow.nobjs || is_temp_obj(j) || o->dirty) continue;
+                  const wobj_t*h=&g_wobj[o->parent]; if(!h->alive || h->parent!=WOBJ_PARENT_NONE || is_temp_obj(o->parent) || h->dirty) continue;
+                  c1=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,h->x,h->y,h->obj_n,&kp); if(c1>=0){ int32_t hc; int hk; if(rec_locate(j,&hc,&hk,0)){ P=o->parent; ch=j; } } }
+              dbg_num("MD save top test holder found=", P>=0);
+              if(P>=0){ int hx=g_wobj[P].x, hy=g_wobj[P].y, hon=g_wobj[P].obj_n; int32_t hc; int hk;
+                nw=persist_obj_new(458,0,hx,hy,0); (void)objects_reconcile(&w); so=sav_surface_off(g_savetmpl,g_savetmpl_len);
+                c1=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,hx,hy,458,&kn); c2=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,hx,hy,hon,&kp);
+                ok1=nw>=0 && c1>=0 && c1==c2 && kn<kp; ok2=rec_locate(ch,&hc,&hk,0);
+                if(nw>=0){ obj_destroy(nw); (void)objects_reconcile(&w); } so=sav_surface_off(g_savetmpl,g_savetmpl_len);
+                ok3=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,hx,hy,458,&kk)<0 && rec_locate(ch,&hc,&hk,0); }
+              dbg_num("MD save puts a new thing on top=", ok1);
+              dbg_num("MD save keeps the contents linked=", ok2 && ok3); }
             { int g=-1, mx=0, my=0; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE){ g=i; break; }
               static const int8_t DD[4][2]={{1,0},{-1,0},{0,1},{0,-1}};
               for(int d=0;d<4&&!mx&&!my;d++){ int x1=(int)((w.px+DD[d][0])&1023), y1=(int)((w.py+DD[d][1])&1023), x2=(int)((w.px+2*DD[d][0])&1023), y2=(int)((w.py+2*DD[d][1])&1023);

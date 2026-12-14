@@ -841,10 +841,17 @@ int32_t sav_insert_onmap(uint8_t *d, int32_t n, int32_t cap, int32_t surf_off, i
     int32_t cpos = chunk_of(d, n, surf_off, level, x, y);
     if (cpos < 0 || cpos + 2 > n) return -1;
     int cnt = le16(d + cpos); if (cnt >= 8191) return -1;
-    int32_t at = cpos + 2 + (int32_t)cnt * 8; if (at > n) return -1;
+    int32_t base = cpos + 2; if (base + (int32_t)cnt * 8 > n) return -1;
+    int j = cnt;                                            /* on top of the tile: before its first record (objblk.md "Stacks") */
+    for (int k = 0; k < cnt; k++){ const uint8_t *r = d + base + k * 8;
+        if ((r[0] & 0x18) == 0 && (r[1] | ((r[2] & 3) << 8)) == x && ((r[2] >> 2) | ((r[3] & 0x0f) << 6)) == y && (r[3] >> 4) == (level & 0x0f)){ j = k; break; } }
+    int32_t at = base + (int32_t)j * 8;
     int32_t nn = grow_at(d, n, cap, at, 8); if (nn < 0) return -1;
     sav_encode_record(d + at, status & ~0x18, x, y, level, obj_n, frame, qty, quality);
     d[cpos] = (uint8_t)((cnt + 1) & 0xff); d[cpos+1] = (uint8_t)(((cnt + 1) >> 8) & 0xff);
+    if (j < cnt) for (int k = 0; k <= cnt; k++){ uint8_t *r = d + base + k * 8;   /* the links past it move up one */
+        if (k == j || (r[0] & 0x18) != 0x08) continue;
+        int link = rec_link(r); if (link >= j) rec_set_link(r, link + 1); }
     return nn;
 }
 int32_t sav_insert_child(uint8_t *d, int32_t n, int32_t cap, int32_t cpos, int parent_k, int obj_n, int frame, int qty, int quality)

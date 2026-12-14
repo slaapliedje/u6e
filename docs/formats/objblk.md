@@ -107,6 +107,13 @@ it picks the top from the end of the list. The engine draws and looks up objects
 over the earlier, so at load it reverses each tile's records among the indices they hold. Order
 between tiles is kept: large furniture overlaps by it.
 
+The engine's own writes keep this: a record it adds for a thing on the map (dropped, made, a
+holder written new) goes on top of its tile, before the tile's first record in that chunk, and
+every container link in the chunk at or past that index moves up one (`sav_insert_onmap`). Until
+2026-12-13 it appended at the chunk's end, so after a level change or a load a thing dropped on a
+table or a cabinet lay under it (Martian Dreams: the panel fastened on the Hellas cabinet came back
+under the cabinet when the party woke from the first dream, and U)se found the cabinet).
+
 ## 3. From object to graphic
 `tile = BASETILE[obj_n] + frame`, then draw tile from the combined tile set
 (see tiles.md). BASETILE is 2048 bytes = 1024 × u16 (LE): obj_n → base tile.

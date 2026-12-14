@@ -196,8 +196,9 @@ void sav_set_rec_qty(uint8_t *d, int32_t n, int32_t cpos, int k, int qty);
 int32_t sav_recontain(uint8_t *d, int32_t n, int32_t cap, int32_t src_cpos, int src_k, int32_t dst_cpos, int dst_k);
 
 /* ---- New records + the dead flag + alcohol (save_load.md §5, 2026-10-28) ------------------------ */
-/* Append an ON-MAP record (status's location bits cleared; z = level) to the chunk of (level,x,y). Returns the
- * new length or -1 with nothing changed. */
+/* Insert an ON-MAP record (status's location bits cleared; z = level) in the chunk of (level,x,y), on top of its
+ * tile: before the tile's first record there (objblk.md "Stacks"; the chunk's later container links move up one),
+ * else at the chunk's end. Returns the new length or -1 with nothing changed. */
 int32_t sav_insert_onmap(uint8_t *d, int32_t n, int32_t cap, int32_t surf_off, int level, int x, int y,
                          int obj_n, int frame, int qty, int quality, int status);
 /* Append a CONTAINED record (0x08, link = parent_k) at the end of chunk cpos. Returns the new length or -1. */

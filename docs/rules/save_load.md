@@ -220,9 +220,11 @@ every level switch, so the template always holds every level's current state.
 
 - **New records (2026-10-28, usecode_use.md "Created and destroyed objects persist"):** a world
   object created during play that the original keeps (`WOBJ_DIRTY_NEW`: a barrier a lever raised,
-  drawbridge pieces, a web, a slain NPC's body, a trap effect) gets a record APPENDED to the chunk of
-  its level and position (step 0b, after the deletions): `sav_insert_onmap` grows the template by 8
-  bytes, bumps the chunk count and shifts the ScummVM trailer offset; a contained new object (the
+  drawbridge pieces, a web, a slain NPC's body, a trap effect) gets a record in the chunk of its level
+  and position (step 0b, after the deletions): `sav_insert_onmap` puts it on top of its tile (before
+  the tile's first record there, the chunk's later container links moved up one; objblk.md
+  "Stacks"), grows the template by 8 bytes, bumps the chunk count and shifts the ScummVM trailer
+  offset; a contained new object (the
   trap under its door / chest) is appended as an in-container record linked to its holder's index
   (`sav_insert_child`). Afterwards it is an ordinary record (dirty → STATE). A new object destroyed
   before it was ever written just vanishes (no record to delete).
