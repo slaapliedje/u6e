@@ -24,7 +24,7 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 > - Tools        : objdump -m i8086; the RE workspace's mdread.py, md_usetab.py; tools/objsurvey (names)
 > - Validated by : `make check-md-use` (MD use ... wants)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
+> - Last updated : 2026-12-14 (§3ae the barge's lever built); 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
 >                  manuscript and the mirror §3n; the spittoon, slippers, buckets, valve and air bottle §3o-§3s; the instruments §3t;
 >                  2026-12-13: the drill finds a larger thing's part in front, §3ai)
 
@@ -582,6 +582,8 @@ DOS, after the bare ground's line, goes on into the things' rules with no thing 
 stands on the controller, `Push lever to ` waits for a key, and sound 17 plays. A direction prints its name and a
 period (`North.` ...) and sets the controller's frame to the direction's eighth halved (north and northeast 0, east
 and southeast 1, south and southwest 2, west and northwest 3); any other key prints `center.` and sets frame 4.
+(The names and `%s.`, `center.` are the overlay's own strings at its DS:0xbe/0x2999/0x2990; the key is read before the
+sound.) Built 2026-12-14 (tests `MD use barge lever stuck`, `MD use barge lever`).
 The barge itself moves by its controller's frame in the timed sweep (120e:a47 calls 3ce:1fc for each controller):
 md_vehicles.md §4 (built 2026-12-11).
 
@@ -859,7 +861,7 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 | 20 | 251 covered martain seed | — | 50 54 55 71 72 242 264 | 0x5b99d | built §3ab |
 | 21 | 130 oxium geode | — | 51 52 231 273 | 0x5bafc | built §3ac |
 | 22 | 83 brass chest, 85 obsidian box, 87 steamer trunk, 304 open brass trunk | — | 51 52 231 273 | 0x5b7c9 | built §3ac |
-| 23 | — | — | 418 | 0x5e3b4 | read §3ae (the barge's moving: the timed sweep) |
+| 23 | — | — | 418 | 0x5e3b4 | built §3ae (the barge's moving: the timed sweep) |
 | 24 | — | — | 196 311 312 | 0x54420 | built §3u (the dreams and the minotaur's door: md_dream.md) |
 | 25 | — | — | 333 | 0x5d583 | built §3ag but objects hurt by the burst (13e) |
 | 26 | — | — | 73 74 75 76 | 0x60818 | built §3af |
@@ -1087,7 +1089,8 @@ empty`, `air bottle revives`, `air bottle beyond help`, `air bottle heals`, `air
 
 ## Status
 DONE for item 13d: the dispatch, the tables and the target picker built, and every handler built or read. Built:
-1-22, 24-26, 28-74 (53 and 54 and the dreams with md_dream.md, 2026-12-11). What remains belongs to other items: 0
+1-26, 28-74 (53 and 54 and the dreams with md_dream.md, 2026-12-11; 23, the barge's lever, 2026-12-14: before, it fell
+to `Nothing happens.`, found by the bot in Clemens' dream). What remains belongs to other items: 0
 (sleep, with R)est, 13f), and the parts named in the table: combat and the powers (13e: weed killer at a person, the objects a
 burst hurts, a readied gun's charges, from afar), the timed sweep (the seeds' and wormsbane's growth;
 the barge's moving is built with md_vehicles.md, 2026-12-11). 27 is never reached.

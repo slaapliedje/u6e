@@ -848,7 +848,7 @@ static int basetile(int obj_n);
 static int            g_look_test;                /* LOOK.REQ: the views do not wait for a key */
 static int            g_book_read;                /* the spell page is open to read, from L)ook (usecode_use.md) */
 /* the verbs that arm the crosshair, as DOS: arrows walk it, Enter or a click acts (usecode_use.md) */
-#define VERB_CURSOR(v) ((v)=='A'||((v)=='R'&&g_rest_stage==2)||(v)=='T'||(v)=='O'||(v)=='L'||(v)=='G'||(v)=='U'||(v)=='M'||(v)=='D'||(v)=='W'||(v)=='K')
+#define VERB_CURSOR(v) ((v)=='A'||(v)=='F'||((v)=='R'&&g_rest_stage==2)||(v)=='T'||(v)=='O'||(v)=='L'||(v)=='G'||(v)=='U'||(v)=='M'||(v)=='D'||(v)=='W'||(v)=='K')
 enum { IVG_X=0xf8, IVG_Y=0x20, IVG_COLS=4, IVB_Y_U6=0x58 };
 #define DROP_LIST() 0                                         /* (MD's plain list went when its panel was built, md_screen.md §4) */
 #define VERB_PACK() (g_drop_pick && (g_pan_focus||DROP_LIST()))   /* D)rop choosing in the display: no map crosshair */
@@ -17203,8 +17203,10 @@ static void bot_dump_objects(const world_t*w)
     bot_flush(bot_put(0,"@O end"));
 }
 /* F4: BOTPASS.BIN = one byte per tile of this level, row-major (span x span): bit0 walkable,
- * bit2 damaging, bit3 water, bit4 a step there changes the level (a cave mouth, a hole). GEMDOS Fcreate 0x3C /
+ * bit2 damaging, bit3 water, bit4 a step there changes the level (a cave mouth, a hole), bit5 the balloon may fly
+ * there, bit6 MD's canal (what a barge floats on: 222c:8, md_vehicles.md §4). GEMDOS Fcreate 0x3C /
  * Fwrite 0x40 / Fclose 0x3E through plat_f*. */
+static int md_is_canal(int t);
 static void bot_dump_pass(const world_t*w)
 {
     int span=(w->level==0)?U6_SURFACE_TILES:256; static uint8_t row[U6_SURFACE_TILES];
@@ -17215,7 +17217,7 @@ static void bot_dump_pass(const world_t*w)
     for(int i=0;i<g_nfields && nh<512;i++) if(g_tflags1[g_fields[i].tile]&8||g_fields[i].kind<3){ hx[nh]=(uint16_t)g_fields[i].x; hy[nh]=(uint16_t)g_fields[i].y; nh++; }
     for(int y=0;y<span;y++){
         for(int x=0;x<span;x++){ int t=world_tile(w,x,y);
-            row[x]=(uint8_t)((world_is_passable(w,x,y)?1:0)|((t>=0&&t<2048&&(g_tflags1[t]&8))?4:0)|(tile_is_water(w,x,y)?8:0)); }
+            row[x]=(uint8_t)((world_is_passable(w,x,y)?1:0)|((t>=0&&t<2048&&(g_tflags1[t]&8))?4:0)|(tile_is_water(w,x,y)?8:0)|((HAS_MD&&md_is_canal(t))?0x40:0)); }
         for(int k=0;k<nh;k++) if(hy[k]==y && hx[k]<span) row[hx[k]]|=4;
         for(int x=0;x<span;x++) if((row[x]&1) && ((g_on.cave&&obj_idx_at(x,y,g_on.cave)>=0)||(g_on.hole&&obj_idx_at(x,y,g_on.hole)>=0))) row[x]|=0x10;
         if(g_on.balloon && (w->level==5 || (w->level==0 && y-(int)w->py<=64 && (int)w->py-y<=64)))   /* the balloon may fly here (wind.md §4); the surface only near the party (cost: a scan of every object per tile, ~90 s on the Falcon, so not in a game with no balloon) */
@@ -19406,6 +19408,20 @@ static int md_h_turn(int n){   /* rule 31 (0x5f8a2) */
     if(g_wobj[b].quality==1){ msgcat(n,"It turns loosely."); build_blocked(); return 1; }
     md_set_fr(t,413,fr); if(rc>=0) md_set_fr(rc,410,se_frame(rc)^1);
     build_blocked(); return 1; }
+static int g_md_barge_c=-1;                                              /* the barge controller asking `Push lever to ` */
+static int md_h_barge(int n){   /* rule 23 (0x5e3b4; md_use.md §3ae): the barge's lever, a key to come */
+    int c=g_mdu.idx;
+    if(c<0) return 0;
+    if((MD_CANALS&0x60)!=0x60 && !md_in_dream()){ msgcat(n,"the lever seems stuck."); return 0; }   /* (DOS's lower case) */
+    msgcat(n,"Push lever to "); g_md_barge_c=c;                              /* the cursor on the controller while it asks */
+    g_tcur_dx=(int)g_wobj[c].x-(int)g_wp->px; g_tcur_dy=(int)g_wobj[c].y-(int)g_wp->py; g_next_verb='F'; return 1; }
+static void md_barge_key(int dx,int dy){   /* the key: a direction its name and frame = its eighth halved; else `center.`, frame 4 */
+    static const char*D[8]={"North","Northeast","East","Southeast","South","Southwest","West","Northwest"};
+    int c=g_md_barge_c, d=(dx||dy)?dir8_of(dx,dy):-1, n=msg_end();
+    g_md_barge_c=-1; g_tcur_dx=g_tcur_dy=0; md_sfx(17);
+    if(d<0){ msgcat(n,"center."); if(c>=0&&g_wobj[c].alive&&g_wobj[c].obj_n==418) md_set_fr(c,418,4); return; }
+    n=msgcat(n,D[d]); msgcat(n,".");
+    if(c>=0&&g_wobj[c].alive&&g_wobj[c].obj_n==418) md_set_fr(c,418,d>>1); }
 static int g_md_bk_idx=-1, g_md_bk_row=-1;                                /* the bucket asking `Dump out the ice?` */
 static void md_bucket_dump(void){ if(g_md_bk_idx>=0||g_md_bk_row>=0) mdth_set_frame(g_md_bk_idx,g_md_bk_row,0); g_md_bk_idx=g_md_bk_row=-1; }
 static int md_in_dream(void){ return HAS_MD && g_mdd.on; }                /* DS:0x16aa bit 0x10 (rules/md_dream.md) */
@@ -20065,6 +20081,7 @@ static int md_use_run(int r,int n){
     case 65: return md_h_heartstone(n);
     case 73: return md_h_mechman(n);
     case 25: return md_h_cannon(n);
+    case 23: return md_h_barge(n);
     case 41: return md_h_load_cannon(n);
     case 42: return md_h_bucket(n);
     case 72: return md_h_valve(n);
@@ -27734,6 +27751,14 @@ int main(int argc, char **argv)
                         dbg_num("MD vehicle barge blocked=", ob>=0 && se_frame(c)==4 && g_wobj[c].y==cy-1);
                         if(ob>=0) obj_destroy(ob); md_set_fr(c,418,0); g_cg.talk_flags[118]=(uint8_t)(f118&~0x60); build_blocked(); md_barge_sweep(&w);
                         dbg_num("MD vehicle barge stays off=", se_frame(c)==0 && g_wobj[c].y==cy-1);
+                        g_msg[0]=0; g_next_verb=0; (void)md_use_map(c);
+                        dbg_num("MD use barge lever stuck=", strstr(g_msg,"the lever seems stuck.")!=0 && !g_next_verb);
+                        g_cg.talk_flags[118]=(uint8_t)(f118|0x60); g_msg[0]=0; g_next_verb=0; (void)md_use_map(c);
+                        ok=strstr(g_msg,"Push lever to ")!=0 && g_next_verb=='F'; g_next_verb=0; md_barge_key(-1,1);
+                        ok=ok && se_frame(c)==2 && strstr(g_msg,"Push lever to Southwest.")!=0;
+                        (void)md_use_map(c); g_next_verb=0; md_barge_key(0,0);
+                        dbg_num("MD use barge lever=", ok && se_frame(c)==4 && strstr(g_msg,"center.")!=0);
+                        g_cg.talk_flags[118]=(uint8_t)(f118&~0x60); g_msg[0]=0;
                         if(ld>=0) obj_destroy(ld);
                         for(int k=0;k<np;k++) md_obj_move(pi[k],pxs[k],pys[k]);
                         md_set_fr(c,418,4); } }
@@ -30188,6 +30213,8 @@ int main(int argc, char **argv)
                             g_arrest_guard=-1; compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } redraw=1; }
                     else if (g_pending_verb=='Z'){ if(a>='0'&&a<='9') md_sfx(38+(a-'0')); else { g_pending_verb=0; redraw=1; } }   /* MD's organ (md_use.md §3ah) */
                     else if (g_pending_verb=='B'){ if(md_setting_key(a)){ g_pending_verb=0; redraw=1; } }   /* a ray gun's `New setting` (§3aj) */
+                    else if (g_pending_verb=='F'){ g_pending_verb=0; md_barge_key(dx,dy);       /* `Push lever to `: a barge's lever (md_use.md §3ae) */
+                        compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
                     else if (g_pending_verb=='E'){ g_pending_verb=0; if(a=='y'||a=='Y') md_bucket_dump(); else g_md_bk_idx=g_md_bk_row=-1; redraw=1; }   /* `Dump out the ice?` (md_use.md §3ae) */
                     else if (g_pending_verb=='Q'){ g_pending_verb=0; g_msg[0]=0; redraw=1; if(a=='y'||a=='Y') break; }   /* Esc's question: any other key stays */
                     else if (g_pending_verb=='A' && (dx||dy)){ (void)attack_cursor_move(dx,dy);        /* the crosshair walks (combat.md §6b) */
