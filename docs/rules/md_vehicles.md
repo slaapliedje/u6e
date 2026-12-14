@@ -15,7 +15,7 @@
 > - Tools        : objdump -m i8086; scratch string and table readers
 > - Validated by  : `make check-md-use` (`MD vehicle ...`); NOT YET compared with DOS on screen
 > - Confidence   : probable (read from the code)
-> - Last updated : 2026-12-13 (§1c: the stand test 104e:7 / 106b8 and the surface 0x5913 read); 2026-12-14 (§1a: the tile ahead with the tile iterator, a car into a mine)
+> - Last updated : 2026-12-13 (§1c: the stand test 104e:7 / 106b8 and the surface 0x5913 read); 2026-12-14 (§1a: the tile ahead with the tile iterator, a car into a mine; §4a: a load aboard)
 
 Implemented by: render/gamedemo.c (`md_push_check`, `md_stand`/`md_stand1`/`md_surface` (§1c), `md_lead_step` (MD's lead-step hook), `md_car_lands`, `md_barge_sweep`
 (from `md_status_tick`)). Per game: MD only.
@@ -165,6 +165,13 @@ Each time the time routine runs with minutes passing (0x12b27, after its object 
       leader is in the load, the party's place follows it and the map is drawn again.
 3. When any barge went, the view and the doors are worked out again (120e:221, 1b09:3e18).
 
+### 4a. A load aboard
+MD has no vessel the party boards: a barge moves with the party standing on its deck, and DOS's restore routine
+(0x22796; md_save.md §1) boards nothing. The engine's U6 load step (vehicles.md §6: a party saved on a boat's tile
+over water is aboard it) looks only for the game's own vessels, which MD and SE leave unset: U6's skiff and ship
+numbers, 414 and 412, are MD's rail track and switch, and the cargo barge carries its own track, so a game saved on
+its deck came back "aboard" the track, the members hidden and no step taken (found by the bot, 2026-12-14).
+
 ## 5. The engine
 - §1-§4 as above, with the two slips' intent (§1b, §3); the `g_dos_slips` setting puts DOS's ways back.
 - The push's "free" test is the engine's push test (md_move.md); the walk's terrain test is the leader's.
@@ -183,7 +190,8 @@ words, nobody moves), `MD vehicle car splash` (into a canal with water: gone), `
 smashed car in the canal bed), `MD vehicle car onto the entrance` (from the Olympus entrance north: it goes), `MD vehicle car goes
 down` (the leader's step: the car, its load kept, at (179,224) on level 4), `MD vehicle barge moves` (a barge with the canals on goes a tile with its load and the
 party), `MD vehicle barge blocked` (land ahead: the lever to centre), `MD vehicle barge stays off` (canals off: it
-stays).
+stays), `MD load on barge track stays afoot` (§4a: the load's vessel step with the party on the cargo barge's track over
+the canal: nobody boards, the party stays shown).
 
 ## Status
 2026-12-11: read and built (§1-§4); the 11 `MD vehicle` tests pass. Martian Dreams has no airship or balloon:

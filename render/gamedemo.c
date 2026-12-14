@@ -15585,6 +15585,24 @@ static int step_triggers(world_t *w)
     return 0;
 }
 
+/* the vehicle state after a load (vehicles.md §6): the party saved on a boat's tile is aboard it; saved on a horse's
+ * tile (the absorbed mount travels with the rider) it is mounted; SE's raft; MD boards nothing (md_vehicles.md §4a) */
+static void load_vessel(world_t*w)
+{
+    int se_raft_actor = 0;
+    if(IS_SE && g_savetmpl && g_objlist_off>=0){ const uint8_t*q=g_savetmpl+g_objlist_off;   /* SE: actor 0 the raft carries the party (se_use.md §5w) */
+        if((q[0x400]|((q[0x401]&3)<<8))==237 && (q[0x800]&0x80)){ int x=q[0x100]|((q[0x101]&3)<<8), y=(q[0x101]>>2)|((q[0x102]&0xf)<<6);
+            int r=persist_obj_new(233,3,x,y,0); if(r>=0){ g_wobj[r].qty=q[0xe00]?q[0xe00]:1; se_raft_board(w,r); se_raft_actor=1; } g_atile[0]=0xffff; } }   /* actor 0 is the raft object again, not drawn as an actor */
+    if(se_raft_actor) ;
+    else if(tile_is_water(w, w->px, w->py)){                      /* the game's own vessels: MD has none, and U6's numbers are
+                                                                   * its rail track (414) and switch (412) on a barge's deck */
+        int bi = g_on.skiff ? wobj_boat_at(g_on.skiff, w->px, w->py) : -1;
+        if(bi < 0 && g_on.ship) bi = wobj_boat_at(g_on.ship, w->px, w->py);
+        if(bi < 0 && g_on.raft) bi = wobj_boat_at(g_on.raft, w->px, w->py);
+        if(bi >= 0) (void)use_boat(w, bi); }
+    else if(g_on.balloon && wobj_boat_at(g_on.balloon, w->px, w->py) >= 0) (void)use_balloon(w, wobj_boat_at(g_on.balloon, w->px, w->py));   /* saved aloft */
+    else if(g_on.horse){ int hi = horse_actor_at(w->px, w->py); if(hi >= 0) (void)horse_mount(w, hi); }
+}
 /* ---- in-game LOAD: rebuild the LIVE world from SAVED.000 (docs/rules/save_load.md) --------
  * The save is our own written ScummVM-format file (nuvie_save.md): the 64 surface super-chunks
  * are a concatenated OBJBLK stream (u6obj_decode_world parses records + container parents), the
@@ -15712,19 +15730,7 @@ static int load_game(world_t *w)
             if(!(wt_is_combat(b) || wt_is_flee(b))) continue;
             if(g_actors[i].nsched > 0 && npc_worktype(i) == b) continue;
             wt_apply(i, b); }
-    /* 5) VEHICLE state (vehicles.md §6): the party saved on a boat's tile is aboard it; saved on a
-     * horse's tile (the absorbed mount travels with the rider) it is mounted */
-    int se_raft_actor = 0;
-    if(IS_SE && g_savetmpl && g_objlist_off>=0){ const uint8_t*q=g_savetmpl+g_objlist_off;   /* SE: actor 0 the raft carries the party (se_use.md §5w) */
-        if((q[0x400]|((q[0x401]&3)<<8))==237 && (q[0x800]&0x80)){ int x=q[0x100]|((q[0x101]&3)<<8), y=(q[0x101]>>2)|((q[0x102]&0xf)<<6);
-            int r=persist_obj_new(233,3,x,y,0); if(r>=0){ g_wobj[r].qty=q[0xe00]?q[0xe00]:1; se_raft_board(w,r); se_raft_actor=1; } g_atile[0]=0xffff; } }   /* actor 0 is the raft object again, not drawn as an actor */
-    if(se_raft_actor) ;
-    else if(tile_is_water(w, w->px, w->py)){
-        int bi = wobj_boat_at(414, w->px, w->py); if(bi < 0) bi = wobj_boat_at(412, w->px, w->py);
-        if(bi < 0) bi = wobj_boat_at(415, w->px, w->py);
-        if(bi >= 0) (void)use_boat(w, bi); }
-    else if(wobj_boat_at(423, w->px, w->py) >= 0) (void)use_balloon(w, wobj_boat_at(423, w->px, w->py));   /* saved aloft */
-    else { int hi = horse_actor_at(w->px, w->py); if(hi >= 0) (void)horse_mount(w, hi); }
+    load_vessel(w);
     sched_settle();
     se_remains_sync(w);                                           /* SE's dead lie as their remains again */
     md_power_load();                                              /* MD's machines, canals and lamps as the flags say (md_power.md §2e) */
@@ -27413,6 +27419,13 @@ int main(int argc, char **argv)
                   dbg_num("MD vehicle car goes down=", w.level==4 && w.px==179 && w.py==225 && c>=0 && se_frame(c)==5 && g_wobj[c].quality==3 && g_wobj[c].qty==7);
                   if(c>=0){ obj_destroy(c); build_blocked(); }
                   (void)se_level_go(&w,x0,y0,0,-1); }
+                { int tx=-1, ty=-1, hid=0, sx=w.px, sy=w.py;               /* a load on the cargo barge's own track over the canal: no
+                                                                               * vessel boarded (md_vehicles.md §4a) */
+                  for(int y=627;y<=631&&tx<0;y++) for(int x=175;x<=179&&tx<0;x++) if(obj_idx_at(x,y,414)>=0 && tile_is_water(&w,x,y)){ tx=x; ty=y; }
+                  if(tx>=0){ w.px=(uint16_t)tx; w.py=(uint16_t)ty; load_vessel(&w); }
+                  for(int p_=1;p_<g_nparty;p_++){ int i=g_party[p_].actor; if(i>1 && g_actz[i]==0xff) hid++; }
+                  dbg_num("MD load on barge track stays afoot=", tx>=0 && !g_veh_kind && !g_avatar_hide && !hid);
+                  w.px=(uint16_t)sx; w.py=(uint16_t)sy; }
                 MDAT(x0,y0);
                 #undef MDAT
             }
