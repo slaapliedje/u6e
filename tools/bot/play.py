@@ -296,9 +296,12 @@ class Player:
         behind rock, or across water, is not a fight)"""
         x, y = self.nav.pos(); self.nav.ensure()
         shun = getattr(self, 'shun', None)                             # a foe no blow can hurt is walked around, not fought
+        r = max(1, getattr(self, 'shoot_range', 1))                    # (a gun reaches over a cliff: MD's summit)
+        d = lambda a: max(abs(a['x'] - x), abs(a['y'] - y))
         fs = [a for a in self.g.actors() if a['id'] != 1 and a.get('hostile') and a['hp'] > 0
-              and max(abs(a['x'] - x), abs(a['y'] - y)) <= 8 and not (shun and shun(a)) and self.g.state['k'] - getattr(self, 'unhurt', {}).get(a['id'], -999) > 300]   # (for a while)
-        fs = [a for a in fs if max(abs(a['x'] - x), abs(a['y'] - y)) <= 1 or self.approach_path(a) is not None]
+              and d(a) <= 8 and not (shun and shun(a))
+              and (d(a) <= r or self.g.state['k'] - getattr(self, 'unhurt', {}).get(a['id'], -999) > 300)]   # (walked past for a while; never one in reach)
+        fs = [a for a in fs if d(a) <= r or self.approach_path(a) is not None]
         return sorted(fs, key=lambda a: max(abs(a['x'] - x), abs(a['y'] - y)))
 
     def approach_path(self, f):
@@ -323,7 +326,12 @@ class Player:
             if st['over']: self.issue('combat', 'game over in a fight'); return False
             if not st['combat'] and not st['veh']: self.key('b', 'combat on')   # the recall ends combat mode, and followers stand aside without it
             fs = self.foes()
-            if not fs: break
+            if not fs:
+                if not turns:                                          # (why a fight found no foe: who stands near)
+                    x, y = self.nav.pos()
+                    self.log('  no foe: near %s at %s' % ([(a['id'], a['x'], a['y'], a['hp'], a.get('hostile')) for a in self.g.actors()
+                                                           if a['id'] != 1 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 8], (x, y)))
+                break
             total = sum(a['hp'] for a in fs)                    # hp of the foes in reach
             prev = sum(seen.get(a['id'], a['hp']) for a in fs)
             gone = len(set(seen) - {a['id'] for a in fs})                 # foes that left the fight (killed): progress too, when
@@ -602,7 +610,8 @@ class Player:
             if getattr(self, 'tough', False): near = lambda: []           # BOTTOUGH.TXT: no member can be hurt, so none is in danger
             if getattr(self, 'flee', False): near = lambda: []             # getting out (up a ladder): wounds don't stop it
             blocker = lambda bx, by: not sneak and any(a.get('hostile') and a['hp'] > 0 and (a['x'], a['y']) == (bx, by) for a in self.g.actors())
-            try: st = self.nav.goto(tx, ty, on_step=lambda s: stopped(s) or (s['foes'] > ignore and not sneak) or guard(s) or (hit(s) and near()), on_block=blocker, **kw)
+            beside = lambda s: bool(ignore and s['foes'] and not sneak) and any(a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - s['X']), abs(a['y'] - s['Y'])) <= 1 for a in self.g.actors())   # one walked past comes up beside
+            try: st = self.nav.goto(tx, ty, on_step=lambda s: stopped(s) or (s['foes'] > ignore and not sneak) or guard(s) or (hit(s) and near()) or beside(s), on_block=blocker, **kw)
             except NavError:
                 x0, y0 = self.nav.pos()                                  # boxed in by foes (a sneaking walk keeps their tiles shut): fight
                 box = [a for a in self.foes() if max(abs(a['x'] - x0), abs(a['y'] - y0)) <= 2]   # those beside us, once a group

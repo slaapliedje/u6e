@@ -352,6 +352,9 @@ def md_rest(p, frac=0.5, why='hurt', force=False):
             p.idle()
             if retreat(p, 60): continue
             return False
+        if 'solo mode' in tail:                                       # (a fetch or a fight left one member solo)
+            p.idle(); st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']
+            if not p.solo: continue
         if 'Not while' in tail or "can't" in tail or 'No ' in tail: p.idle(); return False
         break
     else: return False
@@ -527,6 +530,8 @@ def go_level(p, x, y, lv, what, there=None):
     return ok
 
 TINDER, LANTERN, LIT_LANTERN, LAMP_OIL = 108, 117, 118, 124
+TORCH, LIT_TORCH = 109, 110
+COLONY_TORCHES = (706, 466)                              # a shut crate (86) in Olympus with three piles of 6 torches (mksave)
 
 def md_light(p):
     """a lit lantern in someone's hand (md_use.md §3e rule 29: a lighter On an unlit light; the light goes into a free
@@ -534,7 +539,7 @@ def md_light(p):
     dark: M)ove answers `nothing!` for a crate it cannot see. A member holding a two-handed gun has no hand free, so
     the lantern and a can of oil go to the next companion until one can hold it lit"""
     p.g.objects()
-    if any(r['obj'] == LIT_LANTERN for r in p.g.ready): return True
+    if any(r['obj'] in (LIT_LANTERN, LIT_TORCH) for r in p.g.ready): return True
     for r in [r for r in p.g.ready if r['obj'] == LANTERN]:          # burnt out in a hand (117 again): taken off into the pack first
         p.idle()
         if p.g.state.get('inv') or p.g.state.get('pf'): p.key('f10', 'the display shut first')
@@ -563,7 +568,27 @@ def md_light(p):
         if any(r['obj'] == LIT_LANTERN for r in p.g.ready) or not st or 'hands are full' not in st['msg']: break
     ok = any(r['obj'] == LIT_LANTERN for r in p.g.ready)
     p.log('  lantern: %r lit=%s (tried %s, oil %d)' % (st and st['msg'][-60:], ok, tried, count(p, LAMP_OIL)))
+    if not ok and count(p, TORCH): ok = md_torch(p)
     if not ok: p.issue('route', 'no light below ground')
+    return ok
+
+def md_torch(p, first=None):
+    """no oil for the lantern: a torch (rule 29 step 1: a new torch
+    from the pile goes into a free hand of its carrier, so the pile goes first to a companion with a hand free); the
+    tinder box On it (rule 29), since rule 28 (a torch used alone) asks the leader's own tinder box"""
+    st = None
+    take_out(p, TORCH, 'the torches out of their bag')               # (G)et put them into a bag in the pack)
+    order = [m['id'] for m in p.g.state['party'] if m['id'] != 1] + [1]
+    if first is not None: order = [first]
+    for who in order:
+        se.gather(p); p.idle(); give_to(p, TORCH, who); p.idle()
+        if not count(p, TORCH, who): continue
+        st = se.use_on_pack(p, TINDER, TORCH, 'the tinder box On a torch (held by %d)' % who); p.idle()   # (rule 28 asks the leader's own tinder box)
+        if p.g.state.get('pf'): p.key('f10', 'shut the display')
+        p.g.objects()
+        if any(r['obj'] == LIT_TORCH and (first is None or r['id'] == first) for r in p.g.ready) or not st or 'hands are full' not in st['msg']: break
+    ok = any(r['obj'] == LIT_TORCH and (first is None or r['id'] == first) for r in p.g.ready)
+    p.log('  torch: %r lit=%s' % (st and st['msg'][-60:], ok))
     return ok
 
 COOTER, SHOVEL, DIRT, MAP, NOTE = 24, 66, 258, 150, 151
@@ -2144,14 +2169,19 @@ def loose(p, m):
     any other kind one each"""
     return sum(1 if (r['obj'] in STACKS or r['qty'] <= 1) else r['qty'] for r in p.g.objects()[1] if r.get('own', 1) == m and not r.get('in', 0))
 
-def to_roomy(p, obj_n, what):
-    """what a script swaps (DELETE then NEW, onto the carrier) goes to the member with the most room first"""
+def to_roomy(p, obj_n, what, near=False):
+    """what a script swaps (DELETE then NEW, onto the carrier) goes to the member with the most room first; near: only
+    to one in view, as a script's OBJINPARTY sees (vm_seen: 5 tiles from the leader)"""
     r = [x for x in pack_rows(p, obj_n) if not x.get('in', 0)]
     if not r: return
-    ids = [m['id'] for m in p.g.state['party']]; have = {m: loose(p, m) for m in ids}
+    ids = [m['id'] for m in p.g.state['party']]
+    if near:
+        x, y = p.nav.pos(); pos = {a['id']: (a['x'], a['y']) for a in p.g.actors()}
+        ids = [m for m in ids if m == 1 or (m in pos and max(abs(pos[m][0] - x), abs(pos[m][1] - y)) <= 4)]
+    have = {m: loose(p, m) for m in ids}
     best = min(ids, key=lambda m: (have[m], m))
     p.log('  loose things: %s; %s on %d' % (have, what, r[0]['own']))
-    if have.get(r[0]['own'], 99) >= 14 and best != r[0]['own']: give_to(p, obj_n, best)
+    if (have.get(r[0]['own'], 99) >= 14 or r[0]['own'] not in have) and best != r[0]['own']: give_to(p, obj_n, best)
 
 def tw_edison(p):
     """Edison (57) mends the broken motor (quality 0x02): `moto`, Y; a full pack and he keeps it until asked again"""
@@ -2251,7 +2281,316 @@ def seg_towers(p, kw):
     if not tw_vines(p): return
     hm_ck(p, 'tw_fixed')
     if not tw_align(p): return
+    hm_ck(p, 'tw_done')
     p.log('  the ruby lenses are aligned: the ice melts')
+
+# ---- the metal woman (md_walkthrough.md metalwoman; md_use.md §3ao rules 65, 73, §3ak case 4) ----
+CAMERA, PLATE, PHOTO, AZURITE, HEARTSTONE, METALWOMAN, RCHIPS = 184, 32, 185, 425, 426, 287, 449
+HEARST, MELIES_P, CUTTER, CHSHEKET, SHERMAN = 52, 43, 117, 6, 5
+CAMERA_AT, ICE_HOLE, CHIP_BODY, MWOMAN_AT, CUTTER_AT = (613, 472), (318, 280), (132, 26), (122, 20), (134, 25)
+
+def make_room(p, who=1, keep=13, spare=()):
+    """member who's pack under 16 loose things (converse.md §6c: a script's NEW onto a full pack refuses; Hearst gives
+    the azurite to the Avatar himself): loose things of his but the tools the route needs go to the roomiest member in
+    view, one kind at a time"""
+    x, y = p.nav.pos(); pos = {a['id']: (a['x'], a['y']) for a in p.g.actors()}
+    near = [m['id'] for m in p.g.state['party'] if m['id'] != who and m['id'] in pos and max(abs(pos[m['id']][0] - x), abs(pos[m['id']][1] - y)) <= 4]
+    for _ in range(12):
+        if loose(p, who) <= keep or not near: break
+        rows = [r for r in p.g.objects()[1] if r.get('own', 1) == who and not r.get('in', 0) and r['obj'] not in spare]
+        if not rows: break
+        to = min(near, key=lambda m: loose(p, m))
+        if loose(p, to) >= 14: p.log('  make room: no one near has room'); break
+        r = rows[-1]
+        if not se.give_one(p, r['obj'], who, to): spare = tuple(spare) + (r['obj'],)
+        p.idle()
+    p.log('  make room: %d has %d loose things' % (who, loose(p, who)))
+
+def talk_where(p, aid, words, name, hand=None, first=None):
+    """walk to actor aid wherever it stands (this level) and talk; the replies. hand: (obj_n, what) the script takes,
+    given first to a member in view with room"""
+    a = p.g.where(aid)
+    if not a or a[2] != p.g.state['L']: p.issue('route', '%s not on L%d (%s)' % (name, p.g.state['L'], a)); return None
+    if not walk_to(p, a[0], a[1], 'to ' + name, adj=True): return None
+    se.gather(p); p.idle()                                             # a script's OBJINPARTY sees only members in view (vm_seen, 5 tiles)
+    if hand: to_roomy(p, hand[0], hand[1], near=True); p.idle()
+    if first: first()
+    out = p.talk_to(aid, words, name, yes=True) or []
+    for w, t in out[1:]: p.log('  %s: %r -> %r' % (name, w, (t or '')[-170:]))
+    return out
+
+def on_island(p):
+    x, y = p.nav.pos(); return p.g.state['L'] == 0 and x < 682 and 420 < y < 514
+
+def to_island(p):
+    """onto Olympus Mons' island (Hearst's house, the summit), walled off from the colony: down the colony's stairs
+    into the canal tunnel, up its west stairs (the radium's way, seg_hellasmachine)"""
+    if on_island(p): return True
+    if p.g.state['L'] == 0: via_chamber(p, COLONY_STAIRS, 'to the colony')
+    if p.g.state['L'] == 0 and not change_level(p, COLONY_STAIRS, 4, 'down into the canal tunnel'): return False
+    if p.g.state['L'] == 4 and not change_level(p, TUNNEL_WEST, 0, 'up onto the island'): return False
+    if p.nav.pos() == (ISLAND_STAIRS[0] - 1, ISLAND_STAIRS[1]): off_stairs(p, ('up', 'up'), 'off the island\'s stairs')
+    ok = on_island(p)
+    if not ok: p.issue('route', 'not on Olympus Mons\' island: L%d %s' % (p.g.state['L'], p.nav.pos()))
+    return ok
+
+def off_island(p):
+    """back off the island to the colony: its stairs down, the tunnel's east stairs up"""
+    if not on_island(p): return True
+    if not change_level(p, ISLAND_STAIRS, 4, 'down off the island'): return False
+    return change_level(p, TUNNEL_EAST, 0, 'up into the colony')
+
+COLONY_AMMO = ((717, 450, None), (733, 459, 83), (733, 461, 87), (707, 469, None))   # Olympus' houses: rifle rounds in a
+        # backpack and a brass chest (83), pistol rounds in a steamer trunk (87) and a small pouch (mksave); the chest and the
+        # trunk are shut (frame 1): U)se opens them and what they hold comes out (md_use.md §3a)
+
+CH_AT = {1: (202, 661), 2: (845, 661), 3: (314, 378), 4: (717, 506)}  # where a chamber piece of quality q leads (md_levels.md §2)
+CH_PIECE = {1: {3: (202, 658), 4: (205, 658), 2: (205, 661)},          # each chamber's pieces by the chamber they lead to (mksave)
+            2: {3: (842, 658), 4: (845, 658), 1: (842, 661)},
+            3: {4: (317, 378), 1: (314, 381), 2: (317, 381)},
+            4: {3: (714, 506), 1: (714, 509), 2: (717, 509)}}
+
+def cheb(a, b): return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
+
+SUMMIT_FOOT = (624, 487)                                  # open ground below the summit, where the whole party can fight
+
+def draw_out(p, at, what, quiet=12, turns=80):
+    """wait on open ground at `at` and fight what comes: the summit's egg hatches its proto martians as the party nears
+    (md_eggs.md §2; damage 10, reach 3, so they strike over the cliffs at a lone climber); fought here, by everyone"""
+    if not walk_to(p, at[0], at[1], what): return False
+    still = 0
+    for _ in range(turns):
+        if p.foes(): p.fight(); p.heal_up(); still = 0; continue
+        still += 1
+        if still >= quiet: break
+        p.key('space', 'wait for ' + what)
+    p.rest_if_hurt()
+    p.log('  %s: drawn out at %s; party %s' % (what, p.nav.pos(), ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in p.g.state['party'])))
+    return True
+
+def via_chamber(p, goal, what):
+    """through the alien chambers (md_levels.md §2; the surface power on) when that saves a long walk to goal: from the
+    chamber nearest the party, the piece for the chamber nearest goal; True when it took the party there"""
+    if p.g.state['L'] != 0 or on_island(p) or not flag(p, 115, POWER_UP): return False
+    pos = p.nav.pos()
+    src = min(CH_AT, key=lambda c: cheb(pos, CH_AT[c])); dst = min(CH_AT, key=lambda c: cheb(goal, CH_AT[c]))
+    if src == dst or cheb(pos, CH_AT[src]) + cheb(CH_AT[dst], goal) + 40 >= cheb(pos, goal): return False
+    ok = go_level(p, *CH_PIECE[src][dst], 0, '%s: the chamber %d to %d' % (what, src, dst), there=lambda: by(p, CH_AT[dst]))
+    if not ok: p.log('  %s: the chamber %d did not lead to %d (%s)' % (what, src, dst, p.nav.pos()))
+    return ok
+
+def restock(p, want=40):
+    """rounds from Olympus' houses (MD has no theft rule) for the guns, when the party carries fewer than want rifle
+    rounds: opened or searched out onto the tile, taken, then each gun readied (arm)"""
+    if count(p, 59) + count(p, 57) >= want: arm(p); return True
+    if not on_island(p) and p.g.state['L'] == 0: via_chamber(p, COLONY_STAIRS, 'restock')
+    if on_island(p) or p.g.state['L'] != 0: p.log('  restock: not in the colony'); return False
+    for x, y, holder in COLONY_AMMO:
+        try:
+            box = holder and on_tile(p, x, y, holder)
+            if box and box[0].get('fr') == 1: open_at(p, x, y, holder)
+            elif not holder: search_at(p, x, y)
+        except NavError as e: p.log('  restock: %s' % e); continue
+        for a in (59, 57):
+            while any(o['obj'] == a and (o['x'], o['y']) == (x, y) for o in p.g.objects()[0]):
+                if not take(p, x, y, a): break
+    if count(p, TORCH) < 6 and not count(p, LAMP_OIL):
+        try:
+            box = on_tile(p, *COLONY_TORCHES, CRATE)
+            if box and box[0].get('fr') == 1: open_at(p, *COLONY_TORCHES, CRATE)
+            for _ in range(2):
+                if not any(o['obj'] == TORCH and (o['x'], o['y']) == COLONY_TORCHES for o in p.g.objects()[0]): break
+                if not take(p, *COLONY_TORCHES, TORCH): break
+        except NavError as e: p.log('  restock torches: %s' % e)
+    p.log('  restock: rifle rounds %d, pistol rounds %d, torches %d' % (count(p, 59), count(p, 57), count(p, TORCH)))
+    arm(p)
+    return count(p, 59) + count(p, 57) > 0
+
+def mw_gem(p):
+    """the azurite from Hearst (52): the camera from the Olympus summit for the plate (`came`), the plate developed by
+    Melies (43, `deve`) into the photograph, the photograph for the gem (`phot`)"""
+    if pack_rows(p, AZURITE) or pack_rows(p, HEARTSTONE): return True
+    if not pack_rows(p, PLATE) and not pack_rows(p, PHOTO):
+        if not pack_rows(p, CAMERA):
+            restock(p)                                                 # the summit's proto martians strike from 3 tiles, over its cliffs
+            if not to_island(p): return False
+            draw_out(p, SUMMIT_FOOT, 'the summit\'s proto martians')
+            if not tw_fetch(p, CAMERA, CAMERA_AT, 'the camera'): return False
+            hm_ck(p, 'mw_camera')
+        h = p.g.state['min'] // 60
+        if not 8 <= h < 18: morning(p, 'Hearst by day')
+        if not to_island(p): return False
+        talk_where(p, HEARST, ['came', 'y'], 'Hearst', hand=(CAMERA, 'the camera'))
+        if not pack_rows(p, PLATE): p.issue('talk', 'metal woman: Hearst gave no plate'); return False
+        hm_ck(p, 'mw_plate')
+    if not pack_rows(p, PHOTO):
+        if not off_island(p): return False
+        via_chamber(p, ELYSIUM_PLACE, 'to Melies')                     # (the walk there crosses cactus, planthers and the night's cold)
+        h = p.g.state['min'] // 60
+        if not 8 <= h < 18: morning(p, 'Melies by day')
+        if by(p, ELYSIUM_PLACE, 40) and not open_gate(p, ELYSIUM_GATE, 'the Elysium gate'): p.issue('route', 'metal woman: the Elysium gate stays shut'); return False
+        talk_where(p, MELIES_P, ['deve', 'y'], 'Melies', hand=(PLATE, 'the plate'))
+        if not pack_rows(p, PHOTO): p.issue('talk', 'metal woman: Melies developed no photograph'); return False
+    hm_ck(p, 'mw_photo')
+    h = p.g.state['min'] // 60
+    if not 8 <= h < 18: morning(p, 'Hearst by day')
+    if not to_island(p): return False
+    talk_where(p, HEARST, ['phot', 'y'], 'Hearst', hand=(PHOTO, 'the photograph'),
+               first=lambda: make_room(p, 1, spare=(TINDER, LANTERN, LIT_LANTERN, TORCH, LIT_TORCH, PRYBAR, TONGS, PHOTO, 59, 57)))
+    if not pack_rows(p, AZURITE): p.issue('talk', 'metal woman: Hearst gave no azurite'); return False
+    return True
+
+def mw_heartstone(p):
+    """down the hole in the ice to the polar lab; the radium chips from the body by Cutter (the tongs) On Cutter (rule
+    73: his flag 0x08); `fash`: he cuts the azurite into a heart stone"""
+    if pack_rows(p, HEARTSTONE): return True
+    if not off_island(p): return False
+    if p.g.state['L'] == 0: via_chamber(p, ICE_HOLE, 'to the hole in the ice')
+    if p.g.state['L'] != 4 and not go_level(p, ICE_HOLE[0], ICE_HOLE[1], 4, 'the hole in the ice'): p.issue('route', 'metal woman: not down the hole in the ice'); return False
+    if not flag(p, CUTTER, 0x08):
+        if not pack_rows(p, RCHIPS):
+            if not tongs_on(p): return False
+            search_at(p, *CHIP_BODY)
+            take(p, CHIP_BODY[0], CHIP_BODY[1], RCHIPS)
+        rows = [r for r in pack_rows(p, RCHIPS) if not r.get('in', 0)]
+        if not rows: p.issue('item', 'metal woman: no radium chips'); return False
+        c = p.g.where(CUTTER) or (CUTTER_AT[0], CUTTER_AT[1], 4)
+        use_on(p, rows[0], c[0], c[1], 'the radium chips on Cutter')
+        tongs_on(p, False)
+        if not flag(p, CUTTER, 0x08): p.issue('use', 'metal woman: Cutter has no radium'); return False
+    to_roomy(p, AZURITE, 'the azurite')
+    talk_where(p, CUTTER, ['fash', 'azur'], 'Cutter')
+    if not pack_rows(p, HEARTSTONE): p.issue('talk', 'metal woman: Cutter cut no heart stone'); return False
+    return True
+
+def carry_heavy(p, x, y, obj_n, need, what):
+    """G)et a thing heavier than the leader can take (md_look.md §3: the leader's room is strength x 20; the metal woman
+    weighs 250): the member with the most room, in solo, D)rops loose things of his beside it until `need` is free (a
+    hand-over by M)ove needs both members here, on a lit tile within 4 of the leader, se_move.md §5: in a dark lab with
+    one torch, seldom), takes it himself; in party mode again the Avatar picks up what was dropped"""
+    load = lambda: {m['id']: (m.get('wt') or 0, m.get('lim') or 0) for m in p.g.state['party']}
+    if p.g.state['L']: md_light(p)
+    ld = load(); porter_ = max(ld, key=lambda m: ld[m][1] - ld[m][0])
+    p.log('  %s: loads %s; %d carries' % (what, ' '.join('%d:%d/%d' % (m, w, l) for m, (w, l) in ld.items()), porter_))
+    slot = [m['id'] for m in p.g.state['party']].index(porter_)
+    dropped = []
+    if porter_ != 1:
+        st = p.key(str(slot + 1), 'solo'); p.solo = True; p.log('  %d solo: %r' % (porter_, st['msg'][-30:]))
+    try:
+        p.walk(x, y, adj=True); p.idle()
+        px, py = p.nav.pos()
+        spot = next(((px + dx, py + dy) for dx, dy in VDIR if (px + dx, py + dy) != (x, y) and p.nav.cost(px + dx, py + dy) is not None), None)
+        tried = set()
+        for _ in range(12):
+            ld = load()
+            if ld[porter_][1] - ld[porter_][0] >= need or not spot: break
+            rows = [r for r in p.g.objects()[1] if r.get('own', 1) == porter_ and not r.get('in', 0) and (r['qty'] or 1) <= 1
+                    and r['row'] not in tried and r['obj'] not in (TINDER, LIT_TORCH, LIT_LANTERN, TORCH, LANTERN, LAMP_OIL)]
+            if not rows: break
+            r = rows[-1]; tried.add(r['row'])
+            if drop_at(p, r['obj'], spot[0], spot[1], '%s: %s down' % (what, r.get('name', r['obj'])), own=porter_): dropped.append(r['obj'])
+        ld = load()
+        if ld[porter_][1] - ld[porter_][0] < need: p.issue('item', '%s: %d has no room (%s)' % (what, porter_, ld[porter_]))
+        ok = take(p, x, y, obj_n)
+    finally:
+        if porter_ != 1: st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']; p.idle(); p.nav.refresh()
+    for o in dropped:                                                  # the Avatar, the leader again, takes them back
+        if spot and not take(p, spot[0], spot[1], o): p.log('  %s: left %d at %s' % (what, o, spot))
+    p.log('  %s carried by %s' % (what, [r.get('own', 1) for r in pack_rows(p, obj_n)]))
+    return ok and bool(pack_rows(p, obj_n))
+
+def mw_woman(p):
+    """the heart stone On the metal woman (rule 65), she carried up to the Elysium dream machine, laid in its seat and
+    the panel used (§3ak case 4): Sherman makes room, Chsheket (6) joins"""
+    if in_party(p, CHSHEKET): return True
+    if not pack_rows(p, METALWOMAN):
+        mw = [o for o in p.g.objects()[0] if o['obj'] == METALWOMAN]
+        if p.g.state['L'] != 4 or not mw: p.issue('route', 'metal woman: not by her (L%d)' % p.g.state['L']); return False
+        x, y = mw[0]['x'], mw[0]['y']
+        if not mw[0].get('q', 0) & 1:
+            rows = [r for r in pack_rows(p, HEARTSTONE) if not r.get('in', 0)]
+            if not rows: p.issue('item', 'metal woman: no heart stone'); return False
+            use_on(p, rows[0], x, y, 'the heart stone in the metal woman')
+        if not carry_heavy(p, x, y, METALWOMAN, 260, 'the metal woman'): return False
+        hm_ck(p, 'mw_carried')
+    if p.g.state['L'] != 0 and not change_level(p, (124, 40), 0, 'up from the polar lab'): return False
+    if not by(p, ELY_SEAT, 30):
+        if not walk_to(p, ELY_SEAT[0] - 2, ELY_SEAT[1], 'to the Elysium dream machine'): return False
+    if not any(o['obj'] == METALWOMAN and (o['x'], o['y']) == ELY_SEAT for o in p.g.objects()[0]):
+        own = pack_rows(p, METALWOMAN)[0]['own']
+        drop_at(p, METALWOMAN, ELY_SEAT[0], ELY_SEAT[1], 'the metal woman into the seat', own=own)
+    st = use_at(p, *ELY_CABINET); m = st['msg']; p.log('  the panel: %r' % m[m.rfind('Use-'):][:240])
+    for _ in range(60):                                                # the scene, Sherman's farewell, Chsheket's talk
+        st = p.g.state
+        if st.get('scene') or st.get('cwait'): p.key('space', 'the scene'); continue
+        if st.get('askc'): p.key('y', 'yes'); continue
+        if st.get('talk'): p.key('esc', 'the talk'); continue
+        break
+    p.idle(); p.log('  party: %s' % [m['id'] for m in p.g.state['party']])
+    if not in_party(p, CHSHEKET): p.issue('talk', 'metal woman: Chsheket did not join'); return False
+    return True
+
+def after_falls(p, step, what, n=3):
+    """step(p), again after a fall: the party wakes at the capsule a week on, its things kept (md_combat.md §3m)"""
+    for k in range(n):
+        d0 = len([i for i in p.issues if i['kind'] == 'death'])
+        if step(p): return True
+        if len([i for i in p.issues if i['kind'] == 'death']) == d0: return False
+        p.log('  %s: the Avatar fell; again from %s' % (what, p.nav.pos()))
+    return False
+
+def seg_metalwoman(p, kw):
+    """the metal woman becomes Chsheket (6): the azurite from Hearst, the heart stone from Cutter, the dream machine"""
+    if in_party(p, CHSHEKET): p.log('  Chsheket is with the party already'); return
+    if not after_falls(p, mw_gem, 'metal woman'): return
+    hm_ck(p, 'mw_azurite')
+    if not after_falls(p, mw_heartstone, 'metal woman'): return
+    hm_ck(p, 'mw_heart')
+    if not mw_woman(p): return
+    hm_ck(p, 'mw_joined')
+    p.log('  Chsheket joins')
+
+# ---- the canals (md_walkthrough.md canals; md_use.md §3r rule 72; md_power.md §2g the steam jets) ----
+PUMP_STAIRS, PUMP_FOOT, VALVE_AT = (552, 428), (94, 41), (18, 44)
+
+def through_scene(p, n=60):
+    """page through a scene and the talks after it"""
+    for _ in range(n):
+        st = p.g.state
+        if st.get('scene') or st.get('cwait'): p.key('space', 'the scene'); continue
+        if st.get('askc'): p.key('y', 'yes'); continue
+        if st.get('talk'): p.key('esc', 'the talk'); continue
+        break
+    p.idle()
+
+def seg_canals(p, kw):
+    """down the pumping station's stairs; Chsheket alone (metal: the steam jets by the boiler hurt the living) to the
+    control valve, U)sed: the canals work (actor 118's flag 0x40, the canals' scene)"""
+    if flag(p, CANALS_HOLDER, 0x40): p.log('  the canals work already'); return
+    if not in_party(p, CHSHEKET): p.issue('party', 'canals: Chsheket is not in the party'); return
+    if not flag(p, CANALS_HOLDER, 0x20): p.issue('flag', 'canals: no water pressure (the lenses not aligned)'); return
+    if p.g.state['L'] != 4:
+        if p.g.state['L'] != 0: p.issue('route', 'canals: on L%d' % p.g.state['L']); return
+        via_chamber(p, PUMP_STAIRS, 'to the pumping station')
+        if not by(p, PUMP_STAIRS, 12) and not walk_to(p, PUMP_STAIRS[0], PUMP_STAIRS[1] + 3, 'to the pumping station', adj=True): return
+        if not go_level(p, PUMP_STAIRS[0], PUMP_STAIRS[1], 4, 'down to the pumping station'): p.issue('route', 'canals: not down the stairs'); return
+    hm_ck(p, 'cn_below')
+    p.g.objects()                                                      # (refreshes the readied things)
+    if not any(r['obj'] in (LIT_TORCH, LIT_LANTERN) and r['id'] == CHSHEKET for r in p.g.ready):
+        md_torch(p, first=CHSHEKET)                                    # her own light: alone, the others' torch is left behind
+    ids = [m['id'] for m in p.g.state['party']]
+    who = ids.index(CHSHEKET) + 1 if CHSHEKET in ids else 1
+    st = p.key(str(who), 'one alone'); p.solo = 'Solo' in st['msg']; p.log('  solo %d: %r' % (who, st['msg'][-40:]))
+    try:
+        if not walk_to(p, VALVE_AT[0], VALVE_AT[1], 'to the valve', adj=True): return
+        st = use_at(p, *VALVE_AT); m = st['msg']; p.log('  the valve: %r' % m[m.rfind('Use-'):][:160])
+        through_scene(p)
+    finally:
+        st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']; p.nav.refresh()
+    p.log('  hp: %s' % ' '.join('%d:%s/%s' % (m['id'], m.get('hp'), m.get('maxhp')) for m in p.g.state['party']))
+    if not flag(p, CANALS_HOLDER, 0x40): p.issue('use', 'canals: the valve did not start the canals'); return
+    hm_ck(p, 'cn_done')
+    p.log('  the canals work')
 
 def ely_dream(p, who):
     """into the Elysium machine's dream and through the hall's teleporter to `who`'s dream: True there"""
@@ -2606,7 +2945,7 @@ def seg_elysiumdreams(p, kw):
     if not t or t[2] != 6: p.issue('talk', 'elysium dreams: Tekapesh not taken out after his talk (event 10 not run?)'); return
     hm_ck(p, 'ed_tekapesh')
 
-SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+SEGS = dict(stack=lambda p, kw: dev_stack(p), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, metalwoman=seg_metalwoman, canals=seg_canals, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
@@ -2668,6 +3007,7 @@ def main():
     p.protect_fn = protect
     p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: md_hazards(p) if p.g.state.get('foes') else set()
     p.shun = None                                       # the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door)
+    p.loot_ok = False                                   # MD's beasts carry nothing worth having, and the loot walk has no eye for foes (the summit)
     p.nav.moving_fn = lambda: walking_trees(p)
     p.walk_stop = (lambda s: False) if p.tough else (lambda s: md_night(p, s))   # tough: the night's cold hurts no one
     keep_party(p); p.mark_stale = True; p.nav.lazy = True; p.nav.avoid |= level_changes()
