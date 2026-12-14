@@ -284,8 +284,10 @@ def fetch(p, walk, r=4, only=None):
             st = p.key(str(k + 1), 'solo'); p.solo = True
             if 'Solo' not in st['msg']: p.idle(); st = p.key(str(k + 1), 'solo again')   # the hour's lines (no food) can take the key
             if 'Solo' not in st['msg']: p.log('  solo %d: %r' % (m['id'], st['msg'][-40:])); continue
-            try: walk(home[0], home[1], near=2)
+            avoid = p.nav.avoid; p.nav.avoid = set()                # a soloist's step changes no level (se_levels.md §1, md_levels.md §1):
+            try: walk(home[0], home[1], near=2)                     # the cave mouths, stairs and plates are open to it
             except NavError as e: p.log('  fetch %d: %s' % (m['id'], e))
+            finally: p.nav.avoid = avoid
     finally:
         st = p.key('0', 'party mode')
         if 'Party' not in st['msg'] and 'Not everyone' not in st['msg']: p.idle(); st = p.key('0', 'party mode again')

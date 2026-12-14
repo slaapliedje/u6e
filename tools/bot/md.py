@@ -349,7 +349,9 @@ def md_rest(p, frac=0.5, why='hurt', force=False):
         if 'Not while' in tail or "can't" in tail or 'No ' in tail: p.idle(); return False
         break
     else: return False
-    if 'Rest until' in st['msg'][-30:]: st = p.key('y', 'rest until')      # (md_rest.md §5: until sunrise or sunset)
+    m = st['msg']; m = m[m.rfind('Use-'):]                          # (md_rest.md §5: until sunrise or sunset; the hour's lines, such as
+    j = m.rfind('Rest until')                                       # `freezing!`, may follow the question)
+    if j >= 0 and not any(a in m[j:j + 32] for a in ('? Y', '? N', '?Y', '?N')): st = p.key('y', 'rest until')
     st = p.rest_out(); p.idle()
     p.log('  rested (%s): %s -> %s' % (why, hp0, ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in p.g.state['party'])))
     return True
@@ -732,11 +734,14 @@ SYRTIS_EXIT = (195, 113)                # the mine's way up (163, level 1) to (2
 def morning(p, why):
     """rest in the tent until sunrise when it is night (md_rest.md: 'Rest until sunrise?' before 7 or after 16), then
     pass turns to 08:00, when the day's people are about"""
-    h = p.g.state['min'] // 60
-    if h < 8 or h >= 18:
+    for k in range(4):
+        h = p.g.state['min'] // 60
+        if 8 <= h < 18: break
         if h >= 17 or h < 6: md_rest(p, 1.01, why, force=True)
-        for _ in range(200):
+        for _ in range(120):
             if 8 <= p.g.state['min'] // 60 < 18: break
+            h = p.g.state['min'] // 60
+            if h >= 17 or h < 6: break                                # still night: the tent again
             p.key('space', 'wait for the morning')
     p.log('  %s: %02d:%02d' % (why, p.g.state['min'] // 60, p.g.state['min'] % 60))
 
@@ -906,6 +911,37 @@ def walk_to(p, x, y, what, **kw):
     """p.walk, and when there is no route, the nearest tile the party can reach is told (and an issue): True if it got there"""
     try: p.walk(x, y, **kw); p.idle(); return True
     except NavError as e: p.issue('route', '%s: %s; %s' % (what, e, reach_report(p, x, y))); return False
+
+def reach_png(p):
+    """(dev) MD_PNG=file: the level as the nav sees it, reached from the party with its diagonals: green reached, grey
+    open but not reached, black shut, red doors, blue level changes, yellow the party"""
+    from PIL import Image
+    from nav import DIRV, DBIT
+    S = p.nav.span; sx, sy = p.nav.pos(); seen = {(sx, sy)}; q = [(sx, sy)]
+    dirs = list(DIRV.values()) + (list(DBIT) if p.nav.diag else [])
+    for cx, cy in q:
+        for dx, dy in dirs:
+            n = ((cx + dx) % S, (cy + dy) % S)
+            if n not in seen and p.nav.cost(*n) is not None and p.nav.step_ok(cx, cy, n[0], n[1]): seen.add(n); q.append(n)
+    im = Image.new('RGB', (S, S)); px = im.load(); lv = p.nav.level
+    for y in range(S):
+        for x in range(S):
+            v = p.nav.pm[y * S + x]
+            px[x, y] = (40, 200, 40) if (x, y) in seen else (150, 150, 150) if v & 1 else (0, 0, 0)
+    for (x, y) in p.nav.doors: px[x, y] = (230, 30, 30)
+    for (z, x, y) in p.nav.avoid:
+        if z == lv and x < S and y < S: px[x, y] = (40, 80, 255)
+    px[sx, sy] = (255, 255, 0)
+    im.save(os.environ.get('MD_PNG', '/var/tmp/claude-1000/md_reach.png')); p.log('  reach png: %d tiles reached' % len(seen))
+
+def dev_tp(p):
+    """(dev) MD_TP='x,y': step onto the dream teleporter at (x,y), then the reach picture where it lands (MD_PNG)"""
+    x, y = (int(v) for v in os.environ.get('MD_TP', '').split(','))
+    p.log('  shot before: %s' % p.g.shot('tp_before.png'))
+    p.nav.diag = 20; p.walk(x, y); p.idle(); p.nav.refresh()
+    p.log('  shot after: %s' % p.g.shot('tp_after.png'))
+    p.log('  through (%d,%d): L%d %s; msg %r' % (x, y, p.g.state['L'], p.nav.pos(), p.g.state['msg'][-120:]))
+    reach_png(p)
 
 def dev_steps(p):
     """(dev) MD_STEPS='x,y:key,key,...': walk to (x,y), then each key, logging where the Avatar stands and the line"""
@@ -1156,6 +1192,208 @@ def towers(p):
     if not flag(p, 115, 0x10): p.issue('route', 'power: no surface power'); return
     p.log('  the surface power is on')
 
+LEAD_BOX, TONGS, PANEL, RADIUM, HEADGEAR, POWER_UNIT, CABINET, DREAM_SEAT, LEVER = 139, 136, 458, 448, 296, 290, 457, 289, 196
+EDISON, LEGRANDE, JEAN, SPECTOR = 57, 59, 60, 2
+COLONY_STAIRS, TUNNEL_EAST = (691, 460), (155, 65)  # the canal service tunnel: the colony's stairs (to (154,64) L4) and its
+TUNNEL_WEST, ISLAND_STAIRS = (116, 65), (670, 462)  # east stairs back up; its west stairs up onto Olympus Mons' island
+MINE_IN, MINE_OUT = (635, 497), (179, 226)          # (to (669,462)) and the island's stairs down (to (115,64) L4); the mine:
+TUNNEL_PANEL, LAB_BOX = (146, 66), (710, 494)       # 175 q9 to (179,225) L4, 163 q10 back (md_levels.md §2's list)
+JEAN_AT, RADIUM_AT = (132, 229), ((125, 229), (127, 227), (126, 234))
+HEADGEAR_AT, BRIDGE5_LEVER, LEGRANDE_DOOR = (708, 474), (191, 641), (711, 476) # Hellas' drawbridge 5: its east lever; it slides out west over rows 642-645
+HELLAS_UNIT, HELLAS_CABINET, HELLAS_SEAT = (171, 609), (173, 609), (171, 611)
+
+def change_level(p, near, lv, what):
+    """step onto the level change of this level nearest `near` (a tile level_changes() keeps off the routes): True when the
+    party is on level lv"""
+    z = p.g.state['L']
+    ts = sorted((t for t in p.nav.avoid if t[0] == z and max(abs(t[1] - near[0]), abs(t[2] - near[1])) <= 2),
+                key=lambda t: max(abs(t[1] - near[0]), abs(t[2] - near[1])))
+    if not ts: p.issue('route', '%s: no level change by %s on L%d' % (what, near, z)); return False
+    x, y = ts[0][1], ts[0][2]
+    try: p.walk(x, y, near=2); p.idle()
+    except NavError as e: p.log('  %s: %s; %s' % (what, e, reach_report(p, x, y)))
+    ok = go_level(p, x, y, lv, what)
+    if not ok: p.issue('route', '%s: still on L%d at %s' % (what, p.g.state['L'], p.nav.pos()))
+    return ok
+
+def drop_at(p, obj_n, x, y, what):
+    """D)rop the carried obj_n onto (x,y) beside the leader: D, the thing, the Location crosshair moved there, Enter"""
+    p.walk(x, y, adj=True); p.idle(); px, py = p.nav.pos()
+    rows = [r for r in p.g.objects()[1] if r['obj'] == obj_n and not r.get('in', 0)]
+    if not rows or max(abs(x - px), abs(y - py)) != 1: p.log('  %s: %s at %s' % (what, 'none loose' if not rows else 'not beside', (px, py))); return False
+    p.key('d', 'drop'); st = p.display_pick(rows[0])
+    if st is None: p.idle(); return False
+    if 'How many' in st['msg']: p.g.type('1'); st = p.g.state
+    if 'Location' in st['msg']:
+        if x != px: p.key('right' if x > px else 'left')
+        if y != py: p.key('down' if y > py else 'up')
+        st = p.key('ret', 'there')
+    p.log('  %s: %r' % (what, st['msg'][-60:])); p.idle()
+    return any(o['obj'] == obj_n and (o['x'], o['y']) == (x, y) for o in p.g.objects()[0])
+
+def tongs_on(p, on=True):
+    """the Avatar's tongs readied for radium (rules 47 and 61 burn a member without them: md_use.md §3aj), its gun and blade off
+    first (a rifle fills both hands); on=False: the tongs off and the weapons back (arm)"""
+    if not on:
+        unready(p, 1, (TONGS,), 'the tongs off'); arm(p); return True
+    if any(r['obj'] == TONGS for r in p.g.ready if r['id'] == 1): return True
+    if not count(p, TONGS): p.issue('item', 'radium: no tongs'); return False
+    if any(r['obj'] == TONGS and r.get('in', 0) for r in p.g.objects()[1]) and not any(r['obj'] == TONGS and not r.get('in', 0) for r in p.g.objects()[1]):
+        take_out(p, TONGS, 'the tongs out of the bag')
+    unready(p, 1, tuple(range(41, 49)) + MELEE, 'the weapons off for the tongs')
+    ready(p, TONGS, 1)
+    ok = any(r['obj'] == TONGS for r in p.g.ready if r['id'] == 1)
+    p.log('  the tongs readied: %s' % ok)
+    return ok
+
+def panel_ready(p):
+    return any(r['obj'] == PANEL and (r['qty'] or 0) == 4 and not (r.get('q', 0) & 2) for r in p.g.objects()[1])
+
+def off_stairs(p, keys, what):
+    """walk off a level change's arrival through its own trigger tiles: in solo mode a level change only says `You must
+    be in party mode to enter.` (md_levels.md §1), so the Avatar alone takes those steps; then party mode"""
+    p.key('1', 'the Avatar alone')
+    for k in keys: st = p.key(k, what)
+    p.key('0', 'party mode'); p.idle(); p.nav.refresh()
+    p.log('  %s: L%d %s %r' % (what, p.g.state['L'], p.nav.pos(), p.g.state['msg'][-60:]))
+    return p.g.state['L']
+
+def hm_ck(p, name):
+    if not os.path.isdir(ckpt_dir(p.g.out, name)): checkpoint(p, p.g.hd, p.g.out, name)    # (dev)
+
+def hm_tunnel_panel(p):
+    """the lead box from Curie's lab, then the canal service tunnel under the colony: its broken panel"""
+    if not count(p, LEAD_BOX):
+        if walk_to(p, *LAB_BOX, 'Curie\'s lab', adj=True): take(p, *LAB_BOX, LEAD_BOX)
+        if not count(p, LEAD_BOX): p.issue('item', 'hellas: no lead box'); return False
+    if count(p, PANEL): return True
+    if p.g.state['L'] == 0 and not change_level(p, COLONY_STAIRS, 4, 'down into the canal tunnel'): return False
+    take(p, *TUNNEL_PANEL, PANEL)
+    if not count(p, PANEL): p.issue('item', 'hellas: no panel from the tunnel'); return False
+    hm_ck(p, 'hm_panel'); return True
+
+def hm_mine(p):
+    """through the tunnel onto Olympus Mons' island, into the mine: Jean (event 2) and a block of radium into the lead box"""
+    def boxed(): return any(r['obj'] == RADIUM and r.get('in', 0) for r in p.g.objects()[1])
+    if boxed(): return True
+    lv, (x, y) = p.g.state['L'], p.nav.pos()
+    if lv == 4 and y < 150 and not change_level(p, TUNNEL_WEST, 0, 'up onto the island'): return False
+    if p.g.state['L'] == 0:
+        if x > 680 and not change_level(p, COLONY_STAIRS, 4, 'down into the canal tunnel'): return False
+        if p.g.state['L'] == 4 and not change_level(p, TUNNEL_WEST, 0, 'up onto the island'): return False
+        if p.nav.pos() == (ISLAND_STAIRS[0] - 1, ISLAND_STAIRS[1]):           # the arrival's alcove opens only north, through the
+            off_stairs(p, ('up', 'up'), 'off the island\'s stairs')            # stairs' upper row (their trigger)
+        hm_ck(p, 'hm_island')
+        if any(r['obj'] == TONGS and r.get('in', 0) for r in p.g.objects()[1]): take_out(p, TONGS, 'the tongs out of the bag')
+        give_to(p, TONGS, 1)                                          # in the lit day: below, in the dark, no one is `here` to pass to
+        if not change_level(p, MINE_IN, 4, 'into the Olympus mine'): return False
+    morning(p, 'Jean'); md_light(p)
+    out = p.talk_to(JEAN, ['name', 'job', 'bye'], 'Jean'); p.log('  Jean: %s' % [(k, t[-100:]) for k, t in (out or [])])
+    get_symbol(p)
+    hm_ck(p, 'hm_jean')
+    if not tongs_on(p): p.issue('item', 'hellas: the tongs not readied: %s' % [(r['obj'], r.get('own', 1), r.get('in', 0)) for r in p.g.objects()[1] if r['obj'] == TONGS]); return False
+    for t in RADIUM_AT:
+        if count(p, RADIUM): break
+        if any(o['obj'] == RADIUM and (o['x'], o['y']) == t for o in p.g.objects()[0]): take(p, *t, RADIUM)
+    if not count(p, RADIUM): p.issue('item', 'hellas: no radium'); return False
+    se.put_in(p, RADIUM, LEAD_BOX, 'the radium into the lead box')
+    tongs_on(p, False)
+    if not boxed(): p.issue('item', 'hellas: the radium is not in the lead box'); return False
+    hm_ck(p, 'hm_radium'); return True
+
+SYMBOL = 92                                             # the Masonic symbol: Jean presses it into a hand, or drops it at the feet
+
+def get_symbol(p):
+    """Jean's Masonic symbol, Legrande's proof (`You cannot produce the evidence.` without it): picked up where it lies"""
+    if count(p, SYMBOL): return True
+    px, py = p.nav.pos()
+    lying = sorted(((o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == SYMBOL), key=lambda t: max(abs(t[0] - px), abs(t[1] - py)))
+    p.log('  the Masonic symbol: lying at %s' % lying[:3])
+    for t in lying[:2]:
+        if take(p, *t, SYMBOL): break
+    if not count(p, SYMBOL): p.issue('item', 'hellas: no Masonic symbol for Legrande'); return False
+    return True
+
+def hm_back(p):
+    """out of the mine, back through the tunnel to the colony"""
+    if p.g.state['L'] == 4 and p.nav.pos()[1] > 150: get_symbol(p)
+    if p.g.state['L'] == 4 and p.nav.pos()[1] > 150 and not change_level(p, MINE_OUT, 0, 'out of the mine'): return False
+    x, y = p.nav.pos()
+    if p.g.state['L'] == 0 and 567 <= x <= 680 and 375 <= y <= 512 and not change_level(p, ISLAND_STAIRS, 4, 'down off the island'): return False
+    if p.g.state['L'] == 4 and p.nav.pos()[1] < 150 and not change_level(p, TUNNEL_EAST, 0, 'up into the colony'): return False
+    return True
+
+def hm_olympus(p):
+    """Edison rewires the panel (event 1); Legrande opens his door for the headgear (event 7)"""
+    if not panel_ready(p):
+        morning(p, 'Edison')
+        for k in range(4):                                          # he is hard of hearing: he may ask again
+            out = p.talk_to(EDISON, ['cont', 'y'], 'Edison', yes=True)
+            p.log('  Edison: %s' % [(w, t[-100:]) for w, t in (out or [])])
+            if panel_ready(p): break
+        if not panel_ready(p): p.issue('talk', 'hellas: Edison did not rewire the panel'); return False
+    p.nav.refresh(); door = p.nav.doors.get(LEGRANDE_DOOR)
+    if not count(p, HEADGEAR) and not (door is not None and door < 4):  # his door shut: the news of Jean (the symbol), then `drea`
+        if not count(p, SYMBOL): p.issue('item', 'hellas: no Masonic symbol for Legrande'); return False
+        morning(p, 'Legrande')
+        out = p.talk_to(LEGRANDE, ['jean', 'y'], 'Legrande', yes=True); p.log('  Legrande: %s' % [(w, t[-100:]) for w, t in (out or [])])
+        out = p.talk_to(LEGRANDE, ['drea', 'y'], 'Legrande', yes=True)   # the proof given (his flag 0x10): `drea` opens his door (event 7)
+        p.log('  Legrande, the dream machine: %s' % [(w, t[-120:]) for w, t in (out or [])])
+        p.idle(); p.nav.refresh(); hm_ck(p, 'hm_legrande')
+    if not count(p, HEADGEAR):
+        try: take(p, *HEADGEAR_AT, HEADGEAR)
+        except NavError as e: p.log('  the headgear: %s' % e); area_map(p, 702, 468, 718, 482)
+        if not count(p, HEADGEAR): p.issue('item', 'hellas: no headgear'); return False
+    hm_ck(p, 'hm_olympus'); return True
+
+def hm_machine(p):
+    """over drawbridge 5 into Hellas; at the dream machine: the radium in the power unit, the panel fastened on the cabinet,
+    the headgear; the Avatar in the seat and Spector, solo, U)ses the panel (md_use.md §3ak case 4): the first dream"""
+    if not any(o['obj'] == 195 and o['x'] in range(185, 191) and o['y'] == 643 for o in p.g.objects()[0]):
+        p.walk(*BRIDGE5_LEVER, adj=True); p.idle(); hm_ck(p, 'hm_bridge')
+        st = use_at(p, *BRIDGE5_LEVER); p.log('  drawbridge 5: %r' % st['msg'][-70:]); p.idle(); p.nav.refresh()
+    if not walk_to(p, HELLAS_CABINET[0] + 1, HELLAS_CABINET[1] + 2, 'the Hellas dream machine'): return False
+    hm_ck(p, 'hm_hellas')
+    unit = [o for o in p.g.objects()[0] if o['obj'] == POWER_UNIT and (o['x'], o['y']) == HELLAS_UNIT]
+    if unit and unit[0]['fr'] == 0:
+        if tongs_on(p):                                            # held without tongs, radium burns (md_use.md §3aj)
+            take_out(p, RADIUM, 'the radium out of the lead box')
+            tool_on(p, RADIUM, *HELLAS_UNIT, 'the radium on the power unit')
+        tongs_on(p, False)
+    if not any(o['obj'] == PANEL and (o['x'], o['y']) == HELLAS_CABINET for o in p.g.objects()[0]):
+        drop_at(p, PANEL, *HELLAS_CABINET, 'the panel onto the cabinet')
+    if any(o['obj'] == PANEL and (o['x'], o['y']) == HELLAS_CABINET and o.get('q', 0) & 1 for o in p.g.objects()[0]):
+        if not any(r['obj'] == WRENCH and not r.get('in', 0) for r in p.g.objects()[1]): take_out(p, WRENCH, 'the wrench out of the bag')
+        tool_on(p, WRENCH, *HELLAS_CABINET, 'the wrench on the panel')
+    if count(p, HEADGEAR): tool_on(p, HEADGEAR, *HELLAS_SEAT, 'the headgear on the dream machine')
+    p.log('  the machine: %s' % sorted((o['obj'], o['fr'], o.get('q'), o['x'], o['y']) for o in p.g.objects()[0]
+                                        if (o['x'], o['y']) in (HELLAS_UNIT, HELLAS_CABINET, HELLAS_SEAT)))
+    def where(): return [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]
+    st = p.key('1', 'the Avatar alone'); p.log('  solo 1: %r' % st['msg'][-40:])
+    p.walk(*HELLAS_SEAT); p.idle(); p.log('  the Avatar in the seat: %s %s' % (p.nav.pos(), where()))
+    st = p.key('2', 'Spector alone'); p.log('  solo 2: %r at %s' % (st['msg'][-40:], p.nav.pos()))
+    p.log('  at the seat: %s' % [(a['id'], a.get('name', '')) for a in p.g.actors() if (a['x'], a['y']) == HELLAS_SEAT])
+    st = use_at(p, *HELLAS_CABINET); m = st['msg']; p.log('  the panel: %r' % m[m.rfind('Use-'):][:240])
+    p.log('  after the panel: L%d %s %s' % (p.g.state['L'], p.nav.pos(), where()))
+    for _ in range(40):
+        if p.g.state['L'] == 2: break
+        p.key('space', 'the dream begins')
+    ok = p.g.state['L'] == 2
+    p.log('  the first dream: L%d %s' % (p.g.state['L'], p.nav.pos()))
+    if not ok: p.issue('dream', 'hellas: no dream (L%d at %s)' % (p.g.state['L'], p.nav.pos()))
+    else: p.idle(); p.nav.refresh(); hm_ck(p, 'hm_dream1')
+    return ok
+
+def seg_hellasmachine(p, kw):
+    """the Hellas dream machine (md_walkthrough.md): the lead box, the tunnel's panel, Jean and the radium in the Olympus
+    mine, Edison's rewiring, Legrande's headgear, then the machine and the first dream"""
+    if p.g.state['L'] == 5: surface(p, TOWERS_UP)
+    if not hm_tunnel_panel(p): return
+    if not hm_mine(p): return
+    if not hm_back(p): return
+    if not hm_olympus(p): return
+    hm_machine(p)
+
 def seg_gatecheck(p, kw):
     """dev: Olympus' gate before and after a save and a load (does the save keep event 6's move?)"""
     def gates(when):
@@ -1165,8 +1403,8 @@ def seg_gatecheck(p, kw):
     se.checkpoint(p, p.g.hd, p.g.out, 'gatetmp'); p.g.key('r', ctrl=True); p.key('1', 'slot 1'); st = p.key('ret', 'restore'); p.nav.refresh()
     p.log('  restored: %r' % st['msg'][-40:]); gates('after the load')
 
-SEGS = dict(smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
-            cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
+SEGS = dict(dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+            cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
 def main():

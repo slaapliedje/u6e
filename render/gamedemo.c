@@ -19356,7 +19356,9 @@ static int md_h_load_cannon(int n){   /* rule 41 (0x5d7f7) */
     if(g_wobj[c].quality){ msgcat(n,"It already has steel cannon balls."); return 0; }
     g_wobj[c].quality=1; md_keep(c); msgcat(n,"The cannon will fire steel cannon balls.");
     mdth_take(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs,1,0); build_blocked(); return 1; }
-static int md_live_at(int x,int y){ for(int i=0;i<U6_MAX_ACTORS;i++){ int ax, ay; if(g_adead[i]||!actor_pos(i,&ax,&ay)) continue; if(ax==x&&ay==y) return i; } return -1; }   /* 1b09:1081 */
+static int md_live_at(int x,int y){   /* 1b09:1081: DOS's actor number (a solo member's slot swap undone), the lowest */
+    int r=-1; for(int i=0;i<U6_MAX_ACTORS;i++){ int ax, ay, a; if(g_adead[i]||!actor_pos(i,&ax,&ay)||ax!=x||ay!=y) continue; a=actor_real(i); if(r<0||a<r) r=a; }
+    return r; }
 static int md_h_cannon(int n){   /* rule 25 (0x5d583) */
     static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1};
     const world_t*w=g_wp; int c=g_mdu.idx, m=w->level?255:1023, d, x, y, lx, ly, r=0, ex[9], ey[9], ids[16], k;
@@ -21209,7 +21211,7 @@ static void md_dream_enter(world_t*w,int q,int sitter,int second)
     { int d,m,y; cur_date(w,&d,&m,&y); if(g_hour>=8 && ++d>28){ d=1; if(++m>12){ m=1; y++; } }   /* the wake date */
       g_mdd.wake_d=(uint8_t)d; g_mdd.wake_m=(uint8_t)m; g_mdd.wake_y=(uint16_t)y; }
     if(!second && sitter!=1 && sitter>1 && sitter<U6_MAX_ACTORS){                  /* a member dreams until dawn */
-        char nm[24]; actor_name(sitter,nm,sizeof nm); g_asleep[sitter]=1; solo_end(w);
+        char nm[24]; solo_end(w); actor_name(sitter,nm,sizeof nm); g_asleep[sitter]=1;   /* (the slots back first: sitter is DOS's number) */
         { int n=msg_tail(); n=msgcat(n,nm); msgcat(n," dreams until dawn while the party waits.\n"); }
         if(g_minutes) se_time_pass(60-g_minutes);
         for(int guard=0;guard<200;guard++){ int d,m,y; cur_date(w,&d,&m,&y);
@@ -21516,7 +21518,9 @@ static int md_bot_door(const wobj_t*o){
     if(o->obj_n==227 || o->obj_n==179)                    /* a powered door, not locked, opens for anyone beside it (md_use.md §3c): open */
         return (!(o->quality&0x80) && (MD_POWER&(o->obj_n==227?0x04:0x10)))?0:-1;
     if(o->obj_n!=152 && o->obj_n!=222 && o->obj_n!=421) return -1;
-    int fr=((int)o->tile-basetile(o->obj_n))&3; if(o->quality&0x80) return 8+fr; return (g_tflags1[o->tile]&2)?4+fr:fr; }
+    int fr=((int)o->tile-basetile(o->obj_n))&3;
+    if(!(g_tflags1[o->tile]&2)) return fr;                /* open (passable), whatever its lock says: event 7 swings Legrande's locked door open */
+    return (o->quality&0x80)?8+fr:4+fr; }
 static const GameLayer gl_md = {
     .on=&objs_md, .asks_count=1, .cmode_next=se_cmode_next, .talk=md_talk, .bot_door=md_bot_door, .ready_on=md_ready_on, .take_off=md_take_off, .ambient=md_ambient, .burn_tick=md_burn_tick, .look=md_look, .look_pack=md_look_pack, .counted=md_counted, .get=md_get, .drop_ok=md_drop_ok, .dropped=md_dropped, .store=md_store, .use=md_use_map, .use_pack=md_use_pack, .push_select=md_push_select, .push_to=md_push_to, .move_to=md_move_to, .move_into=md_move_into, .atk_check=md_atk_check, .death_words=md_death_words, .dying=md_dying, .kill_exp=md_kill_exp, .wound_to=md_wound_to, .status_tick=md_status_tick, .lead_step=md_lead_step, .avatar_death=md_avatar_death, .ending=md_ending, .rest_tick=md_rest_tick, .rest_key=md_rest_key, .wake_odds=21, .eggs=md_eggs_update, .wt_act=md_wt_act, .actor_tile=md_actor_tile, .hazard=md_hazard_hit, .hazard_obj_first=2, .to_word="Where? ", .notposs="That is not possible.", .nothing="nothing!", .see="You see ", .gold_pool=1, .ol_talk=0x18f1, .ol_talk_hi=0x12f1, .ol_cmode=0x13f1, .ol_glob=0x100, .ol_nomana=1, .load_reset=md_load_reset,
 };
