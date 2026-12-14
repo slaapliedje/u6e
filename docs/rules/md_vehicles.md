@@ -15,7 +15,7 @@
 > - Tools        : objdump -m i8086; scratch string and table readers
 > - Validated by  : `make check-md-use` (`MD vehicle ...`); NOT YET compared with DOS on screen
 > - Confidence   : probable (read from the code)
-> - Last updated : 2026-12-13 (§1c: the stand test 104e:7 / 106b8 and the surface 0x5913 read)
+> - Last updated : 2026-12-13 (§1c: the stand test 104e:7 / 106b8 and the surface 0x5913 read); 2026-12-14 (§1a: the tile ahead with the tile iterator, a car into a mine)
 
 Implemented by: render/gamedemo.c (`md_push_check`, `md_stand`/`md_stand1`/`md_surface` (§1c), `md_lead_step` (MD's lead-step hook), `md_car_lands`, `md_barge_sweep`
 (from `md_status_tick`)). Per game: MD only.
@@ -31,7 +31,8 @@ that direction!`). M)ove (md_move.md §3a step 10) prints the words for 1 and 2.
 ### 1a. The rail car (410)
 1. An eighth that is not straight (odd): 2.
 2. The car's frame says its axis: an even frame runs east-west, an odd one north-south. Pushed across it: 2.
-3. The objects on the tile ahead are looked at in turn, ignoring blood, ichor and sap (334-336) and barge pieces
+3. The objects on the tile ahead are looked at in turn with the tile iterator (1b09:7d8 / 1b09:32a, as in §1c: larger
+   things' parts included, the tile's own first), ignoring blood, ichor and sap (334-336) and barge pieces
    (417). The first that is a track 414 or 419, a turntable 413, a rail switch 412, ground 175 or a mine exit 163 is
    the **track**; the first of anything else is an **obstacle**; either ends the look.
 4. No track object and no track ground, or an obstacle: 1.
@@ -40,6 +41,13 @@ that direction!`). M)ove (md_move.md §3a step 10) prints the words for 1 and 2.
    mine exit; else 2.
 
 Nothing else is asked: the car needs no passable terrain, only its track.
+
+**Into a mine.** A mine entrance's ground (175, frame 3) is a 2x2 picture (tile 759, tileflags2 0xd0), so its part
+covers the tile north of it: that tile counts as track (step 6: ground), and a car on the entrance goes on north onto
+it. The leader who pushed it there stands on the entrance, and the level change takes what is north of the ground
+along (md_levels.md §4): the car goes down. At Olympus (635,497) a car comes up the dock's rail terrain from (635,504)
+and lands on level 4 at (179,224), on the track to Carnegie's yard; Carnegie's words say the ore came by the canals.
+Until 2026-12-14 the engine looked only at the objects standing on the tile ahead, and a car stopped on the entrance.
 
 ### 1b. Anything else
 1. The tile ahead free (§1c): a straight eighth gives 0. A diagonal one
@@ -172,7 +180,8 @@ Each time the time routine runs with minutes passing (0x12b27, after its object 
 it: the words), `MD vehicle rail no track` (Blocked!), `MD vehicle barrow diagonal` (the words), `MD vehicle walk
 push` (the leader walks into a rail car on its track: both move), `MD vehicle walk refused` (across the track: the
 words, nobody moves), `MD vehicle car splash` (into a canal with water: gone), `MD vehicle car crash` (drained: a
-smashed car in the canal bed), `MD vehicle barge moves` (a barge with the canals on goes a tile with its load and the
+smashed car in the canal bed), `MD vehicle car onto the entrance` (from the Olympus entrance north: it goes), `MD vehicle car goes
+down` (the leader's step: the car, its load kept, at (179,224) on level 4), `MD vehicle barge moves` (a barge with the canals on goes a tile with its load and the
 party), `MD vehicle barge blocked` (land ahead: the lever to centre), `MD vehicle barge stays off` (canals off: it
 stays).
 

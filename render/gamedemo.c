@@ -18770,10 +18770,11 @@ static int md_push_check(const world_t*w,int idx,int x,int y,int e)
     if(on==410){ int fr=se_frame(idx), trk=-1, obst=md_anyone_at(w,tx,ty);         /* §1a: the rail car on its track */
         if(e&1) return 2;
         if((fr&1)?(e==2||e==6):(e==0||e==4)) return 2;
-        if(!obst){ int b=((ty>>4)&(OBKT-1))*OBKT+((tx>>4)&(OBKT-1));
-            for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int j=g_obkt_idx[k], n; const wobj_t*o=&g_wobj[j];
-                if(j==idx||!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=tx||o->y!=ty) continue;
-                n=o->obj_n; if(n==414||n==419||n==413||n==412||n==175||n==163){ trk=j; break; }
+        if(!obst){ int c[32], cp[32], nc=md_covering(w,tx,ty,c,cp,32);         /* the tile iterator: larger things' parts too (the mine
+                                                                                  * entrance's 2x2 ground reaches the tile north of it) */
+            for(int k=0;k<nc;k++){ int j=c[k], n=g_wobj[j].obj_n;
+                if(j==idx) continue;
+                if(n==414||n==419||n==413||n==412||n==175||n==163){ trk=j; break; }
                 if((n>=334&&n<=336)||n==417) continue;
                 obst=1; break; } }
         if(obst || (trk<0 && !md_track_ground(world_tile(w,tx,ty)))) return 1;
@@ -27404,6 +27405,13 @@ int main(int argc, char **argv)
                   MDAT(203,465); (void)md_step_levels(&w); d=obj_idx_at(195,111,441);
                   dbg_num("MD level drill goes down=", w.level==1 && w.px==195 && w.py==112 && d>=0 && se_frame(d)==3);
                   if(d>=0){ obj_destroy(d); build_blocked(); }
+                  (void)se_level_go(&w,x0,y0,0,-1); }
+                { int c; MDAT(635,498); c=persist_obj_new(410,5,635,497,3); if(c>=0) g_wobj[c].qty=7; build_blocked();   /* a loaded car into
+                                                                                    * the Olympus mine (md_vehicles.md §1a: the entrance's ground reaches north) */
+                  dbg_num("MD vehicle car onto the entrance=", c>=0 && md_push_check(&w,c,635,497,0)==0);
+                  g_msg[0]=0; (void)md_lead_step(&w,0,-1); (void)md_step_levels(&w); c=obj_idx_at(179,224,410);
+                  dbg_num("MD vehicle car goes down=", w.level==4 && w.px==179 && w.py==225 && c>=0 && se_frame(c)==5 && g_wobj[c].quality==3 && g_wobj[c].qty==7);
+                  if(c>=0){ obj_destroy(c); build_blocked(); }
                   (void)se_level_go(&w,x0,y0,0,-1); }
                 MDAT(x0,y0);
                 #undef MDAT
