@@ -18207,7 +18207,7 @@ static int md_takes_kind(int cn,int fr,int on,int held){
 static int md_move_to(world_t*w,int dx,int dy)
 {   int r=g_inv_sel; if(r<0||r>=g_ow.ninv) return 0;
     int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), own=g_ow.inv[r].owner?g_ow.inv[r].owner:1;
-    int id=(dx||dy)?npc_at(w,tx,ty):own, cnted=md_counted(g_ow.inv[r].obj_n), n=0;
+    int id=(dx||dy)?npc_at(w,tx,ty):1, cnted=md_counted(g_ow.inv[r].obj_n), n=0;   /* the crosshair on the leader: the leader (as SE) */
     int cnt=cnted&&g_count&&g_count<g_ow.inv[r].qty?g_count:(g_ow.inv[r].qty?g_ow.inv[r].qty:1);   /* a thing not counted goes whole: its quantity is no count (md_move.md §3b) */
     if(md_hot(g_ow.inv[r].obj_n)) n=msgcat(0,"OUCH. It is very hot.\n");
     if(!se_here(w,own)){ msgcat(n,"\nThat person isn't here!"); return 0; }
@@ -27032,6 +27032,15 @@ int main(int argc, char **argv)
                 #undef MDU
               } }
             dbg_num("MD move prompt=", g_gl->to_word && !strcmp(g_gl->to_word,"Where? "));
+            { int n0=g_ow.ninv, s0=g_inv_sel, c=-1, ok, np0=g_nparty, cx0=g_actx[2], cy0=g_acty[2], cz0=g_actz[2]; __typeof__(g_party[1]) p1=g_party[1];   /* the crosshair on the
+                                                                                         leader's own tile: the leader (md_move.md §3b); Spector beside him */
+              if(g_atile[2]!=0xffff){ g_actx[2]=(uint16_t)((w.px+1)&1023); g_acty[2]=(uint16_t)w.py; g_actz[2]=(uint8_t)g_cur_level;
+                  if(!is_party_member(2)){ g_party[g_nparty>1?1:g_nparty].actor=2; if(g_nparty<2) g_nparty=2; } }
+              for(int k=0;k<g_nparty;k++) if(g_party[k].actor!=1 && se_here(&w,g_party[k].actor)){ c=g_party[k].actor; break; }
+              inv_append(1,124,0,1); g_inv_sel=n0; g_count=0; g_msg[0]=0; ok=md_move_to(&w,0,0)==1 && strstr(g_msg,"Yourself")!=0;
+              if(c>=0){ inv_append(c,23,0,1); g_inv_sel=n0+1; g_count=0; g_msg[0]=0; ok&=md_move_to(&w,0,0)==1 && g_ow.inv[n0+1].owner==1 && !strstr(g_msg,"Yourself"); }
+              g_ow.ninv=n0; g_inv_sel=s0; g_msg[0]=0; g_actx[2]=cx0; g_acty[2]=cy0; g_actz[2]=cz0; g_party[1]=p1; g_nparty=np0;
+              dbg_num("MD move to the leader=", ok); dbg_num("MD move to the leader, a companion's=", c>=0); }
             { int m=2, okm=g_gl->cmode_next!=0; static const uint8_t WANT[4]={4,7,8,2};   /* the mode button: CMND, RANGE, FLEE, ATTK (GAME.EXE 0x23b2c; md_screen.md §4) */
               for(int k=0;k<4 && okm;k++){ m=g_gl->cmode_next(m); if(m!=WANT[k]) okm=0; }
               dbg_num("MD mode cycle=", okm); }

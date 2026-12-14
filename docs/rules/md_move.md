@@ -9,7 +9,7 @@
 > - Tools        : objdump (8086), the RE workspace's mdread.py / twin.py; tools/objsurvey (names)
 > - Validated by : `make check-md-use` (MD drop ... wants)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-07
+> - Last updated : 2026-12-13 (the crosshair on the leader picks the leader)
 
 Implemented in render/gamedemo.c (`md_drop_ok`, `md_dropped`, `md_store`, `md_takes`, `objs_md`, `md_push_select`,
 `md_push_to`, `md_move_to`, `md_move_into`).
@@ -71,7 +71,8 @@ The words differ from SE's: the target is asked with `Where? ` (SE: `To `), and 
 ### 3b. A thing in a pack
 1. Radium burns (as above). A readied thing comes off first (0x2213d may refuse).
 2. The owner not here: `That person isn't here!` A counted thing asks how many.
-3. `Where? ` and the crosshair; nothing: `Nobody.`; a thing on the map out of reach: `Out of range!`
+3. `Where? ` and the crosshair; nothing: `Nobody.`; a thing on the map out of reach: `Out of range!` The
+   crosshair starts on the leader, and there it picks the leader (a companion's thing goes to the Avatar; SE's too).
 4. **An actor:** the owner itself: `Yourself` (5 points). Else its name and `.`: not here `That person isn't
    here!`; not in the party `Only within the party!`; its strength × 20 below what it carries and the thing,
    or 16 things carried: `<name> is carrying too much already.` Else the thing goes to it (a lit light is
