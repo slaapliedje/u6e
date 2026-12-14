@@ -36,7 +36,9 @@ Implemented in render/gamedemo.c (`md_drop_ok`, `md_dropped`, `md_store`, `md_ta
 10. Where it lands:
     - a chunk of ice (256) onto an empty bucket (160) in frame 0: the ice is gone and the bucket shows frame 2
       (a bucket of water);
-    - a container there that takes it (§2): into it;
+    - a container there that takes it (§2) and is not a hole (257; 0x6275): into it. A thing dropped onto a hole
+      lies on its tile, above the hole, as with M)ove: that is how a seed is planted (rule 15, md_use.md §3ab).
+      (Found by the bot: the engine put the seed inside the hole, and burying then found no seed.)
     - else it lies there (a counted thing joins its kind's stack).
 
 ## 2. What a container takes (0x485a)

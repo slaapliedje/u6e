@@ -169,7 +169,11 @@ in this order (each later step looks for what an earlier one produced):
    place, so it stays in the super-chunk it was first written in: a boat sailed across a chunk
    border is found by its position in any surface chunk when its position's chunk hasn't it
    (2026-11-08: a skiff sailed from Minoc to Stonegate's shore loaded back there after every
-   later save, the party left on open water).
+   later save, the party left on open water). Moved onto a tile where it now lies on top in play
+   (nothing later on the map there), the record then goes before that tile's first record in its
+   chunk (objblk.md "Stacks", `sav_raise_onmap`); until 2026-12-14 it kept its place, and after a
+   load lay under what was already there (MD's planted seed under its hole; MDUSE self-test `MD
+   moved onto a tile on top in the save`).
 3. **Readied gear**: every readied record (0x18) owned by a party actor is first demoted to
    carried (0x10); then, per party actor and slot, ONE carried record of that obj_n owned by
    any party actor (own records preferred, single items preferred, a bag's contents accepted)

@@ -201,6 +201,9 @@ int32_t sav_recontain(uint8_t *d, int32_t n, int32_t cap, int32_t src_cpos, int 
  * else at the chunk's end. Returns the new length or -1 with nothing changed. */
 int32_t sav_insert_onmap(uint8_t *d, int32_t n, int32_t cap, int32_t surf_off, int level, int x, int y,
                          int obj_n, int frame, int qty, int quality, int status);
+/* A record moved in play onto (x,y) where it lies on top: it goes before the tile's first record in its chunk
+ * (objblk.md "Stacks"), the chunk's container links kept. 1 if it moved. */
+int sav_raise_onmap(uint8_t *d, int32_t n, int32_t surf_off, int level, int x, int y, int obj_n);
 /* Append a CONTAINED record (0x08, link = parent_k) at the end of chunk cpos. Returns the new length or -1. */
 int32_t sav_insert_child(uint8_t *d, int32_t n, int32_t cap, int32_t cpos, int parent_k, int obj_n, int frame, int qty, int quality);
 /* Index of the first top-level actor-inventory record owned by `actor` (carried or readied), or -1. */

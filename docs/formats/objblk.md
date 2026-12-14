@@ -113,6 +113,12 @@ every container link in the chunk at or past that index moves up one (`sav_inser
 2026-12-13 it appended at the chunk's end, so after a level change or a load a thing dropped on a
 table or a cabinet lay under it (Martian Dreams: the panel fastened on the Hellas cabinet came back
 under the cabinet when the party woke from the first dream, and U)se found the cabinet).
+A record that already exists and is moved in play onto a tile where the thing lies on top (pushed with
+M)ove, a pile moved by burying) is patched in place and then moved before that tile's first record in
+its chunk, the chunk's container links following the shifted records (`sav_raise_onmap`). Until
+2026-12-14 it kept its place in the chunk: Martian Dreams' planted seed (the pile, written beside the
+hole when the seed went into the hole, then moved onto it) came back under the hole after a load, and
+the knife found the hole, not the pod (found by the bot).
 
 ## 3. From object to graphic
 `tile = BASETILE[obj_n] + frame`, then draw tile from the combined tile set

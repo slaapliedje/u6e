@@ -14562,7 +14562,11 @@ static int objects_reconcile(const world_t *w)
         for(int k=0;k<g_nmoved;k++) if(g_moved[k].idx==(uint16_t)i){ ox=g_moved[k].ox; oy=g_moved[k].oy; oon=g_moved[k].oon; mk=k; break; }
         int boat=(ON_IS(o->obj_n,g_on.ship)||ON_IS(o->obj_n,g_on.skiff)||ON_IS(o->obj_n,g_on.raft)||ON_IS(o->obj_n,g_on.balloon));
         if(sav_patch_obj_state(d, n, surf, lv, ox, oy, oon, o->x, o->y, frame, (boat||rules_game()==RULES_MD)?o->quality:-1, (oon!=o->obj_n)?o->obj_n:-1)){
-            patched++; if(mk>=0){ g_moved[mk].ox=o->x; g_moved[mk].oy=o->y; g_moved[mk].oon=o->obj_n; }
+            patched++;
+            if(mk>=0 && (ox!=o->x || oy!=o->y)){ int top=1;              /* moved onto a tile where it lies on top: its record too (objblk.md "Stacks") */
+                for(int j=i+1;j<g_ow.nobjs&&top;j++){ const wobj_t*q=&g_wobj[j]; if(q->alive && q->parent==WOBJ_PARENT_NONE && q->x==o->x && q->y==o->y) top=0; }
+                if(top) (void)sav_raise_onmap(d, n, surf, lv, o->x, o->y, o->obj_n); }
+            if(mk>=0){ g_moved[mk].ox=o->x; g_moved[mk].oy=o->y; g_moved[mk].oon=o->obj_n; }
             if(boat||rules_game()==RULES_MD) (void)sav_patch_obj_qty(d, n, surf, lv, o->x, o->y, o->obj_n, (int)o->qty); } }   /* a ship centre's hull; a broken ship's raft reads 0 (cannons.md §4) */
     /* 3) readied gear (equipment.md §6): clear the party's readied bits, then mark one carried
      *    record per live slot item (a GET-flipped record from step 1 qualifies). Must precede the
@@ -18223,7 +18227,7 @@ static int md_dropped(world_t*w,int slot,int top,int far,int n)
         obj_destroy(slot); g_wobj[top].tile=(uint16_t)(basetile(160)+2); md_keep(top); build_blocked(); return 1; }
     { static const uint16_t UNLIT[5]={109,111,113,115,117};
       if(on_list(UNLIT,5,g_dos_slips?slot:on) && se_frame(slot)>0) md_time_now(0); }   /* the time routine (md_rest.md §10; slip 28) */
-    if(top>=0 && g_wobj[top].alive && md_store(top,slot)){ contain_obj(slot,top); return 1; }
+    if(top>=0 && g_wobj[top].alive && g_wobj[top].obj_n!=257 && md_store(top,slot)){ contain_obj(slot,top); return 1; }   /* a hole lets it onto its tile (0x6275) */
     return 1; }
 /* MD's M)ove (md_move.md §4-5): on the map, and from the pack */
 static int md_hot(int on){ int a=use_actor();               /* radium burns the leader unless it holds the tongs (md_look.md §5.5) */
@@ -26225,7 +26229,23 @@ int main(int argc, char **argv)
               if(c>=0){ g_wobj[b].obj_n=160; g_wobj[b].tile=(uint16_t)basetile(160); g_wobj[c].obj_n=256; g_wobj[c].tile=(uint16_t)basetile(256);
                 g_wobj[c].x=g_wobj[b].x; g_wobj[c].y=g_wobj[b].y; dbg_num("MD drop bucket takes ice=", md_store(b,c));
                 (void)md_dropped(&w,c,b,0,0); dbg_num("MD drop ice fills the bucket=", !g_wobj[c].alive && se_frame(b)==2);
-                g_wobj[b].obj_n=80; g_wobj[b].tile=(uint16_t)basetile(80); dbg_num("MD drop no pack in a pack=", !md_takes(b,81) && md_takes(b,57)); } }
+                g_wobj[b].obj_n=80; g_wobj[b].tile=(uint16_t)basetile(80); dbg_num("MD drop no pack in a pack=", !md_takes(b,81) && md_takes(b,57));
+                g_wobj[b].obj_n=257; g_wobj[b].tile=(uint16_t)basetile(257);
+                { int sd=temp_obj_new(252,0,g_wobj[b].x,g_wobj[b].y,0);
+                  if(sd>=0){ (void)md_dropped(&w,sd,b,0,0); dbg_num("MD drop onto a hole lies there=", g_wobj[sd].alive && g_wobj[sd].parent==WOBJ_PARENT_NONE); obj_destroy(sd); }
+                  else dbg_num("MD drop onto a hole lies there=", 0); } } }
+            { /* objblk.md "Stacks": a pile written beside a hole, then moved onto it (burying): its record goes on top */
+              int ok=0, hx=-1, hy=(int)w.py;
+              for(int dx=3;dx<12&&hx<0;dx++){ int x=(int)((w.px+dx)&1023), busy=0;
+                  for(int j=0;j<g_ow.nobjs;j++){ const wobj_t*q=&g_wobj[j]; if(q->alive&&q->parent==WOBJ_PARENT_NONE&&q->y==hy&&(q->x==x||q->x==x+1)) busy=1; }
+                  if(!busy) hx=x; }
+              if(g_savetmpl && hx>=0){ int h=persist_obj_new(257,0,hx,hy,0), pl=persist_obj_new(258,0,hx+1,hy,0), kh=-1, kp=-1;
+                  if(h>=0 && pl>h){ (void)objects_reconcile(&w); md_obj_move(pl,hx,hy); (void)objects_reconcile(&w);
+                      int32_t so=sav_surface_off(g_savetmpl,g_savetmpl_len);
+                      int32_t ch=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,hx,hy,257,&kh), cp=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,hx,hy,258,&kp);
+                      ok=ch>=0 && cp==ch && kp>=0 && kp<kh; }
+                  if(h>=0) obj_destroy(h); if(pl>=0) obj_destroy(pl); build_blocked(); (void)objects_reconcile(&w); }
+              dbg_num("MD moved onto a tile on top in the save=", ok); }
             { /* save_load.md §5 step 4: a dropped thing changed after the drop (the wrench on a dropped panel), part of a stack */
               int tx=-1, ty=-1, ddx=0, ddy=0; static const int8_t D4[4][2]={{1,0},{-1,0},{0,1},{0,-1}};
               for(int d=0;d<4&&tx<0;d++){ int x=(int)((w.px+D4[d][0])&1023), y=(int)((w.py+D4[d][1])&1023);

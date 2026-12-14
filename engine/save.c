@@ -854,6 +854,24 @@ int32_t sav_insert_onmap(uint8_t *d, int32_t n, int32_t cap, int32_t surf_off, i
         int link = rec_link(r); if (link >= j) rec_set_link(r, link + 1); }
     return nn;
 }
+/* A record moved in play onto a tile where it lies on top: it goes before the tile's first record in its chunk
+ * (objblk.md "Stacks"); the chunk's container links follow the records that shift. 1 if it moved. */
+int sav_raise_onmap(uint8_t *d, int32_t n, int32_t surf_off, int level, int x, int y, int obj_n)
+{
+    int k = -1; int32_t cpos = sav_locate_onmap(d, n, surf_off, level, x, y, obj_n, &k);
+    if (cpos < 0 || k < 0) return 0;
+    int cnt = le16(d + cpos), j = -1; uint8_t *base = d + cpos + 2;
+    for (int q = 0; q < k; q++){ const uint8_t *r = base + q * 8;
+        if ((r[0] & 0x18) == 0 && (r[1] | ((r[2] & 3) << 8)) == x && ((r[2] >> 2) | ((r[3] & 0x0f) << 6)) == y && (r[3] >> 4) == (level & 0x0f)){ j = q; break; } }
+    if (j < 0) return 0;
+    uint8_t rec[8]; memcpy(rec, base + k * 8, 8);
+    memmove(base + (j + 1) * 8, base + j * 8, (size_t)(k - j) * 8);
+    memcpy(base + j * 8, rec, 8);
+    for (int q = 0; q < cnt; q++){ uint8_t *r = base + q * 8; if ((r[0] & 0x18) != 0x08) continue;
+        int link = rec_link(r);
+        if (link == k) rec_set_link(r, j); else if (link >= j && link < k) rec_set_link(r, link + 1); }
+    return 1;
+}
 int32_t sav_insert_child(uint8_t *d, int32_t n, int32_t cap, int32_t cpos, int parent_k, int obj_n, int frame, int qty, int quality)
 {
     if (cpos < 0 || cpos + 2 > n) return -1;
