@@ -7063,9 +7063,10 @@ static int32_t se_script(int id)
 }
 /* MD's scripted events, EVENT n (converse.md §6e). Built: the ones that set a door, gate or post, or a flag;
  * the rest (scenes, the dream world, the deferred actions after the talk) wait for their machinery (item 13). */
-static int md_set_frame(int x,int y,int on,int fr)
+static void md_set_fr(int j,int on,int fr); static void md_obj_move(int j,int x,int y); static void md_keep(int j);
+static int md_set_frame(int x,int y,int on,int fr)   /* an event's frame change, kept by the save (md_set_fr) */
 {   int i=obj_idx_at(x,y,on); if(i<0){ msgcat((int)strlen(g_msg),"Aargh!\n"); return -1; }
-    g_wobj[i].tile=(uint16_t)(basetile(on)+fr); build_blocked(); return i; }
+    md_set_fr(i,on,fr); build_blocked(); return i; }
 static void md_sc_put(int a,int x,int y,int z,int fr); static void md_sc_kill(int a);
 static int g_md_defer;                            /* the deferred action, run when the talk closes (md_talk_done; converse.md §6e) */
 static void md_event(int n)
@@ -7079,9 +7080,9 @@ static void md_event(int n)
     case 2: md_sc_kill(60); break;                                                              /* Jean dies (0x9300) */
     case 4: g_cg.talk_flags_hi[30]&=0x7f; g_cg.talk_flags_hi[24]&=0x7f; break;                   /* 30 and 24 come back (not moved) */
     case 5: md_sc_put(24,24,24,6,-1); break;                                                    /* Cooter leaves */
-    case 6: { int i=md_set_frame(707,499,181,3); if(i>=0){ g_wobj[i].x=706; build_blocked(); } (void)md_set_frame(708,499,181,7); } break;   /* Nathaniel opens the gates */
+    case 6: { int i=md_set_frame(707,499,181,3); if(i>=0){ md_obj_move(i,706,499); build_blocked(); } (void)md_set_frame(708,499,181,7); } break;   /* Nathaniel opens the gates */
     case 7: (void)md_set_frame(711,476,152,7); break;                                       /* Legrande's door */
-    case 11: { int i=md_set_frame(319,404,152,7); if(i>=0) g_wobj[i].quality=0; } break;      /* Tekapesh's door, unlocked */
+    case 11: { int i=md_set_frame(319,404,152,7); if(i>=0){ g_wobj[i].quality=0; md_keep(i); } } break;      /* Tekapesh's door, unlocked */
     case 51: (void)md_set_frame(9,31,79,1); break;                                          /* the auctioneer's hitching post */
     case 8: for(int i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i];                         /* Carnegie: a loaded rail car in the yard */
                 if(o->alive && o->parent==WOBJ_PARENT_NONE && o->obj_n==410 && o->x>=154&&o->x<=170 && o->y>=187&&o->y<=203
@@ -7517,12 +7518,12 @@ static int se_use_door(int idx)
             se_door_vanish(idx); return 1; }
         msgcat(0,"You can't budge it!"); return 0; }
     if(on==275){                                            /* the swinging door (0x246a8); Aiela's scene (rules/se_scenes.md §3) */
-        if(fr==1){ g_wobj[idx].tile=(uint16_t)(basetile(on)+3); build_blocked();
-            int ax,ay; se_actor_xy(2,&ax,&ay);
-            if(x-ax<=2 && y-ay<=2 && se_actor_z(2)==g_cur_level && !(g_cg.talk_flags[1]&1)){ static const uint8_t F[3]={2,0,0}; se_scene_start(1,F,3,se_aiela_after); }
-            return 1; }
-        if(fr==3){ g_wobj[idx].tile=(uint16_t)(basetile(on)+1); build_blocked(); return 1; }
-        return 0; }
+        if(fr!=1 && fr!=3) return 0;
+        g_wobj[idx].tile=(uint16_t)(basetile(on)+(fr^2));                  /* 1 <-> 3, kept by the save */
+        if(g_wobj[idx].dirty!=WOBJ_DIRTY_DROPPED&&g_wobj[idx].dirty!=WOBJ_DIRTY_NEW) g_wobj[idx].dirty=WOBJ_DIRTY_STATE; build_blocked();
+        if(fr==1){ int ax,ay; se_actor_xy(2,&ax,&ay);
+            if(x-ax<=2 && y-ay<=2 && se_actor_z(2)==g_cur_level && !(g_cg.talk_flags[1]&1)){ static const uint8_t F[3]={2,0,0}; se_scene_start(1,F,3,se_aiela_after); } }
+        return 1; }
     return 0;
 }
 /* SE's doors for the bot: 234 shut at 5/7 (open, it has left the doorway: the map says the rest); 275 shut at 1,
@@ -18141,7 +18142,7 @@ static int md_dropped(world_t*w,int slot,int top,int far,int n)
     o->alive=0; lost=md_lost(w,x,y); o->alive=1;
     if(lost){ se_destroy_all(slot); md_sfx_sink(w,x,y); return 1; }
     if(on==256 && top>=0 && g_wobj[top].alive && g_wobj[top].obj_n==160 && se_frame(top)==0){   /* the ice melts into the bucket */
-        obj_destroy(slot); g_wobj[top].tile=(uint16_t)(basetile(160)+2); build_blocked(); return 1; }
+        obj_destroy(slot); g_wobj[top].tile=(uint16_t)(basetile(160)+2); md_keep(top); build_blocked(); return 1; }
     { static const uint16_t UNLIT[5]={109,111,113,115,117};
       if(on_list(UNLIT,5,g_dos_slips?slot:on) && se_frame(slot)>0) md_time_now(0); }   /* the time routine (md_rest.md §10; slip 28) */
     if(top>=0 && g_wobj[top].alive && md_store(top,slot)){ contain_obj(slot,top); return 1; }
@@ -18187,7 +18188,7 @@ static int md_push_to(world_t*w,int dx,int dy)
       if(md_lost(w,tx,ty) && on!=395){ se_destroy_all(g_push_idx); g_push_idx=-1; md_sfx_sink(w,tx,ty); build_blocked(); sched_run(w); return 1; }   /* gone in the deep water (the plank floats) */
       ti=se_under(tx,ty);
       if((on==314||on==206) && !drop_surface(tx,ty)){ char dn[40]; obj_name(basetile(on),dn,sizeof dn); n=msgcat(n,"The "); n=msgcat(n,dn); msgcat(n," cannot be moved onto the ground."); return 0; }
-      if(on==256 && ti>=0 && g_wobj[ti].obj_n==160 && se_frame(ti)==0){ obj_destroy(g_push_idx); g_push_idx=-1; g_wobj[ti].tile=(uint16_t)(basetile(160)+2); build_blocked(); sched_run(w); return 1; }
+      if(on==256 && ti>=0 && g_wobj[ti].obj_n==160 && se_frame(ti)==0){ obj_destroy(g_push_idx); g_push_idx=-1; g_wobj[ti].tile=(uint16_t)(basetile(160)+2); md_keep(ti); build_blocked(); sched_run(w); return 1; }
       if(ti>=0 && obj_weight10(on,1)<255 && g_wobj[ti].obj_n!=257 && md_store(ti,g_push_idx)){ contain_obj(g_push_idx,ti); sched_run(w); return 1; }
       { int r=md_push_check(w,g_push_idx,g_push_x,g_push_y,md_eighth(sx,sy));      /* md_vehicles.md §1 */
         if(r){ msgcat(n,r==2?"It won't go in that direction!":"Blocked!"); build_blocked(); sched_run(w); return 0; } }
@@ -18268,14 +18269,14 @@ static void md_use_name(int art,int*n,int idx,int row,int act,int ra,int rs,int 
 static int md_h_container(int idx,int row,int n){
     int on=idx>=0?g_wobj[idx].obj_n:g_ow.inv[row].obj_n, fr=idx>=0?se_frame(idx):(int)g_ow.inv[row].tile-basetile(on);
     if(fr==2){ msgcat(n,(on==86||on==284)?"It is nailed shut.":"It is locked."); return 0; }
-    if(idx>=0){ g_wobj[idx].tile=(uint16_t)(basetile(on)+(fr==1?0:1)); build_blocked(); if(fr==1) (void)md_search(idx,n); }
+    if(idx>=0){ g_wobj[idx].tile=(uint16_t)(basetile(on)+(fr==1?0:1)); md_keep(idx); build_blocked(); if(fr==1) (void)md_search(idx,n); }
     else g_ow.inv[row].tile=(uint16_t)(basetile(on)+(fr==1?0:1));
     return 1; }
 static int md_h_door(int idx,int n){
     if(idx<0) return 0;
     if(g_wobj[idx].quality&0x80){ msgcat(n,"It is locked."); return 0; }
     if(npc_at((world_t*)g_wp,g_wobj[idx].x,g_wobj[idx].y)>=0){ msgcat(n,"Blocked!"); return 0; }
-    md_sfx(49); g_wobj[idx].tile=(uint16_t)(basetile(g_wobj[idx].obj_n)+(se_frame(idx)^2)); build_blocked(); return 1; }
+    md_sfx(49); g_wobj[idx].tile=(uint16_t)(basetile(g_wobj[idx].obj_n)+(se_frame(idx)^2)); md_keep(idx); build_blocked(); return 1; }
 static int md_h_autodoor(int idx,int n){
     int on=g_wobj[idx].obj_n, q=g_wobj[idx].quality;
     n=msgcat(n,"It is automatic and can't be opened by hand.\n");
@@ -26096,7 +26097,10 @@ int main(int argc, char **argv)
             #undef MDT
             { g_transcript[0]=0; md_talk(2); dbg_num("MD talk runs the script=", strstr(g_transcript,"Yes, Avatar?")!=0); end_talk(); }
             { int d=obj_idx_at(711,476,152); dbg_num("MD event door found=", d>=0);
-              if(d>=0){ md_event(7); dbg_num("MD event 7 opens the door=", (int)g_wobj[d].tile-basetile(152)==7); } }
+              if(d>=0){ g_wobj[d].dirty=0; md_event(7); dbg_num("MD event 7 opens the door=", (int)g_wobj[d].tile-basetile(152)==7 && g_wobj[d].dirty==WOBJ_DIRTY_STATE); } }
+            { int gi=obj_idx_at(707,499,181);                                  /* event 6: the save keeps the moved gate */
+              if(gi>=0){ g_wobj[gi].dirty=0; md_event(6); dbg_num("MD event 6 opens the gate, kept=", g_wobj[gi].x==706 && se_frame(gi)==3 && g_wobj[gi].dirty==WOBJ_DIRTY_STATE); }
+              else dbg_num("MD event 6 opens the gate, kept=", 0); }
             { int g=-1; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE && objworld_can_get(&g_ow,g_wobj[i].obj_n)){ g=i; break; }
               #define MDG(on_,qu_) do{ g_wobj[g].obj_n=(on_); g_wobj[g].tile=(uint16_t)basetile(on_); g_wobj[g].quality=(qu_); g_wobj[g].qty=0; \
                   g_wobj[g].x=(uint16_t)((w.px+1)&1023); g_wobj[g].y=w.py; g_wobj[g].alive=1; g_wobj[g].parent=WOBJ_PARENT_NONE; build_blocked(); g_msg[0]=0; }while(0)
@@ -26125,9 +26129,9 @@ int main(int argc, char **argv)
             { int g=-1; for(int i=g_ow.nobjs-1;i>=0;i--) if(g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE){ g=i; break; }
               if(g>=0){ int ox=g_wobj[g].x, oy=g_wobj[g].y;
                 #define MDU(on_,fr_,q_) do{ g_wobj[g].obj_n=(on_); g_wobj[g].tile=(uint16_t)(basetile(on_)+(fr_)); g_wobj[g].quality=(q_); g_wobj[g].x=(uint16_t)ox; g_wobj[g].y=(uint16_t)oy; build_blocked(); g_msg[0]=0; g_se_on=0; g_next_verb=0; }while(0)
-                MDU(86,1,0); (void)md_use_map(g); dbg_num("MD use crate opens=", se_frame(g)==0);
+                MDU(86,1,0); g_wobj[g].dirty=0; (void)md_use_map(g); dbg_num("MD use crate opens=", se_frame(g)==0 && g_wobj[g].dirty==WOBJ_DIRTY_STATE);
                 MDU(86,2,0); (void)md_use_map(g); dbg_num("MD use crate nailed=", strstr(g_msg,"It is nailed shut.")!=0);
-                MDU(152,0,0); (void)md_use_map(g); { int f1=se_frame(g); dbg_num("MD use door opens=", f1==2 || npc_at(&w,ox,oy)>=0); }
+                MDU(152,0,0); g_wobj[g].dirty=0; (void)md_use_map(g); { int f1=se_frame(g); dbg_num("MD use door opens=", (f1==2 && g_wobj[g].dirty==WOBJ_DIRTY_STATE) || npc_at(&w,ox,oy)>=0); }
                 MDU(227,0,0); g_md_gf[0x35]=0; (void)md_use_map(g); dbg_num("MD use automatic door=", strstr(g_msg,"It has no power.")!=0 && strstr(g_msg,"automatic")!=0);
                 {   uint8_t pw=MD_POWER; uint16_t spx=w.px, spy=w.py; int ok=1, f[7];   /* the powered door as the Avatar comes and goes (§3c) */
                     MDU(227,1,0); MD_POWER=0x04;
