@@ -19083,6 +19083,13 @@ static int md_door_auto(const world_t*w,int j)
     if(to<0 || !md_on_view(w,j)) return 0;
     md_sfx_burst(); md_set_fr(j,on,to); return 1; }
 static int g_md_view_dbg;                                 /* (test hook: doors changed by the last view) */
+/* a reflective surface (301) in frame 0-2 shows who stands on the tile south of it (the view routine 0x1f303, md_look.md
+ * §2a): the first living actor there (0x1c111); frame 0 nobody, actor 93, the Shadowlords 106-108 or 112 and up; frame 1 a
+ * human: below 32 but Chsheket (6), 42-92, 96, Dupre (105), Spector's image (109); frame 2 a Martian: the rest (Shartek 103) */
+static void md_mirror(const world_t*w,int j,int M)
+{   int a=actor_on(w,g_wobj[j].x,(g_wobj[j].y+1)&M), r=a<0?-1:actor_real(a), f;
+    f=(r<0||r>=0x70||r==0x5d||(r>=0x6a&&r<=0x6c))?0:((r<0x20&&r!=6)||(r>=0x2a&&r<=0x5c)||r==0x60||r==0x69||r==0x6d)?1:2;
+    if(f!=se_frame(j)) md_set_fr(j,301,f); }
 static void md_view_turn(const world_t*w)
 {   static const uint16_t AO[9]={381,209,215,233,188,432,435,201,214};   /* DS:0x15f2 */
     static const uint8_t AB[10]={0x25,0x18,0x15,0x56,0x57,0x57,0x57,0x94,0x94,0x38};   /* DS:0x1606: the effect, its condition */
@@ -19097,7 +19104,8 @@ static void md_view_turn(const world_t*w)
             { int dx=md_wrapd(g_wobj[j].x,(int)w->px,M), dy=md_wrapd(g_wobj[j].y,(int)w->py,M);
               if(dx<best || dy<best){ eff=b&0x3f; best=dx<dy?dx:dy; } }
             break; }
-        if(((on==227 && (pw&0x04)) || (on==179 && (pw&0x10))) && !(g_wobj[j].quality&0x80)) ch+=md_door_auto(w,j); }
+        if(((on==227 && (pw&0x04)) || (on==179 && (pw&0x10))) && !(g_wobj[j].quality&0x80)) ch+=md_door_auto(w,j);
+        if(on==301 && se_frame(j)<3) md_mirror(w,j,M); }
     g_md_view_dbg=ch;
     if(ch) build_blocked();
     if(eff!=g_mdfx_amb){ g_mdfx_amb=(int8_t)eff; md_fx_loop(eff); } }
@@ -26341,6 +26349,12 @@ int main(int argc, char **argv)
               solo_end(&w); ok=ok && (m>=16 || g_md_berry[m][0]==0x20) && g_md_berry[1][0]==s1;
               if(m<16) g_md_berry[m][0]=b1;
               dbg_num("MD solo keys name the list=", ok); }
+            { /* md_look.md §2a: a reflective surface shows who stands south of it (the view routine 0x1f303) */
+              int mx=(int)w.px, my=(int)((w.py-1)&1023), mi=temp_obj_new(301,0,mx,my,0), f1=-1, f0=-1;
+              if(mi>=0){ build_blocked(); md_view_turn(&w); f1=se_frame(mi);
+                  for(int d=2;d<=5;d++){ int y=(int)((w.py-d)&1023); if(actor_on(&w,mx,(y+1)&1023)<0){ md_obj_move(mi,mx,y); break; } }   /* nobody south */
+                  build_blocked(); md_view_turn(&w); f0=se_frame(mi); obj_destroy(mi); build_blocked(); }
+              dbg_num("MD mirror shows who stands south=", f1==1 && f0==0); }
             { /* save_load.md §5 step 4: a dropped thing changed after the drop (the wrench on a dropped panel), part of a stack */
               int tx=-1, ty=-1, ddx=0, ddy=0; static const int8_t D4[4][2]={{1,0},{-1,0},{0,1},{0,-1}};
               for(int d=0;d<4&&tx<0;d++){ int x=(int)((w.px+D4[d][0])&1023), y=(int)((w.py+D4[d][1])&1023);

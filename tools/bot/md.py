@@ -303,8 +303,19 @@ CACTUS_EGGS = ((130, 408), (130, 440), (131, 435), (137, 430), (138, 407), (192,
 # the surface's eggs of creeping cacti (the new game's, 466 holding 383): each makes 1-20 when it hatches, as the 40 x 40
 # window takes it in (md_eggs.md §2-3); they creep after the party (25 a blow). Four by (620,532) on the way from Olympus
 # to the pumping station made 27 at once. A route keeps out of the window's reach of them where it can.
+BEAN_EGGS = ((240, 624), (246, 607), (246, 622), (246, 623), (249, 635), (239, 606), (260, 618), (300, 364), (307, 364),
+             (355, 595), (495, 1002), (546, 545), (553, 546), (556, 554), (576, 372), (752, 584), (817, 468), (818, 473),
+             (821, 452), (822, 435), (826, 445), (828, 459), (829, 628), (836, 453), (839, 454))
+# the surface's eggs of jumping beans (466 holding 385; build/objfind): fast (dexterity 22) and hard to hit, a dozen at
+# once wore down and killed every member but the Avatar twice, by (546-556, 545-554) on the way from the pumping station
+# to Olympus' chamber. Kept off like the cacti.
+MAW_EGGS = ((58, 501), (117, 437), (216, 384), (394, 362), (410, 354), (418, 369), (427, 339), (434, 361), (444, 380),
+            (532, 515), (575, 332), (575, 956), (764, 628), (804, 636), (982, 491), (989, 517), (995, 546), (1013, 519))
+# the surface's giant maws (373, with their tentacles 362; build/objfind): 30 and 20 a blow; walking past the one at
+# (804,636), by Argyre's west side, killed every member but the Avatar in a second (2026-12-14)
+MAWS = (373, 362)
 NEST_R = 20
-NESTS = {((x + dx) % 1024, (y + dy) % 1024) for x, y in CACTUS_EGGS for dx in range(-NEST_R, NEST_R + 1) for dy in range(-NEST_R, NEST_R + 1)}
+NESTS = {((x + dx) % 1024, (y + dy) % 1024) for x, y in CACTUS_EGGS + BEAN_EGGS + MAW_EGGS for dx in range(-NEST_R, NEST_R + 1) for dy in range(-NEST_R, NEST_R + 1)}
 
 def cactus_dear(p, r=3):
     """the tiles within r of a cactus: dear (the followers trail the leader by a tile or two; at night the cacti are
@@ -313,11 +324,13 @@ def cactus_dear(p, r=3):
     return NESTS | {((x + dx) % 1024, (y + dy) % 1024) for x, y in cacti(p) for dx in range(-r, r + 1) for dy in range(-r, r + 1)}
 
 def cactus_ring(p):
-    """the tiles beside each living creeping cactus about, shut (it strikes what passes); the party's own tile stays
-    open"""
+    """the tiles beside each living creeping cactus about, shut (it strikes what passes), and within 2 of a giant maw or
+    its tentacles; the party's own tile stays open"""
     if p.g.state['L'] != 0: return set()
     here = p.nav.pos()
-    return {((x + dx) % 1024, (y + dy) % 1024) for x, y in cacti(p) for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - {here}
+    maws = {((a['x'] + dx) % 1024, (a['y'] + dy) % 1024) for a in p.g.actors() if a.get('on') in MAWS and a['hp'] > 0
+            for dx in range(-2, 3) for dy in range(-2, 3)}
+    return ({((x + dx) % 1024, (y + dy) % 1024) for x, y in cacti(p) for dx in (-1, 0, 1) for dy in (-1, 0, 1)} | maws) - {here}
 
 def walking_trees(p):
     """the tiles of the trees in view that walk (408 frame 3, impassable: a walking tree's, md_ai.md 0x17); they move
@@ -1522,9 +1535,10 @@ def hm_machine(p):
                                         if (o['x'], o['y']) in (HELLAS_UNIT, HELLAS_CABINET, HELLAS_SEAT)))
     return dream_enter(p, 'hm_dream1')
 
-def dream_enter(p, ck=None, seat=None, cabinet=None):
-    """at a dream machine (Hellas', or seat/cabinet given: Elysium's): the Avatar in the seat (289), Spector, solo, U)ses
-    the panel (md_use.md §3ak case 4, md_dream.md §2): the first dream, actor 0 at (100,59) L2 (Elysium's: (147,52))"""
+def dream_enter(p, ck=None, seat=None, cabinet=None, lv=2):
+    """at a dream machine (Hellas', or seat/cabinet given: Elysium's, Argyre's): the Avatar in the seat (289), Spector, solo,
+    U)ses the panel (md_use.md §3ak case 4, md_dream.md §2): the first dream, actor 0 at (100,59) L2 (Elysium's: (147,52));
+    Argyre's (lv 3): the second, (53,38) L3"""
     HELLAS_SEAT, HELLAS_CABINET = seat or globals()['HELLAS_SEAT'], cabinet or globals()['HELLAS_CABINET']
     def where(): return [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]
     st = p.key('1', 'the Avatar alone'); p.log('  solo 1: %r' % st['msg'][-40:])
@@ -1534,11 +1548,11 @@ def dream_enter(p, ck=None, seat=None, cabinet=None):
     st = use_at(p, *HELLAS_CABINET); m = st['msg']; p.log('  the panel: %r' % m[m.rfind('Use-'):][:240])
     p.log('  after the panel: L%d %s %s' % (p.g.state['L'], p.nav.pos(), where()))
     for _ in range(40):
-        if p.g.state['L'] == 2: break
+        if p.g.state['L'] == lv: break
         p.key('space', 'the dream begins')
-    ok = p.g.state['L'] == 2
-    p.log('  the first dream: L%d %s' % (p.g.state['L'], p.nav.pos()))
-    if not ok: p.issue('dream', 'hellas: no dream (L%d at %s)' % (p.g.state['L'], p.nav.pos()))
+    ok = p.g.state['L'] == lv
+    p.log('  the dream: L%d %s' % (p.g.state['L'], p.nav.pos()))
+    if not ok: p.issue('dream', 'no dream (L%d at %s)' % (p.g.state['L'], p.nav.pos()))
     else:
         p.idle(); p.nav.refresh()
         if ck: hm_ck(p, ck)
@@ -1565,7 +1579,7 @@ def tflag(p, aid):
 def dream_tp(p, x, y, what, sneak=False):
     """step onto the dream teleporter at (x,y) (md_dream.md §4a, §5); True when it moved the party. sneak: walk on past
     foes, never stopping to strike (the belt's mother steps south after you and hurts only when her step is blocked)"""
-    if p.g.state['L'] != 2: p.issue('route', 'dream: awake before %s (L%d %s)' % (what, p.g.state['L'], p.nav.pos())); return False
+    if p.g.state['L'] != getattr(p, 'dream_l', 2): p.issue('route', 'dream: awake before %s (L%d %s)' % (what, p.g.state['L'], p.nav.pos())); return False
     s0 = getattr(p, 'sneak', False); p.sneak = sneak
     try:
         p.walk(x, y, adj=True); p.idle(); px, py = p.nav.pos(); d = VDIR.get((x - px, y - py))   # beside it, then one step:
@@ -3917,6 +3931,163 @@ def ed_earp(p):
     if not tflag(p, EARP) & 0x80: p.issue('talk', 'dream: Earp not rescued (flags 0x%02x)' % tflag(p, EARP)); return False
     return True
 
+# ---- the second dream (md_walkthrough.md argyredream; md_dream.md §2.4, §5, §11) ----
+RASPUTIN, RASPUTIN_AT = 70, (915, 642)                  # freed in Argyre's scene 8; his `name` sets 0x01 (the machine's q 3)
+ARGYRE_SEAT, ARGYRE_CABINET = (915, 675), (917, 673)
+ASTAROTH, FAULINEI, NOSFENTOR, TARPCH, SHARTEK, DOUBLE = 106, 107, 108, 104, 103, 109
+ELIXIR, SABER = 121, 56
+AD_START, AD_MAZE, AD_HATE, AD_TARPCH, AD_COWARD, AD_DESERT, AD_RAX = (53, 38), (52, 11), (18, 36), (27, 26), (106, 44), (83, 40), (124, 22)
+FAULINEI_TP, ASTAROTH_TP, NOSFENTOR_TP = (52, 33), (18, 35), (106, 43)    # the teleporters events 101, 102, 104 make
+MAZE_DOORS = {(59, 12): (59, 17), (43, 15): (40, 15)}  # Shartek's event 105 opens one door (219); the teleporter behind it
+ELIXIR_STUFF, RAX_TP = (27, 19), (83, 13)               # the dreamstuff holding the elixir; the desert's way on (st 0xc0)
+MAZE_BOX, HATE_BOX, TARPCH_BOX = (40, 8, 62, 24), (14, 30, 24, 40), (18, 10, 32, 28)
+COWARD_BOX, DESERT_BOX, RAX_BOX = (104, 40, 110, 47), (80, 8, 88, 48), (100, 8, 140, 30)
+
+def dream_hp(p): return (p.g.state.get('party') or [{}])[0].get('hp')   # (the dream self, reported in slot 1)
+
+def ad_box(p):
+    """which part of the second dream the party is in"""
+    if p.g.state['L'] != 3: return None
+    pos = p.nav.pos()
+    for name, box in (('maze', MAZE_BOX), ('hate', HATE_BOX), ('tarpch', TARPCH_BOX), ('coward', COWARD_BOX),
+                      ('desert', DESERT_BOX), ('rax', RAX_BOX)):
+        if in_box(pos, box): return name
+    return 'start'
+
+def close_talk(p, n=8):
+    """a talk that ended on its own still shows its last page ('Talk-' up): a key closes it, and only then do its
+    deferred actions run (converse.md §6e: the Shadowlords' obelisks)"""
+    for _ in range(n):
+        if not p.g.state.get('talk'): break
+        p.key('space', 'close the talk')
+    p.idle(); p.nav.refresh()
+
+def end_talk(p, st, who):
+    """a talk a U)se opened answered to its end (its events run when it closes), then any scene after it"""
+    if st and st.get('talk'): p._converse(st['talk'], st, [], who, True)
+    through_scene(p)
+
+def ad_rasputin(p):
+    """up from the pumping station, to Argyre: Rasputin (70) `name` (his flag 0x01: Argyre's machine works)"""
+    if flag(p, RASPUTIN, 0x01): return True
+    if p.g.state['L'] == 4 and not go_level(p, 94, 40, 0, 'up from the pumping station'):
+        p.issue('route', 'argyre dream: not up the stairs'); return False
+    if p.g.state['L'] != 0: p.issue('route', 'argyre dream: on L%d for Rasputin' % p.g.state['L']); return False
+    if not via_chamber(p, RASPUTIN_AT, 'to Argyre') and cheb(p.nav.pos(), RASPUTIN_AT) > 120:    # (the pumping station's stairs lie in
+        go_level(p, *CH_PIECE[4][2], 0, 'to Argyre: the chamber 4 to 2', there=lambda: by(p, CH_AT[2]))   # on_island's rough box)
+    out = talk_where(p, RASPUTIN, ['name', 'bye'], 'Rasputin')
+    if not flag(p, RASPUTIN, 0x01):
+        p.issue('talk', 'argyre dream: Rasputin\'s 0x01 not set (flags %02x): %r' % (tflag(p, RASPUTIN), [(w, (t or '')[-80:]) for w, t in (out or [])]))
+        return False
+    hm_ck(p, 'ad_rasputin'); return True
+
+def ad_enter(p):
+    """the Avatar in Argyre's seat, Spector at its panel (q 3): MIDGAMEB, the second dream at (53,38) L3"""
+    if p.g.state['L'] == 3: return True
+    if not by(p, ARGYRE_SEAT, 40) and not walk_to(p, ARGYRE_SEAT[0], ARGYRE_SEAT[1], 'to Argyre\'s machine', adj=True): return False
+    if not dream_enter(p, seat=ARGYRE_SEAT, cabinet=ARGYRE_CABINET, lv=3): return False
+    p.log('  in the second dream: %s, hp %s, area tiles %s' % (p.nav.pos(), dream_hp(p), ad_box(p)))
+    hm_ck(p, 'ad_in'); return True
+
+def ad_faulinei(p):
+    """Falsehood (107) `test` (event 101): the obelisk (52,32) and its teleporter (52,33) to Shartek's maze (52,11)"""
+    if ad_box(p) != 'start': return True
+    out = talk_where(p, FAULINEI, ['test'], 'Faulinei'); close_talk(p)
+    if not any(o['obj'] == 461 and (o['x'], o['y']) == FAULINEI_TP for o in p.g.objects()[0]):
+        p.issue('talk', 'argyre dream: no teleporter after Faulinei\'s test: %r' % [(w, (t or '')[-80:]) for w, t in (out or [])]); return False
+    if not dream_tp(p, *FAULINEI_TP, 'into the maze'): return False
+    return ad_box(p) == 'maze' or p.issue('route', 'argyre dream: not in the maze (%s)' % (p.nav.pos(),))
+
+def ad_maze(p):
+    """the maze: Shartek (103) and Spector's image (109), one of them a lie; the surface (54,9) shows which (md_look.md
+    §2a: a Martian, frame 2, above Shartek). Shartek `liar` (event 105) opens a door; its teleporter to Hatred (18,36)"""
+    if ad_box(p) != 'maze': return True
+    sh = p.g.where(SHARTEK); db = p.g.where(DOUBLE)
+    mir = [(o['x'], o['y'], o['fr']) for o in p.g.objects()[0] if o['obj'] == 301]
+    p.log('  the maze: Shartek %s, the image %s, the surface %s' % (sh, db, mir))
+    out = talk_where(p, SHARTEK, ['liar'], 'Shartek'); close_talk(p)
+    doors = {(o['x'], o['y']): o['fr'] for o in p.g.objects()[0] if o['obj'] == 219 and (o['x'], o['y']) in MAZE_DOORS}
+    p.log('  after liar: doors %s; Shartek %s' % (doors, [(a['id'], a.get('obj'), a.get('tile')) for a in p.g.actors() if a['id'] == SHARTEK]))
+    opened = [d for d, fr in doors.items() if fr in (3, 7)]
+    if not opened: p.issue('talk', 'argyre dream: no maze door open: %r' % [(w, (t or '')[-80:]) for w, t in (out or [])]); return False
+    tp = MAZE_DOORS[opened[0]]
+    if not dream_tp(p, *tp, 'out of the maze'): return False
+    return ad_box(p) == 'hate' or p.issue('route', 'argyre dream: not at Hatred (%s)' % (p.nav.pos(),))
+
+def ad_hate(p):
+    """Hatred (106) `test` (event 102): the obelisk (18,34) and its teleporter (18,35) to Tarpch (27,26)"""
+    if ad_box(p) != 'hate': return True
+    out = talk_where(p, ASTAROTH, ['test'], 'Astaroth'); close_talk(p)
+    if not any(o['obj'] == 461 and (o['x'], o['y']) == ASTAROTH_TP for o in p.g.objects()[0]):
+        p.issue('talk', 'argyre dream: no teleporter after Astaroth\'s test: %r' % [(w, (t or '')[-80:]) for w, t in (out or [])]); return False
+    if not dream_tp(p, *ASTAROTH_TP, 'to Tarpch'): return False
+    return ad_box(p) == 'tarpch' or p.issue('route', 'argyre dream: not at Tarpch (%s)' % (p.nav.pos(),))
+
+def ad_tarpch(p):
+    """Tarpch (104), wounded: never talked to (each talk kills a friend's figure, event 103). The dreamstuff (27,19)
+    imagined (rule 53) gives the healing elixir; it On Tarpch (rule 55) sets his 0x40 and his talk: event 107, the party
+    to Cowardice (106,44)"""
+    if ad_box(p) != 'tarpch': return True
+    if not count(p, ELIXIR):
+        if not on_tile(p, *ELIXIR_STUFF, ELIXIR):
+            st = use_at(p, *ELIXIR_STUFF); p.log('  the dreamstuff: %r' % st['msg'][-80:]); p.idle()
+        if not take(p, *ELIXIR_STUFF, ELIXIR): p.issue('item', 'argyre dream: no elixir from the dreamstuff'); return False
+    t = p.g.where(TARPCH)
+    if not t: p.issue('route', 'argyre dream: Tarpch not here'); return False
+    st = tool_on(p, ELIXIR, t[0], t[1], 'the elixir on Tarpch')
+    end_talk(p, st, 'Tarpch'); p.idle(); p.nav.refresh()
+    p.log('  after the elixir: %s, Tarpch\'s flags %02x, hp %s' % (p.nav.pos(), tflag(p, TARPCH), dream_hp(p)))
+    return ad_box(p) == 'coward' or p.issue('use', 'argyre dream: the elixir did not take the party on (%s)' % (p.nav.pos(),))
+
+def ad_coward(p):
+    """Cowardice (108) `test` (event 104; again after a failure): the obelisk (106,42), its teleporter (106,43) to the
+    desert (83,40)"""
+    if ad_box(p) != 'coward': return True
+    out = talk_where(p, NOSFENTOR, ['test'], 'Nosfentor'); close_talk(p)
+    if not any(o['obj'] == 461 and (o['x'], o['y']) == NOSFENTOR_TP for o in p.g.objects()[0]):
+        p.issue('talk', 'argyre dream: no teleporter after Nosfentor\'s test: %r' % [(w, (t or '')[-80:]) for w, t in (out or [])]); return False
+    if not dream_tp(p, *NOSFENTOR_TP, 'to the desert'): return False
+    return ad_box(p) == 'desert' or p.issue('route', 'argyre dream: not in the desert (%s)' % (p.nav.pos(),))
+
+def ad_desert(p, loops=16):
+    """the desert x 82-84 wraps: the teleporters (0xa5) at y 24 send a walker north back to y 41, unless the dream self
+    has 4 hit points or fewer (md_levels.md §6); its traps (463, rows 27 and 36) take 1 to (hit points - 2) a step
+    (md_combat.md §6). So: north again and again till the loop lets the party through, then on to the teleporter (83,13)
+    to Raxachk's hall (124,22), hit points made whole (st 0xc0)"""
+    if ad_box(p) != 'desert': return True
+    through = lambda: p.nav.pos()[1] <= 24 and (dream_hp(p) or 99) <= 4    # on the loop's row, let stay
+    for i in range(loops):
+        if through(): break
+        hp0 = dream_hp(p)
+        try: walk_to(p, 83, 25, 'north up the desert')
+        except NavError as e: p.log('  the desert: %s' % e)
+        p.idle(); p.nav.refresh()
+        st = p.key('up', 'north into the loop'); p.idle(); p.nav.refresh()
+        p.log('  desert pass %d: hp %s -> %s, at %s; %r' % (i, hp0, dream_hp(p), p.nav.pos(), st['msg'][-90:]))
+        if ad_box(p) != 'desert': break
+    if ad_box(p) != 'desert' or p.nav.pos()[1] > 24:
+        p.issue('route', 'argyre dream: the desert never let the party north (%s, hp %s)' % (p.nav.pos(), dream_hp(p))); return False
+    if not dream_tp(p, *RAX_TP, 'past the maw'): return False
+    p.log('  through: %s, hp %s, area %s' % (p.nav.pos(), dream_hp(p), ad_box(p)))
+    return ad_box(p) == 'rax' or p.issue('route', 'argyre dream: not in Raxachk\'s hall (%s)' % (p.nav.pos(),))
+
+def seg_argyretrip(p, kw):
+    """to the second dream: up from the pumping station, Rasputin's `name`, Argyre's machine (run tough, MD_TOUGH=1: the
+    way crosses the sextellegers' ground by Olympus' chamber, where the bot's flights to rest lost every member three
+    times; the dream after it is run without: its traps must hurt)"""
+    for step in (ad_rasputin, ad_enter):
+        if not step(p): return
+
+def seg_argyredream(p, kw):
+    """the second dream (md_walkthrough.md argyredream): Rasputin's `name`, Argyre's machine; Faulinei's maze (Shartek the
+    liar), Astaroth (to Tarpch), the elixir on Tarpch, Nosfentor's desert, on to Raxachk's hall"""
+    p.dream_l = 3
+    for step, ck in ((ad_rasputin, None), (ad_enter, None), (ad_faulinei, 'ad_maze'), (ad_maze, 'ad_hate'), (ad_hate, 'ad_tarpch'),
+                     (ad_tarpch, 'ad_coward'), (ad_coward, 'ad_desert'), (ad_desert, 'ad_done')):
+        if not step(p): return
+        if ck and p.g.state['L'] == 3: p.idle(); p.nav.refresh(); hm_ck(p, ck)
+    p.log('  in Raxachk\'s hall: %s, hp %s' % (p.nav.pos(), dream_hp(p)))
+
 def seg_elysiumdreams(p, kw):
     """the four Elysium dreams (the Elysium machine, quality 2, to the dream hall (147,52)): Melies, Lowell, Clemens, Earp;
     all eight dreamers rescued sets Tekapesh's flag 0x10 (md_dream.md §8)"""
@@ -3941,7 +4112,7 @@ def seg_elysiumdreams(p, kw):
     if not t or t[2] != 6: p.issue('talk', 'elysium dreams: Tekapesh not taken out after his talk (event 10 not run?)'); return
     hm_ck(p, 'ed_tekapesh')
 
-SEGS = dict(stack=lambda p, kw: dev_stack(p), tflags=lambda p, kw: p.log('  talk flags: %s' % {a: '%02x' % v[0] for a, v in sorted(p.g.flags().items()) if v[0]}), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, metalwoman=seg_metalwoman, canals=seg_canals, iron=seg_iron, theft=seg_theft, argyre=seg_argyre, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+SEGS = dict(stack=lambda p, kw: dev_stack(p), tflags=lambda p, kw: p.log('  talk flags: %s' % {a: '%02x' % v[0] for a, v in sorted(p.g.flags().items()) if v[0]}), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, metalwoman=seg_metalwoman, canals=seg_canals, iron=seg_iron, theft=seg_theft, argyre=seg_argyre, argyretrip=seg_argyretrip, argyredream=seg_argyredream, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
@@ -4002,7 +4173,7 @@ def main():
         return any(a['id'] in (54, 59) and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 12 for a in p.g.actors())
     p.protect_fn = protect
     p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: (md_hazards(p) if p.g.state.get('foes') else set()) | cactus_dear(p)
-    p.shun = lambda a: a.get('on') == CACTUS            # the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door);
+    p.shun = lambda a: a.get('on') == CACTUS or a.get('on') in MAWS   # (maws: walked around too) the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door);
                                                         # a cactus, slow and 25 a blow: walked around (the way to the pumping station)
     p.loot_ok = False                                   # MD's beasts carry nothing worth having, and the loot walk has no eye for foes (the summit)
     p.nav.moving_fn = lambda: walking_trees(p) | cactus_ring(p)

@@ -326,6 +326,9 @@ def keep_party(p):
     orig = p.walk
     def regroup():
         if getattr(p, 'loose', False): return True                    # where a climb will gather them (se_levels.md §3: the gather brings every member along)
+        if getattr(p, 'fighting', False) or p.foes(): return True     # never mid-fight: the fetch's solo walks turn combat off, and
+                                                                      # the members left standing don't strike back (MD: the whole party
+                                                                      # killed twice by jumping beans and sextellegers so, 2026-12-14)
         if gather(p, r=4, turns=4): return True
         return fetch(p, orig)                                        # caught or jammed (a follower moves only beside those before it): each fetched in solo
     def walk(tx, ty, **kw):

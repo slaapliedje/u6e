@@ -8,7 +8,7 @@
 > - Tools        : objdump (8086), the RE workspace's mdread.py / fndiff.py / twin.py; tools/objsurvey
 > - Validated by : `make check-md-use` (the game booted on MD.PAK on an emulated Falcon; §6)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-14 (§2 the broken strap: Spector's talk; §5 the light things and top tiles go into the pack); 2026-12-08 (the sprayer's flag is Bernhardt's talk flag)
+> - Last updated : 2026-12-14 (§2a the reflective surface shows who stands south of it; §2 the broken strap: Spector's talk; §5 the light things and top tiles go into the pack); 2026-12-08 (the sprayer's flag is Bernhardt's talk flag)
 
 Implemented in render/gamedemo.c (`md_look`, `md_look_pack`, `md_counted`, `md_get`), the gl_md game layer.
 
@@ -54,6 +54,18 @@ does.) Looking at a thing that is counted (§4) with a count of 0 makes its coun
   Then the search (§3) when it is a container beside the leader.
 
 A thing in the pack is looked at the same way; it is never searched.
+
+### 2a. The reflective surface (301): what it shows
+Not a look rule but what a looker sees: the view routine (1b09:3e18 = 0x1eea8, run after each move and turn) goes over
+the map objects from (x - 5, y - 5) to (x + 6, y + 6) about the party, and gives each reflective surface 301 in frame
+0, 1 or 2 (0x1f303) the frame for whoever stands on the tile south of it: the first living actor there by number
+(0x1c111: a picture word, not dead, at the place). Frame 0 (nothing): nobody, actor 93, the Shadowlords 106-108, or
+actor 112 and up. Frame 1 (a human): actors below 32 but Chsheket (6), 42-92, 96, Dupre (105), Spector's image
+(109). Frame 2 (a Martian): the rest (6, 32-41, 94, 95, 97-104, 110, 111), Shartek (103) among them. The object's
+frame changes in the object table, so a save keeps the last one. This is Faulinei's test in the second dream
+(md_dream.md §11, event 101): the surface (54, 9) on level 3, M)oved above one of the two Spectors, shows which is
+the Martian. Built 2026-12-14 in the engine's view turn (`md_view_turn`); before, the surface never changed, which
+left the test a guess (found by the bot's route).
 
 ## 3. The search (0x4d04)
 
@@ -121,7 +133,7 @@ line, then:
 
 `make check-md-use` (MDUSE.BIN staged, MD.PAK booted): `MD look lamp fuel`, `lamp empty`, `candle plenty`,
 `lantern low`, `wheelbarrow`, `rail car empty`, `door rusted`, `door locked`, `ray gun`, `cabinet`, `panel loose`,
-`panel in pack`, `seed ripe`, `look counted`, `look strap Spector talks` (the strap in the pack: the flag, his talk), `get panel won't budge`, `get ice melts`, `get radium burns`. Not tested by a want: the marker flag's latitude, the search, the body.
+`panel in pack`, `seed ripe`, `look counted`, `look strap Spector talks` (the strap in the pack: the flag, his talk), `mirror shows who stands south` (§2a: the Avatar south, frame 1; nobody, frame 0), `get panel won't budge`, `get ice melts`, `get radium burns`. Not tested by a want: the marker flag's latitude, the search, the body.
 
 ## Status
 
