@@ -11,7 +11,7 @@
 > - Validated by  : the pictures decoded and composited (the second picture lands on the Avatar's place in the
 >                  first, male shape 0, female 1); `make check-md-use` (`MD scene ...`); NOT YET compared with DOS
 > - Confidence   : probable (read from the code)
-> - Last updated : 2026-12-11
+> - Last updated : 2026-12-14 (routine 9's world changes built, `MD scene Raxachk`); 2026-12-11
 
 Implemented by: render/gamedemo.c (`md_scene`, the routines `md_sc_*`), tools/mkworld.c (CMID for MD).
 Per game: MD only (SE's are se_scenes.md).
@@ -99,8 +99,9 @@ save (the same change: a kind or frame, a removal, a new kept object).
 `make check-md-use`: `MD scene items` (MIDGAME4's two scenes: the pages, the picture, the man's and the woman's
 second pictures differ, song 3 at the second scene), `MD scene canals` (routine 7: the frame 1 to 2, the object 460
 made), `MD scene lenses` (routine 6: the ice of frames 0 and 1 gone, the others kept), `MD scene other level` (§4a:
-a record made and removed on level 1 while the party is on the surface), `MD scene map` (§4: the picture, the line,
-one key).
+a record made and removed on level 1 while the party is on the surface), `MD scene Raxachk` (routine 9: the three
+canisters at (x-2, y-2..y) of the Avatar, actors 70, 52, 44 and 51 at their places, 16 taken out), `MD scene map`
+(§4: the picture, the line, one key).
 
 ## 6. Open
 - Routines 4, 5, 9, B and C are called by the dream world (md_dream.md): 4 the first dream, B the second, 5 the
@@ -111,4 +112,6 @@ one key).
 
 ## Status
 2026-12-11: read and built: the player, MDMAP, routines 1-3, 6-8, A (Tekapesh's deferred action 10) and D (the
-slippers' N). 2026-12-11: routines 4, 5, 9, B and C called by the dream world. Not yet compared with DOS on screen.
+slippers' N). 2026-12-11: routines 4, 5, 9, B and C called by the dream world. 2026-12-14: routine 9's world
+changes built (the canisters and the freed; the bot found them missing: the Avatar's body is the engine's actor 0
+while dreaming). Not yet compared with DOS on screen.

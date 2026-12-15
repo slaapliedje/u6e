@@ -15,7 +15,7 @@ is md_combat.md §4.
 > - Tools        : objdump (8086), the RE workspace's mdread.py and twin.py; a scratch count of the eggs chunk.
 > - Validated by : `make check-md-use` "MD egg ..." (§7); not watched in DOS
 > - Confidence   : probable (read from the code, not watched in DOS)
-> - Last updated : 2026-12-11
+> - Last updated : 2026-12-14 (§2: the unload with -1, every egg re-armed); 2026-12-11
 
 ## 1. The egg
 Object 466. Its quantity is the hatch chance in percent; its contents are the embryos (an obj_n, a quantity, a
@@ -36,6 +36,14 @@ corner or the level changes:
    - a temporary object (status 0x20) is deleted, except a dream teleporter (461) and a rockworm's body piece (371)
      whose quality names a living 372;
    - an egg marked hatched (0x40) is re-armed.
+
+   Called with -1 for the centre (0x1cb18, 0x1cc20: "every temporary removed" of the dreams, md_dream.md §5, §8, §11,
+   and of md_levels.md §2 step 6), nothing counts as near: every temporary creature and object goes, with the same
+   two exceptions, and every hatched egg is re-armed. So an egg that hatched when the party came near is ready to
+   hatch again at the next move: Raxachk's beans' egg (109, 22) hatches as the party reaches his hall (124, 22),
+   15 tiles off; his event 108 then removes those beans and re-arms it, and the move to (110, 23) hatches it again.
+   Test `MD clear re-arms the eggs` (the engine's `md_temps_clear`, 2026-12-14; before, it left the eggs marked and
+   deleted the temporary dream teleporters, so event 108 found no beans).
 2. **Scan** (0x16ca6): each egg in the window on the party's level hatches (§3) when it is more than 8 tiles from
    the party on either axis, or at any distance when DS:0x13f0 is set (the moves of md_levels.md §5 and the
    level-3 way of md_levels.md §2 step 6; an ordinary level change does not set it).

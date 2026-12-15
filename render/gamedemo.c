@@ -15518,9 +15518,12 @@ static void md_arrive(world_t*w,int mode)
     if(mode==1) view_dissolve(w,0);
     if(!md_in_dream()) for(int k=0;k<5;k++){ followers_walk(w,1); if(mode>0) se_lv_frame(w); } }
 /* every temporary creature and object cleared (0x1caad with -1) */
+/* every temporary removed (0x1caad with -1, md_eggs.md §2's unload everywhere): the temporary creatures (a rockworm with its
+ * pieces), the temporary objects but the dream teleporters and a living rockworm's pieces, and every hatched egg re-armed */
 static void md_temps_clear(void)
-{   for(int i=192;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_atile[i]!=0xffff){ g_atile[i]=0xffff; g_temp[i]=0; }
-    for(int i=0;i<(int)g_ow.nobjs;i++) if(g_wobj[i].alive && (g_wtemp[i>>3]&(1u<<(i&7)))) obj_destroy(i); }
+{   for(int i=192;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_atile[i]!=0xffff){ if(actor_objn(i)==372) md_rw_drop_pieces(i); g_atile[i]=0xffff; g_temp[i]=0; }
+    for(int i=0;i<(int)g_ow.nobjs;i++) if(g_wobj[i].alive && (g_wtemp[i>>3]&(1u<<(i&7))) && g_wobj[i].obj_n!=461 && g_wobj[i].obj_n!=371) obj_destroy(i);
+    for(int e=0;e<g_neggs;e++) g_eggs[e].active=0; }
 /* the level change for object idx (0x15cac); 1 = handled (moved or refused with words) */
 static int md_level_change(world_t*w,int idx)
 {   const wobj_t*o=&g_wobj[idx]; int on=o->obj_n, q=o->quality, x, y, z, n=msg_tail();
@@ -19019,6 +19022,14 @@ static void md_scene_done(void)                                             /* �
     case 7: md_sc_box(0,560,616,599,655,md_sc_hoops); md_sc_make(460,0,579,634,0); break;   /* the canals, around (577,635) */
     case 8: md_sc_kill(65); md_sc_kill(67); md_sc_kill(68); md_sc_kill(69);  /* Chsheket */
             md_sc_put(66,916,644,0,-1); md_sc_put(64,64,64,6,-1); md_sc_put(70,915,642,0,-1); break;
+    case 9: { static const uint8_t R196[15]={16,17,18,19,20,21,22,25,26,27,28,30,42,43,44}, R194[15]={45,46,47,48,49,52,53,54,55,56,57,59,61,62,66};
+              int bd=g_mdd.on?0:1, bx=g_actx[bd], by=g_acty[bd], M=U6_SURFACE_TILES-1;   /* Raxachk: three canisters by the Avatar's
+                                                                     * body on the surface (DOS's actor 1: slot 0 here while dreaming) */
+              for(int k=2;k>=0;k--) md_sc_make(239,0,(bx-2)&M,(by-k)&M,0);
+              if(!member(5)) md_sc_put(5,163,196,4,9);                       /* the freed, by Carnegie on level 4 (md_scenes.md §3 routine 9) */
+              for(int k=0;k<15;k++) md_sc_put(R196[k],164+k,196,4,9);
+              for(int k=0;k<15;k++) md_sc_put(R194[k],163+k+(k>=5),194,4,1);
+              md_sc_put(70,168,194,4,1); md_sc_put(51,161,189,4,13); } break;
     case 10: for(int a=32;a<=41;a++) if(a!=33) md_sc_put(a,a,a,6,-1);      /* Tekapesh's (deferred 10, converse.md §6e) */
              for(int a=42;a<=49;a++){ int x, y, z; g_cg.talk_flags_hi[a]&=0x7f;   /* back, at their schedule's place */
                  if(sched_dest(a,&x,&y,&z)){ g_actx[a]=(uint16_t)x; g_acty[a]=(uint16_t)y; g_actz[a]=(uint8_t)z; g_amoved[a]=1; }
@@ -21629,7 +21640,8 @@ static void md_dream_event(int n)
         if(!g_combat_mode) g_combat_mode=1; g_mdd.foes=6; md_temps_clear();
         g_md_eggs_tele=1; (void)md_dream_go(w,n==108?110:122,n==108?23:13,(int)w->level); g_md_eggs_tele=0;
         if(obj_idx_at(bx,by,224)<0) (void)md_mk(224,bf,bx,by,0,1); build_blocked(); } break;
-    case 110: if(!g_combat_mode) g_combat_mode=1; md_temps_clear(); (void)md_dream_go(w,130,24,(int)w->level); break;
+    case 110: if(!g_combat_mode) g_combat_mode=1; md_temps_clear();     /* the move hatches at any distance too (0x58b7e): the maw */
+        g_md_eggs_tele=1; (void)md_dream_go(w,130,24,(int)w->level); g_md_eggs_tele=0; break;
     case 111: g_ahp[g_mdd.on?1:0]=(uint8_t)md_avatar_max(); if(g_mdd.on) g_party[0].hp=g_ahp[1]; break;
     case 254: g_md_dizzy++; break;
     default: break; } }
@@ -27455,6 +27467,18 @@ int main(int argc, char **argv)
                   (void)se_level_go(&w,122,13,3,-1); g_mdd.foes=0; MDAT(122,12); (void)md_step_levels(&w);
                   for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && actor_objn(i)==363 && g_actz[i]==3) n++;
                   dbg_num("MD level 3 way hatches the ammonoids=", w.level==3 && w.px==118 && w.py==242 && g_mdd.foes==6 && n==6);
+                  { int eg=-1, was, t=temp_obj_new(461,1,118,241,0); n=0;         /* every temporary removed (0x1caad with -1): the
+                                                                                    * ammonoids go, their egg is re-armed, a dream teleporter stays */
+                    for(int e=0;e<g_neggs;e++) if(g_eggs[e].x==115 && g_eggs[e].y==236) eg=e;
+                    was=eg>=0 && g_eggs[eg].active; md_temps_clear(); build_blocked();
+                    for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && actor_objn(i)==363 && g_actz[i]==3) n++;
+                    dbg_num("MD clear re-arms the eggs=", was && !g_eggs[eg].active && n==0 && t>=0 && g_wobj[t].alive);
+                    if(t>=0 && g_wobj[t].alive){ obj_destroy(t); build_blocked(); } }
+                  { int m=-1; g_md_eggs_tele=0; md_dream_event(110);                /* Raxachk's third fight: event 110's move to (130,24)
+                                                                                    * hatches the giant maw (135,23), 5 tiles off (md_dream.md §11) */
+                    for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && actor_objn(i)==373 && g_actz[i]==3 && g_actx[i]==135 && g_acty[i]==23) m=i;
+                    dbg_num("MD event 110 hatches the maw=", w.level==3 && w.px==130 && w.py==24 && m>=0);
+                    g_combat_mode=0; md_temps_clear(); }
                   g_mdd.foes=f0; (void)se_level_go(&w,x0,y0,0,-1); }
                 { int c; MDAT(635,498); c=persist_obj_new(410,5,635,497,3); if(c>=0) g_wobj[c].qty=7; build_blocked();   /* a loaded car into
                                                                                     * the Olympus mine (md_vehicles.md §1a: the entrance's ground reaches north) */
@@ -27610,6 +27634,18 @@ int main(int argc, char **argv)
                   md_sc_remove(1,38,38,42,42,460,-1); sf=g_savetmpl?sav_surface_off(g_savetmpl,g_savetmpl_len):-1;
                   f2=sf>=0 && !sav_box_find(g_savetmpl,g_savetmpl_len,sf,1,38,38,42,42,460,-1,&x,&y);
                   dbg_num("MD scene other level=", f1 && f2 && g_savetmpl_len==n0); }
+                { static const uint8_t A[]={5,16,17,18,19,20,21,22,25,26,27,28,30,42,43,44,45,46,47,48,49,52,53,54,55,56,57,59,61,62,66,70,51};
+                  enum { NA=sizeof A };                                                /* Raxachk's scene: the canisters and the freed */
+                  uint16_t sx[NA], sy[NA], st[NA]; uint8_t sz[NA], sh[NA]; int swt[NA], bx=g_actx[1], by=g_acty[1], c[3], k=0, ok;
+                  for(int i=0;i<NA;i++){ int a=A[i]; sx[i]=g_actx[a]; sy[i]=g_acty[a]; sz[i]=g_actz[a]; sh[i]=g_cg.talk_flags_hi[a]; st[i]=g_atile[a]; swt[i]=wt_now(a); }
+                  md_scene(9,0); while(g_scene && k++<30) se_scene_key();
+                  for(int i=0;i<3;i++) c[i]=obj_idx_at((bx-2)&1023,(by-2+i)&1023,239);
+                  ok=c[0]>=0 && c[1]>=0 && c[2]>=0 && g_actx[70]==168 && g_acty[70]==194 && g_actz[70]==4 && g_actx[52]==169 && g_actx[44]==178
+                     && g_acty[44]==196 && g_actx[51]==161 && g_acty[51]==189 && (g_cg.talk_flags_hi[16]&0x80);
+                  dbg_num("MD scene Raxachk=", ok);
+                  for(int i=0;i<3;i++) if(c[i]>=0) obj_destroy(c[i]);
+                  for(int i=0;i<NA;i++){ int a=A[i]; g_actx[a]=sx[i]; g_acty[a]=sy[i]; g_actz[a]=sz[i]; g_cg.talk_flags_hi[a]=sh[i]; g_atile[a]=st[i]; if(st[i]!=0xffff) md_set_wt(a,swt[i]); }
+                  build_blocked(); }
                 { int ok, k=0; g_msg[0]=0; g_md_map_q=1; md_scene(14,0);              /* the map */
                   ok=g_scene==14 && g_scene_pw==160 && strcmp(g_scene_txt,"Press any key...")==0;
                   while(g_scene && k++<5) se_scene_key();

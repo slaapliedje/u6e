@@ -15,7 +15,7 @@
 > - Tools        : objdump -m i8086; scratch switch-table and string readers
 > - Validated by  : `make check-md-use` (`MD dream ...`, 11 tests); a panel dump; NOT YET compared with DOS on screen
 > - Confidence   : probable (read from the code)
-> - Last updated : 2026-12-14 (§2 the Avatar's data copied to the dream self)
+> - Last updated : 2026-12-14 (§11 events 108-110: their removal re-arms the eggs, 110's move hatches the maw; §2 the Avatar's data copied to the dream self)
 
 Implemented by: render/gamedemo.c (`md_dream_*`, `md_in_dream`). Per game: MD only.
 
@@ -339,8 +339,12 @@ converse.md §EVENT lists who calls them. "Deferred" runs once the talk has clos
 - **106:** the party to the respawn place. **107:** sound 4; every temporary removed; the party to (106, 44);
   actor 0's things deleted; the respawn (106, 44); the area 0xe4.
 - **108, 109 (Raxachk):** combat on; the foe count 6; every temporary removed; the party to (110, 23) / (122, 13)
-  (eggs held off for the move); a kept bridge (224) at (117, 23) frame 3 / (122, 18) frame 7 unless one is there.
-  **110:** combat on, temporaries removed, the party to (130, 24).
+  with DS:0x13f0 set for the move (the eggs in the window hatch at any distance, md_eggs.md §2); a kept bridge (224)
+  at (117, 23) frame 3 / (122, 18) frame 7 unless one is there. (The removal re-arms every egg, md_eggs.md §2, so
+  108's beans hatch around (110, 23) though their egg hatched when the party reached the hall. 109's ammonoids hatch
+  only below his north room: its ground (122, 12) leads down to (118, 242), md_levels.md §2 step 6.)
+  **110** (0x58b71): combat on, DS:0x13f0 set, temporaries removed, the party to (130, 24), DS:0x13f0 cleared: the
+  giant maw's egg (135, 23), 5 tiles off, hatches the maw (worktype 0x12) on its tile, the fight §7 ends.
 - **111:** actor 0's hit points := the Avatar's maximum. **254:** the dizziness counter + 1.
 
 ## 12. Test hooks

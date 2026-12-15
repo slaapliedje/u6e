@@ -38,6 +38,18 @@ def prepare(hd, tough, start=None):
                        env=dict(os.environ, MKWORLD_GAME='martian'), check=True, capture_output=True)
     if tough: open(os.path.join(hd, 'BOTTOUGH.TXT'), 'w').write('1')
 
+def seg_navgrid(p, kw):
+    """(dev) the bot's walkability around MD_GRID=x0,y0,x1,y1 on this level: '.' walkable, '#' not, '@' the party, 'a' an
+    actor, 'o' an object"""
+    x0, y0, x1, y1 = (int(v) for v in os.environ.get('MD_GRID', '0,0,10,10').split(','))
+    p.nav.ensure(); px, py = p.nav.pos()
+    acts = {(a['x'], a['y']) for a in p.g.actors()}; objs = {(o['x'], o['y']): o['obj'] for o in p.g.objects()[0]}
+    for y in range(y0, y1 + 1):
+        row = ''.join('@' if (x, y) == (px, py) else 'a' if (x, y) in acts else ('.' if p.nav.cost(x, y) is not None else '#') if (x, y) not in objs
+                      else ('o' if p.nav.cost(x, y) is not None else 'O') for x in range(x0, x1 + 1))
+        p.log('  %3d %s' % (y, row))
+    p.log('  objects: %s' % sorted((xy, o) for xy, o in objs.items() if x0 <= xy[0] <= x1 and y0 <= xy[1] <= y1))
+
 def seg_where(p, kw):
     """where the party and every scripted actor stand (SE_WHO=a,b,...: only those)"""
     st = p.g.state; who = os.environ.get('MD_WHO')
@@ -4088,6 +4100,293 @@ def seg_argyredream(p, kw):
         if ck and p.g.state['L'] == 3: p.idle(); p.nav.refresh(); hm_ck(p, ck)
     p.log('  in Raxachk\'s hall: %s, hp %s' % (p.nav.pos(), dream_hp(p)))
 
+# ---- Raxachk (md_walkthrough.md raxachk; md_dream.md §7, §11; md_levels.md §2 step 6; md_use.md §3an; md_combat.md §3l) ----
+RAXACHK, RAX_RESPAWN, M60, MACHETE, BROWN_BERRY, CANISTER = 102, (124, 22), 313, 55, 74, 239
+MACHETE_STUFF, BERRY_STUFF, WEST_OUT_TP = (112, 22), (110, 19), (112, 23)   # the west room's dreamstuff (machete, 4 berries 74)
+NORTH_WAY, HOARD = (122, 12), (121, 25)
+HOARD_SWITCH, HOARD_DOOR = (120, 26), (122, 26)        # the switch (312, kind 1, number 1) unlocks the door (179, quality 0x81)          # the north room's ground (q 3) down to the ammonoids' room (118,242); the hoard (455)
+
+def ra_where(p):
+    """which of Raxachk's rooms (level 3): his hall (118-125), the west room and its corridor (104-115), the north room
+    (y 9-16), the east room (128-140), the ammonoids' room (y 232-247)"""
+    if p.g.state['L'] != 3: return None
+    x, y = p.nav.pos()
+    if 230 <= y <= 248: return 'ammo'
+    if not (8 <= y <= 30 and 100 <= x <= 141): return None
+    if y <= 16 and 117 <= x <= 127: return 'north'
+    return 'west' if x <= 116 else 'east' if x >= 127 else 'hall'
+
+def ra_talk(p, words, yes, what):
+    """talk to Raxachk (from his hall: he stands walled in at (121,22), 3 tiles off), close the talk, and log it"""
+    out = p.talk_to(RAXACHK, words, 'Raxachk', yes=yes) or []; close_talk(p)
+    for w, t in out: p.log('  Raxachk (%s): %r -> %r' % (what, w, (t or '')[-150:]))
+    p.log('  %s: at %s (%s), his flags %02x' % (what, p.nav.pos(), ra_where(p), tflag(p, RAXACHK)))
+    return out
+
+def ra_answer(p, yes, what):
+    """his talk opened by the death routine (md_dream.md §7: the last foe of a fight killed, or the dream self's death):
+    answered (a y/n: y or n), closed"""
+    for _ in range(6):
+        st = p.g.state
+        if st.get('talk') == RAXACHK: break
+        if st.get('scene') or st.get('cwait'): p.key('space', 'the scene'); continue
+        p.idle(); p.nav.refresh()
+        if p.g.state.get('talk') != RAXACHK: break
+    st = p.g.state
+    if st.get('talk') != RAXACHK: p.log('  %s: no talk from Raxachk (talk=%s)' % (what, st.get('talk'))); return False
+    out = p._converse(RAXACHK, st, [], 'Raxachk', yes) or []; close_talk(p)
+    for w, t in out: p.log('  Raxachk (%s): %r -> %r' % (what, w, (t or '')[-150:]))
+    p.log('  %s: at %s (%s), his flags %02x' % (what, p.nav.pos(), ra_where(p), tflag(p, RAXACHK)))
+    return True
+
+def ra_dstuff(p, at, obj_n, what):
+    """a thing held by dreamstuff: U)se the dreamstuff (rule 53, the thing takes its place), G)et it (own=1: the report lists
+    the dream self's things as the Avatar's, and the members waiting outside the dream with theirs)"""
+    if count(p, obj_n, own=1): return True
+    if not on_tile(p, *at, obj_n):
+        st = use_at(p, *at); p.log('  %s: %r' % (what, st['msg'][-80:])); p.idle()
+    return take(p, *at, obj_n) or p.issue('item', 'raxachk: no %s from the dreamstuff at %s' % (what, at))
+
+def ra_grab(p, at, obj_n, what):
+    """a thing from the dreamstuff at `at` with foes about: step by step beside it (no walk that stops to fight), U)se the
+    dreamstuff (rule 53), G)et the thing, ready it"""
+    if not count(p, obj_n, own=1):
+        goal = {(at[0] + dx, at[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy}
+        for _ in range(8):
+            x, y = p.nav.pos()
+            if (x, y) in goal: break
+            path = p.nav.route(x, y, {t for t in goal if p.nav.cost(*t) is not None}, limit=4000)
+            step = (path[0][0] - x, path[0][1] - y) if path else None
+            p.key(VDIR[step] if step in VDIR else 'space', 'toward the %s' % what); p.nav.refresh()
+        x, y = p.nav.pos(); d = VDIR.get((at[0] - x, at[1] - y))
+        if not d: return p.issue('route', 'raxachk: not beside the %s\'s dreamstuff %s (at %s)' % (what, at, (x, y)))
+        if not on_tile(p, *at, obj_n): st = p.act('u', d, 'the dreamstuff'); p.log('  the %s: %r' % (what, st['msg'][-60:]))
+        st = p.act('g', d, 'get the %s' % what); p.log('  get the %s: %r' % (what, st['msg'][-60:]))
+        if not count(p, obj_n, own=1): return p.issue('item', 'raxachk: no %s from the dreamstuff %s' % (what, at))
+    p.g.objects()
+    if not any(r['obj'] == obj_n for r in p.g.ready): ready(p, obj_n, 1)
+    return True
+
+def ra_melee(p, what, turns=300):
+    """a dream's fight (no rest, no healing there): A)ttack a foe beside the dream self, else close in on the nearest,
+    else pass; till his talk opens, the dream self is moved off (fallen: back at the respawn, the hall) or no foe is left"""
+    room, hp0, msgs = ra_where(p), dream_hp(p), []
+    if not p.g.state['combat']: p.key('b', 'combat on')
+    n = 0
+    for n in range(turns):
+        if p.g.state.get('talk') or ra_where(p) != room: break
+        x, y = p.nav.pos()
+        fs = sorted((a for a in p.g.actors() if a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 12),
+                    key=lambda a: max(abs(a['x'] - x), abs(a['y'] - y)))
+        if not fs: break
+        f = fs[0]; dx, dy = f['x'] - x, f['y'] - y
+        if max(abs(dx), abs(dy)) <= 1:
+            p.key('a', 'attack')
+            if p.g.state['verb'] != 'A': p.key('esc', 'no attack'); continue
+            p.aim_fire(dx, dy, 'attack %d' % f['id'])
+        else:
+            path = p.approach_path(f); step = (path[0][0] - x, path[0][1] - y) if path else None
+            p.key(VDIR[step] if step in VDIR else 'space', 'close in')
+        m = p.g.state['msg'].strip()
+        if m and (not msgs or msgs[-1] != m): msgs.append(m)
+    p.log('  %s: %d turns, hp %s -> %s, at %s (%s), talk %s; %s' % (what, n, hp0, dream_hp(p), p.nav.pos(), ra_where(p), p.g.state.get('talk'),
+          ' | '.join(msgs)[-600:]))
+
+def ra_beans(p):
+    """his `ente`, Y: event 108, the party to his west room (110,23); the six jumping beans hatch (DS:0x13f0) and the foe
+    count is 6. The machete from the dreamstuff (112,22); the last bean killed: his flags |= 0x0a and his talk (`more
+    interesting? Y or N`): N (`Sun-bleached worm!`, 0x04) to stay for the brown berry (74, the hoard's mental power:
+    md_use.md §3an) in the dreamstuff (110,19), one eaten; out by the teleporter (112,23) to (115,23), back to the hall"""
+    if flag(p, RAXACHK, 0x08): return True
+    for attempt in range(3):
+        if ra_where(p) == 'hall':                                  # (again after a fall: `You have returned to entertain me?`)
+            ra_talk(p, ['ente'], True, 'the first challenge')
+            if ra_where(p) != 'west': return p.issue('talk', 'raxachk: `ente`, Y did not start the first fight (%s)' % (p.nav.pos(),))
+        if ra_where(p) != 'west': return p.issue('route', 'raxachk: not in his west room (%s %s)' % (ra_where(p), p.nav.pos()))
+        p.log('  the beans: %s' % [(a['id'], a['x'], a['y'], a['hp']) for a in p.g.actors() if a.get('on') == 385 and a['hp'] > 0])
+        ra_grab(p, MACHETE_STUFF, MACHETE, 'machete')
+        ra_melee(p, 'the beans')
+        if p.g.state.get('talk') == RAXACHK: break
+        if ra_where(p) == 'hall': p.log('  the dream self fell to the beans (attempt %d): back in the hall' % attempt); continue
+        break
+    if not ra_answer(p, False, 'after the beans'): return p.issue('combat', 'raxachk: the beans fought, no talk (hp %s)' % dream_hp(p))
+    if not flag(p, RAXACHK, 0x08): return p.issue('talk', 'raxachk: the beans killed, his flag 0x08 clear (%02x)' % tflag(p, RAXACHK))
+    return True
+
+def ra_berry(p):
+    """the brown berry (74) from the west room's dreamstuff, one eaten (`sensitivity to the feelings of objects`: the
+    second count, md_use.md §3af); out by the teleporter (112,23), back to the hall by the bridge (117,23)"""
+    if ra_where(p) == 'west':
+        if ra_dstuff(p, BERRY_STUFF, BROWN_BERRY, 'the brown berries') and not getattr(p, 'ate_brown', False):
+            st = p.use_pack(BROWN_BERRY); p.log('  a brown berry eaten: %r' % (st and st['msg'][-120:])); p.idle()
+            p.ate_brown = bool(st and 'feelings of objects' in st['msg'])
+        if not dream_tp(p, *WEST_OUT_TP, 'out of the west room'): return False
+    try: walk_to(p, *RAX_RESPAWN, 'back to the hall')
+    except NavError as e: return p.issue('route', 'raxachk: no way back to his hall from %s: %s' % (p.nav.pos(), e))
+    return ra_where(p) == 'hall' or p.issue('route', 'raxachk: not back in the hall (%s)' % (p.nav.pos(),))
+
+def ra_ammonoids(p):
+    """his talk again (`Ready to accept my challenge yet?`), Y: event 109, the party to his north room (122,13); its ground
+    (122,12) leads down to (118,242), where the way sets the foe count 6 and the arrival hatches the six ammonoids (the
+    egg (115,236): md_levels.md §2 step 6). The last one killed: his flags |= 0x12, his talk: `a REAL monster!`, event
+    110, the party to the east room (130,24)"""
+    if flag(p, RAXACHK, 0x10): return True
+    for attempt in range(3):
+        if ra_where(p) == 'hall':                                  # his Y (0x04 set: he asks); after a fall (0x09: `not yet
+            if flag(p, RAXACHK, 0x04) or not attempt: ra_talk(p, [], True, 'the second challenge')   # done!`) the bridge north
+            if ra_where(p) == 'hall':
+                try: walk_to(p, NORTH_WAY[0], NORTH_WAY[1] + 1, 'over the bridge to the north room')
+                except NavError as e: return p.issue('route', 'raxachk: no way to his north room: %s' % e)
+        if ra_where(p) == 'north':
+            try: walk_to(p, NORTH_WAY[0], NORTH_WAY[1] + 1, 'to the way down')
+            except NavError as e: return p.issue('route', 'raxachk: not beside the way down: %s' % e)
+            p.key('up', 'down the way'); p.idle(); p.nav.refresh()
+            p.log('  down the way: %s (%s), the ammonoids %s' % (p.nav.pos(), ra_where(p),
+                  [(a['id'], a['x'], a['y'], a['hp']) for a in p.g.actors() if a.get('on') == 363 and a['hp'] > 0]))
+        if ra_where(p) != 'ammo': return p.issue('route', 'raxachk: not in the ammonoids\' room (%s)' % (p.nav.pos(),))
+        if not any(a.get('on') == 363 and a['hp'] > 0 for a in p.g.actors()): return p.issue('combat', 'raxachk: no ammonoids hatched at %s' % (p.nav.pos(),))
+        ra_melee(p, 'the ammonoids')
+        if p.g.state.get('talk') == RAXACHK: break
+        if ra_where(p) == 'hall': p.log('  the dream self fell to the ammonoids (attempt %d): back in the hall' % attempt); continue
+        break
+    if not ra_answer(p, True, 'after the ammonoids'): return p.issue('combat', 'raxachk: the ammonoids fought, no talk (hp %s)' % dream_hp(p))
+    return ra_where(p) == 'east' or p.issue('talk', 'raxachk: not sent to the east room (%s, flags %02x)' % (p.nav.pos(), tflag(p, RAXACHK)))
+
+def ra_bridge(p):
+    """the bridge (224) at (127,24) to the east room: made when the maw ends the dream self (his flag 0x80, which his talk
+    then clears again: the script's `What an inept worm!` page)"""
+    return any(o['obj'] == 224 and (o['x'], o['y']) == (127, 24) for o in p.g.objects()[0])
+
+def ra_maw(p, turns=300):
+    """`The terror of the deep desert`: the giant maw (135,23) is the fight to lose. The dream self beside it, passing,
+    dies; with a respawn (the hall, (124,22)) and his flags & 0x3c = 0x18 the maw dies and goes, a bridge (127,24), his
+    flag 0x80, his talk (`What an inept worm!`: md_dream.md §7)"""
+    if ra_where(p) != 'east' and ra_bridge(p): return True
+    if ra_where(p) != 'east': return p.issue('route', 'raxachk: not in the east room for the maw (%s)' % (p.nav.pos(),))
+    hp0 = dream_hp(p)
+    for i in range(turns):
+        st = p.g.state
+        if st.get('talk') or ra_where(p) != 'east': break
+        m = [a for a in p.g.actors() if a.get('on') in MAWS]
+        x, y = p.nav.pos()
+        near = min(m, key=lambda a: max(abs(a['x'] - x), abs(a['y'] - y))) if m else None
+        if near and max(abs(near['x'] - x), abs(near['y'] - y)) > 1:
+            path = p.approach_path(near); step = (path[0][0] - x, path[0][1] - y) if path else None
+            p.key(VDIR[step] if step in VDIR else 'space', 'to the maw')
+        else: p.key('space', 'wait by the maw')
+    p.log('  the maw: hp %s -> %s, at %s (%s), msg %r' % (hp0, dream_hp(p), p.nav.pos(), ra_where(p), p.g.state['msg'][-120:]))
+    if not ra_answer(p, True, 'after the maw'): return p.issue('combat', 'raxachk: the maw did not end the dream self (%s)' % (p.nav.pos(),))
+    maw = [(a['id'], a['x'], a['y']) for a in p.g.actors() if a.get('on') == 373 and a['hp'] > 0 and (a['x'], a['y']) == (135, 23)]
+    p.log('  after the maw: the bridge (127,24) %s, the maw %s, at %s' % (ra_bridge(p), maw, p.nav.pos()))
+    return ra_bridge(p) or p.issue('talk', 'raxachk: after the maw no bridge at (127,24) (his flags %02x)' % tflag(p, RAXACHK))
+
+def ra_loose(p, obj_n):
+    """the dream self carries obj_n loose (not inside the dreamstuff that holds it)"""
+    return any(r['obj'] == obj_n and r.get('own', 1) == 1 and not r.get('in') for r in p.g.objects()[1])
+
+def ra_hoard_door(p):
+    """the hoard's nook (121,25)-(121,26) is shut by a locked door (122,26): its switch (120,26) unlocks it (a door's lever,
+    kind 1: md_use.md §3u), U)se opens it"""
+    x, y = p.nav.pos()
+    if p.nav.route(x, y, {(HOARD[0], HOARD[1] + 1)}, limit=4000) is not None: return True
+    st = use_at(p, *HOARD_SWITCH); p.log('  the hoard\'s switch: %r' % st['msg'][-80:]); p.idle()
+    st = use_at(p, *HOARD_DOOR); p.log('  the hoard\'s door: %r' % st['msg'][-80:]); p.idle(); p.nav.refresh()
+    x, y = p.nav.pos()
+    return p.nav.route(x, y, {(HOARD[0], HOARD[1] + 1)}, limit=4000) is not None or \
+        p.issue('route', 'raxachk: the hoard\'s door (122,26) did not open')
+
+def ra_m60(p):
+    """the hoard (455, quality 1) with the mental power gives dreamstuff holding the M60 (md_use.md §3an); imagined, readied
+    and fired at Raxachk (md_combat.md §3l): he flashes, scene 9, you wake (actor 70's flag 0x08)"""
+    if ra_where(p) is None: return True
+    if ra_where(p) != 'hall':
+        try: walk_to(p, *RAX_RESPAWN, 'to the hall')
+        except NavError as e: return p.issue('route', 'raxachk: not back in the hall: %s' % e)
+    if not count(p, DSTUFF, own=1) and not ra_loose(p, M60) and not ra_hoard_door(p): return False
+    for _ in range(3):
+        if ra_loose(p, M60) or count(p, DSTUFF, own=1): break
+        st = use_at(p, *HOARD); p.log('  the hoard: %r' % st['msg'][-100:]); p.idle()
+        if 'lack the mental power' in st['msg'] and count(p, BROWN_BERRY, own=1):
+            st = p.use_pack(BROWN_BERRY); p.log('  a brown berry eaten: %r' % (st and st['msg'][-100:])); p.idle()
+    if not ra_loose(p, M60):
+        if not count(p, DSTUFF, own=1): return p.issue('use', 'raxachk: no dreamstuff from the hoard')
+        st = p.use_pack(DSTUFF); p.log('  the hoard\'s dreamstuff: %r' % (st and st['msg'][-100:])); p.idle()
+    if not ra_loose(p, M60): return p.issue('use', 'raxachk: no M60 imagined (%s)' %
+                                              [(r['obj'], r.get('own'), r.get('in')) for r in p.g.objects()[1] if r['obj'] in (M60, DSTUFF)])
+    try: walk_to(p, *RAX_RESPAWN, 'back to the hall to aim')
+    except NavError as e: return p.issue('route', 'raxachk: not back in the hall: %s' % e)
+    me = p.g.state['party'][0]['id']
+    unready(p, me, (MACHETE,), 'the machete off for the gun'); ready(p, M60, 1); p.g.objects()
+    if not any(r['obj'] == M60 for r in p.g.ready): p.log('  the M60 not readied: %s' % [(r['id'], r['obj']) for r in p.g.ready])
+    for shot in range(4):
+        r = p.g.where(RAXACHK)
+        if not r or p.g.state['L'] != 3: break
+        x, y = p.nav.pos()
+        p.key('a', 'attack')
+        if p.g.state['verb'] != 'A': p.issue('combat', 'raxachk: A did not arm Attack- (%r)' % p.g.state['verb']); break
+        st = p.aim_fire(r[0] - x, r[1] - y, 'the M60 at Raxachk'); p.log('  shot %d: %r' % (shot, st['msg'][-120:]))
+        through_scene(p); p.idle(); p.nav.refresh()
+        if p.g.state['L'] != 3: break
+    p.log('  awake: L%d %s, Rasputin\'s flags %02x, canisters near: %s' % (p.g.state['L'], p.nav.pos(), tflag(p, RASPUTIN),
+          [(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == CANISTER and cheb((o['x'], o['y']), p.nav.pos()) <= 4]))
+    if p.g.state['L'] == 3: return p.issue('combat', 'raxachk: the M60 did not end the dream')
+    return flag(p, RASPUTIN, 0x08) or p.issue('talk', 'raxachk: awake, Rasputin\'s flag 0x08 clear')
+
+def seg_raxachk(p, kw):
+    """Raxachk's three fights (md_walkthrough.md raxachk): the beans, the ammonoids, the maw lost; the brown berry and the
+    hoard's M60 on him: scene 9, awake with the canisters"""
+    p.dream_l = 3
+    p.heal_up = p.rest_if_hurt = lambda *a, **k: False                   # (a dream has no rest and no healing: a fall is the way back)
+    for step, ck in ((ra_beans, None), (ra_berry, 'ra_second'), (ra_ammonoids, None), (ra_maw, 'ra_hoard'), (ra_m60, 'ra_done')):
+        if not step(p): return
+        if ck: p.idle(); p.nav.refresh(); hm_ck(p, ck)
+
+def en_canisters(p):
+    """the three canisters (239, 10 stones each) scene 9 left two tiles west of the Avatar (md_scenes.md §3 routine 9):
+    G)et fills the leader's pack, so each is handed on to the member with the most room before the next"""
+    def loads(): return {m['id']: (m.get('wt') or 0, m.get('lim') or 0) for m in p.g.state['party']}
+    wt = obj_wt(CANISTER)
+    if count(p, CANISTER) >= 3: return True
+    x0, y0 = p.nav.pos()
+    cans = sorted((o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == CANISTER and cheb((o['x'], o['y']), (x0, y0)) <= 8)
+    p.log('  the canisters: %s, carried %d; loads %s' % (cans, count(p, CANISTER), loads()))
+    me = p.g.state['party'][0]['id']
+    for c in cans:
+        if count(p, CANISTER) >= 3: break
+        if not shed(p, wt + 5): return False
+        if not take(p, c[0], c[1], CANISTER): return False
+        ld = loads(); to = max((m for m in ld if m != me), key=lambda m: ld[m][1] - ld[m][0], default=None)
+        if to is not None and ld[to][1] - ld[to][0] >= wt: give_to(p, CANISTER, to); p.idle()
+    p.log('  carried: %d canisters, by %s; loads %s' % (count(p, CANISTER), [r.get('own', 1) for r in pack_rows(p, CANISTER)], loads()))
+    return count(p, CANISTER) >= 3 or p.issue('item', 'ending: %d canisters carried' % count(p, CANISTER))
+
+def en_carnegie(p):
+    """down the Olympus mine to Carnegie (158,193) L4: with actor 70's flag 0x08 and the three canisters his greeting runs
+    event 9 (deferred: the ending, md_front_end.md §5h)"""
+    if p.g.state['L'] != 4:
+        th_torches(p)
+        if not to_island(p): return False
+        if not walk_to(p, OLY_MINE[0], OLY_MINE[1] + 2, 'to the Olympus mine', adj=True): return False
+        if not go_level(p, OLY_MINE[0], OLY_MINE[1], 4, 'down the Olympus mine'): return p.issue('route', 'ending: not down the Olympus mine')
+    if count(p, CANISTER) < 3: return p.issue('item', 'ending: in the mine with %d canisters' % count(p, CANISTER))
+    p.expect_over = True                                                # the talk's close ends the game: not an issue
+    try: talk_where(p, CARNEGIE, ['bye'], 'Carnegie')
+    except TimeoutError as e: p.log('  Carnegie: no report (%s): the ending' % e)
+    return True
+
+def seg_ending(p, kw):
+    """the end (md_walkthrough.md ending): the canisters from beside the Avatar to Carnegie in the Olympus mine; his
+    greeting ends the game; the ending's pictures are shot as they play (no keys), then About"""
+    if not flag(p, RASPUTIN, 0x08): return p.issue('flag', 'ending: actor 70\'s flag 0x08 clear (Raxachk not beaten)')
+    if not en_canisters(p): return
+    hm_ck(p, 'en_canisters')
+    if not en_carnegie(p): return
+    for k in range(48):                                                # the ending as it plays, a shot each 5 s; About after
+        p.g.shot('md_ending%02d.png' % k); time.sleep(5)
+    for k in range(6): p.g.cmd('hatari-event keypress 0x39'); time.sleep(3)
+    p.ended = True                                                     # GAME.EXE ends after About: no more reports
+    p.log('  ending: shots md_ending*.png')
+
 def seg_elysiumdreams(p, kw):
     """the four Elysium dreams (the Elysium machine, quality 2, to the dream hall (147,52)): Melies, Lowell, Clemens, Earp;
     all eight dreamers rescued sets Tekapesh's flag 0x10 (md_dream.md §8)"""
@@ -4112,7 +4411,7 @@ def seg_elysiumdreams(p, kw):
     if not t or t[2] != 6: p.issue('talk', 'elysium dreams: Tekapesh not taken out after his talk (event 10 not run?)'); return
     hm_ck(p, 'ed_tekapesh')
 
-SEGS = dict(stack=lambda p, kw: dev_stack(p), tflags=lambda p, kw: p.log('  talk flags: %s' % {a: '%02x' % v[0] for a, v in sorted(p.g.flags().items()) if v[0]}), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, metalwoman=seg_metalwoman, canals=seg_canals, iron=seg_iron, theft=seg_theft, argyre=seg_argyre, argyretrip=seg_argyretrip, argyredream=seg_argyredream, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
+SEGS = dict(stack=lambda p, kw: dev_stack(p), tflags=lambda p, kw: p.log('  talk flags: %s' % {a: '%02x' % v[0] for a, v in sorted(p.g.flags().items()) if v[0]}), wellsmap=seg_wellsmap, citymap=seg_citymap, pod=seg_pod, elysium=seg_elysium, elysiumdreams=seg_elysiumdreams, towers=seg_towers, metalwoman=seg_metalwoman, canals=seg_canals, iron=seg_iron, theft=seg_theft, argyre=seg_argyre, argyretrip=seg_argyretrip, argyredream=seg_argyredream, raxachk=seg_raxachk, ending=seg_ending, wellsprobe=seg_wellsprobe, hellasdreams=seg_hellasdreams, dreamtp=lambda p, kw: dev_tp(p), smoke=smoke, talk=talk, where=seg_where, navgrid=seg_navgrid, start=seg_start, site1893=seg_site1893, tradingpost=seg_tradingpost,
             cooter=seg_cooter, voucher=seg_voucher, syrtis=seg_syrtis, olympus=seg_olympus, power=seg_power, hellasmachine=seg_hellasmachine, minemap=lambda p, kw: (change_level(p, MINE_IN, 4, 'into the mine'), p.log('  party: %s' % [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]), area_map(p, 168, 212, 192, 236)), gatecheck=seg_gatecheck, flags=lambda p, kw: p.log('  flags: %s' % {a: v for a, v in sorted(p.g.flags().items()) if a in (int(x) for x in os.environ.get('MD_FLAGS', '54,59').split(','))}), oxium=lambda p, kw: get_oxium(p), reachpng=lambda p, kw: reach_png(p), steps=lambda p, kw: dev_steps(p), doortest=lambda p, kw: door_test(p), areamap=lambda p, kw: area_map(p, *[int(v) for v in os.environ.get('MD_AREA', '60,84,82,100').split(',')]), coalinfo=lambda p, kw: p.log('  coal info: actors %s; lumps/coal %s; belts %s; flags 113 %s 114 %s 115 %s' % ([(a['id'], a['x'], a['y'], a.get('wt')) for a in p.g.actors() if a['id'] in (112, 113)], [(o['obj'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (447, 189, 446)], sorted((o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (188, 191, 192, 144)), p.g.flags().get(113), p.g.flags().get(114), p.g.flags().get(115))), ammo=lambda p, kw: p.log('  ammo: %s; ready %s' % ([(r['obj'], r.get('own', 1), r.get('in', 0), r['qty'], r.get('name')) for r in p.g.objects()[1] if r['obj'] in range(40, 65)], sorted((r['id'], r['obj']) for r in p.g.ready if r['obj'] in range(40, 65)))), rest=lambda p, kw: md_rest(p, 1.01, 'asked'),
             reach=se.seg_reach, passmap=se.seg_passmap, gear=se.seg_gear, objs=se.seg_objs, go=lambda p, kw: seg_go(p, kw))       # dev: SE_TO / SE_BOX, SE_FLOOD, SE_FROM (se.py)
 
@@ -4214,6 +4513,7 @@ def main():
             log('== segment %s' % s); ts = time.time(); n0 = len(p.issues)
             try: SEGS[s](p, kw)
             except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+            if getattr(p, 'ended', False): log('== %s: the game has ended (%.0fs)' % (s, time.time() - ts)); break
             far = far_members(p, 8) if s not in ('where',) else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
             failed = ', '.join(i['kind'] for i in p.issues[n0:] if i['kind'] in ('route', 'crash'))
@@ -4222,7 +4522,7 @@ def main():
     finally:
         try:
             json.dump({str(k): v for k, v in p.transcripts.items()}, open(os.path.join(out, 'transcripts.json'), 'w'), indent=1)
-            g.shot('final.png')
+            if not getattr(p, 'ended', False): g.shot('final.png')
         finally: g.quit()
         log('run %.0fs, %d issues' % (time.time() - t0, len(p.issues)))
     return 1 if p.issues else 0
