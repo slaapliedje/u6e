@@ -413,6 +413,14 @@ def stow_radium(p):
             if not ok: break
     return not any(r for o in (RCHIPS, RADIUM) for r in pack_rows(p, o) if not r.get('in', 0))
 
+def camp_safe(p):
+    """after a walk to a camp spot (nav.goto, which fights nothing): foes come into view are fought there, not walked
+    among (Chsheket killed so on the way to a spot, 2026-12-15); True when none is left in view"""
+    if not p.g.state['foes']: return True
+    p.log('  rest: foes on the way to the spot: fought')
+    p.fight()
+    return not p.g.state['foes']
+
 def md_rest(p, frac=0.5, why='hurt', force=False):
     """sleep in the folded tent (md_rest.md: MD has no R)est key; U)se the tent, refused with foes within 39 tiles or
     combat mode on); the tent comes out of the backpack first; the obelisks' dream answered (Player.rest_out).
@@ -421,10 +429,11 @@ def md_rest(p, frac=0.5, why='hurt', force=False):
     hurt = [m for m in st['party'] if m['max'] and m['hp'] < m['max'] * frac]
     if (not hurt and not force) or p.g.state['L'] < 0: return False
     hurt = hurt or st['party']
-    if st['foes'] and close_foes(p, 2):                                # a flight with foes at the heels loses the trailing members:
-        if getattr(p, 'fighting', False): return False                 # those striking are fought first (every retreat re-arms the eggs it leaves,
-        p.fight(); st = p.g.state                                      # md_eggs.md §2); the rest are walked away from
-    if st['foes'] and not retreat(p): return False
+    if st['foes']:                                                     # a flight with foes in view loses the trailing members (the
+        if getattr(p, 'fighting', False): return False                 # sextellegers, faster than the party: four killed so, 2026-12-14):
+        p.fight(); st = p.g.state                                      # mid-fight the fight goes on; outside one they are fought first
+    if st['foes'] and not retreat(p): return False                     # (every retreat re-arms the eggs it leaves, md_eggs.md §2); those
+                                                                       # left (walked past, out of reach) are walked away from
     if not rows_of(p, TENT): p.log('  rest: no tent'); return False
     peace(p)
     if not rows_of(p, TENT, inside=0): take_out(p, TENT, 'the tent out of the backpack')
@@ -445,14 +454,16 @@ def md_rest(p, frac=0.5, why='hurt', force=False):
         if 'in the way' in tail or 'not flat' in tail.lower() or 'level' in tail.lower():   # the tent's box (md_use.md §3m): a clear spot
             p.idle(); spot = tent_spot(p)
             if not spot: p.log('  rest: no clear spot'); return False
-            try: p.nav.goto(*spot, max_steps=300)
+            try: p.nav.goto(*spot, max_steps=300, on_step=lambda s: bool(s['foes']))
             except Exception as e: p.log('  rest: to %s: %s' % (spot, e)); return False
+            if not camp_safe(p): return False
             p.log('  rest: to %s' % (spot,)); continue
         if 'too near to set up camp' in tail:                         # someone outside the party within 5 tiles (md_rest.md §2)
             p.idle(); spot = tent_spot(p, 24, alone=True)
             if not spot: p.log('  rest: no spot away from people'); return False
-            try: p.nav.goto(*spot, max_steps=400)
+            try: p.nav.goto(*spot, max_steps=400, on_step=lambda s: bool(s['foes']))
             except Exception as e: p.log('  rest: to %s: %s' % (spot, e)); return False
+            if not camp_safe(p): return False
             p.log('  rest: away from people, to %s' % (spot,)); continue
         if 'sleep anyway' in tail:                                    # a member poisoned (md_rest.md §3): sleep all the same
             st = p.key('y', 'sleep anyway'); tail = st['msg'][-60:]
@@ -478,6 +489,8 @@ def md_heal(p, frac=0.6, tries=8):
     hurt party on the surface within 120 tiles of him walks back; the number of heals (0: none to be had)"""
     hurt = [m for m in p.g.state['party'] if m['max'] and 0 < m['hp'] < m['max'] * frac]
     if not hurt or getattr(p, 'healing', False): return 0
+    if getattr(p, 'fighting', False) and p.g.state['foes']: return 0  # mid-fight no walk to the doctor or away to camp: the flight lost
+                                                                       # the members behind (2026-12-14); the fight goes on
     if close_foes(p, 2):                                # a foe striking: the fight goes on (outside a fight, one starts: a flight
         if getattr(p, 'fighting', False): return 0      # with it at the heels kills the trailing members)
         for _ in range(3):                              # one on the rear beyond the Avatar's reach (fight() sees 8 tiles round
@@ -4084,9 +4097,9 @@ def ad_desert(p, loops=16):
     return ad_box(p) == 'rax' or p.issue('route', 'argyre dream: not in Raxachk\'s hall (%s)' % (p.nav.pos(),))
 
 def seg_argyretrip(p, kw):
-    """to the second dream: up from the pumping station, Rasputin's `name`, Argyre's machine (run tough, MD_TOUGH=1: the
-    way crosses the sextellegers' ground by Olympus' chamber, where the bot's flights to rest lost every member three
-    times; the dream after it is run without: its traps must hurt)"""
+    """to the second dream: up from the pumping station, Rasputin's `name`, Argyre's machine. The way crosses the
+    sextellegers' ground by Olympus' chamber: run tough until 2026-12-15, when the losses there turned out to be the
+    Avatar's rifle left in his pack (a torch held a while) and the bot's flights mid-fight; armed, it runs without"""
     for step in (ad_rasputin, ad_enter):
         if not step(p): return
 
@@ -4487,9 +4500,13 @@ def main():
     def fighting(*a, **k):
         f0 = getattr(p, 'fighting', False); p.fighting = True
         if not hasattr(p.g, 'ready'): p.g.objects()                                                       # (fresh from a restore)
-        if not f0 and any(r['id'] == 1 and r['obj'] in AMMO for r in p.g.ready) and not loaded(p, 1):   # `Out of ammunition!`: rounds
+        if not f0 and not any(r['id'] == 1 and (r['obj'] in AMMO or r['obj'] in MELEE) for r in p.g.ready):   # empty hands: a light
+            arm(p)                                                                                         # held a while (a rifle fills both)
+        elif not f0 and any(r['id'] == 1 and r['obj'] in AMMO for r in p.g.ready) and not loaded(p, 1):   # `Out of ammunition!`: rounds
             supply(p)                                                                                      # from the others, else a blade
             if not loaded(p, 1): blade(p, 1)
+        if not f0: p.shoot_range = 5 if loaded(p, 1) else 1          # bare hands or a blade strike beside him only (the Avatar 'shot'
+                                                                       # the ground at the sextellegers with his rifle packed, 2026-12-15)
         try: return fight0(*a, **k)
         finally: p.fighting = f0
     p.fight = fighting

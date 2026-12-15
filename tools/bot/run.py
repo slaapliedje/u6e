@@ -931,7 +931,12 @@ def give_to(p, obj_n, who):
         rows = [r for r in p.g.objects()[1] if r['obj'] == obj_n and r.get('own', 1) != who and not r.get('in', 0)]
         if not rows: return True
         name = rows[0].get('name', '')
-        p.idle(); p.key('m', 'move'); st = p.display_pick(rows[0])
+        p.idle(); st = p.key('m', 'move')
+        if st.get('verb') != 'M':                                        # the key lost (SE: just after a rest until sunrise): the
+            p.log('  give: M did not arm Move (verb %r, msg %r)' % (st.get('verb'), st['msg'][-40:]))   # display's Enter would land on the
+            p.idle(); st = p.key('m', 'move again')                     # figure and unready what is worn there (2026-12-15)
+            if st.get('verb') != 'M': p.idle(); return False
+        st = p.display_pick(rows[0])
         if st is None: p.idle(); return False
         if 'How many' in st['msg']: p.g.type(str(rows[0]['qty'] or 1))
         st = p.aim_at(who, 'to the holder'); p.idle()

@@ -706,7 +706,9 @@ def give_one(p, obj_n, src, who):
     if 'How many' in st['msg']: p.g.type('1')
     st = p.aim_at(who, 'to the holder'); p.idle()
     p.log('  %s from %d to %d: %r' % (rows[0].get('name', obj_n), src, who, st['msg'][-40:]))
-    return True
+    tail = st['msg'][-60:]                                              # refused: the caller must not count it as given (MD's
+    return not any(w in tail for w in ('ourself', 'nobody', 'Out of range', "isn't here", 'not around', 'Only within', "Can't carry", 'No place'))
+                                                                        # rifle offered 12 times to an unseen Chsheket, 2026-12-14)
 
 PADDLE = 12
 
@@ -1299,6 +1301,8 @@ def invoke_heal(p, frac=0.6, tries=8):
     """Triolo invokes Aphazz with pinde (se_invoke.md §1-2): U)se his totem, the offering picked from his pack;
     the hurt members near heal 1-10. Stands in for U6's Heal (Player.heal_up); the number of invocations"""
     n = 0
+    if getattr(p, 'solo', False): return 0                           # in solo mode the display shows the soloist alone: no other
+                                                                     # member's totem (a fetch's walk can meet a fight, 2026-12-15)
     for _ in range(tries):
         party = p.g.state['party']
         x, y = p.nav.pos()
@@ -1324,6 +1328,17 @@ def invoke_heal(p, frac=0.6, tries=8):
         n += 1
     if n: p.log('  invoked x%d: party %s' % (n, ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in p.g.state['party'])))
     return n
+
+def seg_totemdbg(p, kw):
+    """dev: U, the display, then + a few times: the shown member and combat mode after each key"""
+    st = p.g.state
+    p.log('  start: combat %s foes %s party %s sa %s' % (st.get('combat'), len(st.get('foes') or []), [m['id'] for m in st['party']], st.get('sa')))
+    peace(p); st = p.g.state; p.log('  after peace: combat %s' % st.get('combat'))
+    st = p.key('u'); p.log('  u: verb %r sa %s pf %s msg %r combat %s' % (st.get('verb'), st.get('sa'), st.get('pf'), st['msg'][-50:], st.get('combat')))
+    if not st.get('pf'): st = p.key('tab'); p.log('  tab: sa %s pf %s combat %s' % (st.get('sa'), st.get('pf'), st.get('combat')))
+    for i in range(6):
+        st = p.key('plus'); p.log('  plus %d: sa %s pf %s verb %r combat %s msg %r' % (i, st.get('sa'), st.get('pf'), st.get('verb'), st.get('combat'), st['msg'][-50:]))
+    p.idle()
 
 def seg_members(p, kw):
     """dev: the members' actor records, then again after 6 steps south and 6 turns"""
@@ -1736,8 +1751,11 @@ def _through_webs(p, goal, tries, webs):
 def seg_give(p, kw):
     """dev: hand SE_OBJ from the Avatar to SE_WHO, logging each key"""
     o, who = int(os.environ['SE_OBJ']), int(os.environ['SE_WHO'])
+    if os.environ.get('SE_LIGHT'): p.log('  lit: %s' % light(p, force=True))
+    if os.environ.get('SE_ADJ'):                                       # beside him first
+        a = p.actor(who); p.walk(a['x'], a['y'], adj=True); p.idle()
     p.log('  at %s; %d at %s; pf %s sa %s' % (p.nav.pos(), who, p.actor(who) and (p.actor(who)['x'], p.actor(who)['y']), p.g.state.get('pf'), p.g.state.get('sa')))
-    rows = [r for r in p.g.objects()[1] if r['obj'] == o]
+    rows = [r for r in p.g.objects()[1] if r['obj'] == o and r.get('own', 1) == 1 and not r.get('in', 0)]
     p.log('  rows %s' % rows)
     p.idle(); st = p.key('m', 'move'); p.log('  m: pf %s msg %r' % (st.get('pf'), st['msg'][-30:]))
     st = p.display_pick(rows[0]); p.log('  picked: pf %s inv %s msg %r verb %r' % (st.get('pf'), st.get('inv'), st['msg'][-40:], st.get('verb')))
@@ -2208,6 +2226,8 @@ def seg_gem(p, kw):
     retried(p, 'gem', place)
     p.log('  trap door open: %s; the time %02d:%02d' % (trap_open(p), p.g.state.get('min', 0) // 60, p.g.state.get('min', 0) % 60))
     if not trap_open(p): p.issue('route', 'gem: no trap door at %s' % (TRAP_DOOR_AT,))
+    if not gather(p): fetch(p, p.walk)                                      # by the stand the others cannot follow: each fetched in solo
+                                                                            # (2026-12-13, -15: Jimmy and Rafkin left 10 tiles off)
 
 STATUE, STATUE_AT, YUNAPOTLI, KOTL_DOOR, KOTL_DOOR_AT = 247, (145, 138), 11, 161, (146, 137)
 
@@ -2404,7 +2424,7 @@ def seg_supply(p, kw):
         gather(p); via_hub(p, 13)
         for at in PLATE13_CLOTH:
             try:
-                if get_at(p, at[0], at[1], 180, tries=2): break
+                if get_at(p, at[0], at[1], 180, tries=4): break             # (at (556,314) a digging stick and a 131 lie on it)
             except NavError as e: p.log('  cloth at %s: %s' % (at, e))
         if food() < 12: provision(p, PLATE13_FOOD, want=12, r=16)
     if count(p, 180): use_on_pack(p, 44, 180, 'the knife on the cloth')
@@ -2412,7 +2432,12 @@ def seg_supply(p, kw):
     tree_torches(p, TAR_TREE, 4)
     p.log('  supply: torches %d, tarred %d, pinde %d, food %d' % (count(p, TORCH), count(p, TARRED), count(p, PINDE), food()))
     if count(p, TORCH) < 2: p.issue('route', 'supply: only %d torches' % count(p, TORCH))
-    if count(p, TORCH) and in_party(p, JOHANN): give_to(p, TORCH, JOHANN)
+    if count(p, TORCH) and in_party(p, JOHANN):                        # M)ove finds him only within 4 tiles on a seen one (se_move.md §5): at
+        if not is_day(p) and not light(p, force=True): daylight(p)      # night not even beside the Avatar (2026-12-15): a torch lit (the staff
+                                                                        # is one-handed: it goes in the axe's hand), else wait for day (the day's
+                                                                        # walk back met an allosaurus that killed Aiela, strung out behind)
+        if not gather(p): fetch(p, p.walk)                              # the party together (the tree's walk scatters it: 'To nobody.')
+        if not give_to(p, TORCH, JOHANN): p.issue('route', 'supply: the torches did not go to Johann')
     gather(p); p.walk(DRUM_AT[0], DRUM_AT[1] + 2, near=2)
 
 def seg_march(p, kw):
@@ -2489,7 +2514,7 @@ def seg_ending(p, kw):
     p.ended = True                                                     # DOS quits after the last page: no more reports
     p.log('  ending: report lost %s; shots se_ending*.png' % ended)
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, nahuatlaprep=seg_nahuatlaprep, gem=seg_gem, kotl=seg_kotl, kotlloot=seg_kotlloot, panel=seg_panel, drum=seg_drum, supply=seg_supply, march=seg_march, queen=seg_queen, ending=seg_ending, objs=seg_objs, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, nahuatlaprep=seg_nahuatlaprep, gem=seg_gem, kotl=seg_kotl, kotlloot=seg_kotlloot, panel=seg_panel, drum=seg_drum, supply=seg_supply, march=seg_march, queen=seg_queen, ending=seg_ending, objs=seg_objs, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, totemdbg=seg_totemdbg, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
