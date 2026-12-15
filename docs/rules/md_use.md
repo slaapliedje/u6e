@@ -24,7 +24,7 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 > - Tools        : objdump -m i8086; the RE workspace's mdread.py, md_usetab.py; tools/objsurvey (names)
 > - Validated by : `make check-md-use` (MD use ... wants)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-14 (§3ag the gate's frames: a frame 0 or 1 piece takes two balls; §3ae the barge's lever built); 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
+> - Last updated : 2026-12-15 (§3f, §3i: slips 30-31 built, the user's choice); 2026-12-14 (§3ag the gate's frames: a frame 0 or 1 piece takes two balls; §3ae the barge's lever built); 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
 >                  manuscript and the mirror §3n; the spittoon, slippers, buckets, valve and air bottle §3o-§3s; the instruments §3t;
 >                  2026-12-13: the drill finds a larger thing's part in front, §3ai)
 
@@ -154,8 +154,8 @@ The time routine runs with the minutes that pass; the turn loop calls it with on
 has used its movement points (0x1ad88), i.e. once a world turn. For each party member, each burning light in
 hand (readied): half the time (a roll of 0 or 1) it burns: fuel over the minutes passed: the minutes are taken
 off; else it runs out: the lit oil lamp and lit lantern turn unlit with no fuel, `The <unlit name> is out of
-fuel.`; a lit torch, lit candle or lit candelabra is gone, `<lit name> went out.` (DOS prints the name without
-an article or capital; §6). Lights on the map or in the pack do not burn down. (The same routine's heat, cold and
+fuel.`; a lit torch, lit candle or lit candelabra is gone, `The <lit name> went out.` (DOS prints the name without
+an article or capital, a slip the engine fixes; §6). Lights on the map or in the pack do not burn down. (The same routine's heat, cold and
 air checks are item 13f's.)
 
 ### 3g. Taking off (the unready routine 0x221e8, 0x2213d)
@@ -181,8 +181,8 @@ Used by matches, the tinder box and the burning lights; nothing is used up.
   it is gone.
 - Rubles: `The paper money flares into a great pyre!` On the map (0x52473) a fire starts on their tile and the
   pyre (0x5266c, 0x5252f) burns a generation at a time: on each burning tile sound 9; everyone standing there
-  whose creature flags (0x2de50+0x1c6) have 0x80 or 0x4000 takes 1-10 (the routine 7d1:1d64, kind 3) — except
-  kind 343, the table's first entry (§6); everything there that burns is gone; for each pile of rubles burnt
+  whose creature flags (0x2de50+0x1c6) have 0x80 or 0x4000 takes 1-10 (the routine 7d1:1d64, kind 3); DOS
+  spares kind 343, the table's first entry, a slip the engine fixes (§6); everything there that burns is gone; for each pile of rubles burnt
   there, every one of the eight neighbouring tiles with rubles on it catches fire in the next generation; the
   fire then goes out. It ends when a generation sets nothing alight. Rubles in the pack: their carrier takes
   1-10 (§6) and they are gone.
@@ -1065,9 +1065,12 @@ mechanical man already has radium.` Else one chip is used, actor 117 shows frame
 - SLIP (intent built): rubles burnt in the pack hurt actor 0 in DOS (0x52507 pushes 0), a slot no actor fills
   (the time routine skips it); the engine hurts their carrier, as the flaring money evidently means. DOS branch:
   hurt no one.
-- Possible slip (DOS kept): the pyre spares creature kind 343 ("yourself", one of the two Avatar kinds), because
-  the creature lookup's index 0 is taken for "none" (0x52573). Not yet decided whether to keep.
-- Possible slip (DOS kept): `<lit name> went out.` has no article or capital (`lit torch went out.`).
+- SLIP (intent built, the user's choice 2026-12-15; md_deviations.md 30): the pyre spares creature kind 343
+  ("yourself", one of the two Avatar kinds) in DOS, because the creature lookup's index 0 is taken for "none"
+  (0x52573); the engine burns it like every other kind. DOS branch: spare it. Test `MD use pyre burns yourself`.
+- SLIP (intent built, the user's choice 2026-12-15; md_deviations.md 31): DOS's `<lit name> went out.` has no
+  article or capital (`lit torch went out.`); the engine prints `The lit torch went out.`, as the lamps' `The
+  <unlit name> is out of fuel.` DOS branch: no article. Test `MD use candle went out`.
 - The pyre's fires burn in the order the engine finds them (DOS: by object slot, highest first); the number of
   times someone standing in it is hurt can differ when two piles set the same tile alight.
 - The ready routine DOS uses to put a light into a hand (2077:172c = 0x21e9c, md_combat.md §1) is read but

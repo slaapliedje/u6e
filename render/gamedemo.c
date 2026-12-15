@@ -18492,7 +18492,7 @@ static void md_pyre(const world_t*w,int x,int y){
             fx_show(w,tx,ty,basetile(133),4); fx_clear(w); md_sfx(9);
             for(int a=1;a<U6_MAX_ACTORS;a++){ int ax,ay;
                 if(a==1){ ax=(int)w->px; ay=(int)w->py; } else if(!actor_pos(a,&ax,&ay)) continue;
-                if(ax!=tx||ay!=ty||on_list(MD_NOBURN,7,actor_objn(a))) continue;
+                if(ax!=tx||ay!=ty||on_list(MD_NOBURN+(g_dos_slips?0:1),g_dos_slips?7:6,actor_objn(a))) continue;   /* slip 30: DOS spares 343 (its lookup's 0 is "none") */
                 actor_wound(-1,a,1+(int)rng_range(&g_crng,10),0); }
             for(int i=0;i<g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i];
                 if(!o->alive||o->parent!=WOBJ_PARENT_NONE||o->x!=tx||o->y!=ty||!on_list(MD_FLAMMABLE,15,o->obj_n)) continue;
@@ -20218,7 +20218,8 @@ static void md_burn_tick(const world_t*w){ (void)w;
             if(g_md_q[a][sl]>g_turn_minutes){ g_md_q[a][sl]=(uint8_t)(g_md_q[a][sl]-g_turn_minutes); continue; }   /* the minutes passed come off (md_use.md §3f) */
             if(on==116||on==118){ g_aready[a][sl]=(uint16_t)(on-1); g_md_q[a][sl]=0; obj_name((uint16_t)basetile(on-1),nm,sizeof nm);
                 n=msgcat(0,"The "); n=msgcat(n,nm); msgcat(n," is out of fuel."); }
-            else { obj_name((uint16_t)basetile(on),nm,sizeof nm); n=msgcat(0,nm); msgcat(n," went out."); (void)equip_unready(g_aready[a],sl); g_md_q[a][sl]=0; g_md_n[a][sl]=0; }
+            else { obj_name((uint16_t)basetile(on),nm,sizeof nm); n=msgcat(0,g_dos_slips?"":"The "); n=msgcat(n,nm); msgcat(n," went out.");   /* slip 31: DOS has no article */
+                (void)equip_unready(g_aready[a],sl); g_md_q[a][sl]=0; g_md_n[a][sl]=0; }
             equip_refold(a); } } }
 /* MD's level of light (0x138f8; §3h): 7 by day from 7:20 to 17:20, a step each ten minutes from 6:40 and to 18:00,
  * none at night or below the surface; under 4 a light in a member's hands sets it to the light's own reach */
@@ -26588,12 +26589,16 @@ int main(int argc, char **argv)
                   dbg_num("MD use flame no effect=", strstr(g_msg,"It has no effect.")!=0 && g_wobj[g].alive);
                   { int g2=-1; for(int i=0;i<g_ow.nobjs;i++) if(i!=g && g_wobj[i].alive && g_wobj[i].parent==WOBJ_PARENT_NONE){ g2=i; break; }
                     if(g2>=0){ MDU(132,0,0); MDLIVE(); g_wobj[g2].obj_n=132; g_wobj[g2].tile=(uint16_t)basetile(132); g_wobj[g2].qty=5; g_wobj[g2].x=(uint16_t)((ox+1)&1023); g_wobj[g2].y=(uint16_t)oy; g_wobj[g2].dirty=0; build_blocked();
+                      { int k=-1; for(int i=U6_MAX_ACTORS-1;i>=192&&k<0;i--) if(g_atile[i]==0xffff) k=i;   /* "yourself" (343) in the fire: burnt (slip 30) */
+                        if(k>=0){ g_atile[k]=g_abase[k]=(uint16_t)basetile(343); g_actx[k]=(uint16_t)((ox+1)&1023); g_acty[k]=(uint16_t)oy; g_actz[k]=(uint8_t)w.level; g_ahp[k]=30; g_amaxhp[k]=30; }
                       g_inv_sel=md_pack_find(a,107); g_msg[0]=0; (void)md_use_pack(&w,107); if(g_se_on==SEON_MD) (void)md_use_target(g,-1,-1);
-                      dbg_num("MD use rubles pyre=", strstr(g_msg,"The paper money flares into a great pyre!")!=0 && !g_wobj[g].alive && !g_wobj[g2].alive); } }
+                      dbg_num("MD use rubles pyre=", strstr(g_msg,"The paper money flares into a great pyre!")!=0 && !g_wobj[g].alive && !g_wobj[g2].alive);
+                      dbg_num("MD use pyre burns yourself=", k>=0 && (g_dos_slips ? g_ahp[k]==30 : g_ahp[k]<30));
+                      if(k>=0){ g_atile[k]=0xffff; g_ahp[k]=0; } } } }
                   for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[a][sl]=0;
                   r=equip_ready(g_aready[a],112); if(r>=0) g_md_q[a][r]=1;
                   { int k=0; while(k<64 && r>=0 && g_aready[a][r]) { g_msg[0]=0; md_burn_tick(&w); k++; }
-                    dbg_num("MD use candle went out=", r>=0 && !g_aready[a][r] && strstr(g_msg,"lit candle went out.")!=0); }
+                    dbg_num("MD use candle went out=", r>=0 && !g_aready[a][r] && strstr(g_msg,g_dos_slips?"lit candle went out.":"The lit candle went out.")!=0); }
                   r=equip_ready(g_aready[a],118); if(r>=0) g_md_q[a][r]=1;
                   { int k=0; while(k<64 && r>=0 && g_aready[a][r]==118) { g_msg[0]=0; md_burn_tick(&w); k++; }
                     dbg_num("MD use lantern out of fuel=", r>=0 && g_aready[a][r]==117 && g_md_q[a][r]==0 && strstr(g_msg,"The lantern is out of fuel.")!=0); }

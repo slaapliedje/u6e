@@ -7,7 +7,7 @@ user's choices.
 > Provenance
 > - Derived from: reading MD's GAME.EXE. The rule specs named in each row cite the routines read.
 > - Validated by: `make check-md-use` checks each fix below.
-> - Last updated: 2026-12-13
+> - Last updated: 2026-12-15
 
 ## Fixed by the user's rule (dos-slips-intent, 2026-11-12): DOS's own slips we don't copy
 
@@ -46,6 +46,8 @@ back at each slip's site.
 | 27 | A steam jet (464) of period 0 fires 1 time in its count, one of a period above 0 every period + 1 calls | md_power.md §2g | Tests the whole quantity byte instead of its count: both jets fire every turn |
 | 28 | Dropping an unlit light (109, 111, 113, 115, 117) in a frame above 0 runs the time routine with no minutes | md_rest.md §10 | Compares the dropped thing's number, not its kind, with the unlit lights, so it almost never runs |
 | 29 | After Sherman's talk for the metal woman, the member in solo mode before it is in solo mode again | md_use.md §3ak | Puts back the solo member's slot number: when Sherman's slot came before it, the next member (or none) is put in solo mode |
+| 30 | A burning pile of rubles hurts creature kind 343 ("yourself") like the others | md_use.md §3i | Spares it: its creature lookup takes index 0, the table's first kind, for "none" |
+| 31 | A burnt-down torch, candle or candelabra says `The lit torch went out.` | md_use.md §3f | Prints `lit torch went out.`: the name with no article or capital (the lamps' line has `The`) |
 
 ## Not yet as DOS (to build)
 
