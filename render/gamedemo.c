@@ -15546,7 +15546,8 @@ static int md_level_change(world_t*w,int idx)
         for(int i=0;i<(int)g_ow.nobjs && nb<NB;i++){ wobj_t*b=&g_wobj[i];
             if(!b->alive || b->parent!=WOBJ_PARENT_NONE || b->x!=bx || b->y!=sy) continue;
             bes[nb].on=b->obj_n; bes[nb].fr=(uint8_t)se_frame(i); bes[nb].q=b->quality; bes[nb].qty=b->qty; nb++; obj_destroy(i); } }
-    if(lv0==3 && q==3 && on!=197 && !(g_cg.talk_flags[102]&0x10)) md_temps_clear();   /* (DS:0x16a3, 0x13f0: md_levels.md §8) */
+    if(lv0==3 && q==3 && on!=197 && !(g_cg.talk_flags[102]&0x10)){ md_temps_clear(); g_mdd.foes=6; }   /* Raxachk's second fight: the
+                                                    * foe count (DS:0x16a3) 6, the arrival hatches at any distance below (md_levels.md §2 step 6) */
     (void)objects_reconcile(w);
     w->level=(uint8_t)z; w->px=(uint16_t)x; w->py=(uint16_t)y;
     if(level_decode(g_savetmpl, g_savetmpl_len, w->level, 0) < 0){
@@ -27449,6 +27450,12 @@ int main(int argc, char **argv)
                   dbg_num("MD level drill goes down=", w.level==1 && w.px==195 && w.py==112 && d>=0 && se_frame(d)==3);
                   if(d>=0){ obj_destroy(d); build_blocked(); }
                   (void)se_level_go(&w,x0,y0,0,-1); }
+                { int n=0, f0=g_mdd.foes;                                        /* Raxachk's second fight (§2 step 6): the way down from his north
+                                                                                    * room hatches the six ammonoids, 3-6 tiles off, and sets the count */
+                  (void)se_level_go(&w,122,13,3,-1); g_mdd.foes=0; MDAT(122,12); (void)md_step_levels(&w);
+                  for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && actor_objn(i)==363 && g_actz[i]==3) n++;
+                  dbg_num("MD level 3 way hatches the ammonoids=", w.level==3 && w.px==118 && w.py==242 && g_mdd.foes==6 && n==6);
+                  g_mdd.foes=f0; (void)se_level_go(&w,x0,y0,0,-1); }
                 { int c; MDAT(635,498); c=persist_obj_new(410,5,635,497,3); if(c>=0) g_wobj[c].qty=7; build_blocked();   /* a loaded car into
                                                                                     * the Olympus mine (md_vehicles.md §1a: the entrance's ground reaches north) */
                   dbg_num("MD vehicle car onto the entrance=", c>=0 && md_push_check(&w,c,635,497,0)==0);

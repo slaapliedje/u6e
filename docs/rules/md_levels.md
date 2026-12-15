@@ -18,7 +18,7 @@ Implemented by: /render gamedemo.c (`md_step_levels`, `md_level_change`, `md_gat
 > - Tools        : objdump (8086), the RE workspace's mdread.py and twin.py; tools/objfind.
 > - Validated by : `make check-md-use` "MD level ..." (§7); not watched in DOS
 > - Confidence   : probable (read from the code, not watched in DOS)
-> - Last updated : 2026-12-13 (§4: the drill's head arrives in frame 3)
+> - Last updated : 2026-12-14 (§2 step 6 read: the foe count and the eggs at the way to Raxachk's second fight); 2026-12-13 (§4: the drill's head arrives in frame 3)
 
 ## 1. What changes the level (the step, 0x17ee6)
 After the leader's step, DOS goes through every object on the leader's tile, the parts of larger objects included
@@ -65,9 +65,14 @@ Then, in order:
 3. The song fades out (0x1fc44 with -1: over 60 ticks, one second).
 4. The gather (§3) in mode 0 for the mine exit (163), 2 for the chamber (197), 1 for the rest.
 5. What stands beside the way goes too (§4).
-6. On level 3, through q 3, while actor 102's talk flag 0x10 is clear: every temporary creature and object is
-   cleared (0x1caad with -1), and two counters are set (DS:0x16a3 = 6, DS:0x13f0 = 1 during the place update);
-   what they drive is not read yet (§8).
+6. On level 3, through q 3, while actor 102's talk flag 0x10 is clear (0x15eeb): every temporary creature and
+   object is cleared (0x1caad with -1), the dream's foe count (DS:0x16a3, md_dream.md §7) := 6, and DS:0x13f0 := 1
+   for step 7's place update, which then hatches every egg in the egg window at any distance (md_eggs.md §2); it
+   is cleared after (0x15f43, the same test). This is Raxachk's second fight (md_dream.md §11, event 109): event 109
+   leaves the party in his north room at (122, 13), whose ground at (122, 12) (q 3) leads down to (118, 242), the
+   ammonoids' room, and its egg at (115, 236), 3 and 6 tiles off, hatches the six ammonoids. (DOS's egg window
+   around (122, 13) spans rows 1016-1023 and 0-31 in the surface's numbering, 0x1561c, so event 109's own move
+   hatches nothing.)
 7. The party's place becomes the destination, the place update, the view worked out, the top box drawn (the sky,
    0xf39a), the time routine with 0 minutes (0x12b27), then the arrival (§3) in the gather's mode, and the
    place's song (0x1fd45).
@@ -123,11 +128,11 @@ The step's start tests the terrain under the party (0x163b2 = 0x6f: overlay 0x51
 `MD level exit up` (q 2 back to (128,141)), `MD level party came along`, `MD level solo refused` (the words),
 `MD level stairs lower half` (no move from the stairs' lower row), `MD level chamber needs power`, `MD level
 chamber` (q 3 to (314,378) with the power on), `MD level beside the hole` (an object north of the entrance goes
-down with the party).
+down with the party), `MD level 3 way hatches the ammonoids` (step 6: from (122, 12) to (118, 242), the foe count 6
+and six ammonoids).
 
 ## 8. Open
-- DS:0x16a3 (counted down in the creatures' and the hatching's code) and DS:0x13f0 (read by the place update's
-  creature pass) after the level-3 way of q 3: not read. The engine clears the temporaries only.
+Nothing (step 6's counters were read 2026-12-14).
 
 ## Status
 2026-12-11: §1-§5 built (the step, the list, the gather and the arrival with the dissolve and the chamber's flash,
