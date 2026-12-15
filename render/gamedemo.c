@@ -17077,7 +17077,8 @@ static void run_ending(world_t*w)
     int streamed=0;
     if(!g_end[7] && g_fe_have && !g_fe_res) streamed=fe_group_load((1u<<FES_END)|(1u<<FES_FSET)|(1u<<FES_SCROLL), 0);   /* 4 MB machines: load it now */
     int ok=(g_nend>=END_NSH && g_end[7] && g_end[3] && g_end[10] && g_end[11] && g_end[12] && g_nendl>=45 && g_end_pal);
-    dbg_num("END assets=", ok); dbg_num("END streamed=", streamed); dbg_num("END lines=", g_nendl);
+    if(TEST_FSIZE("ENDING.REQ")>0){ dbg_num("END assets=", ok); dbg_num("END streamed=", streamed); dbg_num("END lines=", g_nendl); }   /* (the test's lines,
+                                                                     * ending.md §6: the console draws on the screen, so not in play) */
     if(!ok){ ending_screen(w); return; }
     { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } } g_intro_mb=0;
     fe_music("BRIT");
@@ -23016,7 +23017,7 @@ static void md_ending(world_t*w)
     g_mds_tmp=(uint8_t*)plat_alloc_chip(64000); g_sef=sefe_item(4,0,&fl); g_sef_len=fl;
     if(A && g_mds_tmp && g_sef){ g_mds_mark=plat_chip_mark(); g_mds_n=0;
         music_stop_all(); md_fe_song(11);                      /* (0x5d0d: the song playing stopped, MDD_MUS item 11) */
-        int r=md_end_film(A); dbg_num("MDEND film=", r);
+        (void)md_end_film(A);
         mds_drop(); }
     plat_chip_reset(mk); g_sef=0; g_mds_tmp=0; g_mds_n=0;
     music_stop_all();                                         /* (0x5995) */

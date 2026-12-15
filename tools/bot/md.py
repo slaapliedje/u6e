@@ -4381,6 +4381,9 @@ def seg_ending(p, kw):
     if not en_canisters(p): return
     hm_ck(p, 'en_canisters')
     if not en_carnegie(p): return
+    p.g.shot('md_ending_talk.png')                                     # his last page stays up till a key: the ending after it
+    p.g.cmd('hatari-option --fast-forward off')                         # (at its own pace, for the shots)
+    p.g.cmd('hatari-event keypress 0x39'); time.sleep(2)
     for k in range(48):                                                # the ending as it plays, a shot each 5 s; About after
         p.g.shot('md_ending%02d.png' % k); time.sleep(5)
     for k in range(6): p.g.cmd('hatari-event keypress 0x39'); time.sleep(3)
