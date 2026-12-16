@@ -4503,8 +4503,16 @@ def seg_elysiumdreams(p, kw):
         st = p.g.state
         if not (st.get('scene') or st.get('cwait')): break
         p.key('space', 'the scene')
-    p.idle(); p.nav.refresh()
-    t = p.g.where(TEKAPESH)                                            # taken out to (32,32,6); the humans 42-49 back
+    t = None
+    for _ in range(30):                                                # (the scene starts when the talk has closed: a check
+        p.idle(); t = p.g.where(TEKAPESH)                              # at once found him still there, 2026-12-16; the
+        if t and t[2] == 6: break                                      # move came after)
+        st = p.g.state
+        if st.get('talk') and st.get('ask') and not st.get('cwait'): p.g.type('bye')   # (his pages end at the keyword
+                                                                        # prompt: the scene waits for the talk to close)
+        elif st.get('scene') or st.get('cwait'): p.key('space', 'the scene')
+        else: p.key('space', 'a turn for the scene')
+    p.nav.refresh()                                                    # taken out to (32,32,6); the humans 42-49 back
     p.log('  after event 10: Tekapesh %s, Lowell %s; at %s L%d' % (t, p.g.where(42), p.nav.pos(), p.g.state['L']))
     if not t or t[2] != 6: p.issue('talk', 'elysium dreams: Tekapesh not taken out after his talk (event 10 not run?)'); return
     hm_ck(p, 'ed_tekapesh')
