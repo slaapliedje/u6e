@@ -1567,7 +1567,12 @@ def get_symbol(p):
 def hm_back(p):
     """out of the mine, back through the tunnel to the colony"""
     if p.g.state['L'] == 4 and p.nav.pos()[1] > 150: get_symbol(p)
-    if p.g.state['L'] == 4 and p.nav.pos()[1] > 150 and not change_level(p, MINE_OUT, 0, 'out of the mine'): return False
+    if p.g.state['L'] == 4 and p.nav.pos()[1] > 150:
+        fl = getattr(p, 'flee', False); p.flee = True                   # on the way out wounds don't stop the walk: the tent is refused
+        try: ok = change_level(p, MINE_OUT, 0, 'out of the mine')       # in the mine (its rockworms), outside it is not (2026-12-15)
+        finally: p.flee = fl
+        if not ok: return False
+        p.rest_if_hurt()
     x, y = p.nav.pos()
     if p.g.state['L'] == 0 and 567 <= x <= 680 and 375 <= y <= 512 and not change_level(p, ISLAND_STAIRS, 4, 'down off the island'): return False
     if p.g.state['L'] == 4 and p.nav.pos()[1] < 150 and not change_level(p, TUNNEL_EAST, 0, 'up into the colony'): return False
