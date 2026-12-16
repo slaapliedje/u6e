@@ -599,6 +599,10 @@ def retried(p, name, fn, tries=4, expect=()):
             danger = e; held.append(('route', 'NavError: %s' % e))
         finally: p.issue = real
         lost = ids - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0} - set(expect)   # (a death the story makes)
+        if any(k == 'death' for k, _ in held): lost |= {1}                 # the Avatar's death: everyone wakes restored in Intanya's
+        lost |= {i for i in ids - set(expect) for k, d in held if k == 'combat' and 'party member %d died' % i in d}   # hut,
+                                                                           # so the party looks whole: a reload all the same (the
+                                                                           # drones killed them all on the way back to Sysskarr, 2026-12-15)
         if danger and t == tries - 1: raise danger
         if (not lost and not danger) or t == tries - 1: break
         p.log('  %s try %d lost %s (%s): back to the save' % (name, t + 1, sorted(lost) or 'none (in danger)', '; '.join(d for _, d in held)[-200:]))
