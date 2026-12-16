@@ -4042,7 +4042,7 @@ def seg_argyre(p, kw):
     the pigment in the pumping station's sprayer, Chsheket under it, its panel U)sed"""
     if treated(p): p.log('  Chsheket is treated already'); return
     for step in (ar_berries, ar_dye, ar_spray):
-        if not step(p): return
+        if not step(p): p.issue('route', 'argyre: %s did not finish, at L%d %s' % (step.__name__, p.g.state['L'], p.nav.pos())); return
     p.log('  Chsheket is treated')
 
 def ed_clemens(p):

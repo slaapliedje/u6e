@@ -17157,6 +17157,8 @@ static long g_bot_nf;                    /* NF_STDERR id, 0 = console (Cconws) *
 static void bot_flush(int n){ g_bot_ln[n++]='\r'; g_bot_ln[n++]='\n'; g_bot_ln[n]=0;
     if(g_bot_nf) bot_nf_call(g_bot_nf, g_bot_ln); else Cconws(g_bot_ln); }
 static int bot_is_busy(void){ return (g_resting && g_mantra!=6 && g_mantra!=8) || g_gw || g_travel_active; }   /* (a dream holds the night for its answer: not busy) */
+static int md_nearest_foe(int v);
+static int md_bot_foe(int i){ int f; if(!IS_MD||i<2||member(i)||!wt_is_combat(npc_live_worktype(i))) return 0; f=md_nearest_foe(i); return f>=0&&member(f); }   /* MD: one in a fight whose foe is a member */
 static void bot_report(const world_t*w)
 {
     int n=bot_put(0,"@S"); int day,mon,yr; cur_date(w,&day,&mon,&yr);
@@ -17175,7 +17177,7 @@ static void bot_report(const world_t*w)
     n=bot_kv(n,"peer",g_peer_on); n=bot_kv(n,"more",g_msg_more); n=bot_kv(n,"cwait",(g_talking||g_mantra==6||g_mantra==8)?talk_waiting():0); n=bot_kv(n,"combat",g_combat_mode); n=bot_kv(n,"veh",g_veh_kind);
     n=bot_kv(n,"over",g_game_over); if(g_scene) n=bot_kv(n,"scene",g_scene); if(HAS_MD && g_md_turn) n=bot_kv(n,"mturn",g_md_turn);   /* (MD: the dream's turn, md_dream.md §4c) */   /* (only while one plays: the line has a fixed length) */ n=bot_kv(n,"gold",gold_total()); n=bot_kv(n,"karma",g_cg.karma); n=bot_kv(n,"rest",g_rest_stage);
     n=bot_put(n," askc="); n=bot_put(n,(g_await_input&&g_cv.askc[0])?g_cv.askc:"-"); n=bot_kv(n,"num",g_await_input&&g_cv.input_num);
-    { int foes=0; for(int i=2;i<U6_MAX_ACTORS;i++){ int ax,ay; if(!actor_pos(i,&ax,&ay)||!g_ahp[i]||!actor_hostile(i)) continue;
+    { int foes=0; for(int i=2;i<U6_MAX_ACTORS;i++){ int ax,ay; if(!actor_pos(i,&ax,&ay)||!g_ahp[i]||!(actor_hostile(i)||md_bot_foe(i))) continue;
           int dx=ax-(int)w->px, dy=ay-(int)w->py; if(dx<0)dx=-dx; if(dy<0)dy=-dy; if(dx<=8&&dy<=8) foes++; }
       n=bot_kv(n,"foes",foes); }
     n=bot_put(n," party=");
@@ -17199,7 +17201,6 @@ static void bot_trace(const world_t*w)
     int n=bot_put(0,"@M"); n=bot_kv(n,"min",clock_minutes(w)); n=bot_kv(n,"rest",g_resting); n=bot_kv(n,"hp1",g_ahp[1]); n=bot_kv(n,"sleep1",g_asleep[1]); n=bot_kv(n,"X",(long)w->px); n=bot_kv(n,"Y",(long)w->py);
     if(g_resting&&g_rest_fire>=0) { n=bot_kv(n,"fx",g_wobj[g_rest_fire].x); n=bot_kv(n,"fy",g_wobj[g_rest_fire].y); }
     n=bot_kv(n,"party",hp); n=bot_put(n," msg="); n=bot_put(n,g_msg); bot_flush(n); }
-static int md_nearest_foe(int v);
 /* F2: every actor on this level  "@A id x y hp max tile hostile wt" (wt = the live worktype) */
 static void bot_dump_actors(const world_t*w)
 {
@@ -17207,7 +17208,7 @@ static void bot_dump_actors(const world_t*w)
         int n=bot_put(0,"@A"); n=bot_kv(n,"id",actor_real(i)); n=bot_kv(n,"x",ax); n=bot_kv(n,"y",ay);
         n=bot_kv(n,"hp",g_ahp[i]); n=bot_kv(n,"max",g_amaxhp[i]); n=bot_kv(n,"tile",g_atile[i]);
         n=bot_kv(n,"hostile",actor_hostile(i)); n=bot_kv(n,"wt",i>1?npc_live_worktype(i):0);
-        if(IS_MD && i>1 && !member(i) && wt_is_combat(npc_live_worktype(i))){ int f=md_nearest_foe(i); n=bot_kv(n,"foe",f>=0 && member(f)); }   /* (a neutral beast's foe is anyone not neutral, md_ai.md §2: the party too, though not "hostile") */
+        if(IS_MD && i>1 && !member(i) && wt_is_combat(npc_live_worktype(i))) n=bot_kv(n,"foe",md_bot_foe(i));   /* (a neutral beast's foe is anyone not neutral, md_ai.md §2: the party too, though not "hostile") */
         if(g_gl->ol_talk && i>1 && member(i)){ n=bot_kv(n,"wn",wt_now(i)); n=bot_kv(n,"sl",g_asleep[i]); n=bot_kv(n,"pa",g_paralyze[i]); n=bot_kv(n,"z",g_actz[i]); }   /* SE/MD members: what followers_walk asks */
         else if(g_gl->ol_talk && i>1){ n=bot_kv(n,"sl",g_asleep[i]); n=bot_kv(n,"on",actor_objn(i)); }   /* SE/MD others: asleep (a beast the spear of Shamap felled), and its kind */
         bot_flush(n); }
