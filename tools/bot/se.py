@@ -496,8 +496,14 @@ def cut_cloth(p):
     """the cloth (180) into strips with a loose knife: the knives (44), the obsidian knife (25) or the scissors (52), whichever
     is loose (se_use.md §5f; 2026-12-16: Jimmy had readied the knives, and the one picked up by plate 13 was obsidian)"""
     for k in (44, 25, 52):
-        if not count(p, 180): return
+        if not count(p, 180): break
         if count(p, k): use_on_pack(p, k, 180, 'the knife (%d) on the cloth' % k)
+    if not count(p, 134):                                               # the strips go to the knife's holder only if the cloth
+        x, y = p.nav.pos()                                              # was in its pack, else onto the holder's tile (§5f table)
+        for o in [o for o in p.g.objects()[0] if o['obj'] == 134 and max(abs(o['x'] - x), abs(o['y'] - y)) <= 3]:
+            try: get_at(p, o['x'], o['y'], 134)
+            except NavError as e: p.log('  the strips at (%d,%d): %s' % (o['x'], o['y'], e))
+        p.log('  cloth strips %d' % count(p, 134))
 
 def use_on_pack(p, tool, obj_n, what):
     """U)se a carried tool that asks 'On ' (se_use.md §5), the answer a thing in the pack"""
@@ -532,11 +538,18 @@ def tar_strips(p):
         px, py = p.nav.pos()
         if (x - px, y - py) in VDIR: break
     else: p.issue('route', 'no tar pit reached'); return False
+    to_top(p)                                             # (the pit asks for the member in the panel: the strips' holder)
     st = p.act('u', VDIR[(x - px, y - py)], 'the tar pit')
     if asks_on(st):
         rows = rows_of(p, 134, inside=0)
         st = p.display_pick(rows[0]) if rows else st
     p.log('  tar: %r' % st['msg'][-80:]); to_top(p)
+    if not count(p, 191):                                 # tarred strips not the panel member's go where the strips were:
+        x, y = p.nav.pos()                                # on the ground (§5v; 2026-12-16: 10 strips, none in a pack)
+        for o in [o for o in p.g.objects()[0] if o['obj'] == 191 and max(abs(o['x'] - x), abs(o['y'] - y)) <= 3]:
+            try: get_at(p, o['x'], o['y'], 191)
+            except NavError as e: p.log('  the tarred strips at (%d,%d): %s' % (o['x'], o['y'], e))
+        p.log('  tarred strips %d' % count(p, 191))
     return True
 
 def seg_grenades(p, kw):

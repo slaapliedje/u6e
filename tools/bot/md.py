@@ -909,12 +909,18 @@ WRENCH, DRILL, DRILL_CART, DRILL_HEAD, CAVE_IN = 135, 440, 439, 441, 213
 SYRTIS = (199, 468)                     # outside the Syrtis Major mine: Yellin by the shack, the drill (194,470) and cart (194,468)
 SYRTIS_EXIT = (195, 113)                # the mine's way up (163, level 1) to (203,466)
 
-def wake_up(p, why):
-    """someone asleep (no response to T)alk): the night rested away (the tent, md_rest), then turns to 08:05"""
+def asleep(p, aid):
+    a = p.actor(aid)
+    return bool(a) and (bool(a.get('sl')) or a.get('wt') in (0x07, 0x91))   # (MD's sleep: no answer, converse.md "Talking in MD" 5)
+
+def wake_up(p, why, aid=None):
+    """someone asleep (no response to T)alk): the night rested away (the tent, md_rest), then turns until aid is awake
+    (or 08:05)"""
     h = p.g.state['min'] // 60
     if h >= 20 or h < 6: md_rest(p, 1.0, why + ': the night', force=True)
-    for _ in range(400):
-        if 8 * 60 + 5 <= p.g.state['min'] < 20 * 60: break
+    for i in range(2000):                                               # (400 turns ended at 04:50, 2026-12-16)
+        if aid is not None and i % 10 == 0 and not asleep(p, aid): break
+        if aid is None and 8 * 60 + 5 <= p.g.state['min'] < 20 * 60: break
         if p.g.state.get('foes'): p.fight()
         p.key('space', why + ': waiting for the morning')
     p.idle()
@@ -3138,6 +3144,23 @@ class off_cars:
         self.p.nav.avoid |= self.add; return self
     def __exit__(self, *a): self.p.nav.avoid -= self.add
 
+def place_member(p, slot, tiles):
+    """the member in party slot `slot` alone walked onto the first of tiles it reaches, then the mode as it was"""
+    prev = getattr(p, 'solo', False) and getattr(p, 'solo_key', None)
+    st = p.key(str(slot), 'one alone to its place')
+    if 'Solo' not in st['msg'][-30:]: p.log('  place: no solo for %d: %r' % (slot, st['msg'][-30:])); return False
+    ok = False
+    try:
+        for t in tiles:
+            try: p.walk(*t); p.idle()
+            except NavError: continue
+            if p.nav.pos() == t: ok = True; break
+        p.log('  place: the one in slot %d at %s' % (slot, p.nav.pos()))
+    finally:
+        st = p.key(prev or '0', 'the mode as it was'); p.idle(); p.nav.refresh()
+        p.solo = bool(prev) and 'Solo' in st['msg'][-30:]
+    return ok
+
 def step_aside(p, slot, at, dv):
     """the member in party slot `slot`, standing at `at` in the car's way (dv its direction), alone walked two tiles off the
     track to a side, then the mode as it was (the Avatar alone, or party mode); True if it moved"""
@@ -3634,11 +3657,10 @@ def iron_yard(p):
         p.log('  the ore car at %s' % (r,))
     p.log('  the ore car: %s' % (ore_car(p),))
     for _ in range(2):
-        a = p.actor(CARNEGIE)
-        if a and a.get('wt') == 0x07: wake_up(p, 'Carnegie asleep')     # (MD's sleep: no answer, converse.md "Talking in MD" 5)
+        if asleep(p, CARNEGIE): wake_up(p, 'Carnegie asleep', CARNEGIE)   # (the ore came at 22:00 on a run from a new game, 2026-12-16)
         out = p.talk_to(CARNEGIE, ['ore', 'iron', 'ball'], 'Carnegie'); p.log('  Carnegie: %s' % [(k, t[-100:]) for k, t in (out or [])])
         if out is not None or 'no response' not in p.g.state['msg'].lower(): break
-        wake_up(p, 'Carnegie asleep')                                   # (the ore came at 22:00 on a run from a new game, 2026-12-16)
+        wake_up(p, 'Carnegie asleep', CARNEGIE)
     if not flag(p, CARNEGIE, ORE_CAME): p.issue('flag', 'iron: Carnegie has no ore (flag 58 0x04); the car %s' % (ore_car(p),)); return
     if far_members(p, 8): exit_fetch(p, (179, 226))
     hm_ck(p, 'ir_done'); p.log('  the ore came: Carnegie has his iron')
@@ -3829,6 +3851,12 @@ def gun_board(p):
         if p.nav.pos() != spot:
             try: p.nav.refresh(); p.walk(*spot); p.idle()
             except NavError as e: p.log('  aboard the gun barge: no way to %s: %s' % (spot, e))
+        elif k >= 4:                                                   # a follower beside the leader stays put (2026-12-16:
+            slots = [m['id'] for m in p.g.state['party']]              # Chsheket on the bank by the deck): each walked aboard
+            for aid, _, _ in off:
+                taken = {(a['x'], a['y']) for a in p.g.actors()}
+                free = sorted((t for t in hull if t not in taken and p.nav.cost(*t) is not None), key=lambda t: cheb(t, spot))
+                place_member(p, slots.index(aid) + 1, free)
         else: p.key('space', 'wait for %s to come aboard' % off); p.idle()
     p.issue('route', 'theft: not all aboard the gun barge: %s' % off); return False
 
@@ -3875,6 +3903,17 @@ def th_aboard(p):
     p.nav.refresh()
     return gun_board(p)
 
+def clear_cannon(p, cn):
+    """a member standing on the gun barge's cannon walked to another deck tile (the cannon's U)se and On take whoever stands
+    on it first)"""
+    t = (cn['x'], cn['y']); slots = [m['id'] for m in p.g.state['party']]
+    for a in p.g.actors():
+        if (a['x'], a['y']) != t or a['id'] not in slots or a['id'] == 1: continue
+        taken = {(b['x'], b['y']) for b in p.g.actors()}; c = barge_ctl(p)
+        free = sorted((h for h in gun_hull(p) if h not in taken and h != t and (not c or h != (c[0], c[1] + 1))
+                       and p.nav.cost(*h) is not None), key=lambda h: -cheb(h, t))
+        place_member(p, slots.index(a['id']) + 1, free)
+
 def th_gate(p):
     """the steel balls On the cannon (rule 41), the gun barge down the canals to Argyre's east gate, the cannon fired
     (rule 25) until `Kaboom!` (actor 65's flag 0x04)"""
@@ -3887,7 +3926,10 @@ def th_gate(p):
         if not cn.get('q'):
             rows = [r for r in pack_rows(p, BALLS) if not r.get('in', 0)]
             if not rows: p.issue('item', 'theft: no cannonballs carried'); return
-            use_on(p, rows[0], cn['x'], cn['y'], 'the cannonballs on the cannon')
+            clear_cannon(p, cn)                                        # (one standing on it takes the On: 'has no effect on a metal
+            use_on(p, rows[0], cn['x'], cn['y'], 'the cannonballs on the cannon')   # woman.', 2026-12-16)
+            cn = next((o for o in p.g.objects()[0] if o['obj'] == CANNON and (o['x'], o['y']) in gun_hull(p)), cn)
+            if not cn.get('q'): p.issue('use', 'theft: the cannon not loaded: %r' % p.g.state['msg'][-60:]); return
             gun_board(p)
         for _ in range(6):
             if barge_ctl(p) == GUN_AT: break
@@ -3906,12 +3948,14 @@ def th_gate(p):
                 except NavError as e: p.log('  to the cannon: %s' % e)
                 px, py = p.nav.pos(); d = VDIR.get((cn['x'] - px, cn['y'] - py))
             if not d: p.issue('route', 'theft: not beside the cannon at %s' % (p.nav.pos(),)); return
+            clear_cannon(p, cn)
             p.log('  before the shot: the cannon %s frame %s q %s; the gate %s; in the line %s' % ((cn['x'], cn['y']), cn.get('fr'), cn.get('q'),
                   sorted((o['x'], o['y'], o.get('fr')) for o in p.g.objects()[0] if o['obj'] == 173 and cheb((o['x'], o['y']), GATE_AT) <= 3),
                   sorted((a['id'], a['x'], a['y'], a.get('hp')) for a in p.g.actors() if cheb((a['x'], a['y']), (cn['x'] - 4, cn['y'])) <= 4)))
             st = p.act('u', d, 'fire the cannon'); p.log('  the cannon: %r' % st['msg'][-120:]); p.idle()
             if flag(p, 65, 0x04): break
         if not flag(p, 65, 0x04): p.issue('use', 'theft: the gate stands (flag 65 0x04 unset)'); return
+        p.idle(); p.nav.refresh()                                       # (the deck's tiles where it lay were water in the old map)
         hm_ck(p, 'th_done'); p.log('  the gate of Argyre is down')
     finally: p.barge_q = None
 
