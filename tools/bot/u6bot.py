@@ -164,7 +164,10 @@ class Game:
         raise TimeoutError('dump %s: no %r' % (key, end))
 
     def actors(self):
-        self.dump('f2', '@A end'); return [kv(l) for l in self.got if l.startswith('@A ') and l != '@A end']
+        self.dump('f2', '@A end'); out = [kv(l) for l in self.got if l.startswith('@A ') and l != '@A end']
+        for a in out:                                        # MD: a neutral beast whose foe is a member strikes the party though
+            if a.get('foe'): a['hostile'] = 1                # not "hostile" (md_ai.md §2): a foe here (bushalos killed the party
+        return out                                           # walking among them, 2026-12-16)
 
     def flags(self):
         """SE/MD talk flags from the F2 dump: {id: (flags 0-7, flags 8-15)} for every actor with one set"""
