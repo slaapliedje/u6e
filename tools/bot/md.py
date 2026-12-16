@@ -4258,7 +4258,18 @@ def ad_coward(p):
     if not dream_tp(p, *NOSFENTOR_TP, 'to the desert'): return False
     return ad_box(p) == 'desert' or p.issue('route', 'argyre dream: not in the desert (%s)' % (p.nav.pos(),))
 
-def ad_desert(p, loops=16):
+def ad_desert(p, tries=3):
+    """the desert crossing, again from Nosfentor when the dream self dies on the way (it wakes at his room's respawn,
+    (106,44): 2026-12-16, 3 hit points left, the walk stopped to strike at the maw by the teleporter)"""
+    for t in range(tries):
+        if ad_box(p) == 'coward':
+            if t: p.log('  back at Nosfentor (%s, hp %s): his test again' % (p.nav.pos(), dream_hp(p)))
+            if not ad_coward(p): return False
+        if ad_desert_once(p): return True
+        if ad_box(p) != 'coward': return False
+    p.issue('route', 'argyre dream: the desert not crossed in %d tries' % tries); return False
+
+def ad_desert_once(p, loops=16):
     """the desert x 82-84 wraps: the teleporters (0xa5) at y 24 send a walker north back to y 41, unless the dream self
     has 4 hit points or fewer (md_levels.md §6); its traps (463, rows 27 and 36) take 1 to (hit points - 2) a step
     (md_combat.md §6). So: north again and again till the loop lets the party through, then on to the teleporter (83,13)
@@ -4276,8 +4287,10 @@ def ad_desert(p, loops=16):
         if ad_box(p) != 'desert': break
     if ad_box(p) != 'desert' or p.nav.pos()[1] > 24:
         p.issue('route', 'argyre dream: the desert never let the party north (%s, hp %s)' % (p.nav.pos(), dream_hp(p))); return False
-    if not dream_tp(p, *RAX_TP, 'past the maw'): return False
+    try: moved = dream_tp(p, *RAX_TP, 'past the maw', sneak=True)    # (on 4 hit points or fewer: never stop to strike)
+    except NavError as e: p.log('  past the maw: %s' % e); moved = False
     p.log('  through: %s, hp %s, area %s' % (p.nav.pos(), dream_hp(p), ad_box(p)))
+    if ad_box(p) == 'coward': return False
     return ad_box(p) == 'rax' or p.issue('route', 'argyre dream: not in Raxachk\'s hall (%s)' % (p.nav.pos(),))
 
 def seg_argyretrip(p, kw):
@@ -4349,17 +4362,19 @@ def ra_grab(p, at, obj_n, what):
     dreamstuff (rule 53), G)et the thing, ready it"""
     if not count(p, obj_n, own=1):
         goal = {(at[0] + dx, at[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy}
-        for _ in range(8):
+        for _ in range(16):
             x, y = p.nav.pos()
             if (x, y) in goal: break
             path = p.nav.route(x, y, {t for t in goal if p.nav.cost(*t) is not None}, limit=4000)
             step = (path[0][0] - x, path[0][1] - y) if path else None
             p.key(VDIR[step] if step in VDIR else 'space', 'toward the %s' % what); p.nav.refresh()
         x, y = p.nav.pos(); d = VDIR.get((at[0] - x, at[1] - y))
-        if not d: return p.issue('route', 'raxachk: not beside the %s\'s dreamstuff %s (at %s)' % (what, at, (x, y)))
-        if not on_tile(p, *at, obj_n): st = p.act('u', d, 'the dreamstuff'); p.log('  the %s: %r' % (what, st['msg'][-60:]))
+        if not d: p.log('  not beside the %s\'s dreamstuff %s (at %s): the fight without it' % (what, at, (x, y))); return False
+        if not on_tile(p, *at, obj_n):                                 # (its dreamstuff is used once: after a fall the thing is gone
+            if not on_tile(p, *at, 331): p.log('  the %s\'s dreamstuff %s is used up: the fight without it' % (what, at)); return False
+            st = p.act('u', d, 'the dreamstuff'); p.log('  the %s: %r' % (what, st['msg'][-60:]))   # with the dream self's pack)
         st = p.act('g', d, 'get the %s' % what); p.log('  get the %s: %r' % (what, st['msg'][-60:]))
-        if not count(p, obj_n, own=1): return p.issue('item', 'raxachk: no %s from the dreamstuff %s' % (what, at))
+        if not count(p, obj_n, own=1): p.log('  no %s from the dreamstuff %s: the fight without it' % (what, at)); return False
     p.g.objects()
     if not any(r['obj'] == obj_n for r in p.g.ready): ready(p, obj_n, 1)
     return True
