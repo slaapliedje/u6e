@@ -909,6 +909,16 @@ WRENCH, DRILL, DRILL_CART, DRILL_HEAD, CAVE_IN = 135, 440, 439, 441, 213
 SYRTIS = (199, 468)                     # outside the Syrtis Major mine: Yellin by the shack, the drill (194,470) and cart (194,468)
 SYRTIS_EXIT = (195, 113)                # the mine's way up (163, level 1) to (203,466)
 
+def wake_up(p, why):
+    """someone asleep (no response to T)alk): the night rested away (the tent, md_rest), then turns to 08:05"""
+    h = p.g.state['min'] // 60
+    if h >= 20 or h < 6: md_rest(p, 1.0, why + ': the night', force=True)
+    for _ in range(400):
+        if 8 * 60 + 5 <= p.g.state['min'] < 20 * 60: break
+        if p.g.state.get('foes'): p.fight()
+        p.key('space', why + ': waiting for the morning')
+    p.idle()
+
 def fresh_day(p, why, by=12):
     """a long surface walk starts in the morning: after `by` o'clock, turns pass to 17:00 and the tent is pitched for
     the night (morning); the cold and the dark (cacti unseen till beside them) are the night's"""
@@ -3119,12 +3129,35 @@ def ore_car(p):
 
 class off_cars:
     """walks kept off the rail cars in view (one walked into is pushed: md_vehicles.md §1): their tiles in the nav's
-    avoid set while the block runs"""
+    avoid set while the block runs; and the drill's pieces (2026-12-16: a walk back to the car pushed the drill's head
+    off the vein, and its U)se found nothing)"""
     def __init__(self, p): self.p = p
     def __enter__(self):
         lv = self.p.g.state['L']; self.add = {(lv, c[0], c[1]) for c in cars(self.p)} - self.p.nav.avoid
+        self.add |= {(lv, o['x'], o['y']) for o in self.p.g.objects()[0] if o['obj'] in (DRILL, DRILL_CART, DRILL_HEAD)} - self.p.nav.avoid
         self.p.nav.avoid |= self.add; return self
     def __exit__(self, *a): self.p.nav.avoid -= self.add
+
+def step_aside(p, slot, at, dv):
+    """the member in party slot `slot`, standing at `at` in the car's way (dv its direction), alone walked two tiles off the
+    track to a side, then the mode as it was (the Avatar alone, or party mode); True if it moved"""
+    prev = getattr(p, 'solo', False) and getattr(p, 'solo_key', None)
+    st = p.key(str(slot), 'the one in the way alone')
+    if 'Solo' not in st['msg'][-30:]: p.log('  aside: no solo for %d: %r' % (slot, st['msg'][-30:])); return False
+    moved = False
+    try:
+        for side in ((dv[1] * 2, dv[0] * 2), (-dv[1] * 2, -dv[0] * 2), (dv[1], dv[0]), (-dv[1], -dv[0])):
+            t = (at[0] + side[0], at[1] + side[1])
+            if p.nav.cost(*t) is None: continue
+            try:
+                with off_cars(p): p.walk(*t); p.idle()
+            except NavError: continue
+            moved = p.nav.pos() != at; break
+        p.log('  aside: the one in slot %d at %s' % (slot, p.nav.pos()))
+    finally:
+        st = p.key(prev or '0', 'the mode as it was'); p.idle(); p.nav.refresh()
+        p.solo = bool(prev) and 'Solo' in st['msg'][-30:]
+    return moved
 
 def push_car(p, at, d, n, what):
     """the leader, behind the car at `at`, walks into it n times (the walking push: md_vehicles.md §1 decides each step);
@@ -3136,12 +3169,15 @@ def push_car(p, at, d, n, what):
             with off_cars(p): p.walk(*behind); p.idle()
         except NavError as e: p.log('  %s: no way behind the car at %s: %s' % (what, at, e)); return None
         if p.nav.pos() != behind: p.log('  %s: not behind the car at %s (at %s)' % (what, at, p.nav.pos())); return None
-    k = waits = 0
+    k = waits = 0; moved = False
     while k < n:
         st = p.key(d, 'push the car'); p.idle()
         if p.g.state['L'] != lv: p.log('  %s: L%d at %s after %d pushes' % (what, p.g.state['L'], p.nav.pos(), k + 1)); return 'level'
         if car_on(p, (x + dx, y + dy)): x, y = x + dx, y + dy; k += 1; waits = 0; continue
         ahead = (x + dx, y + dy); who = [a['id'] for a in p.g.actors() if (a['x'], a['y']) == ahead]
+        ids = [m['id'] for m in p.g.state['party']]
+        if who and waits == 2 and who[0] in ids and who[0] != 1 and not moved:   # a member stays where it is, beside the leader
+            moved = step_aside(p, ids.index(who[0]) + 1, ahead, (dx, dy)); waits += 1; continue   # (Olympus, 2026-12-16)
         if who and waits < 4: waits += 1; p.key('space', 'wait: %s ahead of the car' % who); p.idle(); continue
         p.log('  %s: the car stays at %s after %d pushes (%r); ahead %s: %s, people %s' % (what, (x, y), k, st['msg'][-50:], ahead,
               [(o['obj'], o['fr']) for o in p.g.objects()[0] if (o['x'], o['y']) == ahead], who))
@@ -3469,6 +3505,8 @@ def iron_steps(p):
             if stage == 'aboard-full' and c and cheb(c, SYRTIS_DOCK) <= 3: voyage_prep(p, 'to Olympus')
             if not cargo_sail(p, OLYMPUS_DOCK if stage == 'aboard-full' else SYRTIS_DOCK, 'the cargo barge'): return
             hm_ck(p, 'ir_olympus' if stage == 'aboard-full' else 'ir_syrtis')
+            p.idle(); p.nav.refresh()                                  # (the hull's tiles where it lay are water in the old map:
+                                                                       # "no route" off the deck, 2026-12-16)
             if stage == 'aboard':
                 if not walk_to(p, SYRTIS_DOCK[0] + 1, SYRTIS_DOCK[1] - 3, 'off the barge'): return
             else:                                                      # straight down into the mine: no camp out here in the
@@ -3513,11 +3551,23 @@ def iron_mine(p):
     full = ore_car(p)
     if not full or full[4] < 7:
         car = full or next((c for c in cars(p) if c[0] == 195 and 99 <= c[1] <= 113), None) or car_on(p, ORE_CAR)
+        if not car:                                                    # (a checkpoint taken at the park: the hall out of view)
+            try:
+                with off_cars(p): p.walk(197, 105, near=2); p.idle()
+            except NavError as e: p.log('  no way to the hall: %s' % e)
+            car = next((c for c in cars(p) if c[0] == 195 and 99 <= c[1] <= 113), None) or car_on(p, ORE_CAR)
         if not car: p.issue('route', 'iron: no car in the Syrtis hall: %s' % cars(p)); return False
         p.log('  the car %s; the drill %s' % (car, drill_at(p)))
         if not getattr(p, 'solo', False):
             if not walk_to(p, *MINE_PARK, 'the party aside'): return False
-            se.gather(p); alone(p, True, 'the Avatar alone')
+            se.gather(p)
+            on_track = lambda: [a['id'] for a in p.g.actors() if a['id'] != 1 and a['id'] in {m['id'] for m in p.g.state['party']}
+                                and a['x'] == 195 and 100 <= a['y'] <= 113]
+            for _ in range(8):                                         # (a follower still on the way up x 195 stays there in
+                if not on_track(): break                               # solo mode, in the car's way: 2026-12-16)
+                p.key('space', 'the party closes up')
+            if on_track(): p.log('  still on the track: %s' % on_track())
+            alone(p, True, 'the Avatar alone')
         if not ore_drill_ready(p): return False
         hm_ck(p, 'ir_vein')
         car0 = car
@@ -3555,6 +3605,9 @@ def iron_mine(p):
         if not turntable(p, SYRTIS_SWITCH, 1, 'the turntable north-south'): p.issue('use', 'iron: the turntable did not turn back'); return False
         car = ore_car(p)
     if getattr(p, 'solo', False): alone(p, False, 'party mode: all up together')
+    if getattr(p, 'solo', False):                                      # 'Not everyone is here.': the others at the park, out of
+        se.fetch(p, p.walk, r=4)                                       # reach of party mode (2026-12-16); each walked over
+        p.solo = 'Party' not in p.g.state['msg'][-30:] and bool(far_members(p, 8))
     r = push_car(p, car[:2], 'down', 20, 'the ore out of the mine')
     if r != 'level': p.issue('route', 'iron: the ore car not up out of the mine (%s)' % (r,)); return False
     return True
@@ -3580,7 +3633,12 @@ def iron_yard(p):
         r = push_car(p, car[:2], 'left', car[0] - YARD_CAR[0], 'the ore into Carnegie\'s box')
         p.log('  the ore car at %s' % (r,))
     p.log('  the ore car: %s' % (ore_car(p),))
-    out = p.talk_to(CARNEGIE, ['ore', 'iron', 'ball'], 'Carnegie'); p.log('  Carnegie: %s' % [(k, t[-100:]) for k, t in (out or [])])
+    for _ in range(2):
+        a = p.actor(CARNEGIE)
+        if a and a.get('wt') == 0x07: wake_up(p, 'Carnegie asleep')     # (MD's sleep: no answer, converse.md "Talking in MD" 5)
+        out = p.talk_to(CARNEGIE, ['ore', 'iron', 'ball'], 'Carnegie'); p.log('  Carnegie: %s' % [(k, t[-100:]) for k, t in (out or [])])
+        if out is not None or 'no response' not in p.g.state['msg'].lower(): break
+        wake_up(p, 'Carnegie asleep')                                   # (the ore came at 22:00 on a run from a new game, 2026-12-16)
     if not flag(p, CARNEGIE, ORE_CAME): p.issue('flag', 'iron: Carnegie has no ore (flag 58 0x04); the car %s' % (ore_car(p),)); return
     if far_members(p, 8): exit_fetch(p, (179, 226))
     hm_ck(p, 'ir_done'); p.log('  the ore came: Carnegie has his iron')

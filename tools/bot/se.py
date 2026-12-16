@@ -43,8 +43,13 @@ def checkpoint(p, hd, out, name):
     p.idle()
     for t in range(3):
         peace(p)                                        # (each try: a foe's blow while waiting puts it back on)
+        solo = getattr(p, 'solo', False) and getattr(p, 'solo_key', None)
         _checkpoint(p, hd, out, name); msg = p.g.state['msg']
-        if 'saved' in msg.lower(): return True
+        if 'saved' in msg.lower():
+            if solo:                                                    # the save ends solo mode (do_save): the one alone again
+                st = p.key(solo, 'alone again after the save')          # (2026-12-16: the party followed the Avatar to the
+                p.log('  alone again after the save: %r' % st['msg'][-30:])   # Syrtis car and stood in its way)
+            return True
         if 'Solo' in msg: p.key('0', 'party mode')
         p.idle(); p.key('space', 'settle')
     p.issue('save', 'checkpoint %s never saved: %r' % (name, p.g.state['msg'][-40:])); return False
@@ -487,6 +492,13 @@ def put_in(p, obj_n, cont_n, what):
 
 def asks_on(st): return st.get('verb') == 'X' or st['msg'].rstrip().endswith('On')     # SE's "On " (se_use.md §5): verb X armed
 
+def cut_cloth(p):
+    """the cloth (180) into strips with a loose knife: the knives (44), the obsidian knife (25) or the scissors (52), whichever
+    is loose (se_use.md §5f; 2026-12-16: Jimmy had readied the knives, and the one picked up by plate 13 was obsidian)"""
+    for k in (44, 25, 52):
+        if not count(p, 180): return
+        if count(p, k): use_on_pack(p, k, 180, 'the knife (%d) on the cloth' % k)
+
 def use_on_pack(p, tool, obj_n, what):
     """U)se a carried tool that asks 'On ' (se_use.md §5), the answer a thing in the pack"""
     to_top(p)
@@ -544,7 +556,7 @@ def seg_grenades(p, kw):
         while rows_of(p, 97, inside=0) and drop_here(p, 97): pass       # the empty jars and the mortar stay at the lab
         drop_here(p, 59)
     if count(p, 180) and not count(p, 134):
-        use_on_pack(p, 44, 180, 'the knife on the cloth')
+        cut_cloth(p)
     if count(p, 134) and not tar_strips(p): return
     p.log('  tarred strips %d, gunpowder %d' % (count(p, 191), count(p, 204)))
     if count(p, 191) < 3: p.issue('route', 'only %d tarred strips' % count(p, 191))
@@ -2522,14 +2534,14 @@ def supply_core(p):
         if any(m['hp'] < 0.9 * m['max'] for m in p.g.state['party']): raise NavError('not healed: %s' % hp())
     retried(p, 'intanya', healed, tries=3)
     p.log('  party: %s' % hp())
-    if count(p, TORCH) < 4 and not count(p, 180) and count(p, 134) < 4:
-        gather(p); via_hub(p, 13)
+    if count(p, TORCH) < 4 and not count(p, 180) and count(p, 134) < 4:   # (not for food alone: three tries by the hub lost
+        gather(p); via_hub(p, 13)                                       # members to its drones, 2026-12-16; the pinde heal)
         for at in PLATE13_CLOTH:
             try:
                 if get_at(p, at[0], at[1], 180, tries=4): break             # (at (556,314) a digging stick and a 131 lie on it)
             except NavError as e: p.log('  cloth at %s: %s' % (at, e))
         if food() < 12: provision(p, PLATE13_FOOD, want=12, r=16)
-    if count(p, 180): use_on_pack(p, 44, 180, 'the knife on the cloth')
+    cut_cloth(p)
     if count(p, 134): gather(p); tar_strips(p)
     tree_torches(p, TAR_TREE, 4)
     p.log('  supply: torches %d, tarred %d, pinde %d, food %d' % (count(p, TORCH), count(p, TARRED), count(p, PINDE), food()))

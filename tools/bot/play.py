@@ -104,7 +104,8 @@ class Player:
     def key(self, k, what=''):
         st = self.g.key(k)
         while st.get('more'): st = self.g.key('space')                   # the scroll's next page takes a key
-        self.check(what or str(k)); return st
+        if isinstance(k, str) and k.isdigit() and k != '0' and 'Solo' in st.get('msg', '')[-30:]: self.solo_key = k   # (a save ends
+        self.check(what or str(k)); return st                            # solo mode: se.checkpoint puts it back with this key)
 
     def aim_at(self, aid, what=''):
         """the spell's crosshair onto a party member, and Enter (magic_skills.md §6a)"""
