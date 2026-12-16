@@ -455,7 +455,9 @@ static uint8_t g_sched_st[U6_MAX_ACTORS];    /* 0 at its post; 1 about to set ou
 static int8_t g_sched_si[U6_MAX_ACTORS];     /* the schedule entry it last set out for */
 static uint8_t g_wt0[U6_MAX_ACTORS], g_agood[U6_MAX_ACTORS], g_achaos[U6_MAX_ACTORS];   /* the worktype and alignment in the save, for those with no schedule */
 static int g_sched_pending, g_sched_hour=-1, g_meet_talk;
-static int            actor_hostile(int i){ return (g_hostile[i] || g_align_hostile[i] || g_wt_force[i]==0x9b) && !g_charm[i] && !g_ally[i]; }
+/* fighting back (a worker struck by the party): U6's 0x9b; MD's own 0xa0 (md_combat.md §3h), its 0x9b being Coker's wait (md_ai.md §11d) */
+#define WT_FIGHTBACK (IS_MD?0xa0:0x9b)
+static int            actor_hostile(int i){ return (g_hostile[i] || g_align_hostile[i] || g_wt_force[i]==WT_FIGHTBACK) && !g_charm[i] && !g_ally[i]; }
 /* combat modifiers from status (§5b): a PROTECTED defender takes half damage; the to-hit stats
  * (combat.md §2) are hit_role / dex_adj, defined with the attack code */
 static int            hit_role(int att,int wobj);
@@ -3596,8 +3598,10 @@ static void init_npcs(void)
 
 /* ---- a conversation's WORKTYPE on a live NPC (docs/rules/usecode_vm.md §6b) -------------------- */
 #define WT_MOTIONLESS_FORCED 0x7f                  /* a hatchling's embryo code 0 ("nothing"), kept as a force (0 = unforced; eggs.md §3b) */
-static int wt_is_combat(int wt){ return wt==0x99||wt==0x9b||wt==0x08||(wt>=0x03&&wt<=0x06); }
-static int wt_is_flee(int wt){ return wt==0x9a||wt==0x07||wt==0x09||wt==0x13; }   /* mousing, combat-retreat, flee (the script's timid handler) */
+static int wt_is_combat(int wt){ if(IS_MD) return wt==0xa0||wt==0x08||(wt>=0x03&&wt<=0x06);   /* (MD's 0x99-0x9e are Coker's and Stoker's work) */
+    return wt==0x99||wt==0x9b||wt==0x08||(wt>=0x03&&wt<=0x06); }
+static int wt_is_flee(int wt){ if(IS_MD) return wt==0x07||wt==0x09||wt==0x1b||wt==0x9f;          /* md_ai.md's FLEE */
+    return wt==0x9a||wt==0x07||wt==0x09||wt==0x13; }   /* mousing, combat-retreat, flee (the script's timid handler) */
 /* force worktype `wt` on NPC i: anchored where it stands, until its schedule entry changes */
 static void wt_apply(int i,int wt)
 {
@@ -7042,7 +7046,7 @@ static void se_talk(int id)
     if(id>=1 && id<U6_MAX_ACTORS){
         if(is_party_member(id) && !vm_seen(id)){ msgcat(0,"No response."); return; }
         int live=npc_live_worktype(id);
-        if(g_adead[id] || g_asleep[id] || live==0x9b||live==0x13||live==0x07){ msgcat(0,"No response."); return; }   /* status flags, not HP (§6c) */
+        if(g_adead[id] || g_asleep[id] || live==WT_FIGHTBACK||live==0x13||live==0x07){ msgcat(0,"No response."); return; }   /* status flags, not HP (§6c) */
         if(id==use_actor_fwd()){ msgcat(0,"Talking to yourself?"); return; } }
     se_talk_open(id);
 }
@@ -7173,7 +7177,7 @@ static void u6_talk(int id)
     if(!g_talk_obj && !g_seance && id>=1 && id<U6_MAX_ACTORS){                     /* who will not answer (usecode_use.md) */
         int wf=g_wt_force[id], live=npc_live_worktype(id), on=actor_objn(id);
         if(is_party_member(id) && g_wp){ int x,y; if(actor_pos(id,&x,&y)){ int dx=x>(int)g_wp->px?x-(int)g_wp->px:(int)g_wp->px-x, dy=y>(int)g_wp->py?y-(int)g_wp->py:(int)g_wp->py-y; if(dx>5||dy>5){ msgcat(0,"Not on screen."); return; } } }
-        if(g_ahp[id]==0 || g_asleep[id] || g_paralyze[id] || (wf && (wt_is_combat(wf)||wt_is_flee(wf))) || live==0x9b||live==0x13||live==0x07||live==0x12 || (id>1 && g_align_hostile[id] && !g_charm[id] && !g_ally[id])){
+        if(g_ahp[id]==0 || g_asleep[id] || g_paralyze[id] || (wf && (wt_is_combat(wf)||wt_is_flee(wf))) || live==WT_FIGHTBACK||live==0x13||live==0x07||live==0x12 || (id>1 && g_align_hostile[id] && !g_charm[id] && !g_ally[id])){
             msgcat(0,"No response"); return; }        /* fighting or fleeing: will not talk (usecode_vm.md §6b) */
         if(id==use_actor_fwd()){ msgcat(0,"Talking to yourself?"); return; }
         if(id>=0xe0 && !(on==373||on==382||on==363)){ msgcat(0,"Funny, no response."); return; } }
@@ -8536,7 +8540,7 @@ static void se_sense(void)
 {   static const char*const D[8]={"north","northeast","east","southeast","south","southwest","west","northwest"};
     int cnt[8]={0}, k, nd=0, m;
     for(int a=16;a<U6_MAX_ACTORS;a++){ int ax,ay,dx,dy; if(g_atile[a]==0xffff||!g_ahp[a]||(int)g_actz[a]!=g_wp->level||!actor_where(a,&ax,&ay)) continue;
-        if(!(align_of(a)&0x20) && wt_now(a)!=0x9b) continue;
+        if(!(align_of(a)&0x20) && wt_now(a)!=WT_FIGHTBACK) continue;
         dx=ax-(int)g_wp->px; dy=ay-(int)g_wp->py; if(iabs_(dx)>25||iabs_(dy)>25) continue;
         if(!dy) dy=-1; if(!dx) dx=-1;
         if(iabs_(dx)<iabs_(dy)/2) cnt[dy>0?4:0]++;
@@ -11599,7 +11603,7 @@ static int pick_foe(int i)
         { int dx=iabs_(ax-x), dy=iabs_(ay-y); if(dx>8||dy>8) continue;    /* the reach first: the tests below cost (an ST combat turn took seconds) */
         if(!can_target(i,j)) continue;
         if(!any){ int b=align_of(j);
-            if(a==0 && !(wt==0x9b && b==0x40)) continue;
+            if(a==0 && !(wt==WT_FIGHTBACK && b==0x40)) continue;
             if(a==0x60 && b==0x60) continue;
             if(!b) continue;
             if(a==0x40 && !(b&0x20)) continue;
@@ -11930,7 +11934,7 @@ static void followers_walk(const world_t*w,int exact)
 /* the hour: whoever begins a new schedule entry sets out for it */
 static void hour_tick(void)
 {   for(int i=2;i<0xe0;i++){ if(member(i)||g_atile[i]==0xffff||(HAS_MD&&md_waiting(i))) continue;
-        if(g_wt_force[i]==0x9b){ g_wt_force[i]=0; }
+        if(g_wt_force[i]==WT_FIGHTBACK){ g_wt_force[i]=0; }
         if(g_actors[i].nsched<=0) continue;
         { int f=g_wt_force[i]; if(f&&f<0x80&&f!=7) continue;
           int si=sched_si(i);
@@ -15126,7 +15130,7 @@ static void theft_alarm(const world_t*w){
         if(actor_objn(i)==382){ if(d<32) wt_apply(i,0x12); continue; }
         int wt=npc_live_worktype(i);
         if(wt==0||wt==0x0e||wt==WT_U6_SLEEP||g_asleep[i]||g_paralyze[i]||g_dragged[i]||d>=6) continue;
-        if(wt<0x80) wt_apply(i,0x13); else if(wt>0x86) wt_apply(i,0x9b); } }
+        if(wt<0x80) wt_apply(i,0x13); else if(wt>0x86) wt_apply(i,WT_FIGHTBACK); } }
 static void theft_done(world_t*w,int idx){
     sfx_play(13,0);
     UNOWN(g_wobj[idx].owned);
@@ -15165,7 +15169,7 @@ static void arrest_yes(world_t*w){
     if(g_inv_sel>=g_ow.ninv) g_inv_sel=g_ow.ninv?g_ow.ninv-1:0;
     { int d=obj_idx_at(231,184,300); if(d>=0){ g_wobj[d].tile=(uint16_t)(basetile(300)+9); if(g_wobj[d].dirty!=WOBJ_DIRTY_DROPPED) g_wobj[d].dirty=WOBJ_DIRTY_STATE; } }
     for(int i=2;i<U6_MAX_ACTORS;i++){ int x,y;
-        if(g_wt_force[i]==0x12||g_wt_force[i]==0x13||g_wt_force[i]==0x9b||i==g_arrest_guard) wt_force_clear(i);
+        if(g_wt_force[i]==0x12||g_wt_force[i]==0x13||g_wt_force[i]==WT_FIGHTBACK||i==g_arrest_guard) wt_force_clear(i);
         if(is_party_member(i) || g_atile[i]==0xffff || (int)g_actz[i]!=g_cur_level) continue;
         if(!actor_hostile(i) && npc_dest(i,&x,&y) && npc_at(w,x,y)<0){ g_actx[i]=(uint16_t)x; g_acty[i]=(uint16_t)y; } }
     sync_party_hp(); build_blocked(); moongates_update(w); music_resume_area(w->level);
@@ -15202,7 +15206,7 @@ static void party_recall(world_t*w,int forget,int tx,int ty,int se){
         g_ahp[a]=g_amaxhp[a]?g_amaxhp[a]:30; g_asleep[a]=g_paralyze[a]=g_poison[a]=0; g_charm[a]=g_ally[a]=0; g_protect[a]=g_curse[a]=0; g_ainvis[a]=0;
         g_pts[a]=(int8_t)(g_adex[a]?g_adex[a]:1); }
     g_spell_light_turns=0; g_infravision=0; g_eclipse=0; g_storm=0; g_time_stop=0;         /* every timer ends (combat.md §3d) */
-    for(int i=2;i<U6_MAX_ACTORS;i++){ if(g_wt_force[i]==0x9b){ g_wt_force[i]=0; g_sched_st[i]=1; g_sched_pending=1; }
+    for(int i=2;i<U6_MAX_ACTORS;i++){ if(g_wt_force[i]==WT_FIGHTBACK){ g_wt_force[i]=0; g_sched_st[i]=1; g_sched_pending=1; }
         if(!se&&i>=0xe0&&actor_objn(i)==382){ g_atile[i]=0xffff; g_ahp[i]=0; } }             /* the temporary guards go */
     teleport_party(w,tx,ty);                                      /* the revived stand beside the Avatar */
     if(se){ w->clock+=7u*24u*60u; g_hour=clock_hour(w); g_minutes=clock_minutes(w); }   /* a week on, the same hour */
@@ -18675,7 +18679,7 @@ static void md_wake(world_t*w,int mine)
     for(int i=2;i<0xc0;i++){
         if(g_lost[i] && g_adead[i]) for(int j=0;j<(int)g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j];   /* a dead member: its body raises it (2f55:20) */
             if(o->alive && o->parent==WOBJ_PARENT_NONE && o->obj_n==341 && o->quality==(uint8_t)i){ (void)md_revive(j); break; } }
-        if(g_wt_force[i]==0x9b){ g_wt_force[i]=0; g_sched_st[i]=1; g_sched_pending=1; } }   /* fighting back (0xa0): its schedule (0x81) */
+        if(g_wt_force[i]==0xa0){ g_wt_force[i]=0; g_sched_st[i]=1; g_sched_pending=1; } }   /* fighting back (0xa0): its schedule (0x81) */
     for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; uint16_t e; if(a<1||a>=U6_MAX_ACTORS) continue;
         g_asleep[a]=g_paralyze[a]=0; g_ainvis[a]=0; g_charm[a]=0; g_md_gasp[a]=0;            /* poison and freezing stay (status & 0xb9) */
         g_agood[a]=1; g_achaos[a]=0; g_align_hostile[a]=0; g_hostile[a]=0;
@@ -20409,7 +20413,8 @@ static void md_turns(int dmg,int att,int def)
 {   if(def<1||def>=U6_MAX_ACTORS||member(def)||align_of(def)!=0||!g_ahp[def]) return;
     int wt=wt_now(def); if(wt>=0x11&&wt<0x80) return;
     if(wt_now(att)==2 && dmg>0 && (md_rowf(def)&0x4080)==0x4000){ int n=msg_tail(); n=msg_name(n,def); msgcat(n," attacks!"); }
-    if(def<0xc0 && wt>=0x80 && member(att)){ g_wt_force[def]=0x9b; return; }   /* MD's 0xa0, read as U6's fighting back until MD's worktypes are read */
+    if(def<0xc0 && wt>=0x80 && member(att)){ g_wt_force[def]=0xa0; return; }   /* fighting back: CLOSE in MD's dispatch (md_ai.md §3); its 0x9b is
+                                                                                    Coker's wait, which the engine took for this until 2026-12-15 */
     if(align_of(att)==0x40){ g_align_hostile[def]=1; g_achaos[def]=0; }
     if(def>=0xc0) g_wt_force[def]=8; }
 /* hurt (0xa45c; §3e): harm mode 0 normal, 1 freeze, 2 weed killer, 3 heat; def an actor or -1 and oi a thing */
@@ -26364,6 +26369,14 @@ int main(int argc, char **argv)
               solo_end(&w); ok=ok && (m>=16 || g_md_berry[m][0]==0x20) && g_md_berry[1][0]==s1;
               if(m<16) g_md_berry[m][0]=b1;
               dbg_num("MD solo keys name the list=", ok); }
+            { /* md_ai.md §11d, md_combat.md §3h: Coker waiting (0x9b) is at work, not a foe; a worker the party strikes fights
+                 back at 0xa0, a foe until the hour (found by the bot: the engine read Coker's wait as U6's fighting back) */
+              int ok=0; uint8_t f=g_wt_force[112]; uint16_t fx=g_wt_fx[112], fy=g_wt_fy[112]; int8_t fs=g_wt_fsi[112];
+              if(g_atile[112]!=0xffff){ g_wt_force[112]=0x9b; ok=!actor_hostile(112); g_wt_force[112]=f; g_wt_fx[112]=fx; g_wt_fy[112]=fy; g_wt_fsi[112]=fs; }
+              int t=-1; for(int i=16;i<0xc0&&t<0;i++) if(g_atile[i]!=0xffff&&g_ahp[i]&&!member(i)&&align_of(i)==0&&!g_wt_force[i]&&wt_now(i)>=0x80) t=i;
+              if(t>=0){ md_turns(0,1,t); ok=ok && g_wt_force[t]==0xa0 && actor_hostile(t); hour_tick(); ok=ok && g_wt_force[t]==0 && !actor_hostile(t); }
+              else ok=0;
+              dbg_num("MD Coker waits, a struck worker fights back=", ok); }
             { /* md_look.md §2a: a reflective surface shows who stands south of it (the view routine 0x1f303) */
               int mx=(int)w.px, my=(int)((w.py-1)&1023), mi=temp_obj_new(301,0,mx,my,0), f1=-1, f0=-1;
               if(mi>=0){ build_blocked(); md_view_turn(&w); f1=se_frame(mi);

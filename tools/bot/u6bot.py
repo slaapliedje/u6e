@@ -189,13 +189,15 @@ class Game:
         ep = os.path.join(self.hd, 'BOTEDGE.BIN')
         if os.path.exists(ep): os.remove(ep)                # written only by a game with its own step rule (SE)
         t0 = time.time()
-        for _ in range(3):                                   # the report can come before the dump's line (just after a restore): ask again
+        for _ in range(4):                                   # the report can come before the dump's line (just after a restore): ask again
             self.key('f4', timeout=180)
             s = next((l for l in self.got if l.startswith('@P')), '')
             if not s:
                 try: s = self.wait(lambda l: l.startswith('@P'), 10)
                 except TimeoutError: s = ''
-            if 'span=' in s: break
+            m = re.search(r'span=(\d+)', s)
+            if m and os.path.getsize(os.path.join(self.hd, 'BOTPASS.BIN')) == int(m.group(1)) ** 2: break
+            s = ''                                           # a line and a file of two dumps (a level changed between): ask again
         self.pm_line = s
         m = re.search(r'span=(\d+)', s)
         if not m: raise RuntimeError('pass dump failed: ' + s)

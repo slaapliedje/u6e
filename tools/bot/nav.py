@@ -71,7 +71,8 @@ class Nav:
             if fr < 8: return 3
             if fr < 12 and keys: return 4
             return None
-        v = self.pm[y * self.span + x]
+        try: v = self.pm[y * self.span + x]
+        except IndexError: raise NavError('(%d,%d) off the map: span %d, %d bytes, L%s (game L%d)' % (x, y, self.span, len(self.pm), self.level, self.g.state['L']))
         if v & 0x10 and (x, y) != self.goal_tile: return None
         if (self.level, x, y) in self.avoid and (x, y) != self.goal_tile: return None   # a floor plate (SE): only when it is the goal          # a cave mouth or hole changes the level: only when it is the goal
         if self.edges is not None and not v & 1:                    # an edge tile (a bank): the step's bit decides

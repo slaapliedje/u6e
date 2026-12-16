@@ -273,13 +273,14 @@ a ray gun's or sprayer's charges travel with it readied, in the save's readied r
 3j (the words, the experience, the story's deaths, the remains, the blood), 3l (the M60; Raxachk's scene and
 waking with md_dream.md, 2026-12-11); the wear-offs: a charm ends 1 time
 in 26 each turn, paralysis as U6's roll on the effective strength, and actor 6 shakes it off at once (0x130ff).
+3h's 0xa0 is its own worktype since 2026-12-15; before, the engine used U6's 0x9b, which in MD is Coker waiting for
+his coal (md_ai.md §11d), so the waiting Coker counted as a foe and a party walking past him fought him for ever.
 The engine's remains are an object made where the actor lay, its things inside (U6's way); DOS turns the actor
 itself into them. What the player sees is the same.
 
 Waiting:
 - a thrown weapon (none of MD's weapons reaches past one tile without being in the missile table, so it never
   happens in play);
-- worktype 0xa0 of §3h (built as U6's fighting back, 0x9b);
 - 1534:906 (actors 103 and 109 struck), 7d1:632c (actor 64 struck); 7d1:5caf (read: combat mode comes on by
   itself when a strength-based creature strikes a member while the party is not in combat mode: every member
   back to its combat worktype, the first able member taken in hand, the panel's combat sign; it waits for

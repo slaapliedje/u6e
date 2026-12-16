@@ -604,6 +604,8 @@ class Player:
             if stop is not None and stop(s): broke.append(1); return True
             return False
         for _ in range(30):
+            if self.g.state['L'] != lv: return self.g.state          # the walk took us to another level (a heal or a fight there after a cave
+                                                                    # mouth walked on with the surface's goal on level 2, 2026-12-15)
             hit = lambda s: s['foes'] or ' hits ' in s['msg'] or ' kills ' in s['msg'] or 'freezing!' in s['msg']   # a foe out of view can still strike the rear; MD's night cold
             sneak = getattr(self, 'sneak', False)
             near = (lambda: [i for i in self.near_death() if i == 1]) if sneak else self.near_death   # sneaking: only the Avatar's own danger stops the walk
