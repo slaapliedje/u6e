@@ -674,9 +674,12 @@ class Player:
         if not st.get('pf'): st = self.key('tab', 'the display')
         ids = [m['id'] for m in st['party']]
         if own not in ids: self.log('  display_pick: holder %d not in the party %s' % (own, ids)); return None
-        for _ in range(10):
-            if st.get('sa') == own or st.get('sa') not in ids: break
-            st = self.key('plus' if ids.index(own) > ids.index(st['sa']) else 'minus', 'the holder')
+        for d in ('plus', 'minus'):                                    # one way to the list's end, then the other: in solo mode the
+            for _ in range(len(ids)):                                    # display's order is not the roster's (the soloist takes slot 1;
+                if st.get('sa') == own: break                            # MD's pod: + and - bounced between 1 and 5, 2026-12-15)
+                sa0 = st.get('sa'); st = self.key(d, 'the holder')
+                if st.get('sa') == sa0: break                            # (the list's end)
+            if st.get('sa') == own: break
         if st.get('sa') != own or st.get('ic', 0) != shown:
             self.log('  display_pick: shows %s (ic %s, pf %s), wanted %d (ic %d)' % (st.get('sa'), st.get('ic'), st.get('pf'), own, shown))
             return None

@@ -1487,7 +1487,8 @@ def off_stairs(p, keys, what):
     return p.g.state['L']
 
 def hm_ck(p, name):
-    if not os.path.isdir(ckpt_dir(p.g.out, name)): checkpoint(p, p.g.hd, p.g.out, name)    # (dev)
+    checkpoint(p, p.g.hd, p.g.out, name)                         # (always fresh: a full run restarted inside the chapter took a
+                                                                 # stale one, saved by an earlier try whose party had died, 2026-12-15)
 
 def hm_tunnel_panel(p):
     """the lead box from Curie's lab, then the canal service tunnel under the colony: its broken panel"""
