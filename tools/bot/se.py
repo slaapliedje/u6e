@@ -2470,12 +2470,45 @@ def tree_torches(p, tree, want):
         if count(p, TORCH) <= c: p.issue('route', 'no torch made'); return
     p.log('  torches %d, tarred strips %d' % (count(p, TORCH), count(p, TARRED)))
 
+PLATE13_PINDE = (572, 298)                                              # a pouch (182) of 22 pinde by plate 13 (the new game's object list)
+
+def seg_refit(p, kw):
+    """before the Kotl city: a run from a new game arrives worn (2026-12-15: the pinde all offered to Aphazz, the
+    torches burnt, no food; the orchid hatched again by the gem stand and the drones killed the party three times on
+    the way to the trap door). The pinde in the pouch by plate 13, then the supply's errands (Intanya's heal, food,
+    torches), then back by plate 13 to the hub, beside the trap door"""
+    if p.g.state['L'] != 0: p.issue('route', 'refit: not on the surface: L%d' % p.g.state['L']); return
+    food = lambda: sum(count(p, f) for f in FOODS)
+    worn = lambda: [m['id'] for m in p.g.state['party'] if m['max'] and m['hp'] < 0.8 * m['max']]
+    p.log('  refit: pinde %d, torches %d, food %d, hurt %s' % (count(p, PINDE), count(p, TORCH), food(), worn()))
+    if count(p, PINDE) >= 8 and count(p, TORCH) >= 3 and food() >= 6 and not worn(): return
+    gather(p); via_hub(p, 13)
+    if count(p, PINDE) < 8:
+        try: get_at(p, *PLATE13_PINDE, 182)
+        except NavError as e: p.log('  refit: the pouch: %s' % e)
+        p.log('  refit: pinde %d' % count(p, PINDE))
+    supply_core(p)
+    gather(p); hub(p, ((13, False),))                                   # plate 13 rides to the hub's plate 6
+    p.log('  refit done: pinde %d, torches %d, food %d, at %s' % (count(p, PINDE), count(p, TORCH), food(), p.nav.pos()))
+
 def seg_supply(p, kw):
     """before the march: the Myrmidex caves are dark and long (453 steps to the queen; a lit torch burns about 200 turns,
     se_use.md §5t) and resting there needs food (se_rest.md §4). Intanya heals the party (`heal`); food by Kurak and
     plate 13; a cloth by plate 13 cut to strips with the knife, tarred at the tar field, and torches made from the
     tree beside it (to Johann: the Avatar's hands will hold the black staff); then back to Drum Hill"""
     if p.g.state['L'] != 0: p.issue('route', 'supply: not on the surface: L%d' % p.g.state['L']); return
+    supply_core(p)
+    if count(p, TORCH) < 2: p.issue('route', 'supply: only %d torches' % count(p, TORCH))
+    if count(p, TORCH) and in_party(p, JOHANN):                        # M)ove finds him only within 4 tiles on a seen one (se_move.md §5): at
+        if not is_day(p) and not light(p, force=True): daylight(p)      # night not even beside the Avatar (2026-12-15): a torch lit (the staff
+                                                                        # is one-handed: it goes in the axe's hand), else wait for day (the day's
+                                                                        # walk back met an allosaurus that killed Aiela, strung out behind)
+        if not gather(p): fetch(p, p.walk)                              # the party together (the tree's walk scatters it: 'To nobody.')
+        if not give_to(p, TORCH, JOHANN): p.issue('route', 'supply: the torches did not go to Johann')
+    gather(p); p.walk(DRUM_AT[0], DRUM_AT[1] + 2, near=2)
+
+def supply_core(p):
+    """Intanya's heal and food by Kurak, then torches (cloth by plate 13, the knife, the tar field, the tree)"""
     food = lambda: sum(count(p, f) for f in FOODS)
     hp = lambda: ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in p.g.state['party'])
     def healed():
@@ -2500,14 +2533,6 @@ def seg_supply(p, kw):
     if count(p, 134): gather(p); tar_strips(p)
     tree_torches(p, TAR_TREE, 4)
     p.log('  supply: torches %d, tarred %d, pinde %d, food %d' % (count(p, TORCH), count(p, TARRED), count(p, PINDE), food()))
-    if count(p, TORCH) < 2: p.issue('route', 'supply: only %d torches' % count(p, TORCH))
-    if count(p, TORCH) and in_party(p, JOHANN):                        # M)ove finds him only within 4 tiles on a seen one (se_move.md §5): at
-        if not is_day(p) and not light(p, force=True): daylight(p)      # night not even beside the Avatar (2026-12-15): a torch lit (the staff
-                                                                        # is one-handed: it goes in the axe's hand), else wait for day (the day's
-                                                                        # walk back met an allosaurus that killed Aiela, strung out behind)
-        if not gather(p): fetch(p, p.walk)                              # the party together (the tree's walk scatters it: 'To nobody.')
-        if not give_to(p, TORCH, JOHANN): p.issue('route', 'supply: the torches did not go to Johann')
-    gather(p); p.walk(DRUM_AT[0], DRUM_AT[1] + 2, near=2)
 
 def seg_march(p, kw):
     """the march (se_walkthrough.md march): healed, the leader with the small bones (91), U)se the jungle drum: with
@@ -2583,7 +2608,7 @@ def seg_ending(p, kw):
     p.ended = True                                                     # DOS quits after the last page: no more reports
     p.log('  ending: report lost %s; shots se_ending*.png' % ended)
 
-SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, nahuatlaprep=seg_nahuatlaprep, gem=seg_gem, kotl=seg_kotl, kotlloot=seg_kotlloot, panel=seg_panel, drum=seg_drum, supply=seg_supply, march=seg_march, queen=seg_queen, ending=seg_ending, objs=seg_objs, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, totemdbg=seg_totemdbg, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
+SEGS = dict(heal=lambda p, kw: invoke_heal(p, 0.95), smoke=smoke, talk=talk, start=seg_start, rafkin=seg_rafkin, jimmy=seg_jimmy, lab=seg_lab, grenades=seg_grenades, party=seg_party, pindiro=seg_pindiro, topuru=seg_topuru, bluestone=seg_bluestone, urali=seg_urali, fabozz=seg_fabozz, aiela=seg_aiela, kurak=seg_kurak, barako=seg_barako, disquiqui=seg_disquiqui, jukari=seg_jukari, haakur=seg_haakur, sakkhra=seg_sakkhra, barrab=seg_barrab, yolaru=seg_yolaru, nahuatlaprep=seg_nahuatlaprep, gem=seg_gem, refit=seg_refit, kotl=seg_kotl, kotlloot=seg_kotlloot, panel=seg_panel, drum=seg_drum, supply=seg_supply, march=seg_march, queen=seg_queen, ending=seg_ending, objs=seg_objs, swap=seg_swap, give=seg_give, show=seg_show, lightdbg=seg_lightdbg, follow=seg_follow, gear=seg_gear, members=seg_members, totemdbg=seg_totemdbg, plate=seg_plate, reach=seg_reach, passmap=seg_passmap, edges=seg_edges, actors=seg_actors, kinds=seg_kinds, state=seg_state, where=seg_where, doors=seg_doors, reload=seg_reload, keys=seg_keys)
 
 def main():
     args = sys.argv[1:]; ck = None
