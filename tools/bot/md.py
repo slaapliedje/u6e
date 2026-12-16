@@ -1632,6 +1632,10 @@ def dream_enter(p, ck=None, seat=None, cabinet=None, lv=2):
     Argyre's (lv 3): the second, (53,38) L3"""
     HELLAS_SEAT, HELLAS_CABINET = seat or globals()['HELLAS_SEAT'], cabinet or globals()['HELLAS_CABINET']
     def where(): return [(a['id'], a['x'], a['y']) for a in p.g.actors() if a['id'] in [m['id'] for m in p.g.state['party']]]
+    if cheb(p.nav.pos(), HELLAS_SEAT) > 2:                             # the walk there with the party (alone, the others standing
+        if getattr(p, 'solo', False):                                  # in the gate shut the way: `no route`, Elysium, 2026-12-15)
+            st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']
+        p.walk(*HELLAS_SEAT, near=2); p.idle()
     st = p.key('1', 'the Avatar alone'); p.log('  solo 1: %r' % st['msg'][-40:])
     p.walk(*HELLAS_SEAT); p.idle(); p.log('  the Avatar in the seat: %s %s' % (p.nav.pos(), where()))
     st = p.key('2', 'Spector alone'); p.log('  solo 2: %r at %s' % (st['msg'][-40:], p.nav.pos()))
