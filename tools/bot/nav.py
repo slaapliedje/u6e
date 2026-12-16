@@ -52,7 +52,8 @@ class Nav:
         """(SE's surface) no way to a goal past the near window on this map: the reachable tile nearest it, to walk to and
         read the map there again (bot_dump_pass reads far banks shut: the river crossing below Disquiqui, from the lab)"""
         if self.edges is None or self.level != 0: return None
-        S = self.span; d = lambda a, b: max(abs((a[0] - b[0] + S // 2) % S - S // 2), abs((a[1] - b[1] + S // 2) % S - S // 2))
+        S = self.span; d = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1]))   # (no wrap: SE's valley is walled in; the wrapped
+                                                                                  # distance sent a hop across the map, 2026-12-15)
         if d((x, y), (tx, ty)) <= self.WIN - 20: return None
         seen = {(x, y)}; q = [(x, y)]; ways = list(DIRV.values()) + list(DBIT)
         for cx, cy in q:
@@ -81,7 +82,8 @@ class Nav:
                 if self.edges[((y - dy) % self.span) * self.span + (x - dx) % self.span] & b: e = 1; break
             c = (25 if v & 4 else 1) if e else None
         else: c = (25 if v & 4 else 1) if v & 1 else None
-        if c is not None and (x, y) in self.hazard and (x, y) != self.goal_tile: c += 60
+        if c is not None and (x, y) in self.hazard and (x, y) != self.goal_tile:
+            c += self.hazard[(x, y)] if isinstance(self.hazard, dict) else 60    # (a dict: dearer the nearer the foe)
         return c              # ground that hurts (lava, fire, swamp): only when there's no other way
 
     def step_ok(self, x, y, nx, ny):
@@ -202,7 +204,7 @@ class Nav:
                 if (st['X'], st['Y']) == (nx, ny):
                     x, y = nx, ny; fails = 0
                     if on_step and on_step(st): return st              # the caller takes over (foes near)
-                    if self.hazard_fn and st.get('foes'):                # the foe to shun moved: replan if it now stands by the way
+                    if self.hazard_fn:                                  # the foe to shun moved: replan if it now stands by the way
                         h = self.hazard_fn()
                         if h != self.hazard and any(t in h for t in path[i + 1:]): self.hazard = h; break
                     continue

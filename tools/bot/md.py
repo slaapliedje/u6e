@@ -1248,18 +1248,23 @@ def pile_to_furnace(p, tries=8):
         piles = sorted(((o['x'], o['y']) for o in objs if o['obj'] == COAL_PILE), key=lambda t: min(max(abs(t[0] - f[0]), abs(t[1] - f[1])) for f in furn))
         if not piles: p.log('  coal: no pile in view at %s' % (p.nav.pos(),)); return False
         if all(t in people for t in piles): p.key('space', 'wait: someone on every pile'); continue   # (U)se's crosshair names who stands there)
-        P = next(t for t in piles if t not in people); near = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1])) == 1
-        prev = {P: None}; q = [P]; end = None                  # hops of the pile: P -> Q with a free stand S beside both
-        while q and not end:
-            c = q.pop(0)
-            for S in ((c[0] + a, c[1] + b) for (a, b) in VDIR):
-                if not free(S, objs, people) and S != p.nav.pos(): continue
-                F = next((f for f in furn if near(S, f)), None)
-                if F: end = (c, S, F); break
-                for Q in ((S[0] + a, S[1] + b) for (a, b) in VDIR):
-                    if Q in prev or Q == S or not free(Q, objs, people) or not near(S, Q): continue
-                    if max(abs(Q[0] - P[0]), abs(Q[1] - P[1])) > 12: continue
-                    prev[Q] = (c, S); q.append(Q)
+        near = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1])) == 1
+        end = None
+        for P in (t for t in piles if t not in people):         # nearest first; one walled in (57,96) is passed over
+            prev = {P: None}; q = [P]                          # hops of the pile: P -> Q with a free stand S beside both
+            while q and not end:
+                c = q.pop(0)
+                for S in ((c[0] + a, c[1] + b) for (a, b) in VDIR):
+                    if not free(S, objs, people) and S != p.nav.pos(): continue
+                    F = next((f for f in furn if near(S, f)), None)
+                    if F: end = (c, S, F); break
+                    for Q in ((S[0] + a, S[1] + b) for (a, b) in VDIR):
+                        if Q in prev or Q == S or not free(Q, objs, people) or not near(S, Q): continue
+                        if max(abs(Q[0] - P[0]), abs(Q[1] - P[1])) > 12: continue
+                        prev[Q] = (c, S); q.append(Q)
+            if end: break
+        if not end and any(t in people for t in piles):        # a worker on the near pile (Coker, Stoker): a turn, and again
+            p.key('space', 'wait: someone on a pile'); continue
         if not end:
             rows = []
             for yy in range(87, 98):
@@ -1342,7 +1347,9 @@ def seg_power(p, kw):
         if not surface(p): return
         by_the_south(p)
         morning(p, 'Trippet by day')
-        out = p.talk_to(TRIPPET, ['fix', 'bye'], 'Trippet'); p.log('  Trippet: %s' % [(k, t[-160:]) for k, t in (out or [])]); p.idle()
+        se.gather(p); p.idle(); make_room(p, 1, spare=(TORN_BELT,)); shed(p, obj_wt(BELT) + 5, keep=SHED_KEEP + (TORN_BELT,))   # a script's NEW onto a full pack is made at the
+        out = p.talk_to(TRIPPET, ['fix', 'bye'], 'Trippet'); p.log('  Trippet: %s' % [(k, t[-160:]) for k, t in (out or [])]); p.idle()   # feet (§6c)
+        if not count(p, BELT): ground_take(p, BELT, 'the mended belt')
         if not count(p, BELT): p.issue('route', 'power: Trippet did not mend the belt'); return
     if power_for_good(p) and count(p, SPOOL): return towers(p)       # (from a checkpoint on: the plant is done)
     if not plant(p): return
@@ -1371,11 +1378,18 @@ def seg_power(p, kw):
 
 def towers(p):
     """the cable spool up the east stairs to the towers (rule 8, md_use.md §3z): the surface power"""
+    gloved = lambda: any(r['obj'] == RUBBER_GLOVES for r in p.g.ready if r['id'] == 1)
+    def glove():
+        if gloved(): return
+        se.gather(p); p.idle()                                       # (a hand-over needs the holder in view: at night on the
+        unready(p, 1, range(33, 40), 'other gloves off')            # surface, unlit, "That person isn't here!")
+        ready(p, RUBBER_GLOVES, 1)                                   # they fill the hands slot (md_combat.md §1)
+    if p.g.state['L'] != 0: glove()                                 # in the plant, by the lantern's light
     if not surface(p, TOWERS_UP): return
     if not os.path.isdir(ckpt_dir(p.g.out, 'powertowers')): checkpoint(p, p.g.hd, p.g.out, 'powertowers')   # (dev)
-    if not any(r['obj'] == RUBBER_GLOVES for r in p.g.ready if r['id'] == 1):
-        unready(p, 1, range(33, 40), 'other gloves off')            # they fill the hands slot (md_combat.md §1)
-        ready(p, RUBBER_GLOVES, 1)
+    glove()
+    if not gloved():                                                 # bare hands on the cable: a shock each time (§3z)
+        p.issue('route', 'power: no rubber gloves on the Avatar (%s)' % [(r['id'], r['obj']) for r in p.g.ready if r['obj'] == RUBBER_GLOVES]); return
     if count(p, PLIERS) and not any(r['obj'] == PLIERS and not r.get('in', 0) for r in p.g.objects()[1]): take_out(p, PLIERS, 'the pliers out of the bag')
     if not any(r['obj'] == SPOOL and r.get('own', 1) == 1 and not r.get('in', 0) for r in p.g.objects()[1]): give_to(p, SPOOL, 1)
     px, py = p.nav.pos()                                            # rule 8's target: a tower top (201) or a live cable (215, the
@@ -2464,6 +2478,16 @@ def make_room(p, who=1, keep=13, spare=()):
         if not se.give_one(p, r['obj'], who, to): spare = tuple(spare) + (r['obj'],)
         p.idle()
     p.log('  make room: %d has %d loose things' % (who, loose(p, who)))
+
+def ground_take(p, obj_n, what, r=2):
+    """a thing a script made at the feet (its NEW onto a full pack: converse.md §6c) picked up, room made first"""
+    x, y = p.nav.pos(); L = p.g.state['L']
+    o = next((o for o in p.g.objects()[0] if o['obj'] == obj_n and o.get('z', L) == L and max(abs(o['x'] - x), abs(o['y'] - y)) <= r), None)
+    if not o: return False
+    p.log('  %s lies at %s: making room to take it' % (what, (o['x'], o['y'])))
+    make_room(p, 1); shed(p, obj_wt(obj_n) + 5)
+    take(p, o['x'], o['y'], obj_n); p.idle()
+    return bool(count(p, obj_n))
 
 def talk_where(p, aid, words, name, hand=None, first=None):
     """walk to actor aid wherever it stands (this level) and talk; the replies. hand: (obj_n, what) the script takes,
@@ -3618,7 +3642,9 @@ def th_torches(p, want=4):
     except NavError as e: p.log('  torches: %s' % e)
     p.log('  torches: %d' % count(p, TORCH))
 
-def shed(p, need, who=1, keep=(TINDER, LANTERN, LIT_LANTERN, TORCH, LIT_TORCH, LAMP_OIL, TONGS, REACH_BERRY)):
+SHED_KEEP = (TINDER, LANTERN, LIT_LANTERN, TORCH, LIT_TORCH, LAMP_OIL, TONGS, REACH_BERRY)
+
+def shed(p, need, who=1, keep=SHED_KEEP):
     """member who's load lightened until `need` tenths of a stone more fit (a script's NEW onto a pack refuses what
     is too heavy: Carnegie's cannonballs, 15 stones): its heaviest loose things to the member with the most room"""
     se.gather(p); p.idle()                                             # (a hand-over needs the taker within 4, se_move.md §5)

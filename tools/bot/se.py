@@ -140,12 +140,33 @@ def say(p, aid, words, yes=False):
 def shun_trex(a): return 1360 <= a.get('tile', 0) < 1456      # the tyrannosaurus (293-295): armour 255, only the spear of shamap stops it (se_combat.md §3c, §4)
 
 def hazards(p, r=4):
-    """the tiles within r of a tyrannosaurus (its body spans (x-1,y-1) to (x,y+2))"""
-    h = set()
+    """the tiles within r of a tyrannosaurus (its body spans (x-1,y-1) to (x,y+2)), each the dearer the nearer: a way
+    past it in a narrow place (the Urali ford, 7 tiles wide) keeps as far off as the place allows (2026-12-15: the
+    flat cost hugged it, and the followers behind were killed)"""
+    h = {}
     for a in p.g.actors():
         if a.get('hostile') and a['hp'] > 0 and shun_trex(a):
-            h |= {((a['x'] + dx) % 1024, (a['y'] + dy) % 1024) for dx in range(-r - 1, r + 1) for dy in range(-r - 1, r + 3)}
+            for dx in range(-r - 1, r + 1):
+                for dy in range(-r - 1, r + 3):
+                    d = max(-1 - dx if dx < -1 else dx if dx > 0 else 0, -1 - dy if dy < -1 else dy - 2 if dy > 2 else 0)   # off the body
+                    t = ((a['x'] + dx) % 1024, (a['y'] + dy) % 1024); h[t] = max(h.get(t, 0), 40 * (r + 1 - d))
+            f = ((a.get('tile', 1408) - 1408) // 6) & 3                # its facing (frame / 6, base tile 1408: se_big.md §5)
+            (x0, x1), (y0, y1) = REX_REACH[f]                         # and its blow's reach, the box before its head: dearest
+            for dx in range(x0, x1 + 1):
+                for dy in range(y0, y1 + 1):
+                    t = ((a['x'] + dx) % 1024, (a['y'] + dy) % 1024); h[t] = h.get(t, 0) + 600
     return h
+
+REX_REACH = (((-2, 1), (-3, -1)), ((0, 2), (-2, 1)), ((-2, 1), (0, 2)), ((-3, -1), (-2, 1)))   # north, east, south, west (se_big.md §5)
+
+def rex_body(p):
+    """the cells a tyrannosaurus covers (se_big.md §1: the creature 294 and its pieces 293, 295, each piece's quality the
+    actor's number; the tiles are double-high or double-wide, so two by four in all): shut to the walk, read each plan, so
+    a way round it is planned rather than a step into a piece (the Urali ford, 2026-12-15)"""
+    rex = {a['id']: (a['x'], a['y']) for a in p.g.actors() if a.get('hostile') and a['hp'] > 0 and shun_trex(a)}
+    if not rex: return set()
+    cells = set(rex.values()) | {(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (293, 295) and o.get('q') in rex}
+    return {((x + dx) % 1024, (y + dy) % 1024) for x, y in cells for dx in (-1, 0) for dy in (-1, 0)}
 
 def seg_start(p, kw):
     """Aloron, Kurak's chief: his daughter Aiela, taken by Darden (the route's first lead)"""
@@ -276,6 +297,10 @@ def fetch(p, walk, r=4, only=None):
     far = {aid for aid, _, _ in far_members(p, r)}
     if only is not None: far &= set(only)
     if not far: return True
+    if getattr(p, 'shun', None) is shun_trex:                       # a soloist walks among the foes without striking: never
+        rex = [(a['x'], a['y']) for a in p.g.actors() if a.get('hostile') and a['hp'] > 0 and shun_trex(a)   # in a tyrannosaurus's reach
+               and max(abs(a['x'] - home[0]), abs(a['y'] - home[1])) <= 10]   # (2026-12-15: the party died one by one there)
+        if rex: p.log('  fetch put off: a tyrannosaurus at %s' % rex[0]); return False
     p.log('  fetching %s to %s' % (sorted(far), home))
     p.idle(); peace(p)
     try:
@@ -329,6 +354,10 @@ def keep_party(p):
         if getattr(p, 'fighting', False) or p.foes(): return True     # never mid-fight: the fetch's solo walks turn combat off, and
                                                                       # the members left standing don't strike back (MD: the whole party
                                                                       # killed twice by jumping beans and sextellegers so, 2026-12-14)
+        shun = getattr(p, 'shun', None); x, y = p.nav.pos()
+        if shun and any(a.get('hostile') and a['hp'] > 0 and shun(a) and max(abs(a['x'] - x), abs(a['y'] - y)) <= 12 for a in p.g.actors()):
+            return True                                              # one no blow can hurt (SE's tyrannosaurus at the Urali ford):
+                                                                      # walk on past it, no waiting for the stragglers (2026-12-15)
         if gather(p, r=4, turns=4): return True
         return fetch(p, orig)                                        # caught or jammed (a follower moves only beside those before it): each fetched in solo
     def walk(tx, ty, **kw):
@@ -903,6 +932,36 @@ def seg_bluestone(p, kw):
 
 URALI_DOWN, URALI_UP = (685, 373), (149, 236)           # the caves (163 quality 114 down; 227 quality 105 up on level 2: se_levels.md §2)
 
+URALI_FORD = (931, 331)                                   # the tyrannosaurus (179) stands in the 7-tile ford before the Urali
+URALI_FORD_W, URALI_FORD_E = (912, 331), (950, 331)       # from the new game on: the party waits west, out of its reach
+
+def rex_near(p, at, r):
+    return [a for a in p.g.actors() if a.get('hostile') and a['hp'] > 0 and shun_trex(a) and max(abs(a['x'] - at[0]), abs(a['y'] - at[1])) <= r]
+
+def cross_alone(p, frm, to, what):
+    """past a tyrannosaurus in a narrow place: the party waits at frm, out of its reach, and each member walks alone to
+    `to`, by a way the path keeps out of the box its blow reaches (hazards, REX_REACH); party mode at `to`. Followers
+    trail the leader by several tiles and turn the slow creature (dexterity 5) toward them, into its blow of 150
+    (se_combat.md §4; 2026-12-15: two to four killed each try at the Urali ford), so a player takes them over one by one"""
+    p.walk(*frm, near=1); p.idle(); gather(p, r=3); peace(p)
+    party = list(p.g.state['party']); p.log('  %s: one at a time, %s' % (what, [(a['x'], a['y'], a.get('tile')) for a in rex_near(p, to, 40)]))
+    try:
+        for k, m in enumerate(party):
+            if m.get('hp', 1) <= 0: continue
+            st = p.key(str(k + 1), 'solo')
+            if 'Solo' not in st['msg']: p.idle(); st = p.key(str(k + 1), 'solo again')
+            if 'Solo' not in st['msg']: p.log('  %s: solo %d refused: %r' % (what, m['id'], st['msg'][-40:])); continue
+            p.solo = True; sn = getattr(p, 'sneak', False); p.sneak = True        # (straight on: no blow can hurt it)
+            try: p.walk(to[0], to[1], near=2)
+            except NavError as e: p.log('  %s: %d: %s' % (what, m['id'], e))
+            finally: p.sneak = sn
+            p.log('  %s: %d at %s; it at %s' % (what, m['id'], p.nav.pos(), [(a['x'], a['y'], a.get('tile')) for a in rex_near(p, to, 40)]))
+    finally:
+        st = p.key('0', 'party mode')
+        if 'Party' not in st['msg']: p.idle(); st = p.key('0', 'party mode again')
+        p.solo = 'Party' not in st['msg']
+        if p.solo: p.issue('party', '%s: party mode refused: %r' % (what, st['msg'][-40:]))
+
 def seg_urali(p, kw):
     """into the Urali's swamp past the Mighty Lizard: Topuru's tunnel, the second cave from the north north-east of
     the Nahuatla city (685,373) down to level 2 (13,244), through the caves to the one up (149,236), out at (821,349)
@@ -929,6 +988,7 @@ def seg_urali(p, kw):
     if p.g.state['L'] != 0 or p.nav.pos()[0] < 800: return
     out = []
     def wamap():
+        if p.nav.pos()[0] < URALI_FORD[0] and rex_near(p, URALI_FORD, 8): cross_alone(p, URALI_FORD_W, URALI_FORD_E, 'the Urali ford')
         out[:] = [say(p, 53, ['ques'])]
     retried(p, 'swamp', wamap)
     p.log('  Wamap: %r' % (out or [''])[0][-300:])
@@ -1436,7 +1496,7 @@ def seg_state(p, kw):
 def seg_where(p, kw):
     """dev: where the actors in SE_WHO (comma separated ids) stand"""
     for a in os.environ.get('SE_WHO', '3,8').split(','):
-        p.log('  %s %s at %s' % (a, kw.get(int(a), ('?',))[0], p.g.where(int(a))))
+        p.log('  %s %s at %s %s' % (a, kw.get(int(a), ('?',))[0], p.g.where(int(a)), next((r for r in p.g.actors() if r['id'] == int(a)), '')))
 
 def seg_objs(p, kw):
     """dev: the objects and actors near the party (within SE_R, default 10)"""
@@ -2547,7 +2607,8 @@ def main():
                 seen.append(k); import traceback; p.log('  WATCH: key %r (%s) put %d first: %r\n%s' % (k, why, st['party'][0]['id'], st['msg'][-60:], ''.join(traceback.format_stack(limit=8))))
             return st
         g.key = wkey
-    p.shun = shun_trex; p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p) if p.g.state.get('foes') else set()
+    p.shun = shun_trex; p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p)    # (in view or not in a fight: it stalks)
+    p.nav.moving_fn = lambda: rex_body(p)
     keep_party(p); p.nav.avoid |= level_changes(); p.nav.lazy = True
     def on_door(x, y, d, st):                                          # U)se in a direction takes the tile's top thing: a torch lying on a door (Barako's) is
         if 'door' in st['msg'].lower() or 'Use-' not in st['msg']: return st   # picked up first, then the door turned (se_use.md §4)
