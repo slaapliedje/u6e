@@ -128,8 +128,10 @@ class Player:
 
     def idle(self):
         """leave any text entry or armed verb (Esc is safe there; in plain play it arms the quit question)"""
-        for _ in range(3):
+        for _ in range(4):
             st = self.g.state
+            if st.get('more'): self.key('space'); continue              # a page waiting for a key (six `has no food.` lines after a
+                                                                        # rest, typed through g.type: the next T was taken for it, 2026-12-15)
             if st['ask'] or st['cast'] or st['mantra'] or st['verb']: self.key('esc')
             else: return
 

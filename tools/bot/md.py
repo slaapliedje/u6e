@@ -11,7 +11,7 @@ is rebuilt from build/MD.PAK, build/SAVE.MD and the bot's MD program build/bot-m
 `make world-md bot-prg` first."""
 import json, os, shutil, signal, subprocess, sys, time
 from u6bot import Game
-from play import Player, keywords
+from play import Player, keywords, Danger
 from run import ckpt_dir, CKPT_FILES
 import se
 from se import restore, checkpoint, smoke, talk, keep_party, far_members, hazards, asks_on, peace, take_out, rows_of
@@ -1504,6 +1504,10 @@ def hm_mine(p):
     """through the tunnel onto Olympus Mons' island, into the mine: Jean (event 2) and a block of radium into the lead box"""
     def boxed(): return any(r['obj'] == RADIUM and r.get('in', 0) for r in p.g.objects()[1])
     if boxed(): return True
+    if count(p, 59) + count(p, 57) < 40 or count(p, 59) < 30:          # the mine's rockworms sit in the rock, where no blade
+        if p.g.state['L'] == 0 and on_island(p): off_island(p)          # reaches: with the guns dry the whole party died there
+        elif p.g.state['L'] == 4 and p.nav.pos()[1] < 150: change_level(p, TUNNEL_EAST, 0, 'up into the colony to restock')   # (2026-12-15)
+        if p.g.state['L'] == 0 and not on_island(p): restock(p)
     lv, (x, y) = p.g.state['L'], p.nav.pos()
     if lv == 4 and y < 150 and not change_level(p, TUNNEL_WEST, 0, 'up onto the island'): return False
     if p.g.state['L'] == 0:
@@ -1515,8 +1519,10 @@ def hm_mine(p):
         if any(r['obj'] == TONGS and r.get('in', 0) for r in p.g.objects()[1]): take_out(p, TONGS, 'the tongs out of the bag')
         give_to(p, TONGS, 1)                                          # in the lit day: below, in the dark, no one is `here` to pass to
         if not change_level(p, MINE_IN, 4, 'into the Olympus mine'): return False
-    morning(p, 'Jean'); md_light(p)
-    out = p.talk_to(JEAN, ['name', 'job', 'bye'], 'Jean'); p.log('  Jean: %s' % [(k, t[-100:]) for k, t in (out or [])])
+    def jean():
+        morning(p, 'Jean'); md_light(p)
+        return p.talk_to(JEAN, ['name', 'job', 'bye'], 'Jean')
+    out = mine_try(p, jean); p.log('  Jean: %s' % [(k, t[-100:]) for k, t in (out or [])])
     get_symbol(p)
     hm_ck(p, 'hm_jean')
     if not tongs_on(p): p.issue('item', 'hellas: the tongs not readied: %s' % [(r['obj'], r.get('own', 1), r.get('in', 0)) for r in p.g.objects()[1] if r['obj'] == TONGS]); return False
@@ -1528,6 +1534,22 @@ def hm_mine(p):
     tongs_on(p, False)
     if not boxed(): p.issue('item', 'hellas: the radium is not in the lead box'); return False
     hm_ck(p, 'hm_radium'); return True
+
+def mine_try(p, fn, tries=3):
+    """fn in the Olympus mine; a member near death there with the tent refused (rockworms in the rock, never in reach,
+    keep every spot within 39 tiles of a foe, md_rest.md §2; Spector at 24/106 after the cave worms, 2026-12-15): up out
+    of the mine to sleep on the island, then back in and again"""
+    for k in range(tries):
+        try: return fn()
+        except Danger as e:
+            if k == tries - 1: raise
+            p.log('  the mine: %s: out to sleep on the island' % e)
+            fl = getattr(p, 'flee', False); p.flee = True                 # (wounds don't stop the walk out)
+            try: ok = p.g.state['L'] == 0 or change_level(p, MINE_OUT, 0, 'out of the mine to sleep')
+            finally: p.flee = fl
+            if not ok: raise
+            md_rest(p, 0.9, 'out of the mine', force=True)
+            if not change_level(p, MINE_IN, 4, 'back into the mine'): raise
 
 SYMBOL = 92                                             # the Masonic symbol: Jean presses it into a hand, or drops it at the feet
 
