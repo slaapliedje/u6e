@@ -381,7 +381,8 @@ class Player:
     def attack_cast(self, f):
         """C)ast the strongest attack spell the Avatar knows, has the mana and his own reagents for, at foe f; True if cast"""
         st = self.g.state
-        if st['party'][0]['id'] != 1 or not st.get('book'): return False
+        if st['party'][0]['id'] != 1 or getattr(self, 'solo', False) or not st.get('book'): return False   # (another played alone: the list
+                                                                                                        # still leads with the Avatar)
         known = {int(x) for x in str(st.get('sk', '')).split(',') if x.strip().isdigit()}
         mine = {}
         for r in self.g.objects()[1]:

@@ -280,6 +280,9 @@ def tent_spot(p, r=12, alone=False):
     for cx, cy in cand:
         box = [((cx + a) % S, (cy + b) % S) for a in (-1, 0, 1) for b in (-2, -1, 0)]
         if any(t in taken for t in box) or any(p.nav.cost(*t) is None for t in box): continue
+        if (cx, cy) in getattr(p, 'tent_bad', ()): continue            # refused there already
+        if any(p.nav.pm[((cy + b) % S) * S + (cx + a) % S] & 2 for a in (-1, 0) for b in (-2, -1, 0)): continue   # a bank or slope: walkable,
+                                                                        # but `not flat enough` (its tile flags 0x02; BOTPASS bit 1, 2026-12-15)
         if alone and any(max(abs(ox - cx), abs(oy - cy)) <= 6 for ox, oy in others): continue
         if p.nav.route(x, y, {(cx, cy)}, limit=5000) is not None: return cx, cy
     return None
@@ -367,8 +370,12 @@ def retreat(p, r=45):
     for t in sorted(cand, key=far, reverse=True):
         if far(t) < 40 or p.nav.cost(*t) is None: continue
         if p.nav.route(x, y, {t}, limit=60000) is None: continue
-        f0, s0 = getattr(p, 'flee', False), getattr(p, 'sneak', False); p.flee = p.sneak = True
-        try: p.walk(t[0], t[1], near=2); p.idle()
+        f0, s0 = getattr(p, 'flee', False), getattr(p, 'sneak', False); p.flee = True; p.sneak = False
+        try:                                                           # wounds don't stop the walk, a foe in view does: it is fought
+            for _ in range(8):                                         # there (walking on with it behind, the faster sextellegers caught
+                p.walk(t[0], t[1], near=2); p.idle()                   # the trailing members one by one: three killed, 2026-12-15)
+                if not p.g.state['foes']: break
+                p.fight()
         except Exception as e: p.log('  retreat to %s: %s' % (t, e)); continue
         finally: p.flee, p.sneak = f0, s0
         p.log('  retreated to %s (foes %s)' % (p.nav.pos(), [(a['id'], a['x'], a['y']) for a in foes][:4]))
@@ -452,6 +459,8 @@ def md_rest(p, frac=0.5, why='hurt', force=False):
         if not st: p.idle(); return False
         tail = st['msg'][-60:]
         if 'in the way' in tail or 'not flat' in tail.lower() or 'level' in tail.lower():   # the tent's box (md_use.md §3m): a clear spot
+            if not hasattr(p, 'tent_bad'): p.tent_bad = set()
+            p.tent_bad.add(p.nav.pos())                                  # (not this one again: eight tries at two spots, freezing, 2026-12-15)
             p.idle(); spot = tent_spot(p)
             if not spot: p.log('  rest: no clear spot'); return False
             try: p.nav.goto(*spot, max_steps=300, on_step=lambda s: bool(s['foes']))
@@ -719,15 +728,19 @@ STASH = (800, 587)                                                      # a dirt
 def uncover(p, x, y):
     """a hole under a dirt pile (Cooter's stash, the oxium holes): the shovel moves the pile off it (U)se On the pile
     To an empty tile beside the digger: rule 15, md_use.md §3ab), which searches the hole: its things come out"""
-    for _ in range(3):
+    refused = set()
+    for _ in range(6):
         if not on_tile(p, x, y, DIRT): break
         st = tool_on(p, SHOVEL, x, y, 'the shovel on the dirt pile')
         if st and st.get('verb') == 'X':                                # "To -": a free tile beside the digger
             px, py = p.nav.pos(); objs = p.g.objects()[0]; aim = None
             for (dx, dy), d in VDIR.items():
                 t = (px + dx, py + dy)
-                if t != (x, y) and not any((o['x'], o['y']) == t for o in objs) and p.nav.cost(*t) is not None: aim = d; break
-            if aim: st = p.at(aim, 'the pile to'); p.log('  the pile to %s: %r' % (aim, st['msg'][-80:]))
+                if t != (x, y) and t not in refused and not any((o['x'], o['y']) == t for o in objs) and p.nav.cost(*t) is not None: aim = d; break
+            if aim:
+                st = p.at(aim, 'the pile to'); p.log('  the pile to %s: %r' % (aim, st['msg'][-80:]))
+                if 'not possible' in st['msg'][-40:]:                   # (a cliff beside the stash, (800,589): the next tile, 2026-12-15)
+                    refused.add(next((px + dx, py + dy) for (dx, dy), d in VDIR.items() if d == aim))
         p.idle()
         near = [(o['x'], o['y'], o.get('name')) for o in p.g.objects()[0] if abs(o['x'] - x) <= 2 and abs(o['y'] - y) <= 2]
         p.log('  after the shovel: at %s, near %s, people %s' % (p.nav.pos(), near,
@@ -1041,7 +1054,8 @@ def drill_down(p):
             if d1 and d1[:2] != d0[:2]: p.log('  step %s after %d waits: at %s, the drill %s' % (d, w + 1, p.nav.pos(), d1))
         return st
     p.walk(207, 472); p.idle()
-    p.key('1', 'the Avatar alone'); p.walk(195, 469); p.idle()
+    if not se.gather(p): se.fetch(p, p.walk)                         # all by the door first: the hole wants party mode, and one left 16
+    p.key('1', 'the Avatar alone'); p.walk(195, 469); p.idle()          # tiles back made it 'Not everyone is here.' (2026-12-15)
     if not drill_at(p):
         pile = lambda: [o['obj'] for o in p.g.objects()[0] if (o['x'], o['y']) == (194, 470)]
         for _ in range(3):
@@ -1061,6 +1075,9 @@ def drill_down(p):
     if d and d[:2] == (203, 467):
         p.walk(203, 468); p.idle()
         st = p.key('0', 'party mode'); p.log('  party: %r' % st['msg'][-30:])
+        if 'Not everyone' in st['msg']:                                 # one wandered off meanwhile: fetched (each alone to beside the
+            se.fetch(p, p.walk, r=6); p.walk(203, 468); p.idle()       # Avatar), then back south of the drill
+            st = p.key('0', 'party mode'); p.log('  party: %r' % st['msg'][-30:])
         for _ in range(3):
             if p.g.state['L'] == 1: break
             step('up')
@@ -4528,7 +4545,8 @@ def main():
         failed = ''
         for s in segs:
             if s.startswith('save:'):
-                if failed: log('== no checkpoint %s: the chapter before it failed (%s)' % (s[5:], failed)); continue
+                if failed and os.environ.get('BOT_STOP'): log('== stopped: the chapter before %s failed (%s)' % (s[5:], failed)); break   # (a full run: what follows would
+                if failed: log('== no checkpoint %s: the chapter before it failed (%s)' % (s[5:], failed)); continue                     # only fail in its wake)
                 checkpoint(p, hd, out, s[5:]); continue
             log('== segment %s' % s); ts = time.time(); n0 = len(p.issues)
             try: SEGS[s](p, kw)

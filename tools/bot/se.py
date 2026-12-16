@@ -824,7 +824,8 @@ def raft_off(p, goal):
     gather(p)
     cells = {(o['x'] - i, o['y'] - j) for i in (0, 1) for j in (0, 1)}
     p.walk(o['x'], o['y'], adj=True); x, y = p.nav.pos()
-    c = next(((cx - x, cy - y) for cx, cy in cells if (cx - x, cy - y) in VDIR), None)
+    c = next(((cx - x, cy - y) for cx, cy in [(o['x'], o['y'])] + sorted(cells) if (cx - x, cy - y) in VDIR), None)   # the raft's own tile first:
+                                                                    # U)se on another of its cells read the ground, 'Use-nothing!' (2026-12-15)
     if c is None: p.issue('route', 'not beside the raft at (%d,%d): at %s' % (o['x'], o['y'], (x, y))); return False
     st = p.act('u', VDIR[c], 'board the raft')
     p.log('  raft (%d,%d): %r veh=%s' % (o['x'], o['y'], st['msg'][-60:], st.get('veh')))
@@ -848,8 +849,12 @@ def hammer_stone(p, tries=20):
             if (bx - x, by - y) not in VDIR: continue
             for _ in range(tries):
                 if count(p, BLUE_STONE): return True
-                p.idle(); p.key('u'); st = p.doll_pick(1, slot, se=True)      # (solo swaps the soloist into slot 1: the display's 1 is them)
-                if not st or not asks_on(st): p.log('  hammer: %r verb %r' % (st and st['msg'][-60:], st and st.get('verb'))); p.idle(); break
+                p.idle(); p.key('u'); st = p.doll_pick(who, slot, se=True)    # (the list keeps its order in solo since e3f8fb7: the display's 1 is
+                                                                                # the Avatar; picked there, his fire axe: 'Not possible.', 2026-12-15)
+                if not st or not asks_on(st):
+                    p.log('  hammer: %r verb %r (who %d slot %d; %d holds %s; party %s)' % (st and st['msg'][-60:], st and st.get('verb'), who, slot, who,
+                          [(r['slot'], r['obj']) for r in p.g.ready if r['id'] == who], [m['id'] for m in p.g.state['party']]))
+                    p.g.shot('hammer_fail.png'); p.idle(); break
                 st = p.at(VDIR[(bx - x, by - y)], 'the blue boulder')
                 p.log('  hammer: %r' % st['msg'][-60:])
                 if 'No effect' in st['msg'] or 'Out of range' in st['msg']: break
@@ -2557,7 +2562,8 @@ def main():
         failed = ''
         for s in segs:
             if s.startswith('save:'):
-                if failed: log('== no checkpoint %s: the chapter before it failed (%s)' % (s[5:], failed)); continue
+                if failed and os.environ.get('BOT_STOP'): log('== stopped: the chapter before %s failed (%s)' % (s[5:], failed)); break   # (a full run: what follows would
+                if failed: log('== no checkpoint %s: the chapter before it failed (%s)' % (s[5:], failed)); continue                     # only fail in its wake)
                 checkpoint(p, hd, out, s[5:]); continue
             log('== segment %s' % s); ts = time.time(); n0 = len(p.issues)
             try: SEGS[s](p, kw)

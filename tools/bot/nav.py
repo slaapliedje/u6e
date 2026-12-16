@@ -48,6 +48,20 @@ class Nav:
         far = lambda x, y: max(abs((x - ox + S // 2) % S - S // 2), abs((y - oy + S // 2) % S - S // 2)) > self.WIN - 20
         if far(*self.pos()) or (tx is not None and far(tx, ty)): self.refresh()
 
+    def toward(self, x, y, tx, ty, keys=False):
+        """(SE's surface) no way to a goal past the near window on this map: the reachable tile nearest it, to walk to and
+        read the map there again (bot_dump_pass reads far banks shut: the river crossing below Disquiqui, from the lab)"""
+        if self.edges is None or self.level != 0: return None
+        S = self.span; d = lambda a, b: max(abs((a[0] - b[0] + S // 2) % S - S // 2), abs((a[1] - b[1] + S // 2) % S - S // 2))
+        if d((x, y), (tx, ty)) <= self.WIN - 20: return None
+        seen = {(x, y)}; q = [(x, y)]; ways = list(DIRV.values()) + list(DBIT)
+        for cx, cy in q:
+            for dx, dy in ways:
+                n = ((cx + dx) % S, (cy + dy) % S)
+                if n not in seen and self.cost(n[0], n[1], keys) is not None and self.step_ok(cx, cy, n[0], n[1]): seen.add(n); q.append(n)
+        b = min(seen, key=lambda t: d(t, (tx, ty)))
+        return b if d(b, (tx, ty)) < d((x, y), (tx, ty)) - 10 else None
+
     def cost(self, x, y, keys=False):
         if (x, y) in self.temp or (self.level, x, y) in self.denied: return None
         if (x, y) in self.moving and (x, y) != self.goal_tile: return None
@@ -149,7 +163,7 @@ class Nav:
             goal = {((tx + dx) % self.span, (ty + dy) % self.span) for dx, dy in DIRV.values()} if adj else {(tx, ty)}
         goal = {t for t in goal if self.cost(t[0], t[1], keys) is not None}
         if not goal: raise NavError('no walkable tile at/next to (%d,%d)' % (tx, ty))
-        steps = fails = replans = 0; refreshed = False; was = None
+        steps = fails = replans = hops = 0; refreshed = False; was = None
         if near and self.pos() in goal: return self.g.state
         while self.pos() not in goal:
             if steps >= max_steps: raise NavError('too many steps to (%d,%d)' % (tx, ty))
@@ -165,6 +179,13 @@ class Nav:
                     self.temp = {}; goal = {t for t in goal if self.cost(t[0], t[1], keys) is not None} or goal
                     for _ in range(3): self.keyfn('space')
                     continue
+                hop = self.toward(x, y, tx, ty, keys) if hops < 6 else None
+                if hop:                                                 # first as near as this map goes, then the map read there
+                    hops += 1; self.log('  no way to (%d,%d) on the map from (%d,%d): first to %s' % (tx, ty, x, y, hop))
+                    st = self.goto(hop[0], hop[1], keys=keys, on_step=on_step, max_steps=max_steps, on_block=on_block)
+                    self.goal_tile = (tx, ty)
+                    if self.pos() != hop or self.g.state['L'] != self.level: return st   # the caller takes over (foes, a level change)
+                    self.refresh(); continue
                 raise NavError('no route from (%d,%d) to (%d,%d) L%d' % (x, y, tx, ty, self.g.state['L']))
             for i, (nx, ny) in enumerate(path):
                 d = VDIR[((nx - x + self.span // 2) % self.span - self.span // 2,

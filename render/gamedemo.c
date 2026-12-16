@@ -17175,7 +17175,7 @@ static void bot_report(const world_t*w)
           int dx=ax-(int)w->px, dy=ay-(int)w->py; if(dx<0)dx=-dx; if(dy<0)dy=-dy; if(dx<=8&&dy<=8) foes++; }
       n=bot_kv(n,"foes",foes); }
     n=bot_put(n," party=");
-    for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(p) n=bot_put(n,",");
+    for(int p=0;p<g_nparty;p++){ int a=g_party[roster_slot(p)].actor; if(p) n=bot_put(n,",");   /* the list's rows, as drawn and as the keys 1-8 name them */
         n=bot_num(n,actor_real(a)); n=bot_put(n,":"); n=bot_num(n,g_ahp[a]); n=bot_put(n,"/"); n=bot_num(n,g_amaxhp[a]);   /* the real id while another member is played */
         n=bot_put(n,":"); n=bot_num(n,g_amana[a]); n=bot_put(n,":"); n=bot_num(n,g_alevel[a]);
         n=bot_put(n,":"); n=bot_num(n,g_poison[a]?1:0); n=bot_put(n,":"); n=bot_num(n,g_aexp[a]);
@@ -17231,7 +17231,7 @@ static void bot_dump_objects(const world_t*w)
     bot_flush(bot_put(0,"@O end"));
 }
 /* F4: BOTPASS.BIN = one byte per tile of this level, row-major (span x span): bit0 walkable,
- * bit2 damaging, bit3 water, bit4 a step there changes the level (a cave mouth, a hole), bit5 the balloon may fly
+ * bit1 the map tile's flags 1 have 0x02 (MD's tent: `not flat enough`, md_use.md §3m), bit2 damaging, bit3 water, bit4 a step there changes the level (a cave mouth, a hole), bit5 the balloon may fly
  * there, bit6 MD's canal (what a barge floats on: 222c:8, md_vehicles.md §4). GEMDOS Fcreate 0x3C /
  * Fwrite 0x40 / Fclose 0x3E through plat_f*. */
 static int md_is_canal(int t);
@@ -17245,7 +17245,7 @@ static void bot_dump_pass(const world_t*w)
     for(int i=0;i<g_nfields && nh<512;i++) if(g_tflags1[g_fields[i].tile]&8||g_fields[i].kind<3){ hx[nh]=(uint16_t)g_fields[i].x; hy[nh]=(uint16_t)g_fields[i].y; nh++; }
     for(int y=0;y<span;y++){
         for(int x=0;x<span;x++){ int t=world_tile(w,x,y);
-            row[x]=(uint8_t)((world_is_passable(w,x,y)?1:0)|((t>=0&&t<2048&&(g_tflags1[t]&8))?4:0)|(tile_is_water(w,x,y)?8:0)|((HAS_MD&&md_is_canal(t))?0x40:0)); }
+            row[x]=(uint8_t)((world_is_passable(w,x,y)?1:0)|((t>=0&&t<2048&&(g_tflags1[t]&2))?2:0)|((t>=0&&t<2048&&(g_tflags1[t]&8))?4:0)|(tile_is_water(w,x,y)?8:0)|((HAS_MD&&md_is_canal(t))?0x40:0)); }
         for(int k=0;k<nh;k++) if(hy[k]==y && hx[k]<span) row[hx[k]]|=4;
         for(int x=0;x<span;x++) if((row[x]&1) && ((g_on.cave&&obj_idx_at(x,y,g_on.cave)>=0)||(g_on.hole&&obj_idx_at(x,y,g_on.hole)>=0))) row[x]|=0x10;
         if(g_on.balloon && (w->level==5 || (w->level==0 && y-(int)w->py<=64 && (int)w->py-y<=64)))   /* the balloon may fly here (wind.md §4); the surface only near the party (cost: a scan of every object per tile, ~90 s on the Falcon, so not in a game with no balloon) */

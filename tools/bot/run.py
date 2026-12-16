@@ -746,7 +746,7 @@ def blue_bottle(p):
         p.log('  lockpick: %r' % (st and st['msg'][-60:]))
         if st is None or 'unlocked' in st['msg'] or 'opened' in st['msg']: break
     st = p.act('u', 'right', 'the door'); p.log('  door: %r' % st['msg'][-60:])
-    st = p.key('0', 'party mode')                                        # (in solo the roster shows the soloist first: back to the party, then 1)
+    st = p.key('0', 'party mode')                                        # (back to the party, then 1: the Avatar's row)
     if 'Party mode' not in st['msg']: p.issue('honesty', 'back to the party: %r' % st['msg'][-60:])
     st = p.key('1', 'the Avatar alone')
     p.nav.refresh(); p.walk(941, 525)                                    # the room is too small for a party
