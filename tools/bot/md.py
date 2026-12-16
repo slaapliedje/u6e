@@ -431,7 +431,14 @@ def camp_safe(p):
 def md_rest(p, frac=0.5, why='hurt', force=False):
     """sleep in the folded tent (md_rest.md: MD has no R)est key; U)se the tent, refused with foes within 39 tiles or
     combat mode on); the tent comes out of the backpack first; the obelisks' dream answered (Player.rest_out).
-    True if the party slept"""
+    True if the party slept. Not again from inside itself: its retreat's walk fights, heals and would rest, which
+    retreated again (rockworms in the Olympus mine that no blow reached: recursion, an hour lost, 2026-12-15)"""
+    if getattr(p, 'resting', False): return False
+    p.resting = True
+    try: return _md_rest(p, frac, why, force)
+    finally: p.resting = False
+
+def _md_rest(p, frac, why, force):
     st = p.g.state
     hurt = [m for m in st['party'] if m['max'] and m['hp'] < m['max'] * frac]
     if (not hurt and not force) or p.g.state['L'] < 0: return False
