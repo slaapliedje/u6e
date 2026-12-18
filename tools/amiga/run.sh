@@ -9,6 +9,7 @@
 #       move:DX,DY (relative host pixels), click or rclick (held 0.3 s: Amiberry samples the button per frame);
 #       a screenshot after each. The mouse is captured by a click at the window centre 4 s after launch.
 # AMIGA_EXTRA="FILE..." (suite): more files for the game folder, e.g. song files.
+# AMIGA_MACHINE=a1200 (default: AGA, tools/amiga/a1200.uae.in) or ecs (A600 chipset + 68020, ecs.uae.in).
 # AMIGA_MIDIOUT=NAME: the serial port's MIDI goes to that host MIDI port (an ALSA port name, e.g. aseqdump's).
 # AMIGA_SOUND=FILE (a path the flatpak can see, e.g. under ~/.cache) records the sound; unset = silent.
 # A game folder boots through a one-line S/Startup-Sequence that runs DH0:U6E (written here if missing).
@@ -19,14 +20,16 @@
 # (the build folder is fine), and the config goes to ~/.cache/u6e-amiga/.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-D=${AMIGA_DISPLAY:-:151}; KICK=${AMIGA_KICK:-$HOME/Amiberry/ROMs/kicka1200.rom}
+D=${AMIGA_DISPLAY:-:151}; MACH=${AMIGA_MACHINE:-a1200}
+case $MACH in ecs) DEFKICK=$HOME/Amiberry/ROMs/CDTVA500A600A2000.47.115.rom ;; *) DEFKICK=$HOME/Amiberry/ROMs/kicka1200.rom ;; esac
+KICK=${AMIGA_KICK:-$DEFKICK}
 mine() { for p in $(pgrep -x amiberry); do tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "DISPLAY=$D" && echo $p; done; }
 stop() { for p in $(mine); do kill $p; done; sleep 1; for p in $(mine); do kill -9 $p; done; }
 xvfb() { [ -e /tmp/.X11-unix/X${D#:} ] || { Xvfb $D -screen 0 1024x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 1; }; }
 boot() {   # boot MOUNTDIR OUTDIR
     mkdir -p "$1/S" "$2"; [ -f "$1/S/Startup-Sequence" ] || printf 'DH0:U6E >DH0:OUT.TXT\n' > "$1/S/Startup-Sequence"
     CFG=${XDG_CACHE_HOME:-$HOME/.cache}/u6e-amiga/run${D#:}.uae; mkdir -p "$(dirname "$CFG")"
-    sed -e "s|@KICK@|$KICK|" -e "s|@MOUNT@|$1|" "$HERE/a1200.uae.in" > "$CFG"
+    sed -e "s|@KICK@|$KICK|" -e "s|@MOUNT@|$1|" "$HERE/$MACH.uae.in" > "$CFG"
     [ -n "${AMIGA_MIDIOUT:-}" ] && printf 'amiberry.midiout_device_name=%s\nmidiout_device_name=%s\n' "$AMIGA_MIDIOUT" "$AMIGA_MIDIOUT" >> "$CFG"
     cp "$CFG" "$2/run.uae"
     xvfb; stop

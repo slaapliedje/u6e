@@ -57,6 +57,7 @@ extern const rdr_vtable rdr_be_tt;
 extern const rdr_vtable rdr_be_falcon;
 extern const rdr_vtable rdr_be_vcard;
 extern const rdr_vtable rdr_be_aga;      /* Amiga AA chipset (rdr_aga.c) */
+extern const rdr_vtable rdr_be_ecs;      /* Amiga OCS/ECS, the ST's 16-colour data (rdr_ecs.c) */
 
 /* ---- backend-side namespacing (only active inside a backend TU) ---------- */
 #ifdef RDR_BACKEND

@@ -1,0 +1,16 @@
+config_description=u6e test machine: ECS Amiga (A600 chipset, 2 MB chip) + 68020 + 8 MB fast RAM
+kickstart_rom_file=@KICK@
+cpu_type=68020
+cpu_model=68020
+chipset=ecs
+chipset_compatible=A600
+chipmem_size=4
+fastmem_size=8
+cpu_speed=real
+cycle_exact=false
+filesystem2=rw,DH0:U6E:@MOUNT@,1
+show_gui=no
+sound_output=exact
+gfx_width=720
+gfx_height=568
+gfx_fullscreen_amiga=false

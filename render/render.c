@@ -65,6 +65,9 @@ static void rdr_select(void)
 #ifdef HAVE_RDR_AGA
     case VIDEO_AGA:    g_be = &rdr_be_aga;    return;
 #endif
+#ifdef HAVE_RDR_ECS
+    case VIDEO_ECS:    g_be = &rdr_be_ecs;    return;
+#endif
     default: break;
     }
 
@@ -80,12 +83,14 @@ static void rdr_select(void)
     g_be = &rdr_be_vcard;
 #elif defined(HAVE_RDR_AGA)
     g_be = &rdr_be_aga;
+#elif defined(HAVE_RDR_ECS)
+    g_be = &rdr_be_ecs;
 #else
 #error "render.c: no renderer backend compiled in (define at least one HAVE_RDR_*)"
 #endif
 }
 
-/* Which backend got selected — for diagnostics / logging. 0=st 1=tt 2=falcon 3=vcard 4=aga, -1=none. */
+/* Which backend got selected — for diagnostics / logging. 0=st 1=tt 2=falcon 3=vcard 4=aga 5=ecs, -1=none. */
 int rdr_active_backend(void)
 {
     if (!g_be) return -1;
@@ -103,6 +108,9 @@ int rdr_active_backend(void)
 #endif
 #ifdef HAVE_RDR_AGA
     if (g_be == &rdr_be_aga)    return 4;
+#endif
+#ifdef HAVE_RDR_ECS
+    if (g_be == &rdr_be_ecs)    return 5;
 #endif
     return -1;
 }

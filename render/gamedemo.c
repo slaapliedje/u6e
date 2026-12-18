@@ -794,6 +794,12 @@ static const uint8_t *g_lcx_pal4;           /* 2 bands x 48, STE 4-bit (into the
 static const uint8_t *g_convpal4;           /* nconvpal x 48, STE 4-bit (into the pak)               */
 /* pick the palette to hand the backend for the current hardware: 4-bit STE array when g_is_ste. */
 #define LCPAL(p3,p4)  (g_is_ste ? (p4) : (p3))
+/* a 16-colour screen that shows the pack's low-colour data: the ST's shifter, or the Amiga's OCS/ECS */
+#ifdef HAVE_RDR_ECS
+#define LC_SCREEN() (rdr_active_backend()==0 || rdr_active_backend()==5)
+#else
+#define LC_SCREEN() (rdr_active_backend()==0)
+#endif
 /* front-end base 16+LUT (the game palette carried in the U6FE.PAK header) — restored between cutscene
  * scenes on ST. Points into the static header copy (g_fe_hdr), so it stays valid. */
 static const uint8_t *g_fe_base_lc;
@@ -1830,7 +1836,7 @@ static void run_intro_body(void)
         g_intro_page=0;
         draw_intro_frame(s,0,1); rdr_present_doubled(LH);
         if(g_intro[s].lc) rdr_set_lowcolor(g_intro[s].lc, NULL);   /* ST: this scene's own 16 (no-op on TT), now that it is on screen */
-        g_crim_lut = (g_intro[s].type==2 && g_intro[s].lc && rdr_active_backend()==0) ? g_intro[s].lc+48 : NULL;   /* ST: the gate's rings turn in the LUT */
+        g_crim_lut = (g_intro[s].type==2 && g_intro[s].lc && LC_SCREEN()) ? g_intro[s].lc+48 : NULL;   /* ST: the gate's rings turn in the LUT */
         for(int k=0;k<=8;k++){ fe_fade(pal,k); }      /* fade in */
         if(g_intro[s].type==2 && g_gate){                         /* the moongate ASCENDS (nuvie 0x64->0x5) */
             int st1=(rdr_active_backend()==0); if(st1) rdr_flip_end();   /* ST: one screen, so each step presents only what moved (a full flip a step took 1.2 s at 8 MHz) */
@@ -3251,7 +3257,7 @@ static int menu_bands_ok(int mx,int my,int mw,int mh,int rowh)
 {
     if(g_mb_pix==g_menu_pix && g_mb_ok>=0) return g_mb_ok;
     g_mb_pix=g_menu_pix; g_mb_ok=0;
-    if(!g_menu_lc || rdr_active_backend()!=0 || rowh<=0 || g_mt_pix!=g_menu_pix || my<1 || my+mh>LH) return 0;
+    if(!g_menu_lc || !LC_SCREEN() || rowh<=0 || g_mt_pix!=g_menu_pix || my<1 || my+mh>LH) return 0;
     const uint8_t *lut=g_menu_lc+48; int T=lut[14]&15;
     for(int y=my;y<my+mh;y++){ const uint8_t*d=ROW(y);       /* (called right after the box's blit, before any tint) */
         for(int x=0;x<LW;x++){ uint8_t v=d[x];
@@ -23962,7 +23968,11 @@ int main(int argc, char **argv)
     /* STE 4096-colour variant: if the shifter is an STE AND the pack carries U6WS 4-bit palettes,
      * switch the backend to the 4-bit register format and hand it the 4-bit arrays from here on (the
      * front-end already ran in 3-bit, which an STE displays fine via backward compatibility). */
+#ifdef HAVE_RDR_ECS
+    g_is_ste = (caps.video == VIDEO_STE || caps.video == VIDEO_ECS) && g_have_ste;   /* ECS: 4096 colours too */
+#else
     g_is_ste = (caps.video == VIDEO_STE) && g_have_ste;
+#endif
     rdr_set_ste_mode(g_is_ste);
     /* Hand the shifter backend the pack's host-quantised 16-colour palette + 256->16 LUT (U6WW, or its
      * U6WS 4-bit companion on STE). No-op on the 256-colour TT/Falcon backends. */

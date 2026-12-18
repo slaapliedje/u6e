@@ -119,6 +119,20 @@
     timer's interrupt still used it; and nothing freed the memory pools (TOS does, AmigaOS doesn't).
     `sys_close` is now registered first so it runs last, and the pools and the display have handlers.
   Not yet tried: the bots.
+- 2026-12-17, step 5a: the OCS/ECS display (`render/rdr_ecs.c`), 16 colours from 4096 in 4 bitplanes, with
+  the ST's host-quantised data unchanged (U6WW palette + LUT, U6WX bands, U6WY conversation palettes,
+  U6WZ cycle slots, the U6WS 4-bit companions: `g_is_ste` is on for ECS, which has the STE's gamut).
+  At present each row goes through its band's 256->16 LUT, then c2p-68k with 4 planes. The band
+  palette switches are copper WAITs at the right edge of the line above, so the 16 moves land in the
+  horizontal blank (no Timer-B interrupt, no CPU). Two copper lists: a palette change is built into
+  the one not running and switched at the next frame. The game treats ECS like the ST where the
+  16-colour data is concerned (`LC_SCREEN()`: the crimson gate's ring LUT, the title menu's bands),
+  all under `HAVE_RDR_ECS`, so the Atari sources preprocess identically (96 configurations checked).
+  The ST's speed paths (the native-planar map, the per-row portrait colours) are not used.
+  Seen on an emulated ECS machine (`AMIGA_MACHINE=ecs`: A600 chipset, 68020, 2 MB chip + 8 MB fast,
+  Kickstart 3.2): the opening, the title menu and the game screen in the ST's colours.
+  Next (5b): 32 colours, from a separate file only the ECS build reads (the shared pack would cost the
+  4 MB TT memory).
 - Testing sound and MIDI:
   - `AMIGA_SOUND=FILE` records Paula (SDL3's disk driver; the flatpak reads `SDL_AUDIO_DRIVER`, not
     SDL2's `SDL_AUDIODRIVER`). Under host load the recorder drops blocks of samples: allow a lag search.
