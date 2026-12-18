@@ -4,8 +4,9 @@
  * Read (named for verification):
  *   SysBase->AttnFlags (exec): AFF_68010/020/030/040 (and bit 7, AFF_68060 in NDK 3.9+) for the CPU,
  *     AFF_68881/AFF_68882/AFF_FPU40 for an FPU (informational: the game uses none);
- *   GfxBase->ChipRevBits0 (graphics.library v39+): GFXF_AA_ALICE and GFXF_AA_LISA = the AA chipset;
- *     otherwise OCS/ECS. A graphics card is not chosen here yet (docs/design/amiga_port.md: RTG later).
+ *   GfxBase->ChipRevBits0 (graphics.library v39+): any AA bit (GFXF_AA_ALICE, GFXF_AA_LISA, GFXF_AA_MLISA)
+ *     = the AA chipset, otherwise OCS/ECS. Kickstart 3.2 in Amiberry reports an A1200 as AA_MLISA without
+ *     AA_LISA (ChipRevBits0 = 0x13), as OpenUA found; requiring ALICE and LISA both took it for ECS. A graphics card is not chosen here yet (docs/design/amiga_port.md: RTG later).
  * There is no cookie jar: plat_cookie finds nothing. */
 #include "platform.h"
 #include "amiga_sys.h"
@@ -23,7 +24,7 @@ void platform_detect(platform_caps_t *caps)
     caps->cpu = (af & 0x80) ? 60 : (af & AFF_68040) ? 40 : (af & AFF_68030) ? 30 : (af & AFF_68020) ? 20 : (af & AFF_68010) ? 10 : 0;
     caps->has_fpu = (af & (AFF_68881 | AFF_68882 | AFF_FPU40)) != 0;
     caps->video = (GfxBase && GfxBase->LibNode.lib_Version >= 39
-                   && (GfxBase->ChipRevBits0 & (GFXF_AA_ALICE | GFXF_AA_LISA)) == (GFXF_AA_ALICE | GFXF_AA_LISA))
+                   && (GfxBase->ChipRevBits0 & (GFXF_AA_ALICE | GFXF_AA_LISA | GFXF_AA_MLISA)))
                   ? VIDEO_AGA : VIDEO_ECS;
     caps->has_blitter = false;      /* the Atari BLiTTER: the Amiga's blitter is the display backend's business */
     caps->has_cookiejar = false;

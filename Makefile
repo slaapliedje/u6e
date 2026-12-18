@@ -906,15 +906,31 @@ AMIGA_SRC    := $(sort $(wildcard platform/amiga/*.c)) $(filter engine/% datafor
                 render/render.c render/rdr_aga.c render/gamedemo.c third_party/c2p-68k/src/c2p_amiga.c
 AMIGA_CFLAGS := -m68020 -msoft-float -noixemul -std=gnu11 -O2 -Wall $(WSTYLE) -DU6E_AMIGA -DHAVE_RDR_AGA \
                 -Iplatform -Iplatform/amiga -Irender -Iengine -Idataformats -Ithird_party/c2p-68k/include
-$(BUILD)/amiga/U6E: $(AMIGA_SRC) $(wildcard platform/amiga/*.h)
-	@mkdir -p $(BUILD)/obj_amiga $(BUILD)/amiga
-	@for s in $(AMIGA_SRC); do o=$(BUILD)/obj_amiga/`echo $$s | tr / _`.o; \
-	  m=; case $$s in *gamedemo.c) m=-Dmain=u6e_main;; esac; \
+# $(1)=output  $(2)=sources  $(3)=object subdir. The program's main is renamed u6e_main (platos_amiga.c's
+# main sets the machine up and calls it on a bigger stack).
+define AMIGA_BUILD
+	@mkdir -p $(BUILD)/$(3) $(dir $(1))
+	@rm -f $(BUILD)/$(3)/*.o
+	@for s in $(2); do o=$(BUILD)/$(3)/`echo $$s | tr / _`.o; \
+	  m=; case $$s in *gamedemo.c|*selftest.c) m=-Dmain=u6e_main;; esac; \
 	  $(AMIGA_CC) $(AMIGA_CFLAGS) $(REL_DEF) $$m -c $$s -o $$o || exit 1; done
-	$(AMIGA_CC) -m68020 -msoft-float -noixemul -s -o $@ $(BUILD)/obj_amiga/*.o
-	@echo "built $@ (Amiga, 68020, AGA)"
+	$(AMIGA_CC) -m68020 -msoft-float -noixemul -s -o $(1) $(BUILD)/$(3)/*.o
+	@echo "built $(1) (Amiga, 68020)"
+endef
+$(BUILD)/amiga/U6E: $(AMIGA_SRC) $(wildcard platform/amiga/*.h)
+	$(call AMIGA_BUILD,$@,$(AMIGA_SRC),obj_amiga)
 game-amiga: $(BUILD)/amiga/U6E
 .PHONY: game-amiga
+# the platform self-test (make check's selftest.prg) on the Amiga: memory pools, files, timing
+AMIGA_SELFTEST_SRC := platform/amiga/platos_amiga.c platform/amiga/platmem_amiga.c platform/amiga/platfile_amiga.c \
+                      platform/amiga/plattime_amiga.c platform/amiga/detect_amiga.c platform/amiga/platinput_amiga.c \
+                      platform/selftest.c
+$(BUILD)/amiga/SELFTEST: $(AMIGA_SELFTEST_SRC) $(wildcard platform/amiga/*.h)
+	$(call AMIGA_BUILD,$@,$(AMIGA_SELFTEST_SRC),obj_amiga_self)
+check-amiga: $(BUILD)/amiga/SELFTEST
+	sh tools/amiga/run.sh suite $(BUILD)/selftest-amiga $(BUILD)/amiga/SELFTEST - - - "RESULT:" 300
+	@cat $(BUILD)/selftest-amiga/console.txt; grep -q "RESULT: ALL PASS" $(BUILD)/selftest-amiga/console.txt
+.PHONY: check-amiga
 # KEYPROF: the same ST game with a per-loop timer on the console (--conout 2): every loop pass over
 # 50 ms prints its total and the world turn / compose / present / build_blocked split (performance.md).
 $(BUILD)/gamestp.prg: $(GAME_SRC_ST)
@@ -1111,7 +1127,11 @@ check-md-use: world-md $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	-$(HL) $(HATARI) --machine falcon --fast-boot on --conout 2 \
 	          --tos '$(TOS_FALC)' --harddrive $(BUILD)/md-use --auto 'C:\GAMEF.PRG' \
 	          --fast-forward on --run-vbls 20000 </dev/null 2>/dev/null | tr -d '\r' > $(BUILD)/md-use/console.txt
-	@grep -a "MD " $(BUILD)/md-use/console.txt
+	@$(MAKE) -s --no-print-directory md-use-verify
+# the pass list, shared by the Atari run above and the Amiga one (check-md-use-amiga)
+MDUSE_LOG ?= $(BUILD)/md-use/console.txt
+md-use-verify:
+	@grep -a "MD " $(MDUSE_LOG)
 	@for want in 'game==martian=1' 'ready class gloves=1' 'look lamp fuel=1' 'look lamp empty=1' 'look candle plenty=1' \
 	             'look lantern low=1' 'look wheelbarrow=1' 'look rail car empty=1' 'look door rusted=1' 'look door locked=1' \
 	             'look ray gun=1' 'look cabinet=1' 'look panel loose=1' 'look panel in pack=1' 'look seed ripe=1' \
@@ -1129,7 +1149,12 @@ check-md-use: world-md $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	             'vehicle rail along=1' 'vehicle rail across=1' 'vehicle rail no track=1' 'vehicle barrow diagonal=1' 'vehicle walk push=1' 'vehicle walk refused=1' \
 	             'vehicle car splash=1' 'vehicle car crash=1' 'vehicle car onto the entrance=1' 'vehicle car goes down=1' 'load on barge track stays afoot=1' 'vehicle barge moves=1' 'vehicle barge blocked=1' 'vehicle barge stays off=1' \
 	             'death capsule shut=1' 'death member lies dead=1' 'death wakes at the capsule=1' 'death wakes at the mine=1' 'finale wins=1'; do \
-	  grep -aq "MD $$want" $(BUILD)/md-use/console.txt || { echo "FAIL: MD $$want"; exit 1; }; done; echo "MD USE: ALL PASS"
+	  grep -aq "MD $$want" $(MDUSE_LOG) || { echo "FAIL: MD $$want"; exit 1; }; done; echo "MD USE: ALL PASS"
+# the same suite on the Amiga dev program in Amiberry (tools/amiga/run.sh; docs/design/amiga_port.md)
+check-md-use-amiga: world-md $(BUILD)/amiga/U6E
+	sh tools/amiga/run.sh suite $(BUILD)/md-use-amiga $(BUILD)/amiga/U6E $(BUILD)/MD.PAK $(BUILD)/SAVE.MD MDUSE.BIN "MD finale wins="
+	@$(MAKE) -s --no-print-directory md-use-verify MDUSE_LOG=$(BUILD)/md-use-amiga/console.txt
+.PHONY: md-use-verify check-md-use-amiga
 check-se-use: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	rm -rf $(BUILD)/se-use && mkdir -p $(BUILD)/se-use
 	cp $(BUILD)/SE.PAK $(BUILD)/se-use/U6.PAK && cp $(BUILD)/SAVE.SE $(BUILD)/se-use/SAVE.000
@@ -1138,7 +1163,11 @@ check-se-use: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	-$(HL) $(HATARI) --machine falcon --fast-boot on --conout 2 \
 	          --tos '$(TOS_FALC)' --harddrive $(BUILD)/se-use --auto 'C:\GAMEF.PRG' \
 	          --fast-forward on --run-vbls 15000 </dev/null 2>/dev/null | tr -d '\r' > $(BUILD)/se-use/console.txt
-	@grep -a "SE " $(BUILD)/se-use/console.txt
+	@$(MAKE) -s --no-print-directory se-use-verify
+# the pass list, shared by the Atari run above and the Amiga one (check-se-use-amiga)
+SEUSE_LOG ?= $(BUILD)/se-use/console.txt
+se-use-verify:
+	@grep -a "SE " $(SEUSE_LOG)
 	@for want in 'game==savage=1' 'fallen log both ways=1' 'combat forced=1' 'combat forced song 7=1' 'combat over fades to the place=1' 'combat over place playing=1' 'food qty after 1st eat=1' 'food alive after 2nd eat=0' 'food msg=1' 'cont child spilled=1' \
 	             'tree found=1' 'tree branch gained=1' 'tree msg=1' 'fire asks On=1' 'fire pot fired=1' 'fire pot msg=1' \
 	             'fire charcoal=10' 'fire basket burnt=1' 'fire burnt msg=1' 'fire nothing msg=1' \
@@ -1173,8 +1202,13 @@ check-se-use: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	             'turtle ridden=1' 'turtle view moves=1' 'turtle already=1' 'rider swims=1' 'rider back=1' 'rider landed=1' 'bait turtle=1' 'bait not near water=1' \
 	             'ready modern refused=1' 'ready modern avatar=1' 'ready shield after two-hander=1' 'ready necklace=1' \
 	             'get: obj taken=1' 'get: inv fruit gained=3' 'gold: pool gained=0' 'load Triolo level=7' 'load Triolo range=1' 'load max hp rule=1' 'save round trip=1' 'save max hp=1' 'dead lies in its slot=1' 'dead slot held=1' 'dead looked at as itself=1' 'dead not taken=1' 'dead saved in its slot=1' 'gold: in the pack=40' 'scene block=1' 'scene first page=1' 'scene pages=6' 'level cave down=1' 'level cave up=1' 'level party came along=1' 'level plate=1' 'level plate back=1' 'edge onto the bank=1' 'edge bank north shut=1' 'edge bank from the shore shut=1' 'edge along the bank=1' 'edge cliff shut=1' 'cross ladder side=1' 'cross stump top=1' 'cross ladder top shut=1' 'bridge lengthwise=1' 'bridge side shut=1' 'follower path up the bank=1' 'door opened keeps its record=1' 'level drum=1' 'level staff lit=1' 'level staff dark=1'; do \
-	    grep -aq "SE $$want" $(BUILD)/se-use/console.txt || { echo "FAIL: SE $$want"; exit 1; }; done
+	    grep -aq "SE $$want" $(SEUSE_LOG) || { echo "FAIL: SE $$want"; exit 1; }; done
 	@echo "SE use: ALL PASS"
+# the same suite on the Amiga dev program in Amiberry (tools/amiga/run.sh; docs/design/amiga_port.md)
+check-se-use-amiga: world-se $(BUILD)/amiga/U6E
+	sh tools/amiga/run.sh suite $(BUILD)/se-use-amiga $(BUILD)/amiga/U6E $(BUILD)/SE.PAK $(BUILD)/SAVE.SE SEUSE.BIN "SE dead saved in its slot="
+	@$(MAKE) -s --no-print-directory se-use-verify SEUSE_LOG=$(BUILD)/se-use-amiga/console.txt
+.PHONY: se-use-verify check-se-use-amiga
 
 # M7 headless verify: render the game view on an emulated PLAIN ST (68000, ST-low 16-colour
 # shifter) and capture the real 4-plane video output, on a colour (rgb) monitor for ST-low. This

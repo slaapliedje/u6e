@@ -85,13 +85,21 @@
 
 ## Status
 
-- 2026-12-17: steps 1 and 2 done, step 3 started. The 15 Atari programs are byte-identical to
-  before the refactor; only a symbol-table size in the startup header changes with the build
-  folder's name. `make game-amiga` builds `build/amiga/U6E` with m68k-amigaos-gcc 16 (the dev
-  program: 1.3 MB code). On an emulated A1200 (Amiberry, Kickstart 3.2, 4 MB chip + 8 MB fast,
-  the game folder as DH0: with a one-line `S/Startup-Sequence`) it boots into U6's game screen
-  in Lord British's throne room, with the right colours. Sound is silent stand-ins
-  (`platform/amiga/platsound_amiga.c`). Not yet tried: keys, the mouse, the front end, the suites.
+- 2026-12-17: steps 1 and 2 done, step 3 well along. The 15 Atari programs and both Atari self-tests
+  are byte-identical to before the refactor; only a symbol-table size in the startup header changes
+  with the build folder's name. `make game-amiga` builds `build/amiga/U6E` with m68k-amigaos-gcc 16.
+  On an emulated A1200 (Amiberry, Kickstart 3.2, 4 MB chip + 8 MB fast):
+  - the dev program boots into U6's game screen in Lord British's throne room, right colours;
+  - the player's U6 program (`U6E_RELEASE=1 U6E_GAME=U6`, with `MENU.REQ` as the release ships it)
+    plays the whole opening and shows the title menu; Escape skips, the menu and play take keys;
+  - the arrow keys walk the party, `L` looks with the crosshair;
+  - `make check-amiga` (the platform self-test: pools, files, timing) passes in 20 s;
+  - `make check-se-use-amiga` and `make check-md-use-amiga` pass, their test lines identical to the
+    Atari runs' (SE 254 s, MD 411 s at A1200 speed). The pass lists are shared with the Atari targets
+    (`se-use-verify`, `md-use-verify`).
+  Sound is silent stand-ins (`platform/amiga/platsound_amiga.c`). Not yet tried: the mouse, the bots.
+- Driver: `tools/amiga/run.sh` (suite / shots / keys) with the machine in `tools/amiga/a1200.uae.in`;
+  Kickstart from `$AMIGA_KICK`, display `$AMIGA_DISPLAY` (default :151, one emulator per display).
 - The chunky-to-planar conversion is the user's MIT c2p-68k, copied from OpenUA into
   `third_party/c2p-68k` (VENDORED.txt says what and from which commit).
 
@@ -104,5 +112,8 @@
   so press, wait 0.3 s, release; one key per xdotool call, window focused first; the flatpak
   takes DISPLAY from the launching shell, not from `--env`. Its X11 socket is shared only when
   no Wayland session shows: launch with `env -u WAYLAND_DISPLAY` and `--socket=x11`, or SDL
-  reports "x11 not available" and nothing boots.
+  reports "x11 not available" and nothing boots. The sandbox also has its own /tmp and /var/tmp: a
+  config or game folder there is invisible to it ("loading file ... failed").
+- Kickstart 3.2 in Amiberry reports an A1200 as AA_MLISA without AA_LISA in ChipRevBits0: test any
+  AA bit, not ALICE and LISA both, or the A1200 is taken for ECS.
 - A log line is not proof the screen is drawn: wait, take the frame and look at it.

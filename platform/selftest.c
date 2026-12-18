@@ -13,11 +13,11 @@
 #include "platmem.h"
 #include "platfile.h"
 #include "plattime.h"
-#include <osbind.h>   /* Cconws (0x09), Crawcin (0x07) */
+#include "platos.h"   /* Atari: Cconws (0x09), Crawcin (0x07); the Amiga: its console */
 
 /* ---- tiny console helpers (no stdio) ------------------------------------ */
-static void put(const char *s) { Cconws(s); }
-static void nl(void)           { Cconws("\r\n"); }
+static void put(const char *s) { plat_con_puts(s); }
+static void nl(void)           { plat_con_puts("\r\n"); }
 
 static void put_int(int n)
 {
@@ -164,7 +164,7 @@ int main(void)
 
     if (!plat_mem_init(&caps)) {
         nl(); put("FATAL: plat_mem_init failed"); nl();
-        Crawcin();
+        plat_con_getc();
         return 1;
     }
     plat_time_init();
@@ -181,6 +181,6 @@ int main(void)
     plat_mem_shutdown();
 
     put("-- press a key to exit --"); nl();
-    Crawcin();
+    plat_con_getc();
     return g_fail == 0 ? 0 : 1;
 }

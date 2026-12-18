@@ -122,7 +122,9 @@ static void planes_of(uint8_t *set, unsigned char *pl[8])
 bool rdr_init(const platform_caps_t *caps)
 {
     (void)caps;
-    if (!GfxBase || GfxBase->LibNode.lib_Version < 39) return false;
+    /* the AA chipset only (detect_amiga.c's test): on OCS/ECS the 8-plane list would show garbage */
+    if (!GfxBase || GfxBase->LibNode.lib_Version < 39
+        || !(GfxBase->ChipRevBits0 & (GFXF_AA_ALICE | GFXF_AA_LISA | GFXF_AA_MLISA))) return false;
     g_back = (uint8_t *)plat_alloc_fast(AW * AH);
     if (!g_back) g_back = (uint8_t *)plat_alloc_chip(AW * AH);
     g_set[0] = (uint8_t *)plat_alloc_chip(SET_BYTES);
