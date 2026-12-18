@@ -894,6 +894,27 @@ $(BUILD)/gamest.prg: $(GAME_SRC_ST)
 	$(CC) -m68000 -std=gnu11 -O2 -o $@ $(BUILD)/obj_st/*.o
 	@echo "built $@ (pure 68000, ST-low 16-colour shifter via render.c dispatch)"
 game-st: $(BUILD)/gamest.prg
+
+# AMIGA (docs/design/amiga_port.md): the same engine with the Amiga platform layer (platform/amiga/) and
+# the AA-chipset backend (render/rdr_aga.c). Cross-compiler: m68k-amigaos-gcc (bebbo amiga-gcc; set
+# AMIGA_TC). -m68020 runs on an A1200's 68EC020; -msoft-float keeps it FPU-free like the Atari builds;
+# -noixemul links libnix. gamedemo.c's main is renamed (platos_amiga.c's main sets the machine up and
+# calls it on a bigger stack). Strip at link (-s): the separate strip tool corrupts hunk files.
+AMIGA_TC     ?= $(HOME)/dev/toolchains/amigaos-gcc16/bin
+AMIGA_CC     := $(AMIGA_TC)/m68k-amigaos-gcc
+AMIGA_SRC    := $(sort $(wildcard platform/amiga/*.c)) $(filter engine/% dataformats/%,$(GAME_SRC)) \
+                render/render.c render/rdr_aga.c render/gamedemo.c third_party/c2p-68k/src/c2p_amiga.c
+AMIGA_CFLAGS := -m68020 -msoft-float -noixemul -std=gnu11 -O2 -Wall $(WSTYLE) -DU6E_AMIGA -DHAVE_RDR_AGA \
+                -Iplatform -Iplatform/amiga -Irender -Iengine -Idataformats -Ithird_party/c2p-68k/include
+$(BUILD)/amiga/U6E: $(AMIGA_SRC) $(wildcard platform/amiga/*.h)
+	@mkdir -p $(BUILD)/obj_amiga $(BUILD)/amiga
+	@for s in $(AMIGA_SRC); do o=$(BUILD)/obj_amiga/`echo $$s | tr / _`.o; \
+	  m=; case $$s in *gamedemo.c) m=-Dmain=u6e_main;; esac; \
+	  $(AMIGA_CC) $(AMIGA_CFLAGS) $(REL_DEF) $$m -c $$s -o $$o || exit 1; done
+	$(AMIGA_CC) -m68020 -msoft-float -noixemul -s -o $@ $(BUILD)/obj_amiga/*.o
+	@echo "built $@ (Amiga, 68020, AGA)"
+game-amiga: $(BUILD)/amiga/U6E
+.PHONY: game-amiga
 # KEYPROF: the same ST game with a per-loop timer on the console (--conout 2): every loop pass over
 # 50 ms prints its total and the world turn / compose / present / build_blocked split (performance.md).
 $(BUILD)/gamestp.prg: $(GAME_SRC_ST)

@@ -20,8 +20,10 @@
 #include "render_backend.h"
 #include "platform.h"
 
+#ifndef U6E_AMIGA
 #include <mint/cookie.h>
 #include <mint/linea.h>       /* line-A VPLANES: the desktop's depth, for the EdDI choice */
+#endif
 
 static const rdr_vtable *g_be;      /* the selected backend (NULL until rdr_select) */
 
@@ -60,6 +62,9 @@ static void rdr_select(void)
     case VIDEO_ST:
     case VIDEO_STE:    g_be = &rdr_be_st;     return;
 #endif
+#ifdef HAVE_RDR_AGA
+    case VIDEO_AGA:    g_be = &rdr_be_aga;    return;
+#endif
     default: break;
     }
 
@@ -73,12 +78,14 @@ static void rdr_select(void)
     g_be = &rdr_be_st;
 #elif defined(HAVE_RDR_VCARD)
     g_be = &rdr_be_vcard;
+#elif defined(HAVE_RDR_AGA)
+    g_be = &rdr_be_aga;
 #else
 #error "render.c: no renderer backend compiled in (define at least one HAVE_RDR_*)"
 #endif
 }
 
-/* Which backend got selected — for diagnostics / logging. 0=st 1=tt 2=falcon 3=vcard, -1=none. */
+/* Which backend got selected — for diagnostics / logging. 0=st 1=tt 2=falcon 3=vcard 4=aga, -1=none. */
 int rdr_active_backend(void)
 {
     if (!g_be) return -1;
@@ -93,6 +100,9 @@ int rdr_active_backend(void)
 #endif
 #ifdef HAVE_RDR_VCARD
     if (g_be == &rdr_be_vcard)  return 3;
+#endif
+#ifdef HAVE_RDR_AGA
+    if (g_be == &rdr_be_aga)    return 4;
 #endif
     return -1;
 }

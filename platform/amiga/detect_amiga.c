@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* detect_amiga.c — platform_detect on the Amiga: the twin of platform/detect.c (docs/design/amiga_port.md).
+ *
+ * Read (named for verification):
+ *   SysBase->AttnFlags (exec): AFF_68010/020/030/040 (and bit 7, AFF_68060 in NDK 3.9+) for the CPU,
+ *     AFF_68881/AFF_68882/AFF_FPU40 for an FPU (informational: the game uses none);
+ *   GfxBase->ChipRevBits0 (graphics.library v39+): GFXF_AA_ALICE and GFXF_AA_LISA = the AA chipset;
+ *     otherwise OCS/ECS. A graphics card is not chosen here yet (docs/design/amiga_port.md: RTG later).
+ * There is no cookie jar: plat_cookie finds nothing. */
+#include "platform.h"
+#include "amiga_sys.h"
+
+#include <exec/execbase.h>
+#include <graphics/gfxbase.h>
+#include <proto/exec.h>
+
+extern struct ExecBase *SysBase;
+
+void platform_detect(platform_caps_t *caps)
+{
+    UWORD af = SysBase->AttnFlags;
+    caps->machine = MACHINE_AMIGA;
+    caps->cpu = (af & 0x80) ? 60 : (af & AFF_68040) ? 40 : (af & AFF_68030) ? 30 : (af & AFF_68020) ? 20 : (af & AFF_68010) ? 10 : 0;
+    caps->has_fpu = (af & (AFF_68881 | AFF_68882 | AFF_FPU40)) != 0;
+    caps->video = (GfxBase && GfxBase->LibNode.lib_Version >= 39
+                   && (GfxBase->ChipRevBits0 & (GFXF_AA_ALICE | GFXF_AA_LISA)) == (GFXF_AA_ALICE | GFXF_AA_LISA))
+                  ? VIDEO_AGA : VIDEO_ECS;
+    caps->has_blitter = false;      /* the Atari BLiTTER: the Amiga's blitter is the display backend's business */
+    caps->has_cookiejar = false;
+    caps->gemdos_version = 0;
+    caps->has_mxalloc = false;
+}
+
+int plat_cookie(uint32_t tag, uint32_t *val) { (void)tag; (void)val; return 0; }
+
+const char *platform_machine_name(machine_t m) { return m == MACHINE_AMIGA ? "Amiga" : "unknown"; }
+
+const char *platform_video_name(video_class_t v)
+{
+    return v == VIDEO_AGA ? "AGA (256/16.7M)" : v == VIDEO_ECS ? "OCS/ECS (32/4096)" : v == VIDEO_RTG ? "RTG card" : "unknown";
+}

@@ -1,0 +1,108 @@
+# Amiga port — plan
+
+> Provenance
+> - Derived from : our own platform/ and render/ interfaces; the user's OpenUA project
+>                  (~/dev/OpenUA, GPL-2.0-or-later, same author), whose Amiga backends run on a
+>                  real A500 + ACA500plus (ECS) and an A1200 + IceDrake (AGA): platform/amiga/,
+>                  docs/toolchain-amiga.md, docs/headless-retro-harness.md,
+>                  .claude/skills/run-amiga-port/.
+> - Hardware refs : the Amiga Hardware Reference Manual (copper, bitplanes, Paula, CIA);
+>                  the OS calls are named at each use in the code, as on the Atari side.
+> - Status       : plan, 2026-12-17. Nothing built yet.
+
+## What carries over unchanged
+
+- `engine/` and `dataformats/` compile with OpenUA's m68k-amigaos GCC 16
+  (`~/dev/toolchains/amigaos-gcc16`) with no change (checked 2026-12-17: every file, -m68020
+  -msoft-float -noixemul). The 68k assembly (`u6lzw_68k.s`, `c2p_asm.s`) assembles too.
+- The renderer draws into one 8-bit indexed back buffer (`render/render.h`); a backend only
+  presents it (`render/render_backend.h`). Lighting, raster bands and conversation palettes
+  work on the 256-colour values, so no game code knows the display.
+- The platform layer is by intent (`plat_alloc_chip`, `plat_fopen`, `plat_ticks_200hz`,
+  `plat_dma_music_start`, `plat_midi_queue`, `plat_psg_voice` ...). The Amiga gets twins of
+  the eight files; their callers stay as they are.
+- Memory: the boot already decides what is resident and what streams from the free pools.
+
+## What has to change
+
+1. **`render/gamedemo.c` calls TOS directly** in 19 kinds of call, ~350 sites, nearly all
+   console text: Cconws 298, Crawcin 13, Vsync 10, Supexec 6, Fopen/Fcreate/Fwrite/Fread/
+   Fseek/Fclose 18, Dsetpath/Dgetpath/Dsetdrv 6, Pexec 3, Pterm0 2, Setscreen, Setpalette,
+   Malloc, Kbrate 1 each. They go through the platform layer (a `plat_con_*` console pair and
+   the existing file/time/memory calls). The Atari programs must stay function-for-function
+   the same (compare `nm --size-sort` before/after, as for the one-program-per-game split).
+2. **Platform twins** (`platform/amiga/`):
+   - detect: chipset from GfxBase->ChipRevBits0 (AGA/ECS/OCS), CPU from SysBase->AttnFlags,
+     RTG from Picasso96/CyberGraphX presence;
+   - memory: AllocMem MEMF_CHIP for display and sound, MEMF_ANY (fast first) for the rest;
+   - files: dos.library Open/Read/Seek/Write;
+   - input: an input.device handler at priority 100 taking rawkey and rawmouse, rawkeys
+     mapped to the Atari IKBD scancodes the game already reads (OpenUA's way: keyboard.device
+     owns the CIA-A interrupt, so the handler is the only clean hook);
+   - time: a VERTB interrupt server for the VBL count, a CIA-B timer for the 200 Hz tick and
+     the music tick;
+   - sound: Paula. The STE/TT/Falcon "DMA sound" API (pre-rendered PCM streaming + the effects
+     mixer) maps onto one looping Paula ring, as OpenUA does; the PSG tunes and effects play as
+     square-wave voices on Paula; MIDI goes out of the serial port at 31250 baud.
+   - console: dos.library PutStr to Output(), mirrored to a log file for the test harness.
+3. **Display backends** (`render/rdr_aga.c`, `rdr_ecs.c`, `rdr_rtg.c`):
+   - **AGA** (A1200/A4000): 320x200, 8 bitplanes, 256 colours of 24 bits through BPLCON3's
+     banks, a copper list we own, chunky-to-planar at present (OpenUA's masked-swap transpose
+     is the starting point; our TT c2p writes interleaved planes, the Amiga wants separate
+     ones). Same 256-colour path as the TT and Falcon.
+   - **ECS/OCS** (A500/A600/A2000): 32 colours, 5 bitplanes. The ST's reduction machinery
+     already exists (tools/quant.h median cut, pack sections U6WW palette, U6WX bands, U6WY
+     conversation palettes, the portrait dithering); ECS runs it with a budget of 32 and the
+     STE's 4096-colour gamut, and the copper replaces the Timer-B raster, so band changes cost
+     the CPU nothing and need no interrupt.
+   - **RTG**: a Picasso96 / CyberGraphX 8-bit chunky screen, the counterpart of our
+     graphics-card build.
+4. **The converter** (CONVERT.TOS) gets an Amiga build the same way, so a player converts the
+   DOS files on the Amiga itself.
+5. **Test harness**: Amiberry (the flatpak, 8.5.0) headless on Xvfb, a driver patterned on
+   OpenUA's run-amiga-port (boot, wait on the log, keys with xdotool one at a time, screenshot),
+   the game drive a host folder mounted as DH0: so the TEST_REQ/BOT.REQ files work as with
+   Hatari's GEMDOS drive. Our own driver kills only the PID it started. The four check suites,
+   the smoke test and the bots then run against the Amiga build too.
+
+## Machines and memory
+
+- First target: **A1200 (68EC020, AGA) with fast RAM**, the usual owner's setup; then ECS with
+  an accelerator (OpenUA's real ECS test was an A500 + ACA500plus).
+- A stock A1200 has 2 MB of chip RAM; we need about 4 MB today. That is the held
+  "save on disk" step and more (memory-diet plan), to be decided when we get there.
+- A bare 68000 at 7 MHz with 1 MB is not a target.
+
+## Order
+
+1. Console and the other direct TOS calls through the platform layer; Atari programs unchanged.
+2. `make game-amiga`: platform twins, links to a hunk executable, runs the self-test text in
+   Amiberry, harness driver in place.
+3. AGA backend: the game boots and plays in Amiberry; the four suites pass on the Amiga build.
+4. Paula sound and serial MIDI.
+5. ECS backend at 32 colours; RTG.
+6. The Amiga converter, the release packaging (zip / ADF), bot runs.
+
+## Status
+
+- 2026-12-17: steps 1 and 2 done, step 3 started. The 15 Atari programs are byte-identical to
+  before the refactor; only a symbol-table size in the startup header changes with the build
+  folder's name. `make game-amiga` builds `build/amiga/U6E` with m68k-amigaos-gcc 16 (the dev
+  program: 1.3 MB code). On an emulated A1200 (Amiberry, Kickstart 3.2, 4 MB chip + 8 MB fast,
+  the game folder as DH0: with a one-line `S/Startup-Sequence`) it boots into U6's game screen
+  in Lord British's throne room, with the right colours. Sound is silent stand-ins
+  (`platform/amiga/platsound_amiga.c`). Not yet tried: keys, the mouse, the front end, the suites.
+- The chunky-to-planar conversion is the user's MIT c2p-68k, copied from OpenUA into
+  `third_party/c2p-68k` (VENDORED.txt says what and from which commit).
+
+## Pitfalls already found by OpenUA (keep)
+
+- `m68k-amigaos-strip` corrupts hunk executables: strip at link time with `-s`.
+- A Shell-launched program has a ~4 KB stack: swap to an AllocMem'd stack with StackSwap.
+- Amiberry: `-f` is not the config flag (use `--config`); `sound_output=exact` or audio
+  capture is silent; an instant xdotool click is invisible (the button is sampled at 50 Hz),
+  so press, wait 0.3 s, release; one key per xdotool call, window focused first; the flatpak
+  takes DISPLAY from the launching shell, not from `--env`. Its X11 socket is shared only when
+  no Wayland session shows: launch with `env -u WAYLAND_DISPLAY` and `--socket=x11`, or SDL
+  reports "x11 not available" and nothing boots.
+- A log line is not proof the screen is drawn: wait, take the frame and look at it.

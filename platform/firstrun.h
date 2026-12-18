@@ -15,7 +15,11 @@
 #ifndef U6E_FIRSTRUN_H
 #define U6E_FIRSTRUN_H
 
+#ifdef U6E_AMIGA
+#include <proto/dos.h>         /* the Amiga: dos.library Lock/UnLock, DateStamp, GetCurrentDirName */
+#else
 #include <osbind.h>
+#endif
 #include <stdint.h>
 #include <string.h>
 
@@ -30,6 +34,7 @@ static const char *const FR_CORE_U6[] = { "U6PAL", "LOOK.LZD", "U6.CH", "PAPER.B
 static const char *const FR_CORE_SE[] = { "SEPAL", "LOOK.LZC", "SAVAGE.FNT", 0 };
 static const char *const FR_CORE_MD[] = { "MDPAL", "LOOK.LZC", "FONTS.LZC", 0 };
 
+#ifndef U6E_AMIGA
 static inline int fr_exists(const char *name)
 {
     _DTA *old = Fgetdta(), dta;                 /* Fgetdta 0x2F / Fsetdta 0x1A: keep the caller's DTA */
@@ -38,6 +43,18 @@ static inline int fr_exists(const char *name)
     Fsetdta(old);
     return ok;
 }
+#else
+/* the Amiga: Lock (dos.library -84) on the name, its '\\' turned into '/' */
+static inline int fr_exists(const char *name)
+{
+    char p[128]; int i = 0;
+    for (; name[i] && i < (int)sizeof p - 1; i++) p[i] = name[i] == '\\' ? '/' : name[i];
+    p[i] = 0;
+    BPTR l = Lock((CONST_STRPTR)p, ACCESS_READ);
+    if (l) UnLock(l);
+    return l != 0;
+}
+#endif
 
 /* the ST release instead, its files in a folder named ST (docs/formats/st_data.md) */
 static const char *const FR_CORE_ST[] = { "ST\\MAP", "ST\\CHUNKS", "ST\\MAPTILES.EGA", "ST\\OBJTILES.EGA", "ST\\TILEINDX.EGA", "ST\\MASKTYPE.EGA", "ST\\TILEFLAG",
@@ -79,6 +96,7 @@ static inline int fr_missing(int g, const char **out, int cap)
  * also needs its DOS-shaped files */
 static inline long fr_need_kb(int g) { return g == FR_U6 ? (fr_is_st() ? 7000 : 4000) : g == FR_SE ? 3700 : 5600; }
 
+#ifndef U6E_AMIGA
 static long fr_read_hz200(void) { return *(volatile long *)0x4BAL; }
 static inline long fr_ticks(void) { return Supexec(fr_read_hz200); }
 
@@ -121,6 +139,14 @@ static long fr_read_mch(void)
 }
 static inline int fr_machine(void) { long m = Supexec(fr_read_mch); return m == 2 || m == 3 ? (int)m : 0; }
 
+#else
+/* the Amiga: a 200 Hz count from DateStamp (dos.library -192, 50 ticks a second); no speed probe or
+ * machine family yet, so the estimate is the ST's figure (docs/design/amiga_port.md) */
+static inline long fr_ticks(void) { struct DateStamp d; DateStamp(&d); return (d.ds_Days * 1440L + d.ds_Minute) * 12000L + d.ds_Tick * 4L; }
+static inline long fr_speed(void) { return 0; }
+static inline int fr_machine(void) { return 0; }
+#endif
+
 /* The expected conversion time in seconds on this machine: the time measured on the stock machine of
  * its family (8 MHz ST, 32 MHz TT, 16 MHz Falcon), scaled by fr_speed() against that machine's reading
  * (the 68000 build on an ST, the 68020 build on a TT or Falcon), so a faster CPU card shortens it.
@@ -140,6 +166,7 @@ static inline long fr_estimate_s(int g, long speed)
     return s * stock_speed[f] / speed;
 }
 
+#ifndef U6E_AMIGA
 /* ---- minimal AES binding (trap #2, d0 = 200), so the 68000 builds need no GEM library ---- */
 static short fr_aes_control[5], fr_aes_global[15], fr_aes_intin[16], fr_aes_intout[7];
 static const void *fr_aes_addrin[2];
@@ -192,5 +219,21 @@ static inline void fr_cwd(char *out, int cap)
     if (n == 2 || out[n-1] != '\\') out[n++] = '\\';
     out[n] = 0;
 }
+
+#else
+/* the Amiga has no AES: nothing hands over; the game runs the converter itself and waits (plat_exec) */
+static short fr_aes_global[15];
+static inline int fr_appl_init(void) { return 0; }
+static inline void fr_appl_exit(void) { }
+static inline int fr_shel_read(char *cmd, char *tail) { (void)cmd; (void)tail; return 0; }
+static inline int fr_shel_write(int isgem, const char *cmd, const char *tail) { (void)isgem; (void)cmd; (void)tail; return 0; }
+/* the current directory's name with a trailing '/' (GetCurrentDirName, dos.library -564) */
+static inline void fr_cwd(char *out, int cap)
+{
+    if (!GetCurrentDirName((STRPTR)out, cap - 1)) out[0] = 0;
+    int n = (int)strlen(out);
+    if (n && out[n-1] != ':' && out[n-1] != '/') { out[n++] = '/'; out[n] = 0; }
+}
+#endif
 
 #endif /* U6E_FIRSTRUN_H */

@@ -20,6 +20,9 @@ typedef enum {
     VIDEO_STE    = 1,   /* STE shifter: 16 colors from 4096               */
     VIDEO_TT     = 2,   /* TT shifter: 256 colors from 4096               */
     VIDEO_FALCON = 3,   /* VIDEL: 256 indexed or 16-bit truecolor         */
+    VIDEO_AGA    = 4,   /* Amiga AA chipset: 256 colours from 16.7 million */
+    VIDEO_ECS    = 5,   /* Amiga OCS/ECS: 32 colours from 4096            */
+    VIDEO_RTG    = 6,   /* Amiga graphics card (Picasso96/CyberGraphX)    */
     VIDEO_UNKNOWN = -1
 } video_class_t;
 
@@ -30,7 +33,8 @@ typedef enum {
     MACHINE_MEGASTE,
     MACHINE_TT,
     MACHINE_FALCON,
-    MACHINE_UNKNOWN
+    MACHINE_UNKNOWN,
+    MACHINE_AMIGA       /* (after UNKNOWN: the Atari values stay as they were) */
 } machine_t;
 
 /* Capabilities the rest of the program reads instead of probing hardware.

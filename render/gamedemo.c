@@ -43,7 +43,7 @@
 #include "portlines.h"          /* ST/STE: 4 colours of its own on every portrait row (palette_lowcolor.md "Portrait line colours") */         /* ST/STE: ordered dithering of portraits (palette_lowcolor.md "Portrait dithering") */
 #include "mul16.h"             /* 16-bit multiplies that stay one 68000 instruction */
 #include "firstrun.h"          /* first start: DOS files -> CONVERT.TOS (docs/design/first_boot_convert.md) */
-#include <osbind.h>
+#include "platos.h"           /* the few OS services the shell calls itself (Atari: the TOS calls, inline) */
 
 /* The headless test hooks: make check and the bot stage a file (*.REQ, *.BIN) and the game runs that
  * scenario. A player's folder holds none of them, so a release build (U6E_RELEASE) treats every one as
@@ -1120,7 +1120,7 @@ static void intro_caption_page(int gp);           /* fwd: parchment + page gp (d
  * pumped, so the hardware just re-looped the primed ring. XBIOS Vsync (#37). */
 static void se_shadow_pump(void);   /* fwd: SE's sequencer kept beside DMA sound (music_play_se) */
 static void se_fade_idle(void);     /* fwd: a fade out that has ended stops its song (se_fade_to) */
-static void vsync_pump(void){ Vsync(); plat_dma_music_pump(); se_shadow_pump(); se_fade_idle(); }
+static void vsync_pump(void){ plat_vsync(); plat_dma_music_pump(); se_shadow_pump(); se_fade_idle(); }
 static void music_cycle_pref(void);        /* fwd: F1 music-source cycle (music manager) */
 static void music_stones(void); static void music_resume_area(int level); static void music_update_area(int level);   /* fwd: R)est and the midnight gate (st_music.md §5) */
 static const char *music_pref_label(void); /* fwd: its label */
@@ -3912,7 +3912,7 @@ static int g_sfx_rr,g_sfx_rv;
 static long sfx_w_do(void){ plat_psg_fx_write(g_sfx_rr,g_sfx_rv); return 0; }   /* (voice C lent by plat_psg_fx_begin: the music's interrupt keeps off it) */
 static long sfx_lend_do(void){ plat_psg_fx_begin(); return 0; }
 static long sfx_back_do(void){ plat_psg_fx_end(); return 0; }
-static void SFX_REG(int r,int v){ g_sfx_rr=r; g_sfx_rv=v; (void)Supexec(sfx_w_do); }
+static void SFX_REG(int r,int v){ g_sfx_rr=r; g_sfx_rv=v; (void)plat_super(sfx_w_do); }
 static uint32_t g_sfx_rng=0x1234567;
 static int sfx_rand(int lo,int hi){ g_sfx_rng=g_sfx_rng*1103515245u+12345u; return hi<=lo?lo:lo+(int)((g_sfx_rng>>16)%(uint32_t)(hi-lo+1)); }
 static void sfx_tone(int f)
@@ -3922,8 +3922,8 @@ static void sfx_tone(int f)
 static void sfx_wait(void){ uint32_t t=plat_ticks_200hz(); while(plat_ticks_200hz()==t) { } }
 static void sfx_sweep(int a,int b,int ms)
 {   int n=ms/5; if(n<1)n=1; for(int i=0;i<n;i++){ sfx_tone(a+(b-a)*i/n); sfx_wait(); } }
-static void sfx_begin(void){ (void)Supexec(sfx_lend_do); }   /* voice C to the effect: tone on, noise off */
-static void sfx_end(void){ (void)Supexec(sfx_back_do); }      /* the music's latest voice C back */
+static void sfx_begin(void){ (void)plat_super(sfx_lend_do); }   /* voice C to the effect: tone on, noise off */
+static void sfx_end(void){ (void)plat_super(sfx_back_do); }      /* the music's latest voice C back */
 static int g_instr;                                     /* U)se on an instrument: keys 0-9 play it, another ends (sound_effects.md) */
 static int instrument_effect(int on){ return on==157?2:on==156?3:on==158?18:on==153?19:on==296?20:0; }
 static void sfx_play(int id,int arg)
@@ -4240,8 +4240,8 @@ static void bb_verify(void){
         if(memcmp(sg+pg*128, b?g_sightblk.store+(int32_t)(b-1)*128:z, 128)) bad|=16; }
     g_bbv_calls++;
     if(bad){ g_bbv_bad++; char m[64]; int k=0; const char*h="BBVERIFY MISMATCH bits="; while(*h) m[k++]=*h++;
-        m[k++]=(char)('0'+(bad/10)); m[k++]=(char)('0'+bad%10); m[k++]='\r'; m[k++]='\n'; m[k]=0; Cconws(m);
-        { int32_t fh=Fopen("BBVERIFY.LOG",1); if(fh<0) fh=Fcreate("BBVERIFY.LOG",0); if(fh>=0){ Fseek(0,(int16_t)fh,2); Fwrite((int16_t)fh,k,m); Fclose((int16_t)fh); } } }
+        m[k++]=(char)('0'+(bad/10)); m[k++]=(char)('0'+bad%10); m[k++]='\r'; m[k++]='\n'; m[k]=0; plat_con_puts(m);
+        { plat_file fh=plat_fopen("BBVERIFY.LOG",PLAT_WRONLY); if(fh<0) fh=plat_fcreate("BBVERIFY.LOG"); if(fh>=0){ plat_fseek(fh,0,PLAT_SEEK_END); plat_fwrite(fh,m,k); plat_fclose(fh); } } }
 }
 #endif
 static void build_blocked(void)
@@ -10279,7 +10279,7 @@ static void look_view(int id,int thing,const char*cap)
     ui_text(PANX+(PANW-ui_textw(nm))/2, pyy+PH+4, nm, C_BLACK);
     ui_text_wrap(PANX, MSGY, PANW, g_msg, 9, C_BLACK);
     rdr_present_doubled(LH);
-    if(g_look_test){ Cconws("LK caption: "); Cconws(nm); Cconws("\r\n"); return; }
+    if(g_look_test){ plat_con_puts("LK caption: "); plat_con_puts(nm); plat_con_puts("\r\n"); return; }
     if(g_bot) return;
     { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){(void)gk;} }  /* flush stale keys */
     int k; while(!(k=plat_input_raw())) vsync_pump();
@@ -10659,12 +10659,12 @@ static void dump_shot(void)
     plat_fwrite(f,(void*)(g_basepal?g_basepal:g_curpal),768);   /* RGB6 palette */
     for(int y=0;y<H;y++) plat_fwrite(f, ROW(y), W);             /* 320 bytes/row */
     plat_fclose(f);
-    Cconws("SHOT.DAT written (320x200 indexed + palette)\r\n");
+    plat_con_puts("SHOT.DAT written (320x200 indexed + palette)\r\n");
 #ifdef HAVE_RDR_ST
     /* CAVEAT: under native planar (ST + PREDIM) g_chunky_dyn=0 leaves g_back's inner map STALE — the
      * displayed map lives in the planar screen, not here. The pixel-perfect SHOT rig is Falcon-only
      * (native planar never activates there); for ST pixel dumps use SMOOTH lighting or the AVI capture. */
-    if(g_native_planar) Cconws("  (WARNING: native-planar active — inner map is STALE in this dump)\r\n");
+    if(g_native_planar) plat_con_puts("  (WARNING: native-planar active — inner map is STALE in this dump)\r\n");
 #endif
 }
 
@@ -10975,9 +10975,9 @@ static int missile_reaches(const world_t*w,int x0,int y0,int x1,int y1);
 
 /* tiny VT-52 console debug print "<label><n>\r\n" (visible via Hatari --conout 2). */
 static void dbg_num(const char*label,int v){
-    Cconws(label); char b[10]; int i=0; if(v<0) v=0;
+    plat_con_puts(label); char b[10]; int i=0; if(v<0) v=0;
     if(!v) b[i++]='0'; else { char t[10]; int j=0; while(v&&j<9){ t[j++]=(char)('0'+v%10); v/=10; } while(j) b[i++]=t[--j]; }
-    b[i++]='\r'; b[i++]='\n'; b[i]=0; Cconws(b);
+    b[i++]='\r'; b[i++]='\n'; b[i]=0; plat_con_puts(b);
 }
 /* MEMINFO.BIN (test): the chip pool's LOW-WATER mark, the least free memory since boot (platmem's peak).
  * Printed after the boot's loads and after the tests that load a level or a save, so the play workspace
@@ -11034,7 +11034,7 @@ static void video_diag_log(const platform_caps_t *caps)
       n+=diag_str(L+n," chip="); n+=diag_dec(L+n,mi.chip_size/1024); n+=diag_str(L+n,"K fast="); n+=diag_dec(L+n,mi.fast_size/1024);
       n+=diag_str(L+n,"K altram="); n+=diag_dec(L+n,(uint32_t)mi.have_altram); }
     n+=diag_str(L+n,"\r\n"); L[n]=0;
-    Cconws(L);
+    plat_con_puts(L);
     { plat_file f=plat_fcreate("VIDEO.LOG"); if(f!=PLAT_BADFILE){ plat_fwrite(f,L,n); plat_fclose(f); } }
 }
 
@@ -16875,11 +16875,11 @@ static void boot_chdir_to_exe(int argc, char **argv)
     int j = 0;
     for (int i = 0; i <= cut && j < (int)sizeof(dir)-1; i++) dir[j++] = (a[i]=='/') ? '\\' : a[i];
     dir[j] = '\0';                                       /* e.g. "C:\U6\" or "\U6\" or "C:" */
-    if (dir[1] == ':') Dsetdrv((short)((dir[0] & ~0x20) - 'A'));   /* select the exe's drive */
+    if (dir[1] == ':') plat_set_drive((short)((dir[0] & ~0x20) - 'A'));   /* select the exe's drive */
     int dl = (int)strlen(dir);
     if (dl > 1 && dir[dl-1]=='\\' && dir[dl-2] != ':') dir[dl-1] = '\0';   /* trim trailing '\' */
     const char *path = (dir[1]==':') ? dir + 2 : dir;   /* Dsetpath takes the path sans drive */
-    if (path[0]) Dsetpath(path);
+    if (path[0]) plat_set_path(path);
 }
 
 /* the ending notice (usecode_use.md: the vortex cube): our own words — the original's ending
@@ -17155,7 +17155,7 @@ extern long bot_nf_id(const char *name) __asm__("_bot_nf_id");
 extern long bot_nf_call(long id, const char *s) __asm__("_bot_nf_call");
 static long g_bot_nf;                    /* NF_STDERR id, 0 = console (Cconws) */
 static void bot_flush(int n){ g_bot_ln[n++]='\r'; g_bot_ln[n++]='\n'; g_bot_ln[n]=0;
-    if(g_bot_nf) bot_nf_call(g_bot_nf, g_bot_ln); else Cconws(g_bot_ln); }
+    if(g_bot_nf) bot_nf_call(g_bot_nf, g_bot_ln); else plat_con_puts(g_bot_ln); }
 static int bot_is_busy(void){ return (g_resting && g_mantra!=6 && g_mantra!=8) || g_gw || g_travel_active; }   /* (a dream holds the night for its answer: not busy) */
 static int md_nearest_foe(int v);
 static int md_bot_foe(int i){ int f; if(!IS_MD||i<2||member(i)||!wt_is_combat(npc_live_worktype(i))) return 0; f=md_nearest_foe(i); return f>=0&&member(f); }   /* MD: one in a fight whose foe is a member */
@@ -17312,40 +17312,40 @@ static void bot_dump_pass(const world_t*w)
 /* A one-game program (ruleset.h HAS_*) given another game's files or pack: the release zip has a folder of
  * programs per game (scripts/make-release.sh), so name the folder to use instead. */
 static void other_game(const char *name, const char *folder)
-{   Cconws("\r\n These are "); Cconws(name); Cconws(" files, but this\r\n program plays ");
-    Cconws(HAS_U6?"Ultima VI":HAS_SE?"Savage Empire":"Martian Dreams");
-    Cconws(".\r\n Use the one in the "); Cconws(folder); Cconws(" folder\r\n of the u6e zip instead.\r\n\r\n Press a key.\r\n");
-    Crawcin(); }
+{   plat_con_puts("\r\n These are "); plat_con_puts(name); plat_con_puts(" files, but this\r\n program plays ");
+    plat_con_puts(HAS_U6?"Ultima VI":HAS_SE?"Savage Empire":"Martian Dreams");
+    plat_con_puts(".\r\n Use the one in the "); plat_con_puts(folder); plat_con_puts(" folder\r\n of the u6e zip instead.\r\n\r\n Press a key.\r\n");
+    plat_con_getc(); }
 #endif
 static int first_start(void)
 {
     if (plat_fsize_path(PACK_NAME) > 0) return 0;
-    Cconws("\033E\033f");
+    plat_con_puts("\033E\033f");
     int g = fr_detect_game();
     if (g == FR_NONE) {
-        Cconws("\r\n No game data here.\r\n\r\n Copy the files of your DOS\r\n Ultima VI, Savage Empire or\r\n"
+        plat_con_puts("\r\n No game data here.\r\n\r\n Copy the files of your DOS\r\n Ultima VI, Savage Empire or\r\n"
                " Martian Dreams to this folder, or\r\n your ST Ultima VI disks to a folder\r\n named ST here, then start the game\r\n again.\r\n\r\n Press a key.\r\n");
-        Crawcin(); return 1; }
+        plat_con_getc(); return 1; }
 #if GAMES_N==1
     if ((g==FR_U6 && !HAS_U6) || (g==FR_SE && !HAS_SE) || (g==FR_MD && !HAS_MD)){   /* before the long conversion */
         other_game(fr_game_name(g), g==FR_SE?"SAVAGE":g==FR_MD?"MARTIAN":"ULTIMA6"); return 1; }
 #endif
     if (!fr_exists("CONVERT.TOS")) {
-        Cconws("\r\n CONVERT.TOS is missing from this\r\n folder: it turns your DOS files\r\n"
+        plat_con_puts("\r\n CONVERT.TOS is missing from this\r\n folder: it turns your DOS files\r\n"
                " into the game's data. Copy it\r\n here from the game disk.\r\n\r\n Press a key.\r\n");
-        Crawcin(); return 1; }
+        plat_con_getc(); return 1; }
     long est = fr_estimate_s(g, fr_speed());
-    Cconws("\r\n "); Cconws(fr_game_name(g)); Cconws(": first start\r\n\r\n"
+    plat_con_puts("\r\n "); plat_con_puts(fr_game_name(g)); plat_con_puts(": first start\r\n\r\n"
            " Your DOS files must be converted\r\n for the Atari before the first game.\r\n"
            " This is done once and takes\r\n ");
-    if (est < 45) Cconws("under a minute");
+    if (est < 45) plat_con_puts("under a minute");
     else { long m = (est + 30) / 60; char b[4]; int n = 0;   /* to the nearest minute */
            if (m > 99) m = 99;
            if (m >= 10) b[n++] = (char)('0' + m / 10);
            b[n++] = (char)('0' + m % 10); b[n] = 0;
-           Cconws("about "); Cconws(b); Cconws(m == 1 ? " minute" : " minutes"); }
-    Cconws(" on this computer.\r\n\r\n Press a key to convert,\r\n or Esc to quit.\r\n");
-    if ((Crawcin() & 0xFF) == 27) return 1;
+           plat_con_puts("about "); plat_con_puts(b); plat_con_puts(m == 1 ? " minute" : " minutes"); }
+    plat_con_puts(" on this computer.\r\n\r\n Press a key to convert,\r\n or Esc to quit.\r\n");
+    if ((plat_con_getc() & 0xFF) == 27) return 1;
 
     char dir[128], cmd[160], self[160], tail[128];
     fr_cwd(dir, (int)sizeof dir);
@@ -17361,17 +17361,17 @@ static int first_start(void)
         tail[0] = (char)n; memcpy(tail + 1, self, (size_t)n); tail[1 + n] = 0;
         fr_shel_write(0, cmd, tail);
         fr_appl_exit();
-        Cconws("\r\n Starting CONVERT.TOS...\r\n");
+        plat_con_puts("\r\n Starting CONVERT.TOS...\r\n");
         return 1;
     }
     if (fr_aes_global[0]) fr_appl_exit();       /* a multitasking AES: Pexec below, as with no AES */
-    if ((long)Malloc(-1L) < 1200L * 1024L) {
-        Cconws("\r\n Not enough memory to convert from\r\n here. Run CONVERT.TOS from the\r\n"
+    if (plat_mem_largest() < 1200L * 1024L) {
+        plat_con_puts("\r\n Not enough memory to convert from\r\n here. Run CONVERT.TOS from the\r\n"
                " desktop, then start the game.\r\n\r\n Press a key.\r\n");
-        Crawcin(); return 1; }
+        plat_con_getc(); return 1; }
     strcpy(tail, "\002-c");
-    Pexec(0, cmd, tail, NULL);
-    Cconws("\033E");
+    plat_exec(cmd, tail);
+    plat_con_puts("\033E");
     return plat_fsize_path(PACK_NAME) > 0 ? 0 : 1;
 }
 
@@ -23166,7 +23166,7 @@ static void md_run_menu(void)
             else if(!a && (sc==0x50||sc==0x4d)){ sel=sel==3?0:sel+1; dirty=1; }
             else if(a==0x0d) act=sel;
             else if(a==0x08) act=4;
-            else if(a==0x05||a==0x11||(!a && sc==0x2d)){ music_stop_all(); plat_acia_hook_shutdown(); rdr_shutdown(); Pterm0(); } }
+            else if(a==0x05||a==0x11||(!a && sc==0x2d)){ music_stop_all(); plat_acia_hook_shutdown(); rdr_shutdown(); plat_exit(); } }
         else if(plat_ticks_200hz()/200>drawn/200+120) act=4;      /* (time() > the drawing's second + 120, 0x5b11) */
         if(act==4){ plat_chip_reset(mk); md_run_intro(pal); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
@@ -23363,15 +23363,15 @@ int main(int argc, char **argv)
     boot_chdir_to_exe(argc, argv);
     if (first_start()) return 0;   /* no pack yet: convert the DOS files first (CONVERT.TOS) */   /* resolve data relative to GAMEF.PRG (launchers that pass argv[0]) */
     platform_caps_t caps; platform_detect(&caps);
-    Cconws("u6e loading (stage 1: memory)...\r\n");
-    if (!plat_mem_init(&caps)) { Cconws("*** Not enough free memory to start: the game needs a 4 MB machine.\r\n"); Crawcin(); return 1; }
+    plat_con_puts("u6e loading (stage 1: memory)...\r\n");
+    if (!plat_mem_init(&caps)) { plat_con_puts("*** Not enough free memory to start: the game needs a 4 MB machine.\r\n"); plat_con_getc(); return 1; }
     {   /* One console line of memory facts (also what a real-HW report photographs): the pools we
          * got. Drives the resident-vs-stream policy below (docs/design/memory_streaming.md). */
         plat_mem_info_t mi; plat_mem_get_info(&mi);
         dbg_num("  ST-RAM pool KB = ", (int)(mi.chip_size/1024));
         if(mi.have_altram) dbg_num("  Fast-RAM pool KB = ", (int)(mi.fast_size/1024));
-        else Cconws("  Fast-RAM: none\r\n"); }
-    Cconws("stage 1b: audio...\r\n");
+        else plat_con_puts("  Fast-RAM: none\r\n"); }
+    plat_con_puts("stage 1b: audio...\r\n");
     plat_dma_init(&caps);       /* M10: grab an ST-RAM ring for DMA-sound music (STE/TT/Falcon) */
     music_manager_init();       /* M10: detect DMA + read the MIDI toggle default (MIDI.CFG) */
 
@@ -23408,7 +23408,7 @@ int main(int argc, char **argv)
             dbg_num("synth 200Hz-ticks=", (int)ticks);
             dbg_num("synth samples/sec=", (int)sps);
             dbg_num("target DMA rate=", (int)rate);
-            Cconws("synth bench done\r\n"); return 0;
+            plat_con_puts("synth bench done\r\n"); return 0;
         } }
 #endif
 
@@ -23442,7 +23442,7 @@ int main(int argc, char **argv)
     if(sz_core>=26 && !gamedef_for_magic(g_pack_magic)){   /* a one-game program (ruleset.h HAS_*) given another game's pack */
         int se_=!memcmp(g_pack_magic,"SEWT",4), md_=!memcmp(g_pack_magic,"MDWT",4), u6_=!memcmp(g_pack_magic,"U6WT",4);
         if(se_||md_||u6_) other_game(se_?"Savage Empire":md_?"Martian Dreams":"Ultima VI", se_?"SAVAGE":md_?"MARTIAN":"ULTIMA6");
-        else { Cconws("\r\n*** "); Cconws(PACK_NAME); Cconws(" is not a game data file this program knows.\r\n"); Crawcin(); }
+        else { plat_con_puts("\r\n*** "); plat_con_puts(PACK_NAME); plat_con_puts(" is not a game data file this program knows.\r\n"); plat_con_getc(); }
         return 1; }
 #endif
     int32_t sz_core_file = sz_core;                 /* the core's span in the file */
@@ -23465,7 +23465,7 @@ int main(int argc, char **argv)
         if (mi.have_altram && fast_free >= (long)sz_fe + sz_core &&
             chip_free >= (long)sz_libs + RESERVE){ fe_resident=1; fe_prefer_fast=1; }      /* FE + core both in Fast RAM */
         else if (chip_free >= (long)sz_fe + (core_in_fast ? 0 : sz_core) + sz_libs + RESERVE) fe_resident=1;   /* FE in ST-RAM */
-        Cconws(fe_resident ? "  front-end: resident\r\n" : "  front-end: streamed (tight RAM)\r\n");
+        plat_con_puts(fe_resident ? "  front-end: resident\r\n" : "  front-end: streamed (tight RAM)\r\n");
         /* no Fast RAM and no room for the core, the save template (eggs, saving, the levels' objects) and a margin
          * for play: the renderer leaves out what it can do without (a 4 MB TT's second screen, 150 KB). Found
          * 2026-11-14: the TT had 44 KB after the core and the template (158 KB) silently didn't load. */
@@ -23491,10 +23491,10 @@ int main(int argc, char **argv)
                 dbg_num("  music arena KB = ", (int)(plat_dma_music_cache_size()/1024)); }
         } }
 
-    Cconws("stage 2: video...\r\n");
+    plat_con_puts("stage 2: video...\r\n");
     if (!rdr_init(&caps)) {
-        Cconws("\r\n*** Renderer init failed (could not set the video mode / allocate buffers).\r\n");
-        Crawcin(); return 1; }
+        plat_con_puts("\r\n*** Renderer init failed (could not set the video mode / allocate buffers).\r\n");
+        plat_con_getc(); return 1; }
     /* ---- ENOUGH MEMORY TO PLAY? (memory_streaming.md "The boot check") -------------------------------
      * With the renderer's buffers taken, what the game keeps after the front-end is known in size: the core
      * pack, the save template (the save + SAVETMPL_HEADROOM), and the room a load works in (a copy of the
@@ -23517,10 +23517,10 @@ int main(int argc, char **argv)
             char kb[12]; int k = 0; long v = (need - chip_free + 1023) / 1024; char t[12]; int j = 0;
             do { t[j++] = (char)('0' + v % 10); v /= 10; } while (v && j < 10);
             while (j) kb[k++] = t[--j]; kb[k] = 0;
-            Cconws("\r\n*** Not enough free memory to play: "); Cconws(kb); Cconws(" KB more are needed.\r\n");
-            Cconws("    Start the game without desk accessories or AUTO-folder programs\r\n");
-            Cconws("    (rename them to .ACX or .PRX and reboot), then run it again.\r\n");
-            Crawcin(); return 1; }
+            plat_con_puts("\r\n*** Not enough free memory to play: "); plat_con_puts(kb); plat_con_puts(" KB more are needed.\r\n");
+            plat_con_puts("    Start the game without desk accessories or AUTO-folder programs\r\n");
+            plat_con_puts("    (rename them to .ACX or .PRX and reboot), then run it again.\r\n");
+            plat_con_getc(); return 1; }
 #endif
     }
     plat_input_init();                              /* fast key auto-repeat for smooth movement */
@@ -23555,7 +23555,7 @@ int main(int argc, char **argv)
                 dbg_num("MEM with_fe_used KB=", (int)(mi.chip_used/1024)); } }
         fe_group_free(0);                               /* streamed: FREE the front-end region before the core loads */
         if(!g_fe_res){ g_font=NULL; g_fset=NULL; g_basepal=NULL; }   /* header pointers stay valid (static), but the core re-sets these */
-    } else if (sz_fe>0) Cconws("  U6FE.PAK is not a v2 pack (rebuild: make world) - front-end skipped\r\n");
+    } else if (sz_fe>0) plat_con_puts("  U6FE.PAK is not a v2 pack (rebuild: make world) - front-end skipped\r\n");
     else if (g_sefe_off && !memcmp(g_pack_magic,"MDWT",4)){ int32_t ml=0; rdr_caps rc; rdr_get_caps(&rc);   /* MD: MARTIAN.EXE's (md_front_end.md; the ST with its 16s, §7a) */
         if((rc.colors>=256 || se_lc_have()) && plat_load_file("MENU.REQ",1,&ml)){ g_menu_ran=1; md_run_menu(); g_menu_journey=1;
             if(g_fi_lc_on){ rdr_set_lowcolor(g_black16,NULL); g_fi_lc_on=0; }
@@ -23600,20 +23600,20 @@ int main(int argc, char **argv)
          * (rdr_shutdown), then print on the plain TOS console WHICH file and WHERE we looked so a bad
          * working dir / incomplete install is obvious (real-HW "white screen" root cause). */
         music_stop_all(); plat_acia_hook_shutdown(); rdr_shutdown();
-        char cwd[80]; cwd[0]='\0'; Dgetpath(cwd, 0);
-        Cconws("\r\n*** Could not load the game data file  "); Cconws(PACK_NAME); Cconws("\r\n");
+        char cwd[80]; cwd[0]='\0'; plat_get_path(cwd);
+        plat_con_puts("\r\n*** Could not load the game data file  "); plat_con_puts(PACK_NAME); plat_con_puts("\r\n");
         if (!pak && sz_core > 0) {
-            Cconws("    It is here, but there is not enough free memory to load it.\r\n");
-            Cconws("    Start the game without other programs resident.\r\n");
+            plat_con_puts("    It is here, but there is not enough free memory to load it.\r\n");
+            plat_con_puts("    Start the game without other programs resident.\r\n");
         } else if (!pak) {
-            Cconws("    It was not found in the working directory:\r\n      ");
-            Cconws(cwd[0] ? cwd : "\\"); Cconws("\r\n");
-            Cconws("    Open the install folder on the desktop and run the .PRG from there.\r\n");
+            plat_con_puts("    It was not found in the working directory:\r\n      ");
+            plat_con_puts(cwd[0] ? cwd : "\\"); plat_con_puts("\r\n");
+            plat_con_puts("    Open the install folder on the desktop and run the .PRG from there.\r\n");
         } else {
-            Cconws("    The file is present but not a valid pack (truncated or corrupt).\r\n");
-            Cconws("    Re-install from the disks (a bad copy can do this).\r\n");
+            plat_con_puts("    The file is present but not a valid pack (truncated or corrupt).\r\n");
+            plat_con_puts("    Re-install from the disks (a bad copy can do this).\r\n");
         }
-        Crawcin(); return 1; }
+        plat_con_getc(); return 1; }
     uint32_t map_len=((uint32_t)pak[4]<<24)|(pak[5]<<16)|(pak[6]<<8)|pak[7];
     uint32_t chunks_len=((uint32_t)pak[8]<<24)|(pak[9]<<16)|(pak[10]<<8)|pak[11];
     uint32_t ntiles=((uint32_t)pak[12]<<24)|(pak[13]<<16)|(pak[14]<<8)|pak[15];
@@ -23834,7 +23834,7 @@ int main(int argc, char **argv)
          * by this loader: stop the tail parse (the low-colour sections below are lost -> the ST would run
          * on the default 16) and say so. */
         if(ap+4<=pak+n && ap[0]=='N'&&ap[1]=='O'&&ap[2]=='F'&&ap[3]=='E'){ ap+=4; }
-        else { Cconws("U6.PAK: old full pack (front-end inline) - rebuild with make world\r\n"); ap=pak+n; }
+        else { plat_con_puts("U6.PAK: old full pack (front-end inline) - rebuild with make world\r\n"); ap=pak+n; }
 
         /* LOW-COLOUR ST palette + 256->16 LUT (U6WW), appended last & self-guarded by a
          * "U6WW" magic (older packs stop at EOF here). [4 magic][16 x {r,g,b} 3-bit levels]
@@ -23909,7 +23909,7 @@ int main(int argc, char **argv)
     def.start_x = startx; def.start_y = starty;   /* per-save start from the pack header */
     world_t w; g_wp=&w;
     if (!world_init(&w,map,(int32_t)map_len,chunks,(int32_t)chunks_len,passable,&def,1)){
-        Cconws("world_init failed\r\n"); Crawcin(); return 1; }
+        plat_con_puts("world_init failed\r\n"); plat_con_getc(); return 1; }
     w.rules=&g_game_rules;                /* a step's cost by the ground (movement_turns.md §3b) */
     build_blocked();                      /* impassable-object map (walls/furniture) */
     world_set_blocked_obj(&w, &g_blocked); /* player + NPCs now respect object walls */
@@ -24043,7 +24043,7 @@ int main(int argc, char **argv)
                 else { int32_t ol_=sav_objlist_off(g_savetmpl,g_savetmpl_len); if(ol_>=0) actor_bytes_load(g_savetmpl+ol_); } } } }
     if(_meminfo){ plat_mem_info_t mi; plat_mem_get_info(&mi); dbg_num("MEM save template ok=", g_savetmpl!=0); dbg_num("MEM template size=", (int)plat_fsize_path("SAVE.000")); dbg_num("MEM free at template KB=", (int)((mi.chip_size-mi.chip_used)/1024)); mem_lowwater("MEM low-water at boot KB="); }
     if(g_savetmpl){ g_objlist_off=sav_objlist_off(g_savetmpl,g_savetmpl_len);
-        if(g_objlist_off<0) Cconws("SAVE.000: cannot locate objlist\r\n");
+        if(g_objlist_off<0) plat_con_puts("SAVE.000: cannot locate objlist\r\n");
         else { if(!g_load_book_present) memset(g_known,0,sizeof g_known);
                pool_from_inventory(g_savetmpl, g_savetmpl_len, g_objlist_off);   /* the party's real pack (§6) */
                talk_state_from_save(g_savetmpl, g_objlist_off);                 /* what NPCs already told us */
@@ -24104,7 +24104,7 @@ int main(int argc, char **argv)
      * Pair with CHARGEN.REQ='N' (applies a deterministic sample). Absent in normal play. */
     {   int32_t glen=0; void*gg=TEST_REQ("NEWGAME.BIN",&glen);
         if(gg){
-            Cconws("NEWGAME avatar: "); Cconws(g_avatar_name[0]?g_avatar_name:"Avatar"); Cconws("\r\n");
+            plat_con_puts("NEWGAME avatar: "); plat_con_puts(g_avatar_name[0]?g_avatar_name:"Avatar"); plat_con_puts("\r\n");
             dbg_num("NEWGAME pos x   =", w.px);
             dbg_num("NEWGAME pos y   =", w.py);
             dbg_num("NEWGAME str     =", g_astr[1]);
@@ -24114,7 +24114,7 @@ int main(int argc, char **argv)
             dbg_num("NEWGAME sex     =", g_cg.avatar_sex);     /* 0=male 1=female (VM var 0x10) */
             dbg_num("NEWGAME party   =", g_nparty);
             dbg_num("NEWGAME spellbk =", objworld_count(&g_ow,57));
-            Cconws("NEWGAME title : "); Cconws(g_avatar_title); Cconws("\r\n");  /* $G honorific (milord/milady) */
+            plat_con_puts("NEWGAME title : "); plat_con_puts(g_avatar_title); plat_con_puts("\r\n");  /* $G honorific (milord/milady) */
         }
     }
 
@@ -24183,7 +24183,7 @@ int main(int argc, char **argv)
                         if(!(g_tflags1[world_tile(&w,ax,ay)]&1)) continue;
                         if(!veh_can_enter(&w,ax,ay,0)) continue;           /* full check (objects) on the candidate */
                         lx=x; ly=y; wx=ax; wy=ay; break; } }
-            if(lx<0){ Cconws("VEH no coast found\r\n"); }
+            if(lx<0){ plat_con_puts("VEH no coast found\r\n"); }
             else {
                 w.px=(uint16_t)lx; w.py=(uint16_t)ly; g_tmpdm_invalidate();
                 dbg_num("VEH land x=", lx); dbg_num("VEH land y=", ly);
@@ -24250,7 +24250,7 @@ int main(int argc, char **argv)
                         do_verb(&w,'U',0,0);                                /* dismount (self) */
                         dbg_num("VEH dismounted kind=", g_veh_kind);
                         dbg_num("VEH horse back=", g_actz[ha]!=0xff); }
-                    else Cconws("VEH no horse spot\r\n"); }
+                    else plat_con_puts("VEH no horse spot\r\n"); }
             } } }
 
     /* headless SMALL-HANDLER checks (usecode_use.md): SMALLUSE.REQ byte = mode. */
@@ -24260,20 +24260,20 @@ int main(int argc, char **argv)
                 int cx=(int)o->x-(int)w.px, cy=(int)o->y-(int)w.py; if(cx<0)cx=-cx; if(cy<0)cy=-cy; int dd=cx>cy?cx:cy; if(dd<bd){ bd=dd; best=i; } } best; })
             if(mode=='1'){
                 int wi=NEAREST_OBJ2(o->obj_n==233); dbg_num("SU well found=", wi>=0);
-                (void)do_verb(&w,'U',1,0); Cconws(g_msg); Cconws("\r\n");       /* no bucket yet: a plain use somewhere */
+                (void)do_verb(&w,'U',1,0); plat_con_puts(g_msg); plat_con_puts("\r\n");       /* no bucket yet: a plain use somewhere */
                 if(wi>=0){ inv_add_objn(178,1); teleport_party(&w,(g_wobj[wi].x+1)&(U6_SURFACE_TILES-1),g_wobj[wi].y);
-                    (void)do_verb(&w,'U',-1,0); Cconws(g_msg); Cconws("\r\n"); dbg_num("SU water buckets=", objworld_count(&g_ow,179)); dbg_num("SU empty buckets=", objworld_count(&g_ow,178)); }
+                    (void)do_verb(&w,'U',-1,0); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("SU water buckets=", objworld_count(&g_ow,179)); dbg_num("SU empty buckets=", objworld_count(&g_ow,178)); }
                 int ci=NEAREST_OBJ2(o->obj_n==181); dbg_num("SU churn found=", ci>=0);
                 if(ci>=0){ teleport_party(&w,(g_wobj[ci].x+1)&(U6_SURFACE_TILES-1),g_wobj[ci].y);
-                    (void)do_verb(&w,'U',-1,0); Cconws(g_msg); Cconws("\r\n");       /* no milk */
-                    inv_add_objn(180,1); (void)do_verb(&w,'U',-1,0); Cconws(g_msg); Cconws("\r\n");
+                    (void)do_verb(&w,'U',-1,0); plat_con_puts(g_msg); plat_con_puts("\r\n");       /* no milk */
+                    inv_add_objn(180,1); (void)do_verb(&w,'U',-1,0); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("SU butter=", objworld_count(&g_ow,96)); dbg_num("SU empty buckets=", objworld_count(&g_ow,178)); dbg_num("SU milk left=", objworld_count(&g_ow,180)); }
                 int cow=hatch_creature(&w,w.px,w.py,428,ALIGN_NEUTRAL);
                 if(cow>=0){ g_actx[cow]=(uint16_t)((w.px+1)&(U6_SURFACE_TILES-1)); g_acty[cow]=w.py; g_actz[cow]=(uint8_t)w.level;
-                    dbg_num("SU cow objn=", actor_objn(cow)); (void)do_verb(&w,'U',1,0); Cconws(g_msg); Cconws("\r\n"); dbg_num("SU milk buckets=", objworld_count(&g_ow,180)); g_atile[cow]=0xffff; }
+                    dbg_num("SU cow objn=", actor_objn(cow)); (void)do_verb(&w,'U',1,0); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("SU milk buckets=", objworld_count(&g_ow,180)); g_atile[cow]=0xffff; }
             }
             if(mode=='2'){
-                inv_add_objn(264,1); (void)use_pack_item(&w,264); Cconws(g_msg); Cconws("\r\n");   /* at the start: no water */
+                inv_add_objn(264,1); (void)use_pack_item(&w,264); plat_con_puts(g_msg); plat_con_puts("\r\n");   /* at the start: no water */
                 int fx=-1,fy=-1; static const int FX[8]={1,-1,0,0,1,-1,1,-1}, FY[8]={0,0,1,-1,1,-1,-1,1};
                 for(int rr=1;rr<300 && fx<0;rr++) for(int e=-rr;e<=rr && fx<0;e++) for(int side=0;side<4 && fx<0;side++){
                     int x=(side<2)?(int)w.px+e:(side==2?(int)w.px-rr:(int)w.px+rr), y=(side==0)?(int)w.py-rr:(side==1?(int)w.py+rr:(int)w.py+e);
@@ -24281,9 +24281,9 @@ int main(int argc, char **argv)
                     for(int k=0;k<8;k++) if(tile_is_water(&w,(x+FX[k])&(U6_SURFACE_TILES-1),(y+FY[k])&(U6_SURFACE_TILES-1))){ fx=x; fy=y; break; } }
                 dbg_num("SU shore found=", fx>=0);
                 if(fx>=0){ teleport_party(&w,fx,fy); int casts=0; while(objworld_count(&g_ow,265)==0 && casts<60){ (void)use_pack_item(&w,264); casts++; }
-                    dbg_num("SU fish=", objworld_count(&g_ow,265)); dbg_num("SU casts=", casts); Cconws(g_msg); Cconws("\r\n"); }
+                    dbg_num("SU fish=", objworld_count(&g_ow,265)); dbg_num("SU casts=", casts); plat_con_puts(g_msg); plat_con_puts("\r\n"); }
             }
-            if(mode=='3'){ inv_add_objn(93,1); (void)use_pack_item(&w,93); Cconws("SU sextant: "); Cconws(g_msg); Cconws("\r\n");
+            if(mode=='3'){ inv_add_objn(93,1); (void)use_pack_item(&w,93); plat_con_puts("SU sextant: "); plat_con_puts(g_msg); plat_con_puts("\r\n");
                 dbg_num("SU x/8=", (int)w.px/8); dbg_num("SU y/8=", (int)w.py/8); }
             if(mode=='4'){
                 static const int order[8]={3,1,2,4,0,5,6,7};     /* green, red, yellow, orange, blue, purple, black, white */
@@ -24291,7 +24291,7 @@ int main(int argc, char **argv)
                 for(int k=0;k<8;k++){ int fr=order[k]; inv_add_objn(275,1); int row=-1; for(int j=0;j<g_ow.ninv;j++) if(g_ow.inv[j].obj_n==275){ row=j; break; }
                     if(row<0) break; g_ow.inv[row].tile=(uint16_t)(basetile(275)+fr); g_inv_sel=row;
                     int r=use_pack_item(&w,275); if(r==3) potion_to_member(0);
-                    dbg_num("SU potion frame=", fr); Cconws(g_msg); Cconws("\r\n");
+                    dbg_num("SU potion frame=", fr); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("SU  poison=", g_poison[1]); dbg_num("SU  hp=", g_ahp[1]); dbg_num("SU  asleep=", g_asleep[1]); dbg_num("SU  protect=", g_protect[1]); dbg_num("SU  invis=", g_ainvis[1]); }
                 g_ainvis[1]=0; g_asleep[1]=0;
             }
@@ -24301,9 +24301,9 @@ int main(int argc, char **argv)
                     inv_add_objn(242+q,1); teleport_party(&w,(g_wobj[fi].x+1)&(U6_SURFACE_TILES-1),g_wobj[fi].y);
                     (void)use_pack_item(&w,242+q); dbg_num("SU mantra prompt=", g_mantra);
                     const char*bad="XYZ"; g_inlen=0; while(bad[g_inlen]){ g_inbuf[g_inlen]=bad[g_inlen]; g_inlen++; } g_inbuf[g_inlen]=0;
-                    mantra_submit(&w); Cconws(g_msg); Cconws("\r\n"); dbg_num("SU field alive after wrong=", g_wobj[fi].alive);
+                    mantra_submit(&w); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("SU field alive after wrong=", g_wobj[fi].alive);
                     const char*good=MANTRA[q]; g_inlen=0; while(good[g_inlen]){ g_inbuf[g_inlen]=(char)(good[g_inlen]|0x20); g_inlen++; } g_inbuf[g_inlen]=0;   /* lower case: case-insensitive */
-                    mantra_submit(&w); Cconws(g_msg); Cconws("\r\n"); dbg_num("SU field alive after right=", g_wobj[fi].alive); g_mantra=0; }
+                    mantra_submit(&w); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("SU field alive after right=", g_wobj[fi].alive); g_mantra=0; }
             }
             if(mode=='6'){ inv_add_objn(77,1); (void)use_pack_item(&w,77); dbg_num("SU peer on=", g_peer_on); dbg_num("SU gems left=", objworld_count(&g_ow,77));
                 compose_map(&w); draw_peer(&w); dbg_num("SU peer drawn=", 1); g_peer_on=0; }
@@ -24385,7 +24385,7 @@ int main(int argc, char **argv)
                         dbg_num("PU saved record at old tile=", sav_patch_obj_qty(g_savetmpl,g_savetmpl_len,so,w.level,ox,oy,252,0)); } }
             }
             #define PU_PUSH_E() do{ (void)push_select(&w,1,0); g_next_verb=0; (void)push_to(&w,1,0); }while(0)
-            #define PU_MSG() do{ Cconws("PU msg: "); Cconws(g_msg); Cconws("\r\n"); }while(0)
+            #define PU_MSG() do{ plat_con_puts("PU msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n"); }while(0)
             if(mode=='5'){                                   /* onto Support tiles (tileflags3 bit1): a table, a closed crate take a thing on top; a cask refuses */
                 dbg_num("PU tflags3 loaded=", g_tflags3!=0);
                 dbg_num("PU table tile support=", tile_support(basetile(228))); dbg_num("PU closed crate support=", tile_support(basetile(192)+1));
@@ -24508,7 +24508,7 @@ int main(int argc, char **argv)
     {   int32_t ml_=0; const uint8_t*mq=(const uint8_t*)TEST_REQ("MUSIC.REQ",&ml_);
         if(mq && ml_>0 && mq[0]=='G'){
             static const char*const mg_name[5]={"RANDOM (a wandering theme)","COMBAT ENGAGE","DUNGEON","BOAT HORNPIPE","GARGOYLE"};
-            #define MU_STATE(T) do{ music_update_area(w.level); Cconws("MU " T ": group="); Cconws(g_music_group>=0&&g_music_group<5?mg_name[g_music_group]:"?"); Cconws("\r\n"); }while(0)
+            #define MU_STATE(T) do{ music_update_area(w.level); plat_con_puts("MU " T ": group="); plat_con_puts(g_music_group>=0&&g_music_group<5?mg_name[g_music_group]:"?"); plat_con_puts("\r\n"); }while(0)
             g_music_forced=0; g_music_group=-1; MU_STATE("surface");
             int ci=wobj_boat_at(412,600,119); dbg_num("MU real ship found=", ci>=0);
             if(ci>=0){ g_wobj[ci].quality=0; g_combat_mode=1; w.px=600; w.py=119; g_tmp_valid=0; (void)use_boat(&w,ci);   /* as if bought (no price tag) */ dbg_num("MU aboard=", g_veh_kind==412); dbg_num("MU combat broken off by boarding=", g_combat_mode==0);
@@ -24525,7 +24525,7 @@ int main(int argc, char **argv)
     /* headless EXPERIENCE / SHRINE checks (combat.md §3, usecode_vm.md §6c): SHRINE.REQ byte = mode. */
     {   int32_t shl_=0; const uint8_t*shq=(const uint8_t*)TEST_REQ("SHRINE.REQ",&shl_);
         if(shq && shl_>0){ int mode=shq[0];
-            #define SH_FEED(S) do{ const char*k_=(S); g_inlen=0; while(k_[g_inlen]){ g_inbuf[g_inlen]=k_[g_inlen]; g_inlen++; } g_inbuf[g_inlen]=0; submit_input(); Cconws("SH > " S ": "); Cconws(cvm_text(&g_cv)); Cconws("\r\n"); }while(0)
+            #define SH_FEED(S) do{ const char*k_=(S); g_inlen=0; while(k_[g_inlen]){ g_inbuf[g_inlen]=k_[g_inlen]; g_inlen++; } g_inbuf[g_inlen]=0; submit_input(); plat_con_puts("SH > " S ": "); plat_con_puts(cvm_text(&g_cv)); plat_con_puts("\r\n"); }while(0)
             if(mode=='1'){                                             /* the kill award: creature-table based, evil/chaotic only */
                 teleport_party(&w,307,421); int M=U6_SURFACE_TILES-1;
                 int e0=g_aexp[1]; int g=hatch_creature(&w,(w.px+2)&M,w.py,363,ALIGN_EVIL); dbg_num("SH gargoyle hatched=", g>=0);
@@ -24542,7 +24542,7 @@ int main(int argc, char **argv)
                 if(si>=0){ int sx=g_wobj[si].x, sy=g_wobj[si].y; teleport_party(&w,sx,(sy+1)&(U6_SURFACE_TILES-1));
                     g_alevel[1]=3; g_amaxhp[1]=90; g_ahp[1]=90; g_aexp[1]=400; g_aint[1]=20; int i0=g_aint[1], l2=g_alevel[2], l3=g_alevel[3];
                     dbg_num("SH level before=", g_alevel[1]); dbg_num("SH exp before=", g_aexp[1]); dbg_num("SH int before=", g_aint[1]); dbg_num("SH party size=", g_nparty); dbg_num("SH party[0] actor=", g_party[0].actor);
-                    (void)resolve_target(&w,'T',0,-1); dbg_num("SH talking=", g_talking); dbg_num("SH portrait shown=", g_have_pc); Cconws("SH greet: "); Cconws(cvm_text(&g_cv)); Cconws("\r\n");
+                    (void)resolve_target(&w,'T',0,-1); dbg_num("SH talking=", g_talking); dbg_num("SH portrait shown=", g_have_pc); plat_con_puts("SH greet: "); plat_con_puts(cvm_text(&g_cv)); plat_con_puts("\r\n");
                     SH_FEED("y"); SH_FEED("1"); SH_FEED("ahm");
                     dbg_num("SH level after=", g_alevel[1]); dbg_num("SH maxhp after=", g_amaxhp[1]); dbg_num("SH hp after=", g_ahp[1]); dbg_num("SH int gained=", (int)g_aint[1]-i0); dbg_num("SH exp after=", g_aexp[1]);
                     dbg_num("SH companions untouched=", g_alevel[2]==l2 && g_alevel[3]==l3); dbg_num("SH vm mutations=", g_cg.mutations);
@@ -24555,8 +24555,8 @@ int main(int argc, char **argv)
             }
             if(mode=='3'){                                             /* resurrection costs experience: exp x karma / 100 */
                 int id=lord_british_actor(); dbg_num("SH lb=", id); g_aexp[id]=400; g_cg.karma=50; int vx=g_actx[id], vy=g_acty[id];
-                spell_damage(1,id,999); Cconws("SH "); Cconws(g_msg); Cconws("\r\n"); dbg_num("SH exp kept while dead=", g_aexp[id]);
-                teleport_party(&w,(vx+1)&(U6_SURFACE_TILES-1),vy); g_free_cast=1; (void)cast_spell(&w,1,magic_find("Resurrect"),-1,0); g_free_cast=0; Cconws("SH "); Cconws(g_msg); Cconws("\r\n");
+                spell_damage(1,id,999); plat_con_puts("SH "); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("SH exp kept while dead=", g_aexp[id]);
+                teleport_party(&w,(vx+1)&(U6_SURFACE_TILES-1),vy); g_free_cast=1; (void)cast_spell(&w,1,magic_find("Resurrect"),-1,0); g_free_cast=0; plat_con_puts("SH "); plat_con_puts(g_msg); plat_con_puts("\r\n");
                 dbg_num("SH exp after resurrection at karma 50=", g_aexp[id]); dbg_num("SH alive=", g_atile[id]!=0xffff);
             }
             #undef SH_FEED
@@ -24566,7 +24566,7 @@ int main(int argc, char **argv)
     {   int32_t pl_=0; const uint8_t*pq=(const uint8_t*)TEST_REQ("PERSIST.REQ",&pl_);
         if(pq && pl_>0){ int mode=pq[0];
             #define PS_FR(I) ((int)g_wobj[I].tile-basetile(g_wobj[I].obj_n))
-            #define PS_MSG(T) do{ Cconws("PS " T ": "); Cconws(g_msg); Cconws("\r\n"); }while(0)
+            #define PS_MSG(T) do{ plat_con_puts("PS " T ": "); plat_con_puts(g_msg); plat_con_puts("\r\n"); }while(0)
             /* the template's on-map records of ON at (X,Y) on level LV, every chunk; *FRP = the first one's frame */
             #define PS_TMPL(ON,X,Y,LV,FRP) ({ int c_=0; const uint8_t*d_=g_savetmpl; int32_t p_=4; for(int ch=0;ch<1+1+64+5 && p_+2<=g_savetmpl_len;ch++){ int cn=d_[p_]|(d_[p_+1]<<8); p_+=2; \
                 for(int k=0;k<cn && p_+8<=g_savetmpl_len;k++,p_+=8){ const uint8_t*r=d_+p_; if(r[0]&0x18) continue; int rx=r[1]|((r[2]&3)<<8), ry=(r[2]>>2)|((r[3]&0xf)<<6), rz=r[3]>>4, ron=r[4]|((r[5]&3)<<8); \
@@ -24674,7 +24674,7 @@ int main(int argc, char **argv)
     {   int32_t sdl_=0; const uint8_t*sdq=(const uint8_t*)TEST_REQ("SUNDIAL.REQ",&sdl_);
         if(sdq && sdl_>0){ int mode=sdq[0];
             #define SD_HOUR(H,M) do{ g_start_min=(H)*60+(M); w.clock=0; g_hour=clock_hour(&w); g_minutes=clock_minutes(&w); }while(0)
-            #define SD_LOOK(TAG,DX,DY) do{ (void)do_verb(&w,'L',(DX),(DY)); Cconws("SUNDIAL look " TAG ": "); for(char*c_=g_msg;*c_;c_++) if(*c_=='\n') *c_='|'; Cconws(g_msg); Cconws("\r\n"); }while(0)
+            #define SD_LOOK(TAG,DX,DY) do{ (void)do_verb(&w,'L',(DX),(DY)); plat_con_puts("SUNDIAL look " TAG ": "); for(char*c_=g_msg;*c_;c_++) if(*c_=='\n') *c_='|'; plat_con_puts(g_msg); plat_con_puts("\r\n"); }while(0)
             int si=-1, ci=-1;
             for(int i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i]; if(!o->alive) continue;
                 if(o->obj_n==235 && o->x==307 && o->y==420) si=i; if(o->obj_n==159 && o->x==300 && o->y==350) ci=i; }
@@ -24792,7 +24792,7 @@ int main(int argc, char **argv)
                 g_torch_hour=-1; npc_torches_update(&w); dbg_num("FX npc torch out by day=", first>=0 && g_torch_fuel[first]==0);
                 uint8_t lt[VT*VT]; compute_light(&w,lt,0); int l0=lt[0];
                 g_free_cast=1; (void)cast_spell(&w,1,magic_find("Eclipse"),0,0); g_free_cast=0;
-                Cconws("FX msg: "); Cconws(g_msg); Cconws("\r\n"); dbg_num("FX eclipse timer=", g_eclipse);
+                plat_con_puts("FX msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("FX eclipse timer=", g_eclipse);
                 dbg_num("FX sun tile eclipsed=", sky_sun_tile(g_hour)); dbg_num("FX moons hidden=", sky_moons(day,g_hour,mt,mp)==0);
                 compute_light(&w,lt,0); dbg_num("FX corner light before=", l0); dbg_num("FX corner light in eclipse=", lt[0]);
                 dbg_num("FX torch untouched mid-hour=", first>=0 && g_torch_fuel[first]==0);
@@ -24813,7 +24813,7 @@ int main(int argc, char **argv)
         if(cq && cl_>0 && cq[0]=='1'){ compose_map(&w); present_map(); uint32_t t0=plat_ticks_200hz(); cast_effect(&w,5); dbg_num("CF circle 5 ticks=",(int)(plat_ticks_200hz()-t0));
             t0=plat_ticks_200hz(); cast_effect(&w,1); dbg_num("CF circle 1 ticks=",(int)(plat_ticks_200hz()-t0)); }
         if(cq && cl_>0 && cq[0]=='2'){ compose_map(&w); for(int y=0;y<160;y++){ uint8_t*r=ROW(MAPY+8+y)+MAPX+8; for(int x=0;x<160;x++) r[x]^=0x0d; }
-            draw_border_tiles(); present_map(); Cconws("CF holding the flash\r\n"); for(;;) vsync_pump(); } }
+            draw_border_tiles(); present_map(); plat_con_puts("CF holding the flash\r\n"); for(;;) vsync_pump(); } }
     {   int32_t dl_=0; const uint8_t*dq=(const uint8_t*)TEST_REQ("DEATH.REQ",&dl_);
         if(dq && dl_>0 && dq[0]=='1'){
             #define DE_READY() do { int n_=0; for(int sl_=0;sl_<EQ_NSLOTS;sl_++) if(g_aready[1][sl_]) n_++; dbg_num("DE avatar readied=", n_); } while(0)
@@ -24825,7 +24825,7 @@ int main(int argc, char **argv)
             g_ahp[2]=0; (void)party_deaths(&w);
             dbg_num("DE dupre off the map=", g_atile[2]==0xffff); dbg_num("DE dupre body=", DE_BODIES(2)); dbg_num("DE dupre roster hp=", g_party[1].hp);
             dbg_num("DE still in party=", is_party_member(2)); dbg_num("DE avatar unchanged L=", w.level);
-            g_ahp[1]=0; (void)party_deaths(&w); Cconws("DE msg: "); Cconws(g_msg); Cconws("\r\n");
+            g_ahp[1]=0; (void)party_deaths(&w); plat_con_puts("DE msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n");
             dbg_num("DE L=", w.level); dbg_num("DE x=", w.px); dbg_num("DE y=", w.py); dbg_num("DE hour=", g_hour);
             for(int p_=0;p_<g_nparty;p_++){ int a_=g_party[p_].actor; dbg_num("DE member=", a_); dbg_num("DE  hp=", g_ahp[a_]); dbg_num("DE  max=", g_amaxhp[a_]); dbg_num("DE  on map=", g_atile[a_]!=0xffff); dbg_num("DE  poison=", g_poison[a_]); }
             dbg_num("DE avatar exp (1000 at karma 50)=", g_aexp[1]); dbg_num("DE combat mode=", g_combat_mode); DE_READY();
@@ -24867,7 +24867,7 @@ int main(int argc, char **argv)
     /* headless R)est checks (docs/rules/rest.md §6): REST.REQ byte = mode */
     {   int32_t rl2_=0; const uint8_t*rr=(const uint8_t*)TEST_REQ("REST.REQ",&rl2_);
         if(rr && rl2_>0){ int mode=rr[0], M=U6_SURFACE_TILES-1; rng_seed(&g_crng,0x7e57u);
-            #define RS_MSG(L) do { Cconws(L); Cconws(g_msg); Cconws("\r\n"); } while(0)
+            #define RS_MSG(L) do { plat_con_puts(L); plat_con_puts(g_msg); plat_con_puts("\r\n"); } while(0)
             #define RS_FOES() do { int px_=(int)w.px, py_=(int)w.py, n_=0; for(int i_=2;i_<U6_MAX_ACTORS;i_++){ int ax_,ay_; if(is_party_member(i_)||g_ainvis[i_]||!actor_pos(i_,&ax_,&ay_)) continue; \
                 int cx_=ax_>px_?ax_-px_:px_-ax_, cy_=ay_>py_?ay_-py_:py_-ay_, d_=cx_>cy_?cx_:cy_; if(d_<=24 && actor_hostile(i_) && g_ahp[i_]>0){ if(n_<3){ dbg_num("RS  foe id=", i_); dbg_num("RS  foe objn=", actor_objn(i_)); dbg_num("RS  foe dist=", d_); dbg_num("RS  foe hostile/align=", g_hostile[i_]*10+g_align_hostile[i_]); } n_++; } } \
                 dbg_num("RS foes within 24=", n_); } while(0)
@@ -24879,13 +24879,13 @@ int main(int argc, char **argv)
                 { uint16_t px0=w.px, py0=w.py; w.px=(uint16_t)x; w.py=(uint16_t)y; ok=world_is_passable(&w,x,y) && !rest_refusal(&w); w.px=px0; w.py=py0; }   /* campable there */
                 if(ok){ ox=x; oy=y; break; } }
             dbg_num("RS open tile x=", ox); dbg_num("RS open tile y=", oy);
-            { uint16_t px0=w.px, py0=w.py; w.px=(uint16_t)ox; w.py=(uint16_t)oy; const char*r0=rest_refusal(&w); Cconws("RS refusal at open (virtual): "); Cconws(r0?r0:"none"); Cconws("\r\n"); RS_FOES(); w.px=px0; w.py=py0; }
+            { uint16_t px0=w.px, py0=w.py; w.px=(uint16_t)ox; w.py=(uint16_t)oy; const char*r0=rest_refusal(&w); plat_con_puts("RS refusal at open (virtual): "); plat_con_puts(r0?r0:"none"); plat_con_puts("\r\n"); RS_FOES(); w.px=px0; w.py=py0; }
             if(mode=='1'){
                 (void)do_rest(&w); RS_MSG("RS castle: ");
                 g_combat_mode=1; (void)do_rest(&w); RS_MSG("RS combat: "); g_combat_mode=0;
                 teleport_party(&w,ox,oy); build_blocked(); dbg_num("RS in town there=", rest_in_town_at(&w,ox,oy));
                 RS_FOES(); RS_CLEAR_HATCHED();                                            /* an egg by the road hatches gargoyles on arrival: not the camp's business */
-                { const char*r0=rest_refusal(&w); Cconws("RS refusal after teleport: "); Cconws(r0?r0:"none"); Cconws("\r\n"); }
+                { const char*r0=rest_refusal(&w); plat_con_puts("RS refusal after teleport: "); plat_con_puts(r0?r0:"none"); plat_con_puts("\r\n"); }
                 int f=hatch_creature(&w,(ox+10)&M,oy,363,ALIGN_EVIL); if(f>=0){ g_actx[f]=(uint16_t)((ox+10)&M); g_acty[f]=(uint16_t)oy; g_actz[f]=0; }
                 dbg_num("RS foe hatched=", f>=0); (void)do_rest(&w); RS_MSG("RS foe 10 east: "); if(f>=0) g_atile[f]=0xffff;
                 int o2=hatch_creature(&w,(ox+3)&M,oy,349,0); if(o2>=0){ g_actx[o2]=(uint16_t)((ox+3)&M); g_acty[o2]=(uint16_t)oy; g_actz[o2]=0; g_hostile[o2]=0; g_align_hostile[o2]=0; }
@@ -24893,7 +24893,7 @@ int main(int argc, char **argv)
                 int bi=temp_obj_new(98,0,(ox+1)&M,oy,0); build_blocked(); dbg_num("RS chest beside=", bi>=0);
                 (void)do_rest(&w); RS_MSG("RS chest beside: "); if(bi>=0){ g_wobj[bi].alive=0; build_blocked(); }
                 (void)do_rest(&w); RS_MSG("RS open: "); dbg_num("RS hours prompt armed=", g_pending_verb=='R' && g_rest_stage==1);
-                Cconws("RS prompt: "); Cconws(rest_prompt_text()); Cconws("\r\n");
+                plat_con_puts("RS prompt: "); plat_con_puts(rest_prompt_text()); plat_con_puts("\r\n");
                 (void)rest_key(&w,0x1b); dbg_num("RS cancelled=", g_pending_verb==0 && !g_resting);
             }
             if(mode=='2'){
@@ -25016,7 +25016,7 @@ int main(int argc, char **argv)
             #define SP_OBJ(ON,FR,DX,DY,Q) ({ int oi_=temp_obj_new((ON),(FR),(int)((w.px+(DX))&(U6_SURFACE_TILES-1)),(int)((w.py+(DY))&(U6_SURFACE_TILES-1)),(Q)); build_blocked(); oi_; })
             #define SP_FR(I) ((int)g_wobj[I].tile-basetile(g_wobj[I].obj_n))
             #define SP_HAS(S) (strstr(g_msg,(S))!=0)
-            #define SP_MSG() do { Cconws("SP msg: "); Cconws(g_msg); Cconws("\r\n"); } while(0)
+            #define SP_MSG() do { plat_con_puts("SP msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n"); } while(0)
             #define SP_NEAR(ON,OUT) do { OUT=0; for(int i_=0;i_<g_ow.nobjs;i_++) if(g_wobj[i_].alive && g_wobj[i_].obj_n==(ON)){ int cx_=(int)g_wobj[i_].x-(int)w.px, cy_=(int)g_wobj[i_].y-(int)w.py; if(cx_<0)cx_=-cx_; if(cy_<0)cy_=-cy_; if(cx_<=5&&cy_<=5) OUT++; } } while(0)
             if(mode=='1'){ int bi=SP_OBJ(206,1,1,0,0); SP_CAST("Douse",1,0); SP_MSG(); dbg_num("SP brazier doused=", bi>=0 && SP_FR(bi)==0 && SP_HAS("Success"));
                 SP_CAST("Ignite",1,0); SP_MSG(); dbg_num("SP brazier relit=", bi>=0 && SP_FR(bi)==1 && SP_HAS("Success"));
@@ -25138,7 +25138,7 @@ int main(int argc, char **argv)
         if(fq && fl_>0){ int mode=fq[0]; rng_seed(&g_crng,0x7a7au);
             #define FS_HATCH(ON,DX,DY) ({ int id_=hatch_creature(&w,(int)((w.px+(DX))&(U6_SURFACE_TILES-1)),(int)((w.py+(DY))&(U6_SURFACE_TILES-1)),(ON),ALIGN_EVIL); \
                 if(id_>=0){ g_actx[id_]=(uint16_t)((w.px+(DX))&(U6_SURFACE_TILES-1)); g_acty[id_]=(uint16_t)((w.py+(DY))&(U6_SURFACE_TILES-1)); g_aint[id_]=30; g_ahp[id_]=200; g_amaxhp[id_]=200; g_alert[id_]=1; } id_; })
-            #define FS_MSG() do { Cconws("FS msg: "); Cconws(g_msg); Cconws("\r\n"); } while(0)
+            #define FS_MSG() do { plat_con_puts("FS msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n"); } while(0)
             if(mode=='1'||mode=='2'){ int m=FS_HATCH(378,3,0); dbg_num("FS mage=", m>=0); if(mode=='2'){ g_storm=20; dbg_num("FS storm=", g_storm); }
                 { int tx_,ty_,tid_; if(m>=0 && nearest_party(&w,g_actx[m],g_acty[m],&tx_,&ty_,&tid_)) dbg_num("FS mage's target=", tid_);
                   for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor, ax,ay; if(a==1){ ax=(int)w.px; ay=(int)w.py; } else if(!actor_pos(a,&ax,&ay)) continue; dbg_num("FS member=", a); dbg_num("FS   dx=", ax-(int)w.px); dbg_num("FS   dy=", ay-(int)w.py); } }
@@ -25178,7 +25178,7 @@ int main(int argc, char **argv)
     {   int32_t gl=0; const uint8_t*gq=(const uint8_t*)TEST_REQ("SCHED.REQ",&gl);
         if(gq && gl>0){
             #define SC_NUM(T,V) dbg_num("SC " T "=",(int)(V))
-            #define SC_MSG() do{ Cconws("SC msg: "); Cconws(g_msg); Cconws("\r\n"); g_msg[0]=0; }while(0)
+            #define SC_MSG() do{ plat_con_puts("SC msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n"); g_msg[0]=0; }while(0)
             g_bot=0; g_sfx_on=0; g_combat_mode=0;
             /* the clock: a minute per the actor's dexterity in points */
             { uint32_t c0=w.clock; g_adex[1]=20; g_combat_mode=1; for(int k=1;k<U6_MAX_ACTORS;k++) if(k!=1&&!is_party_member(k)) g_pts[k]=0;
@@ -25234,7 +25234,7 @@ int main(int argc, char **argv)
             { g_combat_mode=1; g_paralyze[1]=3; g_pts[1]=0; g_pts[2]=20; sched_run(&w); SC_NUM("paralysed: keys to (2)",g_solo_m);
               int hp=g_ahp[1]; g_ahp[1]=0; sched_run(&w); SC_NUM("the one at the keys falls, the Avatar still paralysed: the next able (3)",g_solo_m); g_ahp[2]=hp; g_paralyze[1]=0; solo_end(&w); g_combat_mode=0; }
             { uint32_t c0=w.clock; for(int i=2;i<U6_MAX_ACTORS;i++){ g_asleep[i]=0; g_paralyze[i]=0; } uint32_t t0=plat_ticks_200hz(); g_pts[1]=0; for(int k=0;k<30;k++){ g_pts[1]=0; sched_run(&w); g_msg[0]=0; } SC_NUM("ms per minute, castle",(plat_ticks_200hz()-t0)*5/30); SC_NUM("minutes",w.clock-c0); }
-            Cconws("SC done\r\n"); plat_acia_hook_shutdown(); Pterm0(); } }
+            plat_con_puts("SC done\r\n"); plat_acia_hook_shutdown(); plat_exit(); } }
     /* headless L)ook checks (usecode_use.md): LOOK.REQ */
     {   int32_t gl=0; const uint8_t*gq=(const uint8_t*)TEST_REQ("LOOK.REQ",&gl);
         if(gq && gl>0){ int M=U6_SURFACE_TILES-1, X=-1,Y=-1;
@@ -25244,8 +25244,8 @@ int main(int argc, char **argv)
             teleport_party(&w,X,Y); w.px=(uint16_t)X; w.py=(uint16_t)Y;
             for(int p=0;p<g_nparty;p++){ int a_=g_party[p].actor; if(a_!=1){ g_actx[a_]=(uint16_t)(X-30); g_acty[a_]=(uint16_t)(Y-30+p); } }
             build_blocked(); g_look_test=1;
-            #define LK_SHOW(TAG) do{ Cconws("LK " TAG ": "); for(char*c_=g_msg;*c_;c_++) if(*c_=='\n') *c_='|'; Cconws(g_msg); Cconws("\r\n"); }while(0)
-            #define LK_OBJ(TAG,ON,QTY,Q,DX,DY) do{ int oi_=temp_obj_new((ON),0,(X+(DX))&M,(Y+(DY))&M,(Q)); if(oi_>=0){ g_wobj[oi_].qty=(QTY); build_blocked(); (void)do_verb(&w,'L',(DX),(DY)); LK_SHOW(TAG); g_wobj[oi_].alive=0; build_blocked(); } else Cconws("LK no slot " TAG "\r\n"); }while(0)
+            #define LK_SHOW(TAG) do{ plat_con_puts("LK " TAG ": "); for(char*c_=g_msg;*c_;c_++) if(*c_=='\n') *c_='|'; plat_con_puts(g_msg); plat_con_puts("\r\n"); }while(0)
+            #define LK_OBJ(TAG,ON,QTY,Q,DX,DY) do{ int oi_=temp_obj_new((ON),0,(X+(DX))&M,(Y+(DY))&M,(Q)); if(oi_>=0){ g_wobj[oi_].qty=(QTY); build_blocked(); (void)do_verb(&w,'L',(DX),(DY)); LK_SHOW(TAG); g_wobj[oi_].alive=0; build_blocked(); } else plat_con_puts("LK no slot " TAG "\r\n"); }while(0)
             (void)do_verb(&w,'L',1,0); LK_SHOW("ground near");
             (void)do_verb(&w,'L',3,0); LK_SHOW("ground far");
             LK_OBJ("sword",43,0,0,1,0);
@@ -25270,7 +25270,7 @@ int main(int argc, char **argv)
               if(n>=0){ int nx=g_actx[n],ny=g_acty[n]; teleport_party(&w,(nx+2)&M,ny); w.px=(uint16_t)((nx+2)&M); w.py=(uint16_t)ny; build_blocked();
                   g_cg.talk_flags[n]=0; (void)do_verb(&w,'L',-2,0); LK_SHOW("stranger"); g_cg.talk_flags[n]=1; (void)do_verb(&w,'L',-2,0); LK_SHOW("known"); dbg_num("LK actor=",n);
                   (void)do_verb(&w,'L',0,0); LK_SHOW("self"); } }
-            { char nm[32]; for(int i=2;i<8;i++){ if(conv_name(i,nm,sizeof nm)){ Cconws("LK name: "); Cconws(nm); Cconws("\r\n"); } } }
+            { char nm[32]; for(int i=2;i<8;i++){ if(conv_name(i,nm,sizeof nm)){ plat_con_puts("LK name: "); plat_con_puts(nm); plat_con_puts("\r\n"); } } }
             g_known[0]=1; g_cast_sel=0; open_book_page(); dbg_num("LK page open=",g_casting&&g_book_read); book_read_submit(); LK_SHOW("spell 0");
             { int li=magic_find("Light"); if(li>=0){ g_known[li]=1; g_cast_sel=li; open_book_page(); book_read_submit(); LK_SHOW("Light"); } }
             { int li=magic_find("Armageddon"); if(li>=0){ g_known[li]=1; g_cast_sel=li; open_book_page(); book_read_submit(); LK_SHOW("Armageddon"); } }
@@ -25326,19 +25326,19 @@ int main(int argc, char **argv)
                 int a=LK_HATCH(364,1,0), got=0; g_ow.ninv=0;
                 { invitem_t it; it.in=0; it.id=0; it.seq=0; it.owner=1; it.obj_n=4; it.tile=basetile(4); it.qty=1; it.quality=0; g_ow.inv[g_ow.ninv++]=it; }
                 g_ahp[1]=200; if(a>=0){ for(int k=0;k<30&&!got;k++){ g_msg[0]=0; g_ahp[1]=200; enemy_strike(a,1,0,1); if(g_ow.ninv==0) got=1; } }
-                dbg_num("LK slug dissolved=",got); Cconws("LK slug: "); Cconws(g_msg); Cconws("\r\n");
+                dbg_num("LK slug dissolved=",got); plat_con_puts("LK slug: "); plat_con_puts(g_msg); plat_con_puts("\r\n");
                 a=LK_HATCH(353,-1,0); got=0;
                 { invitem_t it; it.in=0; it.id=0; it.seq=0; it.owner=1; it.obj_n=129; it.tile=basetile(129); it.qty=1; it.quality=0; g_ow.inv[g_ow.ninv++]=it; }
                 if(a>=0){ for(int k=0;k<30&&!got;k++){ g_msg[0]=0; g_ahp[1]=200; enemy_strike(a,1,0,1); if(g_ow.ninv==0) got=1; } }
-                dbg_num("LK gremlin robbed=",got); Cconws("LK gremlin: "); Cconws(g_msg); Cconws("\r\n");
+                dbg_num("LK gremlin robbed=",got); plat_con_puts("LK gremlin: "); plat_con_puts(g_msg); plat_con_puts("\r\n");
                 a=LK_HATCH(345,0,1); got=0; g_poison[1]=0;
                 if(a>=0){ for(int k=0;k<40&&!got;k++){ g_msg[0]=0; g_ahp[1]=200; enemy_strike(a,1,0,1); if(g_poison[1]) got=1; } }
                 dbg_num("LK poisoned=",got); g_poison[1]=0;
                 a=LK_HATCH(357,0,-1); got=0;
                 if(a>=0){ for(int k=0;k<30&&!got;k++){ g_msg[0]=0; g_ahp[1]=200; enemy_strike(a,1,0,1); got=g_dragged[1]; } }
-                dbg_num("LK dragged=",got); Cconws("LK corpser: "); Cconws(g_msg); Cconws("\r\n");
+                dbg_num("LK dragged=",got); plat_con_puts("LK corpser: "); plat_con_puts(g_msg); plat_con_puts("\r\n");
                 got=0; for(int k=0;k<200&&g_dragged[1];k++){ g_msg[0]=0; g_ahp[1]=200; dragged_turn(1); got=k+1; }
-                dbg_num("LK free after turns=",got); Cconws("LK free: "); Cconws(g_msg); Cconws("\r\n"); }
+                dbg_num("LK free after turns=",got); plat_con_puts("LK free: "); plat_con_puts(g_msg); plat_con_puts("\r\n"); }
             {   /* U)se as DOS has it (usecode_use.md) */
                 #define UC_OPEN(ON,FR,Q) ({ int i_=persist_obj_new((ON),(FR),(w.px+1)&(U6_SURFACE_TILES-1),w.py,(Q)); build_blocked(); i_; })
                 #define UC_GONE(I) do{ if((I)>=0) obj_destroy(I); }while(0)
@@ -25409,7 +25409,7 @@ int main(int argc, char **argv)
             build_blocked();
             for(int sl=0;sl<EQ_NSLOTS;sl++) (void)equip_unready(g_aready[1],sl);
             equip_refold(1);
-#define AT_MSG(t) do{ Cconws(t); Cconws(": "); Cconws(g_msg); Cconws("\r\n"); g_msg[0]=0; }while(0)
+#define AT_MSG(t) do{ plat_con_puts(t); plat_con_puts(": "); plat_con_puts(g_msg); plat_con_puts("\r\n"); g_msg[0]=0; }while(0)
 #define AT_CLR(on) do{ int c_=objworld_count(&g_ow,(on)); if(c_) objworld_consume(&g_ow,(on),c_); }while(0)
             if(mode=='7'){                                          /* time: blows by dexterity, costs of ground (movement_turns.md §3b) */
                 int s=summon_creature(X+1,Y,368,2,250,200); g_adex[1]=20;
@@ -25424,7 +25424,7 @@ int main(int argc, char **argv)
                 }
             if(mode=='1'){                                          /* bow: arrows, range, pass, time */
                 AT_CLR(55); (void)equip_ready(g_aready[1],41); equip_refold(1);
-                arm_attack(); Cconws(g_atk_prompt); Cconws("\r\n");
+                arm_attack(); plat_con_puts(g_atk_prompt); plat_con_puts("\r\n");
                 int c0=(int)w.clock, m0=(int)w.mp_acc; (void)do_attack(&w,3,0); AT_MSG("no arrows");
                 inv_add_objn(55,5); (void)do_attack(&w,0,0); AT_MSG("own tile"); (void)do_attack(&w,6,0); AT_MSG("6 east"); (void)do_attack(&w,4,3); AT_MSG("(4,3), distance 6");
                 (void)do_attack(&w,3,3); AT_MSG("(3,3), distance 4"); dbg_num("AT arrows after one shot=", objworld_count(&g_ow,55));
@@ -25458,8 +25458,8 @@ int main(int argc, char **argv)
                 dbg_num("AT foe stayed=", g_actx[s]==x0 && g_acty[s]==y0); dbg_num("AT party hp lost=", hp0-g_ahp[1]-g_ahp[g_party[1].actor]); }
             if(mode=='5'){                                          /* two weapons, one command; triple crossbow; oil; Zu Ylem; wand */
                 (void)equip_ready(g_aready[1],43); (void)equip_ready(g_aready[1],38); equip_refold(1); AT_CLR(38);
-                arm_attack(); dbg_num("AT weapons=", g_atk_n); Cconws(g_atk_prompt); Cconws("\r\n"); int c0=(int)w.clock+(int)w.mp_acc*0, m0=(int)w.mp_acc, tu=(int)w.turns;
-                resolve_target(&w,'A',1,0); Cconws("next: "); Cconws(g_atk_prompt); Cconws("\r\n"); dbg_num("AT next verb=", g_next_verb); dbg_num("AT turns during=", (int)w.turns-tu); g_next_verb=0;
+                arm_attack(); dbg_num("AT weapons=", g_atk_n); plat_con_puts(g_atk_prompt); plat_con_puts("\r\n"); int c0=(int)w.clock+(int)w.mp_acc*0, m0=(int)w.mp_acc, tu=(int)w.turns;
+                resolve_target(&w,'A',1,0); plat_con_puts("next: "); plat_con_puts(g_atk_prompt); plat_con_puts("\r\n"); dbg_num("AT next verb=", g_next_verb); dbg_num("AT turns during=", (int)w.turns-tu); g_next_verb=0;
                 resolve_target(&w,'A',0,2); AT_MSG("second"); dbg_num("AT turns after=", (int)w.turns-tu); dbg_num("AT next=", g_next_verb); (void)c0; (void)m0;
                 for(int sl=0;sl<EQ_NSLOTS;sl++) (void)equip_unready(g_aready[1],sl); (void)equip_ready(g_aready[1],50); equip_refold(1); AT_CLR(56); inv_add_objn(56,5);
                 int s=summon_creature(X+4,Y,342,2,0,1), s2=summon_creature(X+4,Y-1,342,2,0,1), s3=summon_creature(X+3,Y,342,2,0,1);
@@ -25487,19 +25487,19 @@ int main(int argc, char **argv)
                 teleport_party(&w,ox-1,oy); w.px=(uint16_t)(ox-1); w.py=(uint16_t)oy;
                 if(mode=='2'||mode=='3'){ g_actx[by]=(uint16_t)(ox-1); g_acty[by]=(uint16_t)(oy+2); g_actx[guard]=(uint16_t)(ox-6); g_acty[guard]=(uint16_t)oy; build_blocked(); g_cg.talk_flags[5]|=0x80; }
                 (void)do_verb(&w,'G',1,0);
-                Cconws(g_msg); Cconws("\r\n");
+                plat_con_puts(g_msg); plat_con_puts("\r\n");
                 if(mode=='4'){ int on=g_wobj[it].obj_n, s_=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==on) s_=k;      /* dropped: free again, over a save and a load */
-                    g_inv_sel=s_; (void)do_verb(&w,'D',1,0); Cconws(g_msg); Cconws("\r\n");
+                    g_inv_sel=s_; (void)do_verb(&w,'D',1,0); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     int d_=obj_idx_at(ox,oy,on); dbg_num("TH dropped owned=", d_>=0?g_wobj[d_].owned:-1);
                     do_save(&w); dbg_num("TH loaded=", load_game(&w)); d_=obj_idx_at(ox,oy,on); dbg_num("TH reloaded owned=", d_>=0?g_wobj[d_].owned:-1); }
                 if(mode=='5'){ g_actx[guard]=(uint16_t)(ox-2); g_acty[guard]=(uint16_t)oy; g_cg.talk_flags[5]|=0x80; wt_apply(guard,0x12); }
                 dbg_num("TH karma lost=", k0-g_cg.karma); dbg_num("TH item taken=", !g_wobj[it].alive); dbg_num("TH item now free=", !g_wobj[it].owned);
                 if(mode=='2'||mode=='3'){ dbg_num("TH guard worktype=", g_wt_force[guard]); dbg_num("TH bystander worktype=", g_wt_force[by]);
                     int t=0; for(;t<40 && g_pending_verb!='J';t++) step_npcs(&w);
-                    dbg_num("TH guard turns to arrive=", t); Cconws(g_msg); Cconws("\r\n");
+                    dbg_num("TH guard turns to arrive=", t); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     if(g_pending_verb=='J'){ inv_add_objn(63,3); g_pending_verb=0;
                         if(mode=='2') arrest_yes(&w); else arrest_no(&w);
-                        g_arrest_guard=-1; Cconws(g_msg); Cconws("\r\n");
+                        g_arrest_guard=-1; plat_con_puts(g_msg); plat_con_puts("\r\n");
                         dbg_num("TH x=", (int)w.px); dbg_num("TH y=", (int)w.py); dbg_num("TH hour=", g_hour); dbg_num("TH lockpicks=", objworld_count(&g_ow,63));
                         dbg_num("TH door frame=", ({ int d_=obj_idx_at(231,184,300); d_>=0?(int)g_wobj[d_].tile-basetile(300):-1; }));
                         dbg_num("TH guard hostile=", actor_hostile(guard)); dbg_num("TH karma lost=", k0-g_cg.karma); } } } } }
@@ -25508,16 +25508,16 @@ int main(int argc, char **argv)
         if(gq && gl>0){ int mode=gq[0];
             if(mode=='1' || mode=='6'){
                 inv_add_objn(87,1); g_cg.talk_flags[5]|=0x20;
-                int r=use_pack_item(&w,87); dbg_num("MG orb asks where=", r==2); Cconws(g_msg); Cconws("\r\n");
+                int r=use_pack_item(&w,87); dbg_num("MG orb asks where=", r==2); plat_con_puts(g_msg); plat_con_puts("\r\n");
                 static const int tries[6][2]={{1,-1},{0,-1},{-1,-1},{1,1},{0,1},{-1,1}}; int gi=-1, q=-1;
                 for(int k=0;k<6 && gi<0;k++){ int dx=tries[k][0], dy=tries[k][1];
                     (void)orb_gate(&w,dx,dy);
                     gi=obj_idx_at((w.px+dx)&(U6_SURFACE_TILES-1),(w.py+dy)&(U6_SURFACE_TILES-1),84);
                     if(gi>=0) q=g_wobj[gi].quality; }
-                Cconws(g_msg); Cconws("\r\n"); dbg_num("MG red gate=", gi>=0); dbg_num("MG quality=", q<0?0:q);
+                plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("MG red gate=", gi>=0); dbg_num("MG quality=", q<0?0:q);
                 if(gi>=0){ w.px=g_wobj[gi].x; w.py=g_wobj[gi].y; (void)step_triggers(&w);
                     if(mode=='1'){ int tk=0; while(g_gw){ gw_tick(&w); tk++; } dbg_num("MG walk ticks=", tk); }
-                    Cconws(g_msg); Cconws("\r\n");
+                    plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("MG level=", w.level); dbg_num("MG x=", (int)w.px); dbg_num("MG y=", (int)w.py);
                     dbg_num("MG expected x=", RED_GATE[q][0]); dbg_num("MG expected y=", RED_GATE[q][1]); dbg_num("MG expected z=", RED_GATE[q][2]); }
             }
@@ -25529,7 +25529,7 @@ int main(int argc, char **argv)
                 dbg_num("MG gate present=", obj_idx_at(sx,sy,85)>=0);
                 w.px=(uint16_t)sx; w.py=(uint16_t)sy; (void)step_triggers(&w);
                 while(g_gw) gw_tick(&w);
-                Cconws(g_msg); Cconws("\r\nMG song="); Cconws(g_music_cur); Cconws("\r\n");
+                plat_con_puts(g_msg); plat_con_puts("\r\nMG song="); plat_con_puts(g_music_cur); plat_con_puts("\r\n");
                 dbg_num("MG level=", w.level); dbg_num("MG x=", (int)w.px); dbg_num("MG y=", (int)w.py);
                 dbg_num("MG passable=", world_is_passable(&w,(int)w.px,(int)w.py));
             }
@@ -25546,23 +25546,23 @@ int main(int argc, char **argv)
                 if(mode=='5'){ int tk=0; while(g_gw && tk<200 && !(g_gw==2 && g_gw_hidden[1] && g_gw_ghost_lvl==8)){ gw_tick(&w); tk++; } g_gw_hold=1; dbg_num("MG held mid-walk phase=", g_gw); dbg_num("MG held ghost lvl=", g_gw_ghost_lvl); }
                 if(mode=='2'){ int tk=0, dis=0, maxlvl=0; while(g_gw){ if(g_gw==2 && g_gw_ghost_lvl==16) dis++; gw_tick(&w); tk++; if(g_gw_ghost_lvl>maxlvl) maxlvl=g_gw_ghost_lvl; }
                     dbg_num("MG walk ticks=", tk); dbg_num("MG members dissolved=", dis); dbg_num("MG companions shown=", ({ int n_=0; for(int p=1;p<g_nparty;p++){ int ax_,ay_; if(actor_pos(g_party[p].actor,&ax_,&ay_)) n_++; } n_; })); }
-                Cconws(g_msg); Cconws("\r\n");
+                plat_con_puts(g_msg); plat_con_puts("\r\n");
                 dbg_num("MG level=", w.level); dbg_num("MG x=", (int)w.px); dbg_num("MG y=", (int)w.py);
                 { int ex,ey,ez; (void)moonstone_get(6,&ex,&ey,&ez); dbg_num("MG expected x=", ex); dbg_num("MG expected y=", ey); dbg_num("MG expected z=", ez); }
             }
             if(mode=='3'){
-                inv_add_objn(73,1); int r=use_pack_item(&w,73); Cconws(g_msg); Cconws("\r\n"); dbg_num("MG bury at start refused=", r==0);
+                inv_add_objn(73,1); int r=use_pack_item(&w,73); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("MG bury at start refused=", r==0);
                 int gx=-1,gy=-1;                                   /* bare ground near the start */
                 for(int rr=1;rr<200 && gx<0;rr++) for(int e=-rr;e<=rr && gx<0;e++) for(int side=0;side<4 && gx<0;side++){
                     int x=(side<2)?(int)w.px+e:(side==2?(int)w.px-rr:(int)w.px+rr), y=(side==0)?(int)w.py-rr:(side==1?(int)w.py+rr:(int)w.py+e);
                     x&=(U6_SURFACE_TILES-1); y&=(U6_SURFACE_TILES-1); int t=world_tile(&w,x,y);
                     if(((t>=1&&t<=7)||(t>=16&&t<=111)) && world_is_passable(&w,x,y) && objworld_at(&g_ow,x,y)<0){ gx=x; gy=y; } }
                 dbg_num("MG ground found=", gx>=0);
-                if(gx>=0){ teleport_party(&w,gx,gy); r=use_pack_item(&w,73); Cconws(g_msg); Cconws("\r\n");
+                if(gx>=0){ teleport_party(&w,gx,gy); r=use_pack_item(&w,73); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     int mx,my,mz; (void)moonstone_get(0,&mx,&my,&mz);
                     dbg_num("MG buried=", r==1); dbg_num("MG table0 at avatar=", mx==(int)w.px && my==(int)w.py); dbg_num("MG stone on map=", obj_idx_at(w.px,w.py,73)>=0);
                     dbg_num("MG gate on stone=", obj_idx_at(w.px,w.py,85)>=0);
-                    (void)do_verb(&w,'G',0,0); Cconws(g_msg); Cconws("\r\n");
+                    (void)do_verb(&w,'G',0,0); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     (void)moonstone_get(0,&mx,&my,&mz); dbg_num("MG table0 cleared=", mx==0&&my==0); dbg_num("MG stone back in pack=", objworld_count(&g_ow,73)); }
             }
             if(mode=='4'){
@@ -25586,20 +25586,20 @@ int main(int argc, char **argv)
                 if(i>=0){ int x=g_wobj[i].x, y=g_wobj[i].y; w.px=(uint16_t)((x+1)&(U6_SURFACE_TILES-1)); w.py=(uint16_t)y; g_tmp_valid=0;
                     dbg_num("DU frame0=", (int)g_wobj[i].tile-basetile(334)); dbg_num("DU passable0=", world_is_passable(&w,x,y));
                     dbg_num("DU map tile=", world_tile(&w,x,y)); dbg_num("DU terrain passable=", w.passable[world_tile(&w,x,y)]); dbg_num("DU objects here=", objworld_at(&g_ow,x,y)>=0);
-                    (void)do_verb(&w,'L',-1,0); Cconws(g_msg); Cconws("\r\n");
+                    (void)do_verb(&w,'L',-1,0); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("DU frame after look=", (int)g_wobj[i].tile-basetile(334)); dbg_num("DU passable after look=", world_is_passable(&w,x,y));
-                    (void)do_verb(&w,'U',-1,0); Cconws(g_msg); Cconws("\r\n"); dbg_num("DU frame after use=", (int)g_wobj[i].tile-basetile(334));
-                    (void)do_verb(&w,'U',-1,0); Cconws(g_msg); Cconws("\r\n"); dbg_num("DU frame after use2=", (int)g_wobj[i].tile-basetile(334)); }
+                    (void)do_verb(&w,'U',-1,0); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("DU frame after use=", (int)g_wobj[i].tile-basetile(334));
+                    (void)do_verb(&w,'U',-1,0); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("DU frame after use2=", (int)g_wobj[i].tile-basetile(334)); }
             }
             if(mode=='2'){
                 int i=NEAREST_OBJ((o->obj_n==278||o->obj_n==280) && fr<2);
                 dbg_num("DU passthrough found=", i>=0);
                 if(i>=0){ int x=g_wobj[i].x, y=g_wobj[i].y, on=g_wobj[i].obj_n; w.px=(uint16_t)((x+1)&(U6_SURFACE_TILES-1)); w.py=(uint16_t)y; g_tmp_valid=0;
                     dbg_num("DU pt obj=", on); dbg_num("DU pt x0=", x); dbg_num("DU pt y0=", y);
-                    (void)do_verb(&w,'U',-1,0); Cconws(g_msg); Cconws("\r\n");
+                    (void)do_verb(&w,'U',-1,0); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("DU pt x1=", g_wobj[i].x); dbg_num("DU pt y1=", g_wobj[i].y); dbg_num("DU pt frame1=", (int)g_wobj[i].tile-basetile(on));
                     int ddx=(int)g_wobj[i].x-(int)w.px, ddy=(int)g_wobj[i].y-(int)w.py;
-                    (void)do_verb(&w,'U',ddx,ddy); Cconws(g_msg); Cconws("\r\n");
+                    (void)do_verb(&w,'U',ddx,ddy); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("DU pt x2=", g_wobj[i].x); dbg_num("DU pt y2=", g_wobj[i].y); dbg_num("DU pt frame2=", (int)g_wobj[i].tile-basetile(on)); }
             }
             if(mode=='3'){
@@ -25607,26 +25607,26 @@ int main(int argc, char **argv)
                 dbg_num("DU fire found=", i>=0);
                 if(i>=0){ int x=g_wobj[i].x, y=g_wobj[i].y, on=g_wobj[i].obj_n; w.px=(uint16_t)((x+1)&(U6_SURFACE_TILES-1)); w.py=(uint16_t)y; g_tmp_valid=0;
                     dbg_num("DU fire obj=", on); dbg_num("DU fire frame0=", (int)g_wobj[i].tile-basetile(on)); dbg_num("DU fire light0=", light_of(g_wobj[i].tile));
-                    (void)do_verb(&w,'U',-1,0); Cconws(g_msg); Cconws("\r\n");
+                    (void)do_verb(&w,'U',-1,0); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("DU fire frame1=", (int)g_wobj[i].tile-basetile(on)); dbg_num("DU fire light1=", light_of(g_wobj[i].tile));
-                    (void)do_verb(&w,'U',-1,0); Cconws(g_msg); Cconws("\r\n");
+                    (void)do_verb(&w,'U',-1,0); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("DU fire frame2=", (int)g_wobj[i].tile-basetile(on)); dbg_num("DU fire light2=", light_of(g_wobj[i].tile)); }
             }
             if(mode=='4'){
                 inv_add_objn(90,1); int n0=objworld_count(&g_ow,90);
                 g_inv_sel=-1; for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==90&&(g_ow.inv[k].owner|1)==1) g_inv_sel=k;   /* the Avatar's own */
                 dbg_num("DU torch rows=", g_ow.ninv); dbg_num("DU torch sel=", g_inv_sel);
-                (void)use_pack_item(&w,90); Cconws(g_msg); Cconws("\r\n");
+                (void)use_pack_item(&w,90); plat_con_puts(g_msg); plat_con_puts("\r\n");
                 dbg_num("DU torch fuel=", g_torch_fuel[1]); dbg_num("DU torch in hand=", g_aready[1][EQ_ARM]==90||g_aready[1][EQ_ARM2]==90);
                 dbg_num("DU torch pack delta=", n0-objworld_count(&g_ow,90));
                 int turns=0; while(g_torch_fuel[1]>0 && turns<2000){ dunguse_tick(&w); turns++; }
                 dbg_num("DU torch burned after turns=", turns); dbg_num("DU torch hand free=", g_aready[1][EQ_ARM]!=90&&g_aready[1][EQ_ARM2]!=90);
-                Cconws(g_msg); Cconws("\r\n");
+                plat_con_puts(g_msg); plat_con_puts("\r\n");
                 {   int c=g_nparty>1?g_party[1].actor:-1;                   /* a companion's torch lights in the companion's hand */
                     if(c>0){ for(int sl=EQ_ARM;sl<=EQ_ARM2;sl++) if(g_aready[c][sl]){ g_add_to=c; inv_add_objn(g_aready[c][sl],1); g_add_to=1; g_aready[c][sl]=0; }
                         g_add_to=c; inv_add_objn(90,1); g_add_to=1; g_inv_sel=-1;
                         for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n==90&&g_ow.inv[k].owner==c) g_inv_sel=k;
-                        (void)use_pack_item(&w,90); Cconws(g_msg); Cconws("\r\n");
+                        (void)use_pack_item(&w,90); plat_con_puts(g_msg); plat_con_puts("\r\n");
                         dbg_num("DU companion torch fuel=", g_torch_fuel[c]); dbg_num("DU companion torch in hand=", g_aready[c][EQ_ARM]==90||g_aready[c][EQ_ARM2]==90);
                         dbg_num("DU avatar torch unlit=", g_torch_fuel[1]==0); } }
             }
@@ -25640,10 +25640,10 @@ int main(int argc, char **argv)
                 int s=hatch_creature(&w,kx,ky,363,ALIGN_EVIL);
                 if(s>=0){ g_actx[s]=(uint16_t)((w.px+5)&(U6_SURFACE_TILES-1)); g_acty[s]=(uint16_t)ky; g_ahp[s]=200; g_amaxhp[s]=200; }
                 dbg_num("DU keg spawned=", ks>=0); dbg_num("DU keg hp_before=", s>=0?g_ahp[s]:0);
-                if(ks>=0){ (void)use_object(ks); Cconws(g_msg); Cconws("\r\n"); dbg_num("DU keg timer=", g_keg_timer);
+                if(ks>=0){ (void)use_object(ks); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("DU keg timer=", g_keg_timer);
                     for(int t=0;t<3;t++) dunguse_tick(&w);
                     dbg_num("DU keg alive=", g_wobj[ks].alive); dbg_num("DU door alive=", g_wobj[ds].alive);
-                    dbg_num("DU keg hp_after=", s>=0?g_ahp[s]:0); dbg_num("DU avatar hp=", g_ahp[1]); Cconws(g_msg); Cconws("\r\n"); }
+                    dbg_num("DU keg hp_after=", s>=0?g_ahp[s]:0); dbg_num("DU avatar hp=", g_ahp[1]); plat_con_puts(g_msg); plat_con_puts("\r\n"); }
                 if(s>=0) g_atile[s]=0xffff;
             }
             #undef NEAREST_OBJ
@@ -25679,18 +25679,18 @@ int main(int argc, char **argv)
                 dbg_num("WT next_entry_found=", found);
                 if(found){ w.clock=(uint32_t)h*60; g_hour=clock_hour(&w); g_minutes=clock_minutes(&w); step_npcs(&w); }
                 dbg_num("WT cleared=", g_wt_force[np]==0); dbg_num("WT coward_restored=", g_coward[np]==0);
-                talk(np); Cconws(g_msg); Cconws("\r\n"); end_talk();   /* talks again once cleared */
+                talk(np); plat_con_puts(g_msg); plat_con_puts("\r\n"); end_talk();   /* talks again once cleared */
             }
             if(mode=='2'){
                 static const int ids[3]={170,171,185};
                 for(int k=0;k<3;k++){ int id=ids[k];
                     if(g_atile[id]==0xffff){ dbg_num("WT script npc missing=", id); continue; }
                     talk(id); dbg_num("WT script npc=", id); dbg_num("WT script force=", g_wt_force[id]);
-                    Cconws(g_transcript); Cconws("\r\n"); end_talk(); }
+                    plat_con_puts(g_transcript); plat_con_puts("\r\n"); end_talk(); }
             }
             if(mode=='3' && np>=0){
                 g_cg.worktype[np]=0x99; sync_worktype_out();
-                talk(np); Cconws(g_msg); Cconws("\r\n"); end_talk();   /* "No response." while hostile */
+                talk(np); plat_con_puts(g_msg); plat_con_puts("\r\n"); end_talk();   /* "No response." while hostile */
                 (void)do_save(&w);
                 dbg_num("WT saved byte=", sav_get_actor_worktype(g_savetmpl,g_objlist_off,np));
                 wt_force_clear(np); dbg_num("WT cleared before load=", g_wt_force[np]==0 && g_hostile[np]==0);
@@ -25735,10 +25735,10 @@ int main(int argc, char **argv)
                 if(s>=0) hits=(g_atile[s]==0xffff || g_ahp[s]!=(uint8_t)before);
                 dbg_num("CANNON hit=", hits); dbg_num("CANNON shots=", shots); dbg_num("CANNON hp_before=", before);
                 dbg_num("CANNON hp_after=", s>=0?(g_atile[s]==0xffff?0:g_ahp[s]):0); dbg_num("CANNON dist_east=", g_fx_last_dist);
-                Cconws(g_msg); Cconws("\r\n");
+                plat_con_puts(g_msg); plat_con_puts("\r\n");
                 (void)do_attack(&w,0,-5);                          /* aimed at the open sea 5 north: the ball flies there */
                 dbg_num("CANNON burst_north=", g_fx_last_dist);
-                Cconws(g_msg); Cconws("\r\n");
+                plat_con_puts(g_msg); plat_con_puts("\r\n");
                 (void)do_attack(&w,6,0); dbg_num("CANNON out of range refused=", !strcmp(g_msg,"Out of range!"));
                 if(s>=0) g_atile[s]=0xffff;
                 g_fx_on=1; g_fx_tile=TILE_CANNONBALL; g_fx_x=(wx+2)&(U6_SURFACE_TILES-1); g_fx_y=wy;   /* held for the capture: a ball in flight */
@@ -25753,9 +25753,9 @@ int main(int argc, char **argv)
                     int s=hatch_creature(&w,600,119,363,ALIGN_EVIL);
                     if(s>=0){ g_actx[s]=601; g_acty[s]=118; g_astr[s]=25; dbg_num("HULL gargoyle melee max=", monster_melee_max(s)); }   /* creature table dmg 15 (eggs.md §4) */
                     int tries=0; while(s>=0 && g_wobj[ci].qty==100 && tries<40){ enemy_attack(s,1); tries++; }
-                    dbg_num("HULL after=", (int)g_wobj[ci].qty); Cconws(g_msg); Cconws("\r\n");
+                    dbg_num("HULL after=", (int)g_wobj[ci].qty); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     { uint16_t gt=s>=0?g_atile[s]:0xffff; if(s>=0) g_atile[s]=0xffff;        /* the foe steps away: a rest with foes near is refused (rest.md §1) */
-                      (void)do_rest(&w); dbg_num("HULL rest=", (int)g_wobj[ci].qty); Cconws(g_msg); Cconws("\r\n");
+                      (void)do_rest(&w); dbg_num("HULL rest=", (int)g_wobj[ci].qty); plat_con_puts(g_msg); plat_con_puts("\r\n");
                       if(s>=0) g_atile[s]=gt; }
                     g_wobj[ci].qty=5; tries=0; while(s>=0 && g_veh_kind==412 && tries<60){ enemy_attack(s,1); tries++; }
                     dbg_num("HULL broke=", g_veh_kind==415);
@@ -25764,8 +25764,8 @@ int main(int argc, char **argv)
                       dbg_num("HULL north tile was water=", tile_is_water(&w,600,118)); int no=objworld_at(&g_ow,600,118);
                       dbg_num("HULL north tile object=", no>=0?g_wobj[no].obj_n:0); dbg_num("HULL north tile actor=", npc_at(&w,600,118)>=0); dbg_num("HULL north enterable=", veh_can_enter(&w,600,118,0)); }
                     int parts=0; for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==412 && g_wobj[j].y==119 && g_wobj[j].x>=599 && g_wobj[j].x<=601) parts++;
-                    dbg_num("HULL parts alive=", parts); Cconws(g_msg); Cconws("\r\n");
-                    (void)do_rest(&w); Cconws(g_msg); Cconws("\r\n");            /* on the raft: "Can not be repaired!" */
+                    dbg_num("HULL parts alive=", parts); plat_con_puts(g_msg); plat_con_puts("\r\n");
+                    (void)do_rest(&w); plat_con_puts(g_msg); plat_con_puts("\r\n");            /* on the raft: "Can not be repaired!" */
                     if(s>=0) g_atile[s]=0xffff;
                     int32_t len0=g_savetmpl_len; (void)do_save(&w); dbg_num("HULL tmpl shrink=", (int)(len0-g_savetmpl_len));
                     int r412=0, r415=0; { int32_t off,end;                   /* the template's surface records at the three tiles */
@@ -25786,14 +25786,14 @@ int main(int argc, char **argv)
                 int free_d=tx<0?0:((tx-(int)w.px)&M); dbg_num("CANNON free tile east at=", free_d);
                 if(tx>=0){
                     int bi=temp_obj_new(186,0,tx,ty,0); g_wobj[bi].qty=1; build_blocked();               /* a barrel with a count of 1 */
-                    (void)do_attack(&w,free_d,0); Cconws("CANNON msg: "); Cconws(g_msg); Cconws("\r\n");
+                    (void)do_attack(&w,free_d,0); plat_con_puts("CANNON msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("CANNON barrel broken=", !g_wobj[bi].alive); dbg_num("CANNON arrow flew=", g_fx_last_dist);
                     int ci=temp_obj_new(98,0,tx,ty,0); g_wobj[ci].qty=25; int gi=temp_obj_new(88,0,tx,ty,0); g_wobj[gi].alive=0; g_wobj[gi].parent=(uint16_t)ci; g_wobj[gi].qty=7; build_blocked();
                     (void)do_attack(&w,free_d,0); dbg_num("CANNON chest count after one arrow=", (int)g_wobj[ci].qty);   /* 25 - 10 */
-                    (void)do_attack(&w,free_d,0); (void)do_attack(&w,free_d,0); Cconws("CANNON msg: "); Cconws(g_msg); Cconws("\r\n");
+                    (void)do_attack(&w,free_d,0); (void)do_attack(&w,free_d,0); plat_con_puts("CANNON msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("CANNON chest broken=", !g_wobj[ci].alive); dbg_num("CANNON gold spilled=", g_wobj[gi].alive && g_wobj[gi].parent==WOBJ_PARENT_NONE && g_wobj[gi].x==tx);
                     g_wobj[gi].alive=0; int ki=temp_obj_new(223,0,tx,ty,0); g_wobj[ki].qty=1; build_blocked();
-                    dbg_num("CANNON keg stackable=", is_stackable(223)); (void)do_attack(&w,free_d,0); Cconws("CANNON msg: "); Cconws(g_msg); Cconws("\r\n");
+                    dbg_num("CANNON keg stackable=", is_stackable(223)); (void)do_attack(&w,free_d,0); plat_con_puts("CANNON msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("CANNON keg broken (countable, not stackable)=", !g_wobj[ki].alive); g_wobj[ki].alive=0;
                     int di=temp_obj_new(297,12,tx,ty,0); g_wobj[di].qty=1; build_blocked();
                     (void)do_attack(&w,free_d,0); dbg_num("CANNON magic door untouched=", g_wobj[di].alive && g_wobj[di].qty==1); g_wobj[di].alive=0; build_blocked();
@@ -25821,7 +25821,7 @@ int main(int argc, char **argv)
                       if(ax>=0){ teleport_party(&w,ax,ay); build_blocked(); int32_t surf=sav_surface_off(g_savetmpl,g_savetmpl_len); int k0=-1;
                           dbg_num("CANNON  template: its record before=", sav_locate_onmap(g_savetmpl,g_savetmpl_len,surf,w.level,ox,oy,oon,&k0)>=0);
                           int strikes=0; while(g_wobj[best].alive && strikes<200){ (void)do_attack(&w,ox-(int)w.px,oy-(int)w.py); strikes++; }
-                          Cconws("CANNON msg: "); Cconws(g_msg); Cconws("\r\n"); dbg_num("CANNON  strikes=", strikes); dbg_num("CANNON  broken=", !g_wobj[best].alive);
+                          plat_con_puts("CANNON msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n"); dbg_num("CANNON  strikes=", strikes); dbg_num("CANNON  broken=", !g_wobj[best].alive);
                           dbg_num("CANNON  template: its record after=", sav_locate_onmap(g_savetmpl,g_savetmpl_len,surf,w.level,ox,oy,oon,&k0)>=0);
                           if(chon>=0){ int k1=-1; int32_t c1=sav_locate_onmap(g_savetmpl,g_savetmpl_len,surf,w.level,ox,oy,chon,&k1); dbg_num("CANNON  template: a child now on the map there=", c1>=0);
                               if(c1>=0){ const uint8_t*r=g_savetmpl+c1+2+k1*8; dbg_num("CANNON  child record status loc bits=", r[0]&0x18); } }
@@ -25840,13 +25840,13 @@ int main(int argc, char **argv)
                 if(s>=0){ g_actx[s]=(uint16_t)((cx+2)&(U6_SURFACE_TILES-1)); g_acty[s]=(uint16_t)cy; g_ahp[s]=50; g_amaxhp[s]=50; }
                 dbg_num("FIXED cannon=", sl>=0); dbg_num("FIXED hp_before=", s>=0?g_ahp[s]:0);
                 if(sl>=0) (void)cannon_fire(&w,sl);
-                dbg_num("FIXED hp_after=", s>=0?g_ahp[s]:0); dbg_num("FIXED dist=", g_fx_last_dist); Cconws(g_msg); Cconws("\r\n");
+                dbg_num("FIXED hp_after=", s>=0?g_ahp[s]:0); dbg_num("FIXED dist=", g_fx_last_dist); plat_con_puts(g_msg); plat_con_puts("\r\n");
                 if(s>=0) g_atile[s]=0xffff;
                 int sc=-1; if(g_ow.nobjs<MAXWOBJ) sc=(int)g_ow.nobjs++;
                 if(sc>=0){ wobj_t*o=&g_wobj[sc]; o->obj_n=412; o->tile=(uint16_t)(basetile(412)+8); o->x=(uint16_t)wx; o->y=(uint16_t)wy;
                     o->qty=100; o->quality=0; o->parent=WOBJ_PARENT_NONE; o->origin=WOBJ_PARENT_NONE; o->alive=1; o->dirty=0; build_blocked();
                     if(sl>=0) (void)cannon_fire(&w,sl);
-                    dbg_num("FIXED hull=", (int)o->qty); dbg_num("FIXED dist2=", g_fx_last_dist); Cconws(g_msg); Cconws("\r\n"); }
+                    dbg_num("FIXED hull=", (int)o->qty); dbg_num("FIXED dist2=", g_fx_last_dist); plat_con_puts(g_msg); plat_con_puts("\r\n"); }
             }
         }
     }
@@ -26173,7 +26173,7 @@ int main(int argc, char **argv)
                     if(g_wobj[i].alive && is_readable_objn(g_wobj[i].obj_n)){ found=(int)i; break; }
                 if(found>=0){ dbg_num("READ obj_n=", g_wobj[found].obj_n);
                     dbg_num("READ quality=", g_wobj[found].quality); read_object(found); }
-                else Cconws("READ: no readable object in the loaded world\r\n");
+                else plat_con_puts("READ: no readable object in the loaded world\r\n");
             }
         }
     }
@@ -26202,7 +26202,7 @@ int main(int argc, char **argv)
                 dbg_num("WANDER anchor_x=", ax); dbg_num("WANDER anchor_y=", ay);
                 for(int s=0;s<turns;s++){ w.clock+=7; g_hour=clock_hour(&w); g_minutes=clock_minutes(&w); step_npcs(&w);
                     dbg_num("WANDER x=", g_actx[npc]); dbg_num("WANDER y=", g_acty[npc]); }
-            } else Cconws("WANDER: NPC absent or has no noon schedule\r\n");
+            } else plat_con_puts("WANDER: NPC absent or has no noon schedule\r\n");
         }
     }
 
@@ -26255,18 +26255,18 @@ int main(int argc, char **argv)
         if(sb && IS_SE){
             dbg_num("SETALK scripts=", g_setsc_off!=0);
             g_actx[6]=(uint16_t)((w.px+1)&(U6_SURFACE_TILES-1)); g_acty[6]=(uint16_t)w.py; g_actz[6]=(uint8_t)w.level;   /* beside the Avatar, as a talk is */
-            se_talk(6); Cconws("SETALK greet: "); Cconws(g_transcript); Cconws("\r\n");
+            se_talk(6); plat_con_puts("SETALK greet: "); plat_con_puts(g_transcript); plat_con_puts("\r\n");
             dbg_num("SETALK talking=", g_talking); dbg_num("SETALK ask=", g_await_input);
             const char*kw[]={"name","join","bye"};
             for(int k=0;k<3 && g_talking && g_await_input;k++){ int L=0; while(kw[k][L]){ g_inbuf[L]=kw[k][L]; L++; } g_inbuf[L]=0; g_inlen=L;
-                submit_input(); Cconws("SETALK: "); Cconws(g_transcript); Cconws("\r\n");
+                submit_input(); plat_con_puts("SETALK: "); plat_con_puts(g_transcript); plat_con_puts("\r\n");
                 if(!g_await_input) end_talk(); }
             dbg_num("SETALK kysstaa in party=", is_party_member(6));                          /* expect 1 */
             dbg_num("SETALK met flag=", g_cg.talk_flags[6]&1);                                 /* expect 1 */
             dbg_num("SETALK talking after bye=", g_talking);                                   /* expect 0 */
             se_talk(6);
             if(g_talking && g_await_input){ const char*k="wait"; int L=0; while(k[L]){ g_inbuf[L]=k[L]; L++; } g_inbuf[L]=0; g_inlen=L;
-                submit_input(); Cconws("SETALK: "); Cconws(g_transcript); Cconws("\r\n"); if(!g_await_input) end_talk(); }
+                submit_input(); plat_con_puts("SETALK: "); plat_con_puts(g_transcript); plat_con_puts("\r\n"); if(!g_await_input) end_talk(); }
             dbg_num("SETALK kysstaa in party after wait=", is_party_member(6));               /* expect 0 */
             dbg_num("SETALK flag15 after wait=", (g_cg.talk_flags_hi[6]>>7)&1);               /* expect 1 */
         }
@@ -26398,7 +26398,7 @@ int main(int argc, char **argv)
                 if(D>=0 && g_wobj[D].obj_n==458){ g_wobj[D].quality=0; (void)objects_reconcile(&w); c=sav_locate_onmap(g_savetmpl,g_savetmpl_len,so,w.level,tx,ty,458,&k);
                     dbg_num("MD save keeps a dropped thing changed after=", c>=0 && g_savetmpl[c+2+k*8+7]==0 && g_savetmpl[c+2+k*8+6]==4);
                     obj_destroy(D); (void)objects_reconcile(&w); }
-                else { dbg_num("MD save keeps a dropped thing changed after=", 0); Cconws("MD drop said: "); Cconws(g_msg); Cconws("\r\n"); }
+                else { dbg_num("MD save keeps a dropped thing changed after=", 0); plat_con_puts("MD drop said: "); plat_con_puts(g_msg); plat_con_puts("\r\n"); }
                 int r0=objworld_count(&g_ow,132); inv_add_objn(132,7); r=-1; for(int q=0;q<g_ow.ninv;q++) if(g_ow.inv[q].obj_n==132) r=q;   /* rubles: in the save as a record of their own */
                 if(r>=0){ g_inv_sel=r; g_count=0; (void)do_verb(&w,'D',ddx,ddy); }
                 D=objworld_at(&g_ow,tx,ty);
@@ -26427,7 +26427,7 @@ int main(int argc, char **argv)
                       if(c>=0){ int cnt=g_savetmpl[c]|(g_savetmpl[c+1]<<8); for(int j=0;j<cnt;j++){ const uint8_t*rr=g_savetmpl+c+2+j*8; int ry=(rr[2]>>2)|((rr[3]&15)<<6);
                           if((rr[0]&0x18)==0 && (rr[4]|((rr[5]&3)<<8))==80 && (rr[1]|((rr[2]&3)<<8))==tx && ry==ty) nb++;
                           if((rr[0]&0x18)==0x08 && (rr[4]|((rr[5]&3)<<8))==112 && ((((ry&0x3f)<<10)|(rr[1]|((rr[2]&3)<<8))))==k) nk++; } } }
-                  else Cconws("MD bag not on the map\r\n");
+                  else plat_con_puts("MD bag not on the map\r\n");
                   dbg_num("MD save drops a bag's contents once=", nb==1 && nk==1);
                   D=objworld_at(&g_ow,tx,ty);                               /* away: the dropped bag (its candle first: a holder's record goes once empty) */
                   if(D>=0 && g_wobj[D].obj_n==80){ for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)D) obj_destroy(j); (void)objects_reconcile(&w); obj_destroy(D); (void)objects_reconcile(&w); }
@@ -27230,7 +27230,7 @@ int main(int argc, char **argv)
                         g_md_berry[a1][0]|=1; if(g_alevel[a1]<1) g_alevel[a1]=1; g_msg[0]=0; (void)md_get(&w,ddx,ddy);
                         ok=ok && md_far_cross() && !g_wobj[o].alive && pack_count(a1,57)==1; pack_take(a1,57,999); }
                       dbg_num("MD power far get=", ok);
-                      if(!ok){ dbg_num("MD power dbg gx found=", gx>=0); Cconws("MD power dbg msg: "); Cconws(g_msg); Cconws("\r\n"); }
+                      if(!ok){ dbg_num("MD power dbg gx found=", gx>=0); plat_con_puts("MD power dbg msg: "); plat_con_puts(g_msg); plat_con_puts("\r\n"); }
                       o=gx>=0?persist_obj_new(217,0,gx,gy,0):-1; ok=0;
                       if(o>=0){ g_wobj[o].qty=1; build_blocked(); g_msg[0]=0; (void)md_push_select(&w,ddx,ddy);
                         ok=strstr(g_msg,"Out of range!")==0 && g_push_idx==o; g_push_idx=-1; g_push_act=-1;
@@ -28409,7 +28409,7 @@ int main(int argc, char **argv)
                   if(ax-(int)w.px<=40&&(int)w.px-ax<=40&&ay-(int)w.py<=40&&(int)w.py-ay<=40){ hid[nh++]=(uint16_t)k; hidt[k]=g_atile[k]; g_atile[k]=0xffff; } }
               for(k=0;k<g_nparty&&k<8;k++){ int a=g_party[k].actor; lv0[k]=g_alevel[a]; ex0[k]=g_aexp[a]; g_alevel[a]=8; }   /* no dreams but those asked for */
               build_blocked(); dbg_num("SE rest party=", g_nparty);
-              { const char*r=se_rest_refusal(&w); Cconws("SE rest refusal here: "); Cconws(r?r:"none"); Cconws("\r\n"); }
+              { const char*r=se_rest_refusal(&w); plat_con_puts("SE rest refusal here: "); plat_con_puts(r?r:"none"); plat_con_puts("\r\n"); }
               int jg=se_hatch_creature(&w,((int)w.px+30)&M,w.py,333);
               if(jg>=0){ g_hostile[jg]=1; g_achaos[jg]=0; g_agood[jg]=0; g_msg[0]=0; (void)do_rest(&w); dbg_num("SE rest foes=", strcmp(g_msg,"Rest\nNot while foes are near!")==0 && !g_pending_verb);
                   g_hostile[jg]=0; g_align_hostile[jg]=0; g_achaos[jg]=0; g_actx[jg]=(uint16_t)(((int)w.px+3)&M); build_blocked(); g_msg[0]=0; (void)do_rest(&w);
@@ -28434,7 +28434,7 @@ int main(int argc, char **argv)
               { int m0=objworld_count(&g_ow,103); pack_new(1,103,0,1); g_ahp[1]=(uint8_t)(se_max_hp(1)-10); sync_party_hp(); int hpb=g_ahp[1];
                 g_msg[0]=0; (void)do_rest(&w); (void)rest_key(&w,'y');
                 ok=g_rest_turns==33 && g_ahp[1]==hpb+5 && strstr(g_msg,"Y\nAvatar has food.")!=0;
-                dbg_num("SE rest meal=", ok); Cconws("SE rest meal text: "); { static char q_[600]; int z_=0; for(;g_msg[z_]&&z_<599;z_++) q_[z_]=g_msg[z_]=="\n"[0]?'|':g_msg[z_]; q_[z_]=0; Cconws(q_); } Cconws("\r\n");
+                dbg_num("SE rest meal=", ok); plat_con_puts("SE rest meal text: "); { static char q_[600]; int z_=0; for(;g_msg[z_]&&z_<599;z_++) q_[z_]=g_msg[z_]=="\n"[0]?'|':g_msg[z_]; q_[z_]=0; plat_con_puts(q_); } plat_con_puts("\r\n");
                 dbg_num("SE rest sunrise hours=", g_rest_turns==33); dbg_num("SE rest counter set=", g_rest_counter==12);
                 for(k=0;k<200&&g_resting;k++) se_rest_tick(&w);
                 g_rest_counter=3; ok=1;                                                  /* (a counter still running: the test moved the clock about) */
@@ -29260,7 +29260,7 @@ int main(int argc, char **argv)
                   dbg_num("assault moved-toward (y0-y)=", ay0 - g_acty[slot]); }   /* >0 => now approaches the party */
                 #undef MASK
             } else if(mode==6){                           /* retired 2026-10-28: levels come from the shrines' scripts (SHRINE.REQ 2) */
-                Cconws("mode 6 retired: see SHRINE.REQ\r\n");
+                plat_con_puts("mode 6 retired: see SHRINE.REQ\r\n");
             } else if(mode==8){                           /* ALIGNMENT TUNING: only genuine combatants are hostile */
                 int total=0, near=0, party_h=0;
                 for(int i=2;i<U6_MAX_ACTORS;i++){
@@ -29346,7 +29346,7 @@ int main(int argc, char **argv)
                 }
                 w.px=(uint16_t)PX; w.py=(uint16_t)PY; g_tmp_valid=0; g_dm_valid=0; plat_chip_reset(m11);
             } else if(mode==12){                          /* retired 2026-10-28: stat gifts come from the shrines' scripts (SHRINE.REQ 2) */
-                Cconws("mode 12 retired: see SHRINE.REQ\r\n");
+                plat_con_puts("mode 12 retired: see SHRINE.REQ\r\n");
             } else if(mode==13){                          /* AUTHENTIC ALIGNMENT: hostility = per-actor U6 alignment (status 0x800 bit 0x20) */
                 dbg_num("enemy gargoyle 203 hostile=", actor_hostile(203));  /* 1 (EVIL, pre-peace) */
                 dbg_num("citizen gargoyle 164 host.=", actor_hostile(164));  /* 0 (NEUTRAL — peace is per-actor) */
@@ -29491,7 +29491,7 @@ int main(int argc, char **argv)
                     int pf=(int)g_ow.nobjs++; wobj_t*o=&g_wobj[pf]; o->obj_n=319; o->tile=(uint16_t)basetile(319); o->x=(uint16_t)ex; o->y=(uint16_t)ey;
                     o->qty=0; o->quality=0; o->parent=WOBJ_PARENT_NONE; o->origin=WOBJ_PARENT_NONE; o->alive=1; o->dirty=0; build_blocked();
                     dbg_num("pfield blocked  =", world_is_passable(&w,ex,ey));   /* 0 */
-                    g_cast_spell=magic_find("Dispel Field"); g_free_cast=1; g_msg[0]=0; (void)cast_aimed(&w,edx,edy); g_free_cast=0; Cconws(g_msg); Cconws("\r\n");
+                    g_cast_spell=magic_find("Dispel Field"); g_free_cast=1; g_msg[0]=0; (void)cast_aimed(&w,edx,edy); g_free_cast=0; plat_con_puts(g_msg); plat_con_puts("\r\n");
                     dbg_num("pfield freed    =", world_is_passable(&w,ex,ey));   /* 1 */
                     dbg_num("pfield gone     =", !g_wobj[pf].alive); }
             } else if(mode==20){                          /* MAGIC: status effects (magic_skills.md §5b) */
@@ -29913,7 +29913,7 @@ int main(int argc, char **argv)
             dbg_num("  PAN compose  ms=",  pn?(int)(g_iph[IPH_PAN][0]*5/pn):0);
             dbg_num("  PAN c2p+dbl  ms=",  pn?(int)(g_iph[IPH_PAN][1]*5/pn):0);
             dbg_num("  PAN output   ms=",  pn?(int)(g_iph[IPH_PAN][2]*5/pn):0);
-            Cconws("intro bench done\r\n"); return 0;
+            plat_con_puts("intro bench done\r\n"); return 0;
         } }
     {   enum { N = 20 };
         /* LIGHTSTY.REQ ('0'=SMOOTH '1'=DITHER '2'=BINARY) selects the lighting style so we can
@@ -30149,7 +30149,7 @@ int main(int argc, char **argv)
             dbg_num("BLITTER blit 11^2 blit ms=", (int)(bl_blt*5/N)); /* Blitter, same grid (incl 1 Supexec) */
         }
 #endif
-        Cconws("bench done\r\n"); return 0; }
+        plat_con_puts("bench done\r\n"); return 0; }
 #endif
 
     /* M10 test hook: SONG.REQ pins a specific song (base name, e.g. "BRIT") via the runtime-selected
@@ -30578,7 +30578,7 @@ int main(int argc, char **argv)
         if(g_songlist_n>1 && plat_ticks_200hz()-g_songlist_t0 >= (uint32_t)SONGLIST_SECS*200u){   /* SONG.REQ playlist step */
             g_songlist_cur=(g_songlist_cur+1)%g_songlist_n; g_songlist_t0=plat_ticks_200hz();
             music_play_song(g_songlist[g_songlist_cur]);
-            Cconws("music next: "); Cconws(g_songlist[g_songlist_cur]); Cconws("\r\n");
+            plat_con_puts("music next: "); plat_con_puts(g_songlist[g_songlist_cur]); plat_con_puts("\r\n");
             dbg_num("music from_cache=", plat_dma_music_cached()); }
 
         /* tile-animation tick: recompose + present only when an ANIMDATA tile (water/fountain)
@@ -30618,7 +30618,7 @@ int main(int argc, char **argv)
         if (redraw){ if(g_peer_on) draw_peer(&w); present_frame(); }   /* full present (Vsyncs internally); the gem's view over the map */
         else { if (moved||anim_redraw) present_map();           /* map window (walk / tile anim) */
                else if (mouse_moved) present_cursor();         /* bare mouse move: cheap cursor-only */
-               Vsync(); }
+               plat_vsync(); }
         if (g_se_quake_roll){ g_se_quake_roll=0; if(!g_talking && !g_scene) se_tremor_roll(&w); }   /* SE's tremor, after the view is shown */
         if (IS_MD && g_md_tune){ g_md_tune=0; md_sfx_tune((int)w.level); }        /* MD's organ (md_sound_effects.md §4) */
 #ifdef KEYPROF
@@ -30626,7 +30626,7 @@ int main(int argc, char **argv)
             const char*lab[18]={"KP ms=", " key=", " foe=", " comp=", " full=", " map=", " bb=", " act=", " minute=", " pass=", " pick=", " walk=", " light=", " static=", " status=", " conv=", " bar=", " border="};
             long v[18]; v[0]=(long)d*5; v[1]=(long)kp_key; for(int q=0;q<16;q++) v[2+q]=(long)g_kp[q]*5;
             for(int k_=0;k_<18;k_++){ for(const char*c=lab[k_];*c;c++) b[n++]=*c; char t[12]; int m=0; long x=v[k_]; if(k_==1){ static const char H[]="0123456789abcdef"; for(int q=12;q>=0;q-=4) t[m++]=H[(x>>q)&15]; } else { if(!x) t[m++]='0'; while(x){ t[m++]=(char)('0'+x%10); x/=10; } for(int a_=0;a_<m/2;a_++){ char c_=t[a_]; t[a_]=t[m-1-a_]; t[m-1-a_]=c_; } } for(int q=0;q<m;q++) b[n++]=t[q]; }
-            b[n++]=' '; b[n++]='c'; b[n++]='m'; b[n++]='='; b[n++]=(char)('0'+g_combat_mode); b[n++]=' '; b[n++]='r'; b[n++]='='; b[n++]=(char)('0'+(redraw!=0)); b[n++]='\r'; b[n++]='\n'; b[n]=0; Cconws(b);
+            b[n++]=' '; b[n++]='c'; b[n++]='m'; b[n++]='='; b[n++]=(char)('0'+g_combat_mode); b[n++]=' '; b[n++]='r'; b[n++]='='; b[n++]=(char)('0'+(redraw!=0)); b[n++]='\r'; b[n++]='\n'; b[n]=0; plat_con_puts(b);
             if(g_kp_bbn){ dbg_num("  KPBB calls=",g_kp_bbn); g_kp_bbn=0; }
             if(g_kp[16]||g_kp[17]){ dbg_num("  KPFX show ms=",(int)g_kp[16]*5); dbg_num("  KPFX clear ms=",(int)g_kp[17]*5); }
 #ifdef HAVE_RDR_ST
@@ -30638,8 +30638,8 @@ int main(int argc, char **argv)
     music_stop_all();   /* uninstall the Timer-A ISR + silence MIDI/DMA before returning to TOS */
     plat_acia_hook_shutdown();   /* (the MIDI/keyboard hook, platmidi.h) */
     rdr_shutdown();
-    if(HAS_MD && g_quit_text){ Cconws("\033E\033e"); Cconws(g_quit_text);   /* MD: DOS's words on a cleared text screen; */
-        if(!g_bot) (void)Crawcin();                                    /* a key, or the desktop would cover them at once */
+    if(HAS_MD && g_quit_text){ plat_con_puts("\033E\033e"); plat_con_puts(g_quit_text);   /* MD: DOS's words on a cleared text screen; */
+        if(!g_bot) (void)plat_con_getc();                                    /* a key, or the desktop would cover them at once */
         return g_quit_code; }
     return 0;
 }
