@@ -174,7 +174,15 @@ void     rdr_pcursor_invalidate(void);  /* forget the save-under (after a full p
 void     rdr_debug_info(uint32_t out[12]);
 
 /* Which backend the runtime dispatcher (render.c) selected: 0=ST/STE shifter, 1=TT, 2=Falcon,
- * 3=graphics-card/VDI, -1=none yet. Valid after rdr_init (or the first rdr_prefer_truecolor). */
+ * 3=graphics-card/VDI, 4=Amiga AGA, 5=Amiga OCS/ECS, -1=none yet. Valid after rdr_init (or the first
+ * rdr_prefer_truecolor). */
 int      rdr_active_backend(void);
+
+#ifdef HAVE_RDR_ECS
+/* Amiga OCS/ECS (rdr_ecs.c): the converter's 32-colour file (U6ECS.PAK). While the game's own palette (its LUT
+ * game_lut) or bands (band_lut) are up, the ECS display shows the file's 32 colours in their place. d stays
+ * the caller's (keep it for the run). */
+void     rdr_ecs32_data(const uint8_t *d, int32_t n, const uint8_t *game_lut, const uint8_t *band_lut);
+#endif
 
 #endif

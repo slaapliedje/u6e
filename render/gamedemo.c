@@ -23974,6 +23974,19 @@ int main(int argc, char **argv)
     g_is_ste = (caps.video == VIDEO_STE) && g_have_ste;
 #endif
     rdr_set_ste_mode(g_is_ste);
+#ifdef HAVE_RDR_ECS
+    /* the Amiga ECS display's 32 colours, in a file of their own beside the pack (U6.PAK -> U6ECS.PAK,
+     * tools/mkworld.c write_ecs32): it shows them while the game's own palette and bands are up */
+    if (g_have_lowcolor && rdr_active_backend() == 5) {
+        static uint8_t e32[5 + 96 + 256 + 1 + 8 * (1 + 96 + 256) + 1 + 2 * 8];
+        char nm[32]; size_t pl = strlen(PACK_NAME);
+        if (pl > 4 && pl < sizeof nm - 4 && !strcmp(PACK_NAME + pl - 4, ".PAK")) {
+            memcpy(nm, PACK_NAME, pl - 4); memcpy(nm + pl - 4, "ECS.PAK", 8);
+            int32_t n = plat_load_into(nm, e32, (int32_t)sizeof e32);
+            if (n > 0) rdr_ecs32_data(e32, n, g_lc_lut, g_lcx_nb >= 2 ? g_lcx_lut : NULL);
+        }
+    }
+#endif
     /* Hand the shifter backend the pack's host-quantised 16-colour palette + 256->16 LUT (U6WW, or its
      * U6WS 4-bit companion on STE). No-op on the 256-colour TT/Falcon backends. */
     if (g_have_lowcolor) rdr_set_lowcolor(LCPAL(g_lc_pal, g_lc_pal4), g_lc_lut);

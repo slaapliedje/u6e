@@ -1263,6 +1263,119 @@ static void build_command_band(u6tileset_t *ts, const uint8_t *paper, const uint
            ncol, wsum, quant_rms(freq,palb,lut,snap));
 }
 
+#ifndef __MINT__
+/* ---- the Amiga OCS/ECS's 32 colours (docs/design/amiga_port.md, step 5b) ----------------------------------
+ * An ECS Amiga shows 32 of 4096: the same method as the ST's 16 (usage-weighted median cut, the fire ramp held
+ * out on 3 reserved slots the engine rotates), with 32 slots and 4-bit levels. The command bar's band changes
+ * at most 16 of band 0's slots, all the copper can rewrite in a horizontal blank (build_command_band32). Written to its own file, <pack>ECS.PAK
+ * ([4 "U6EC"][u8 ncol][ncol*3 band-0 levels][256 lut][u8 nb][nb y0][nb*ncol*3 levels][nb*256 luts]
+ *  [u8 ncyc][ncyc x {u8 first_slot, u8 nslots}]), which only the ECS display reads: the shared pack and the
+ * Atari converter (built with __MINT__) are untouched. */
+#define E32_N 32
+static int quantize_colors32(CCol *col, int ncol, const uint8_t *palb, uint8_t pal4[E32_N*3], uint8_t lut[256],
+                             CCol snap[E32_N], int nslots)
+{
+    if (nslots > E32_N) nslots = E32_N;
+    if (nslots < 1) nslots = 1;
+    CCol pal[E32_N]; int npal = q_median_cut(col, ncol, nslots, pal);
+    q_lv_init(); q_snap_pal(pal, npal, 4);
+    memset(pal4, 0, E32_N*3);
+    for (int i = 0; i < npal; i++) { pal4[i*3] = q_lv4[pal[i].r]; pal4[i*3+1] = q_lv4[pal[i].g]; pal4[i*3+2] = q_lv4[pal[i].b]; }
+    const uint8_t *p8 = pal6to8(palb);
+    for (int i = 0; i < 256; i++) lut[i] = (uint8_t)q_nearest(pal, npal, p8[i*3], p8[i*3+1], p8[i*3+2]);
+    for (int i = 0; i < npal; i++) snap[i] = pal[i];
+    return npal;
+}
+static void reserve_cycle32(uint8_t pal4[E32_N*3], uint8_t lut[256], const uint8_t *palb, int nres, int src_lo, int src_len)
+{
+    int base = E32_N - nres;
+    for (int s = 0; s < nres; s++) {                 /* the same samples as the ST's reserve_cycle: the engine's rotated */
+        int si = src_lo + (s*src_len + src_len/2)/nres;   /* 16-colour slots can be copied over these as they are */
+        if (si >= src_lo+src_len) si = src_lo+src_len-1;
+        for (int c = 0; c < 3; c++) pal4[(base+s)*3+c] = (uint8_t)((RGB6TO8(palb[si*3+c])*15+127)/255);
+    }
+    for (int i = 0; i < src_len; i++) lut[src_lo+i] = (uint8_t)(base + (i*nres)/src_len);
+}
+static uint8_t e32_pal[E32_N*3], e32_lut[256], e32_cb_pal[E32_N*3], e32_cb_lut[256];
+static long e32_cb_freq[256];                        /* the command bar's colours, counted while the tileset is loaded */
+static uint8_t e32_cross[256];                       /* background colours on both sides of the band line (rows 176-181, 182-199) */
+static void build_lowcolor32(const uint8_t *palb)
+{
+    static long freq[256]; for (int i = 0; i < 256; i++) freq[i] = g_terr[i] + g_frame_hist[i];
+    for (int i = ST_CYC_LO; i < ST_CYC_LO+ST_CYC_LEN; i++) freq[i] = 0;
+    static CCol col[256]; int ncol = colors_from_freq(freq, palb, col);
+    CCol snap[E32_N]; quantize_colors32(col, ncol, palb, e32_pal, e32_lut, snap, E32_N-ST_CYC_SLOTS);
+    reserve_cycle32(e32_pal, e32_lut, palb, ST_CYC_SLOTS, ST_CYC_LO, ST_CYC_LEN);
+    printf("lowcolor (ECS 32): game palette %d + %d fire slots, weighted RMS %.2f\n", E32_N-ST_CYC_SLOTS, ST_CYC_SLOTS,
+           quant_rms(freq, palb, e32_lut, snap));
+}
+static void count_command_band32(u6tileset_t *ts, const uint8_t *paper, int icon_tiles)
+{
+    long *freq = e32_cb_freq; for (int i = 0; i < 256; i++) freq[i] = 0;
+    for (int y = 182; y < 200; y++) for (int x = 0; x < 320; x++) { int c = paper[y*320+x]; if (c != 255) freq[c]++; }
+    uint8_t above[256] = {0};
+    for (int y = 176; y < 182; y++) for (int x = 0; x < 320; x++) above[paper[y*320+x]] = 1;
+    for (int i = 0; i < 255; i++) e32_cross[i] = above[i] && freq[i];
+    e32_cross[0] = 1;                                   /* the message box's black ink runs over the line too */
+    if (!icon_tiles) freq[0] += 18*132/3;
+    for (int t = 400; t < 400+icon_tiles; t++) { uint8_t tile[256]; u6tile_decode(ts, t, tile);
+        for (int p = 0; p < 256; p++) { int c = tile[p]; if (c != 255) freq[c]++; } }
+}
+/* The command bar's band (rows 182-199): the copper has time for 16 colour moves in the horizontal blank
+ * (amiga_port.md), so the band is band 0's 32 with at most 16 slots changed: the bar's own 16 (median cut, as
+ * the ST's band 1), each put on a band-0 slot holding the same colour if there is one, else on the band-0 slot
+ * the bar would use least. Its LUT picks among all 29 general slots; the fire slots rotate in band 0 and are
+ * never chosen. A background colour on both sides of the line (the message box's parchment, the frame, the ink)
+ * keeps band 0's slot, unchanged, so the box shows no seam where the bands meet (the ST's 16 have one). Returns
+ * the number of slots that change. */
+static int build_command_band32(const uint8_t *palb)
+{
+    const int ngen = E32_N - ST_CYC_SLOTS;
+    static CCol col[256]; int ncol = colors_from_freq(e32_cb_freq, palb, col);
+    CCol bar[E32_N]; uint8_t bar4[E32_N*3], barlut[256]; int nbar = quantize_colors32(col, ncol, palb, bar4, barlut, bar, 16);
+    long use[E32_N] = {0};                              /* the bar's pixels on each band-0 slot, by band 0's own LUT */
+    for (int i = 0; i < 256; i++) use[e32_lut[i]] += e32_cb_freq[i];
+    int taken[E32_N] = {0}, changed = 0;
+    for (int i = 0; i < 256; i++) if (e32_cross[i] && e32_lut[i] < ngen) taken[e32_lut[i]] = 1;   /* kept as band 0 has them */
+    memcpy(e32_cb_pal, e32_pal, sizeof e32_cb_pal);
+    for (int j = 0; j < nbar; j++) {
+        int slot = -1, kept = 0;
+        for (int i = 0; i < ngen; i++) if (!memcmp(bar4+j*3, e32_pal+i*3, 3)) { slot = i; kept = taken[i]; break; }
+        if (kept) continue;                             /* already there, on a slot the line keeps */
+        if (slot < 0) {
+            for (int i = 0; i < ngen; i++) if (!taken[i] && (slot < 0 || use[i] < use[slot])) slot = i;
+            if (slot < 0) break;                        /* every slot kept: the bar makes do with band 0's */
+            memcpy(e32_cb_pal+slot*3, bar4+j*3, 3); changed++;
+        }
+        taken[slot] = 1;
+    }
+    CCol fin[E32_N];                                    /* the band's palette in 8 bits, for the LUT and the error */
+    for (int i = 0; i < ngen; i++) { fin[i].r = (e32_cb_pal[i*3]*255+7)/15; fin[i].g = (e32_cb_pal[i*3+1]*255+7)/15;
+        fin[i].b = (e32_cb_pal[i*3+2]*255+7)/15; fin[i].w = 0; }
+    const uint8_t *p8 = pal6to8(palb);
+    for (int i = 0; i < 256; i++) e32_cb_lut[i] = e32_cross[i] && e32_lut[i] < ngen ? e32_lut[i]
+                                                 : (uint8_t)q_nearest(fin, ngen, p8[i*3], p8[i*3+1], p8[i*3+2]);
+    printf("lowcolor (ECS 32): command bar %d of its own on band 0's 32 (%d slots change), RMS %.2f\n",
+           nbar, changed, quant_rms(e32_cb_freq, palb, e32_cb_lut, fin));
+    return changed;
+}
+static void write_ecs32(const char *pack_path, const uint8_t *palb)
+{
+    char fn[1100]; size_t L = strlen(pack_path);
+    if (L > 4 && !strcmp(pack_path+L-4, ".PAK")) snprintf(fn, sizeof fn, "%.*sECS.PAK", (int)(L-4), pack_path);
+    else snprintf(fn, sizeof fn, "%s.ecs", pack_path);
+    int diff = build_command_band32(palb);
+    FILE *o = fopen(fn, "wb"); if (!o) { printf("cannot write %s\n", fn); return; }
+    uint8_t y0[2] = {0, 182};
+    fwrite("U6EC", 1, 4, o); fputc(E32_N, o); fwrite(e32_pal, 1, sizeof e32_pal, o); fwrite(e32_lut, 1, 256, o);
+    fputc(2, o); fwrite(y0, 1, 2, o); fwrite(e32_pal, 1, sizeof e32_pal, o); fwrite(e32_cb_pal, 1, sizeof e32_cb_pal, o);
+    fwrite(e32_lut, 1, 256, o); fwrite(e32_cb_lut, 1, 256, o);
+    fputc(1, o); fputc(E32_N-ST_CYC_SLOTS, o); fputc(ST_CYC_SLOTS, o);
+    fclose(o);
+    printf("wrote %s: the ECS's 32 colours, 2 bands (the command bar changes %d slots)\n", fn, diff);
+}
+#endif
+
 /* PER-SCENE low-colour palette (front-end intro/gypsy/woods/storm): quantise a scene's OWN 256-colour
  * palette (its PALETTES.INT palette, RGB6) weighted by the scene's pixel usage to its own optimised
  * ST 16 + 256->16 LUT, so the ST renders each cutscene scene in colour instead of the game tileset
@@ -2547,6 +2660,9 @@ int main(int argc, char **argv)
      * 400 KB tileset is freed before the front-end art (written below U6WW) */
     static uint8_t cb_pal[48], cb_pal4[48], cb_lut[256];
     build_command_band(&ts, paperd+4, palb, cb_pal, cb_pal4, cb_lut, u6?10:0);
+#ifndef __MINT__
+    count_command_band32(&ts, paperd+4, u6?10:0);
+#endif
     free(comb); free(msk); free(ti); comb=NULL;
     cv_step("Indoor map");
     if (u6) indoor_rle = build_indoor_rle(dir, mapb, mn, chk, cn, tflag, objs, nobj, bt,   /* SE/MD: all outdoors for now */
@@ -2770,6 +2886,9 @@ int main(int argc, char **argv)
      * game's optimised 16 while its core (U6WW) isn't loaded yet. Computed once, reused for U6WW. */
     static uint8_t g_lc_pal[48], g_lc_pal4[48], g_lc_lut[256];   /* g_lc_pal4 = STE 4-bit game 16 (U6WS) */
     build_lowcolor(palb, g_lc_pal, g_lc_pal4, g_lc_lut);   /* the game 16 + 256->16 LUT (also shipped as U6WW) */
+#ifndef __MINT__
+    build_lowcolor32(palb); write_ecs32(out, palb); /* the Amiga ECS's 32 colours, in their own file */
+#endif
     FILE *fe = f;
     /* U6FE.PAK v2 section directory (fepack.h): [u8 nsec] + nsec x [u8 id][u32 off][u32 len], written
      * as a placeholder here and PATCHED at the end (fe_dir_close) once every section's extent is known.

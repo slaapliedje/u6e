@@ -131,8 +131,28 @@
   The ST's speed paths (the native-planar map, the per-row portrait colours) are not used.
   Seen on an emulated ECS machine (`AMIGA_MACHINE=ecs`: A600 chipset, 68020, 2 MB chip + 8 MB fast,
   Kickstart 3.2): the opening, the title menu and the game screen in the ST's colours.
-  Next (5b): 32 colours, from a separate file only the ECS build reads (the shared pack would cost the
-  4 MB TT memory).
+- 2026-12-18, step 5b: 32 colours on ECS in play. The host converter (tools/mkworld.c, host build only,
+  not CONVERT.TOS) writes a 1 KB file beside each pack: `build/U6.PAK` -> `U6ECS.PAK`, `SE.PAK` ->
+  `SEECS.PAK`, `MD.PAK` -> `MDECS.PAK`; on the Amiga it is always `U6ECS.PAK` beside `U6.PAK`. The packs
+  themselves are byte-identical (checked for U6, U6FE, SE and MD). Format: `[4 "U6EC"][u8 32][32 x {r,g,b}
+  4-bit levels][256 LUT][u8 nb][nb y0][nb x 32 x 3][nb x 256 LUTs][u8 ncyc][ncyc x {first, n}]`.
+  - Band 0 (rows 0-181): the ST's method with 29 general colours + the 3 fire slots (U6WZ's samples), 4-bit.
+    Weighted colour error: U6 27.96 (the ST's 13 + 3, 3-bit) -> 18.44; SE 14.04; MD 13.48.
+  - Band 1 (the command bar, rows 182-199): band 0's 32 with at most 16 slots changed, the number of colour
+    moves that fit in the horizontal blank: the bar's own 16 (median cut) go onto band 0's least-used slots.
+    Background colours on both sides of the band line (the message box's parchment, the frame, black ink)
+    keep band 0's slot unchanged, so the box has no seam at the line (the ST's 16 have one). Slots changed:
+    U6 15, SE 11, MD 5.
+  - The backend (`rdr_ecs32_data`, render.h, HAVE_RDR_ECS) knows the game's own palette by its LUT pointer
+    (`g_lc_lut`, `g_lcx_lut`; nothing else installs them) and shows the file's 32 in 5 planes then; every
+    other palette (front end, cutscenes, conversation portraits) stays 16 in 4 planes. Going to 5 planes
+    converts the whole screen once (plane 5 would be stale). The copper writes only the colours that differ
+    at a band line; band 0's cycling slots get a move in a band below only if that band's LUT can use them.
+  - Seen in Amiberry (ECS): U6's throne room in 32 colours, much closer to the VGA reference (red floor,
+    cream parchment, where the ST's 16 give brown and grey); SE's conversation and feast; MD in play.
+  - Atari: the 15 game programs are identical in code and data to the commit before (the only bytes that
+    differ are the symbol table's size and object paths: build the two sets in folders whose names have
+    the same length, or compare only text and data).
 - Testing sound and MIDI:
   - `AMIGA_SOUND=FILE` records Paula (SDL3's disk driver; the flatpak reads `SDL_AUDIO_DRIVER`, not
     SDL2's `SDL_AUDIODRIVER`). Under host load the recorder drops blocks of samples: allow a lag search.
