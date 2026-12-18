@@ -5,7 +5,12 @@
 #       boot PRG on a folder holding PAK as U6.PAK, SAVE as SAVE.000 and a file TRIGGER (each may be "-"), wait until
 #       CONSOLE.TXT holds DONE (or TIMEOUT s), then OUTDIR/console.txt = the console text (CR removed)
 #   run.sh shots OUTDIR MOUNTDIR SECONDS [EVERY]     boot MOUNTDIR (a prepared game folder), screenshot every EVERY s
-#   run.sh keys OUTDIR MOUNTDIR BOOTSECS KEY...      boot, wait, then send each xdotool KEY (or sleep:N), a shot after each
+#   run.sh keys OUTDIR MOUNTDIR BOOTSECS STEP...     boot, wait, then each STEP: an xdotool key name, sleep:N,
+#       move:DX,DY (relative host pixels), click or rclick (held 0.3 s: Amiberry samples the button per frame);
+#       a screenshot after each. The mouse is captured by a click at the window centre 4 s after launch.
+# AMIGA_EXTRA="FILE..." (suite): more files for the game folder, e.g. song files.
+# AMIGA_MIDIOUT=NAME: the serial port's MIDI goes to that host MIDI port (an ALSA port name, e.g. aseqdump's).
+# AMIGA_SOUND=FILE (a path the flatpak can see, e.g. under ~/.cache) records the sound; unset = silent.
 # A game folder boots through a one-line S/Startup-Sequence that runs DH0:U6E (written here if missing).
 # Amiberry: the flatpak (com.blitterstudio.amiberry), on its own Xvfb ($AMIGA_DISPLAY, default :151). Its X11
 # socket is shared only when no Wayland session shows, hence env -u WAYLAND_DISPLAY + --socket=x11. Only the
@@ -21,10 +26,16 @@ xvfb() { [ -e /tmp/.X11-unix/X${D#:} ] || { Xvfb $D -screen 0 1024x768x24 -nolis
 boot() {   # boot MOUNTDIR OUTDIR
     mkdir -p "$1/S" "$2"; [ -f "$1/S/Startup-Sequence" ] || printf 'DH0:U6E >DH0:OUT.TXT\n' > "$1/S/Startup-Sequence"
     CFG=${XDG_CACHE_HOME:-$HOME/.cache}/u6e-amiga/run${D#:}.uae; mkdir -p "$(dirname "$CFG")"
-    sed -e "s|@KICK@|$KICK|" -e "s|@MOUNT@|$1|" "$HERE/a1200.uae.in" > "$CFG"; cp "$CFG" "$2/run.uae"
+    sed -e "s|@KICK@|$KICK|" -e "s|@MOUNT@|$1|" "$HERE/a1200.uae.in" > "$CFG"
+    [ -n "${AMIGA_MIDIOUT:-}" ] && printf 'amiberry.midiout_device_name=%s\nmidiout_device_name=%s\n' "$AMIGA_MIDIOUT" "$AMIGA_MIDIOUT" >> "$CFG"
+    cp "$CFG" "$2/run.uae"
     xvfb; stop
+    # sound: SDL3 reads SDL_AUDIO_DRIVER (SDL2's SDL_AUDIODRIVER is ignored): silent by default; with AMIGA_SOUND set,
+    # SDL's disk driver writes Paula's output there (raw, the format Amiberry opens: 44100 Hz, 2 x float32 here)
+    if [ -n "${AMIGA_SOUND:-}" ]; then SND="--env=SDL_AUDIO_DRIVER=disk --env=SDL_AUDIO_DISK_OUTPUT_FILE=$AMIGA_SOUND"
+    else SND="--env=SDL_AUDIO_DRIVER=dummy"; fi
     ( env -u WAYLAND_DISPLAY DISPLAY=$D flatpak run --socket=x11 --nosocket=wayland --env=SDL_VIDEODRIVER=x11 \
-        --env=SDL_AUDIODRIVER=dummy com.blitterstudio.amiberry --log --config "$CFG" -G >"$2/amiberry.log" 2>&1 & )
+        $SND com.blitterstudio.amiberry --log --config "$CFG" -G >"$2/amiberry.log" 2>&1 & )
 }
 shot() { DISPLAY=$D import -window root "$1" 2>/dev/null; }
 mode=${1:?mode}; shift
@@ -34,6 +45,7 @@ suite)
     rm -rf "${O:?}"; mkdir -p "$M"
     cp "$PRG" "$M/U6E"; [ "$PAK" != - ] && cp "$PAK" "$M/U6.PAK"; [ "$SAVE" != - ] && cp "$SAVE" "$M/SAVE.000"
     [ "$TRIG" != - ] && printf x > "$M/$TRIG"
+    for f in ${AMIGA_EXTRA:-}; do cp "$f" "$M/"; done
     t0=$(date +%s); boot "$M" "$O"; st=timeout
     while [ $(( $(date +%s) - t0 )) -lt "$TMO" ]; do sleep 5
         if grep -aq "$DONE" "$M/CONSOLE.TXT" 2>/dev/null; then sleep 3; st=done; break; fi; done
@@ -44,13 +56,24 @@ shots)
     O=$1; M=$2; S=${3:-60}; E=${4:-5}; boot "$M" "$O"; t=0
     while [ $t -lt "$S" ]; do sleep "$E"; t=$((t+E)); shot "$O/s$(printf %03d $t).png"; done; stop ;;
 keys)
-    O=$1; M=$2; B=${3:-40}; shift 3; boot "$M" "$O"; sleep "$B"
-    W=$(DISPLAY=$D xwininfo -root -tree | grep -io '0x[0-9a-f]* "Amiberry' | head -1 | cut -d' ' -f1)
-    shot "$O/k00_boot.png"; i=0
+    O=$1; M=$2; B=${3:-40}; shift 3; boot "$M" "$O"
+    # capture the mouse before the game starts: Amiberry's first click in the window grabs the host
+    # pointer, and from then on only RELATIVE host moves reach the Amiga (OpenUA's finding)
+    sleep 4; W=$(DISPLAY=$D xwininfo -root -tree | grep -io '0x[0-9a-f]* "Amiberry' | head -1 | cut -d' ' -f1)
+    G=$(DISPLAY=$D xwininfo -id "$W" | awk '/Absolute upper-left X/{x=$4} /Absolute upper-left Y/{y=$4} /Width/{w=$2} /Height/{h=$2} END{print x+w/2, y+h/2}')
+    DISPLAY=$D xdotool windowfocus "$W"; DISPLAY=$D xdotool mousemove $G
+    DISPLAY=$D xdotool mousedown 1; sleep 0.3; DISPLAY=$D xdotool mouseup 1
+    sleep $((B > 4 ? B - 4 : 1)); shot "$O/k00_boot.png"; i=0
     for k in "$@"; do i=$((i+1))
-        if [ "${k#sleep:}" != "$k" ]; then sleep "${k#sleep:}"; continue; fi
-        DISPLAY=$D xdotool windowfocus --sync "$W" 2>/dev/null || DISPLAY=$D xdotool windowfocus "$W"
-        DISPLAY=$D xdotool key --clearmodifiers "$k"; sleep 1.5; shot "$O/k$(printf %02d $i)_$k.png"
+        case $k in
+        sleep:*) sleep "${k#sleep:}"; continue ;;
+        move:*)  m=${k#move:}; DISPLAY=$D xdotool mousemove_relative -- "${m%,*}" "${m#*,}"; sleep 0.6 ;;
+        click)   DISPLAY=$D xdotool mousedown 1; sleep 0.3; DISPLAY=$D xdotool mouseup 1; sleep 1.2 ;;
+        rclick)  DISPLAY=$D xdotool mousedown 3; sleep 0.3; DISPLAY=$D xdotool mouseup 3; sleep 1.2 ;;
+        *)       DISPLAY=$D xdotool windowfocus --sync "$W" 2>/dev/null || DISPLAY=$D xdotool windowfocus "$W"
+                 DISPLAY=$D xdotool key --clearmodifiers "$k"; sleep 1.5 ;;
+        esac
+        shot "$O/k$(printf %02d $i)_$(echo "$k" | tr ':,' '__').png"
     done; stop ;;
 *) echo "run.sh: suite | shots | keys" >&2; exit 2 ;;
 esac

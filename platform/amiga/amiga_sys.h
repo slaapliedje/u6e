@@ -22,4 +22,11 @@ int  amiga_input_installed(void);
 /* the console mirror (test builds): every plat_con_puts also goes to CONSOLE.TXT beside the game */
 void amiga_con_mirror(const char *s);
 
+/* Paula (platdma_amiga.c, platpsg_amiga.c): the clock (3546895 Hz PAL, 3579545 NTSC); AUD0/AUD1 belong to the
+ * DMA-sound layer while a song plays (amiga_paula_dma01), and amiga_paula_gen01 counts each time it takes or gives
+ * them back, so the PSG layer knows to program them afresh before it uses them again */
+ULONG amiga_paula_hz(void);
+extern volatile int amiga_paula_dma01;
+extern volatile unsigned amiga_paula_gen01;
+
 #endif

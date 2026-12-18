@@ -9,11 +9,13 @@
  *   AvailMem (-216) with MEMF_LARGEST: the largest free block of a kind;
  *   AllocMem (-198) / FreeMem (-210): the pools themselves.
  * AmigaOS keeps running beside the game (dos.library does the file work), and it allocates as it
- * runs, so each pool leaves headroom behind it. */
+ * runs, so each pool leaves headroom behind it. Nothing frees a program's memory at exit on the Amiga,
+ * so the pools go back with an atexit handler (platos_amiga.c closes the system after it). */
 #include "platmem.h"
 
 #include <exec/memory.h>
 #include <proto/exec.h>
+#include <stdlib.h>
 
 #define CHIP_HEADROOM (128u * 1024u)   /* the OS's own chip needs: dos buffers, the shell's window */
 #define FAST_HEADROOM (128u * 1024u)
@@ -54,6 +56,9 @@ bool plat_mem_init(const platform_caps_t *caps)
     g_have_alt = g_fast_alt.base != 0;
     g_chip.base = grab_pool(MEMF_CHIP, CHIP_HEADROOM, &g_chip.size);
     if (!g_chip.base) return false;
+    static int s_reg;
+    if (!s_reg) { atexit(plat_mem_shutdown); s_reg = 1; }   /* AmigaOS frees nothing for us at exit (TOS does); registered
+                                                            before the display and sound, so it runs after their handlers */
     g_fast = g_have_alt ? &g_fast_alt : &g_chip;
     uint32_t sc = SCRATCH_SIZE;
     if (sc > g_fast->size - g_fast->off) sc = (g_fast->size - g_fast->off) / 2u;

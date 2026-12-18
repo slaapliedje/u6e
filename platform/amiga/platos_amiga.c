@@ -179,6 +179,9 @@ int main(int argc, char **argv)
     if (argc < 1) { argc = 1; argv = wb_argv; }          /* started from the Workbench */
     GfxBase = (struct GfxBase *)OpenLibrary((CONST_STRPTR)"graphics.library", 36);
     if (!GfxBase) { PutStr((CONST_STRPTR)"u6e needs Kickstart 2.0 or later.\n"); return 20; }
+    atexit(sys_close);                                   /* first in, so it runs LAST: the music timer, input handler,
+                                                            Paula and MIDI handlers (atexit too) stop before the timer
+                                                            device and graphics.library they use are closed */
     if (OpenDevice((CONST_STRPTR)TIMERNAME, UNIT_ECLOCK, (struct IORequest *)&s_treq, 0) == 0) {
         s_timer_open = 1;
         TimerBase = s_treq.tr_node.io_Device;
@@ -200,6 +203,5 @@ int main(int argc, char **argv)
         run_on_big_stack();
         FreeMem(stk, U6E_STACK);
     } else if (!setjmp(s_exit_jb)) s_result = u6e_main(argc, argv);
-    sys_close();
-    return s_result;
+    return s_result;                                     /* exit() runs the handlers, sys_close last */
 }

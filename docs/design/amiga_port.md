@@ -43,7 +43,7 @@
      the music tick;
    - sound: Paula. The STE/TT/Falcon "DMA sound" API (pre-rendered PCM streaming + the effects
      mixer) maps onto one looping Paula ring, as OpenUA does; the PSG tunes and effects play as
-     square-wave voices on Paula; MIDI goes out of the serial port at 31250 baud.
+     square-wave voices on Paula; MIDI goes out of the serial port at 31250 baud (done: see Status).
    - console: dos.library PutStr to Output(), mirrored to a log file for the test harness.
 3. **Display backends** (`render/rdr_aga.c`, `rdr_ecs.c`, `rdr_rtg.c`):
    - **AGA** (A1200/A4000): 320x200, 8 bitplanes, 256 colours of 24 bits through BPLCON3's
@@ -97,7 +97,34 @@
   - `make check-se-use-amiga` and `make check-md-use-amiga` pass, their test lines identical to the
     Atari runs' (SE 254 s, MD 411 s at A1200 speed). The pass lists are shared with the Atari targets
     (`se-use-verify`, `md-use-verify`).
-  Sound is silent stand-ins (`platform/amiga/platsound_amiga.c`). Not yet tried: the mouse, the bots.
+- 2026-12-17, later: the mouse and step 4 done.
+  - Mouse: the pointer moves and the buttons click (the party walks to a clicked place).
+  - DMA music (`platdma_amiga.c`): the prerendered songs stream through a 32 KB chip ring on AUD0+AUD1,
+    started by one DMACON write so both run in step. Paula's period is rounded (283 for 12517 Hz songs
+    = 12533 Hz, 2 cents sharp); the play position comes from the E-clock, so song time stays right.
+    The effects mix into the same ring as on the STE/Falcon. Measured: a recording matches the song file
+    at 0.995 over 58 s; song changes; SE's 34 effects at the right moments (0.86-0.998).
+  - PSG (`platpsg_amiga.c`): the YM2149 tunes and effects as Paula voices, A on AUD0, B on AUD1,
+    C on AUD2+AUD3 (centred); while a DMA song plays, AUD0/1 are the song's and only voice C sounds.
+    Tones are squares of 64 down to 2 samples a cycle, picked so Paula's period stays at 256 or more;
+    noise is a 2048-byte 17-bit LFSR. The ST tunes match a host render at 0.93-0.98; U6's wall bumps
+    play at 309 Hz, centred (an effect restarts AUD2 and AUD3 together, or Amiberry lets them drift
+    half a cycle apart).
+  - MIDI (`platmidi_amiga.c`): the serial port at SERPER 113 PAL / 114 NTSC (31113/31127 baud, within
+    0.5% of 31250), taken from misc.resource, bytes sent from the TBE interrupt. The Amiga's events
+    for the opening match the Atari TT build's, all 254 in order.
+  - Quitting (Ctrl-Q, Y) returns to the shell and the game starts again cleanly: the pools, the display
+    and the serial port are given back. Two exit bugs found on the way: the system (timer device,
+    graphics.library, frame interrupt) was closed before the atexit handlers ran, while the music
+    timer's interrupt still used it; and nothing freed the memory pools (TOS does, AmigaOS doesn't).
+    `sys_close` is now registered first so it runs last, and the pools and the display have handlers.
+  Not yet tried: the bots.
+- Testing sound and MIDI:
+  - `AMIGA_SOUND=FILE` records Paula (SDL3's disk driver; the flatpak reads `SDL_AUDIO_DRIVER`, not
+    SDL2's `SDL_AUDIODRIVER`). Under host load the recorder drops blocks of samples: allow a lag search.
+  - `AMIGA_MIDIOUT=aseqdump` sends the serial port's MIDI to `aseqdump` (start it with `stdbuf -oL`).
+    Amiberry won't open a pty as its serial port. A Hatari run for comparison needs its own config
+    (`-c FILE` with `[Midi] sMidiOutPortName = aseqdump`), or it uses the hatari.cfg MIDI port.
 - Driver: `tools/amiga/run.sh` (suite / shots / keys) with the machine in `tools/amiga/a1200.uae.in`;
   Kickstart from `$AMIGA_KICK`, display `$AMIGA_DISPLAY` (default :151, one emulator per display).
 - The chunky-to-planar conversion is the user's MIT c2p-68k, copied from OpenUA into
@@ -117,3 +144,6 @@
 - Kickstart 3.2 in Amiberry reports an A1200 as AA_MLISA without AA_LISA in ChipRevBits0: test any
   AA bit, not ALICE and LISA both, or the A1200 is taken for ECS.
 - A log line is not proof the screen is drawn: wait, take the frame and look at it.
+- `run.sh` stops the emulator on its display before it starts one: two runs on one display stop each
+  other. Give each concurrent run its own `AMIGA_DISPLAY`. Don't edit `run.sh` while a run is going:
+  bash reads the script as it goes.

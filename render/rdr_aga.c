@@ -17,6 +17,7 @@
  *     32 COLORxx ($180..) writes, high nibbles then low nibbles (BPLCON3 bank bits 15-13, LOCT bit 9).
  *   So rdr_set_palette patches the list, and the change shows from the next frame.
  * The UI is 320x200 and so is this screen: "doubled" presents are 1:1 here (the TT doubles to 480). */
+#include <stdlib.h>
 #include "render.h"
 #include "platmem.h"
 #include "platinput.h"
@@ -67,6 +68,7 @@ static int       g_flip;                /* tear-free mode: present into the hidd
 static UWORD    *g_cop, *g_cop_bpl, *g_cop_hi[256], *g_cop_lo[256];
 static UWORD    *g_nullspr;
 static struct View *g_oldview;
+static int g_shown;                              /* our copper list is the one on screen */
 
 static UWORD *cop_move(UWORD *cl, UWORD reg, UWORD val) { *cl++ = reg; *cl++ = val; return cl; }
 
@@ -119,6 +121,8 @@ static void planes_of(uint8_t *set, unsigned char *pl[8])
     for (int p = 0; p < 8; p++) pl[p] = set + (ULONG)p * PLANE_BYTES;
 }
 
+static void rdr_at_exit(void);
+
 bool rdr_init(const platform_caps_t *caps)
 {
     (void)caps;
@@ -147,18 +151,23 @@ bool rdr_init(const platform_caps_t *caps)
     CUSTOM->copjmp1 = 0;
     CUSTOM->dmacon = (UWORD)(DMAF_SETCLR | DMAF_MASTER | DMAF_RASTER | DMAF_COPPER);
     plat_mouse_hook_init(AW, AH);
+    g_shown = 1;
+    static int s_reg;
+    if (!s_reg) { atexit(rdr_at_exit); s_reg = 1; }   /* any way out gives the display back before the chip pool goes */
     return true;
 }
 
 void rdr_shutdown(void)
 {
     plat_mouse_hook_shutdown();
+    g_shown = 0;
     if (!GfxBase) return;
     LoadView(g_oldview);
     WaitTOF(); WaitTOF();
     CUSTOM->cop1lc = (ULONG)GfxBase->copinit;
     CUSTOM->copjmp1 = 0;
 }
+static void rdr_at_exit(void) { if (g_shown) rdr_shutdown(); }
 
 void rdr_get_caps(rdr_caps *o) { o->width = AW; o->height = AH; o->colors = 256; o->indexed = true; }
 int  rdr_width(void)  { return AW; }
