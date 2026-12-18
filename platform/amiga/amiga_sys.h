@@ -12,6 +12,11 @@ extern struct GfxBase *GfxBase;          /* graphics.library, opened at startup 
 extern volatile ULONG g_amiga_vbl;       /* vertical blanks since startup (the VERTB server) */
 extern ULONG g_amiga_eclock_hz;          /* the E clock: 709379 Hz PAL, 715909 NTSC (ReadEClock) */
 
+/* the display (detect_amiga.c): the chipset's own class (VIDEO_AGA or VIDEO_ECS, platform.h), and the 8-bit
+ * mode of a graphics card (INVALID_ID when there is none) */
+int   amiga_native_video(void);
+ULONG amiga_rtg_mode(void);
+
 /* up to four routines the VERTB server calls every frame, at interrupt level (no OS calls) */
 int  amiga_vbl_hook_add(void (*fn)(void));
 void amiga_vbl_hook_remove(void (*fn)(void));

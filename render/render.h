@@ -174,7 +174,7 @@ void     rdr_pcursor_invalidate(void);  /* forget the save-under (after a full p
 void     rdr_debug_info(uint32_t out[12]);
 
 /* Which backend the runtime dispatcher (render.c) selected: 0=ST/STE shifter, 1=TT, 2=Falcon,
- * 3=graphics-card/VDI, 4=Amiga AGA, 5=Amiga OCS/ECS, -1=none yet. Valid after rdr_init (or the first
+ * 3=graphics-card/VDI, 4=Amiga AGA, 5=Amiga OCS/ECS, 6=Amiga graphics card, -1=none yet. Valid after rdr_init (or the first
  * rdr_prefer_truecolor). */
 int      rdr_active_backend(void);
 

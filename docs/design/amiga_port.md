@@ -56,7 +56,7 @@
      STE's 4096-colour gamut, and the copper replaces the Timer-B raster, so band changes cost
      the CPU nothing and need no interrupt.
    - **RTG**: a Picasso96 / CyberGraphX 8-bit chunky screen, the counterpart of our
-     graphics-card build.
+     graphics-card build (done: see Status, step 5c).
 4. **The converter** (CONVERT.TOS) gets an Amiga build the same way, so a player converts the
    DOS files on the Amiga itself.
 5. **Test harness**: Amiberry (the flatpak, 8.5.0) headless on Xvfb, a driver patterned on
@@ -80,7 +80,7 @@
    Amiberry, harness driver in place.
 3. AGA backend: the game boots and plays in Amiberry; the four suites pass on the Amiga build.
 4. Paula sound and serial MIDI.
-5. ECS backend at 32 colours; RTG.
+5. ECS backend at 32 colours; RTG. (Done: 5a, 5b, 5c.)
 6. The Amiga converter, the release packaging (zip / ADF), bot runs.
 
 ## Status
@@ -153,14 +153,37 @@
   - Atari: the 15 game programs are identical in code and data to the commit before (the only bytes that
     differ are the symbol table's size and object paths: build the two sets in folders whose names have
     the same length, or compare only text and data).
+- 2026-12-18, step 5c: graphics cards (`render/rdr_rtg.c`, HAVE_RDR_RTG). An 8-bit Intuition screen on the card's
+  mode, a borderless backdrop window over it whose pointer is an empty sprite (the game draws its own), presents by
+  WriteChunkyPixels from the same chunky back buffer, the palette by LoadRGB32; no flip, no bitplanes, 12 bytes of
+  chip RAM. The 320x200 sits in the middle when the card's smallest 8-bit mode is bigger. The opening's scroll
+  copies the window into the back buffer and pushes it, as `rdr_vcard` does.
+  - Choice (`detect_amiga.c`): OCS/ECS + a card = the card; AGA + a card = AGA unless `RTG.REQ` is beside the
+    game; `NATIVE.REQ` keeps the chipset's display. If the card's screen won't open, `rdr_init` (render.c, Amiga
+    only) falls back to the chipset's display.
+  - The card's mode is found by walking the display database (NextDisplayInfo): available, ID above the chipset's
+    monitors (they end at DBLPAL, 0x000A9xxx), depth 8 (a card lists each depth as its own mode), smallest at least
+    320x200. `BIDTAG_DIPFMustHave DIPF_IS_FOREIGN` finds nothing: Picasso96's uaegfx modes don't set the flag
+    (their properties are 0x00100380, uaegfx 320x200x8 is 0x50001000).
+  - Seen in Amiberry (ECS + 68020 + UAE graphics card, Workbench 3.2 + Picasso96): U6's opening, menu and throne
+    room in the full 256 colours; walking, Look, the pointer and a click to walk. `make check-amiga` reports
+    "video: RTG card" there; SE's and MD's use suites pass with the card (`AMIGA_MACHINE=rtg`), and on the A1200.
+  - Proof that the card is in use: Amiberry's log has `SetSwitch() - Picasso96 320x200x8`, and the self-test's
+    video line says "RTG card". A screenshot alone misled me: the original's art is dithered too, so the ECS
+    16 colours and the card's 256 look alike in the opening; the throne room's floor and parchment tell them apart.
+  - Atari: the 15 game programs are identical in code and data to the commit before.
 - Testing sound and MIDI:
   - `AMIGA_SOUND=FILE` records Paula (SDL3's disk driver; the flatpak reads `SDL_AUDIO_DRIVER`, not
     SDL2's `SDL_AUDIODRIVER`). Under host load the recorder drops blocks of samples: allow a lag search.
   - `AMIGA_MIDIOUT=aseqdump` sends the serial port's MIDI to `aseqdump` (start it with `stdbuf -oL`).
     Amiberry won't open a pty as its serial port. A Hatari run for comparison needs its own config
     (`-c FILE` with `[Midi] sMidiOutPortName = aseqdump`), or it uses the hatari.cfg MIDI port.
-- Driver: `tools/amiga/run.sh` (suite / shots / keys) with the machine in `tools/amiga/a1200.uae.in`;
-  Kickstart from `$AMIGA_KICK`, display `$AMIGA_DISPLAY` (default :151, one emulator per display).
+- Driver: `tools/amiga/run.sh` (suite / shots / keys / sys) with the machine in `tools/amiga/a1200.uae.in`
+  (`AMIGA_MACHINE=ecs` and `rtg` pick `ecs.uae.in` and `rtg.uae.in`); Kickstart from `$AMIGA_KICK`, display
+  `$AMIGA_DISPLAY` (default :151, one emulator per display). The rtg machine boots Workbench 3.2 from a
+  read-only system drive, `$AMIGA_SYS` (default `~/.cache/u6e-amiga/sys`), made once with
+  `run.sh sys SRC` from a Workbench 3.2 folder with Picasso96 installed (OpenUA's test folder has one);
+  the game folder is still DH0:.
 - The chunky-to-planar conversion is the user's MIT c2p-68k, copied from OpenUA into
   `third_party/c2p-68k` (VENDORED.txt says what and from which commit).
 

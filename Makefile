@@ -903,8 +903,8 @@ game-st: $(BUILD)/gamest.prg
 AMIGA_TC     ?= $(HOME)/dev/toolchains/amigaos-gcc16/bin
 AMIGA_CC     := $(AMIGA_TC)/m68k-amigaos-gcc
 AMIGA_SRC    := $(sort $(wildcard platform/amiga/*.c)) $(filter engine/% dataformats/%,$(GAME_SRC)) \
-                render/render.c render/rdr_aga.c render/rdr_ecs.c render/gamedemo.c third_party/c2p-68k/src/c2p_amiga.c
-AMIGA_CFLAGS := -m68020 -msoft-float -noixemul -std=gnu11 -O2 -Wall $(WSTYLE) -DU6E_AMIGA -DHAVE_RDR_AGA -DHAVE_RDR_ECS \
+                render/render.c render/rdr_aga.c render/rdr_ecs.c render/rdr_rtg.c render/gamedemo.c third_party/c2p-68k/src/c2p_amiga.c
+AMIGA_CFLAGS := -m68020 -msoft-float -noixemul -std=gnu11 -O2 -Wall $(WSTYLE) -DU6E_AMIGA -DHAVE_RDR_AGA -DHAVE_RDR_ECS -DHAVE_RDR_RTG \
                 -Iplatform -Iplatform/amiga -Irender -Iengine -Idataformats -Ithird_party/c2p-68k/include
 # $(1)=output  $(2)=sources  $(3)=object subdir. The program's main is renamed u6e_main (platos_amiga.c's
 # main sets the machine up and calls it on a bigger stack).

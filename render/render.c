@@ -68,6 +68,9 @@ static void rdr_select(void)
 #ifdef HAVE_RDR_ECS
     case VIDEO_ECS:    g_be = &rdr_be_ecs;    return;
 #endif
+#ifdef HAVE_RDR_RTG
+    case VIDEO_RTG:    g_be = &rdr_be_rtg;    return;
+#endif
     default: break;
     }
 
@@ -90,7 +93,7 @@ static void rdr_select(void)
 #endif
 }
 
-/* Which backend got selected — for diagnostics / logging. 0=st 1=tt 2=falcon 3=vcard 4=aga 5=ecs, -1=none. */
+/* Which backend got selected — for diagnostics / logging. 0=st 1=tt 2=falcon 3=vcard 4=aga 5=ecs 6=rtg, -1=none. */
 int rdr_active_backend(void)
 {
     if (!g_be) return -1;
@@ -112,11 +115,28 @@ int rdr_active_backend(void)
 #ifdef HAVE_RDR_ECS
     if (g_be == &rdr_be_ecs)    return 5;
 #endif
+#ifdef HAVE_RDR_RTG
+    if (g_be == &rdr_be_rtg)    return 6;
+#endif
     return -1;
 }
 
 /* ---- public interface: select once, then forward to the chosen backend ---- */
+#if defined(HAVE_RDR_RTG) && defined(HAVE_RDR_AGA) && defined(HAVE_RDR_ECS)
+/* an Amiga whose graphics card won't open a screen falls back to the chipset's own display (detect_amiga.c) */
+extern int amiga_native_video(void);
+bool rdr_init(const platform_caps_t *c)
+{
+    rdr_select();
+    if (g_be == &rdr_be_rtg) {
+        if (g_be->init(c)) return true;
+        g_be = amiga_native_video() == VIDEO_AGA ? &rdr_be_aga : &rdr_be_ecs;
+    }
+    return g_be->init(c);
+}
+#else
 bool     rdr_init(const platform_caps_t *c) { rdr_select(); return g_be->init(c); }
+#endif
 void     rdr_prefer_truecolor(int on)       { rdr_select(); g_be->prefer_truecolor(on); }
 
 void     rdr_shutdown(void)                       { g_be->shutdown(); }

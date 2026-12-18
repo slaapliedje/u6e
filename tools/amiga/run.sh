@@ -9,7 +9,11 @@
 #       move:DX,DY (relative host pixels), click or rclick (held 0.3 s: Amiberry samples the button per frame);
 #       a screenshot after each. The mouse is captured by a click at the window centre 4 s after launch.
 # AMIGA_EXTRA="FILE..." (suite): more files for the game folder, e.g. song files.
-# AMIGA_MACHINE=a1200 (default: AGA, tools/amiga/a1200.uae.in) or ecs (A600 chipset + 68020, ecs.uae.in).
+#   run.sh sys SRC      make the graphics-card machine's system drive ($AMIGA_SYS) from SRC, a Workbench 3.2 folder
+#       with Picasso96 installed (its LIBS:Picasso96/uaegfx.card and DEVS:Monitors/uaegfx): the system folders
+#       are copied and S/Startup-sequence becomes ours (ENV: and T: in RAM:, the uaegfx monitor, then DH0:U6E)
+# AMIGA_MACHINE=a1200 (default: AGA, tools/amiga/a1200.uae.in), ecs (A600 chipset + 68020, ecs.uae.in) or rtg (the
+#   ecs machine plus Amiberry's UAE graphics card, rtg.uae.in; boots from $AMIGA_SYS, the game folder is still DH0:).
 # AMIGA_MIDIOUT=NAME: the serial port's MIDI goes to that host MIDI port (an ALSA port name, e.g. aseqdump's).
 # AMIGA_SOUND=FILE (a path the flatpak can see, e.g. under ~/.cache) records the sound; unset = silent.
 # A game folder boots through a one-line S/Startup-Sequence that runs DH0:U6E (written here if missing).
@@ -22,14 +26,18 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 D=${AMIGA_DISPLAY:-:151}; MACH=${AMIGA_MACHINE:-a1200}
 case $MACH in ecs) DEFKICK=$HOME/Amiberry/ROMs/CDTVA500A600A2000.47.115.rom ;; *) DEFKICK=$HOME/Amiberry/ROMs/kicka1200.rom ;; esac
+case $MACH in rtg) DEFKICK=$HOME/Amiberry/ROMs/CDTVA500A600A2000.47.115.rom ;; esac
 KICK=${AMIGA_KICK:-$DEFKICK}
+SYSD=${AMIGA_SYS:-${XDG_CACHE_HOME:-$HOME/.cache}/u6e-amiga/sys}
 mine() { for p in $(pgrep -x amiberry); do tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "DISPLAY=$D" && echo $p; done; }
 stop() { for p in $(mine); do kill $p; done; sleep 1; for p in $(mine); do kill -9 $p; done; }
 xvfb() { [ -e /tmp/.X11-unix/X${D#:} ] || { Xvfb $D -screen 0 1024x768x24 -nolisten tcp >/dev/null 2>&1 & sleep 1; }; }
 boot() {   # boot MOUNTDIR OUTDIR
     mkdir -p "$1/S" "$2"; [ -f "$1/S/Startup-Sequence" ] || printf 'DH0:U6E >DH0:OUT.TXT\n' > "$1/S/Startup-Sequence"
     CFG=${XDG_CACHE_HOME:-$HOME/.cache}/u6e-amiga/run${D#:}.uae; mkdir -p "$(dirname "$CFG")"
-    sed -e "s|@KICK@|$KICK|" -e "s|@MOUNT@|$1|" "$HERE/$MACH.uae.in" > "$CFG"
+    if grep -q @SYS@ "$HERE/$MACH.uae.in" && [ ! -f "$SYSD/S/Startup-sequence" ]; then
+        echo "run.sh: no system drive at $SYSD (run.sh sys SRC first)" >&2; exit 2; fi
+    sed -e "s|@KICK@|$KICK|" -e "s|@MOUNT@|$1|" -e "s|@SYS@|$SYSD|" "$HERE/$MACH.uae.in" > "$CFG"
     [ -n "${AMIGA_MIDIOUT:-}" ] && printf 'amiberry.midiout_device_name=%s\nmidiout_device_name=%s\n' "$AMIGA_MIDIOUT" "$AMIGA_MIDIOUT" >> "$CFG"
     cp "$CFG" "$2/run.uae"
     xvfb; stop
@@ -78,5 +86,19 @@ keys)
         esac
         shot "$O/k$(printf %02d $i)_$(echo "$k" | tr ':,' '__').png"
     done; stop ;;
-*) echo "run.sh: suite | shots | keys" >&2; exit 2 ;;
+sys)
+    SRC=${1:?Workbench 3.2 folder with Picasso96}
+    [ -f "$SRC/Libs/Picasso96/uaegfx.card" ] && [ -f "$SRC/Devs/Monitors/uaegfx" ] || {
+        echo "run.sh sys: $SRC has no Picasso96 uaegfx (Libs/Picasso96/uaegfx.card, Devs/Monitors/uaegfx)" >&2; exit 2; }
+    rm -rf "${SYSD:?}"; mkdir -p "$SYSD"
+    for d in C Classes Devs Expansion Fonts L Libs Locale Prefs Rexxc S Storage System T Tools Utilities WBStartup; do
+        [ -d "$SRC/$d" ] && cp -a "$SRC/$d" "$SYSD/"; done
+    cp -a "$SRC"/Disk.info* "$SYSD/" 2>/dev/null
+    rm -f "$SYSD"/S/Startup-[Ss]equence*
+    printf '%s\n' 'C:MakeDir >NIL: RAM:ENV RAM:T RAM:Clipboards' 'Assign >NIL: ENV: RAM:ENV' 'Assign >NIL: T: RAM:T' \
+        'Assign >NIL: ENVARC: SYS:Prefs/Env-Archive' 'C:Copy >NIL: ENVARC: RAM:ENV ALL NOREQ QUIET' \
+        'DEVS:Monitors/uaegfx >NIL:' 'CD DH0:' \
+        'DH0:U6E >DH0:OUT.TXT' > "$SYSD/S/Startup-sequence"
+    echo "system drive: $SYSD ($(du -sh "$SYSD" | cut -f1))" ;;
+*) echo "run.sh: suite | shots | keys | sys" >&2; exit 2 ;;
 esac
