@@ -901,10 +901,11 @@ game-st: $(BUILD)/gamest.prg
 # -noixemul links libnix. gamedemo.c's main is renamed (platos_amiga.c's main sets the machine up and
 # calls it on a bigger stack). Strip at link (-s): the separate strip tool corrupts hunk files.
 AMIGA_TC     ?= $(HOME)/dev/toolchains/amigaos-gcc16/bin
+AMIGA_CPU    ?= -m68020                # -m68000 for a plain 68000 Amiga (A500, A600, A2000)
 AMIGA_CC     := $(AMIGA_TC)/m68k-amigaos-gcc
 AMIGA_SRC    := $(sort $(wildcard platform/amiga/*.c)) $(filter engine/% dataformats/%,$(GAME_SRC)) \
                 render/render.c render/rdr_aga.c render/rdr_ecs.c render/rdr_rtg.c render/gamedemo.c third_party/c2p-68k/src/c2p_amiga.c
-AMIGA_CFLAGS := -m68020 -msoft-float -noixemul -std=gnu11 -O2 -Wall $(WSTYLE) -DU6E_AMIGA -DHAVE_RDR_AGA -DHAVE_RDR_ECS -DHAVE_RDR_RTG \
+AMIGA_CFLAGS := $(AMIGA_CPU) -msoft-float -noixemul -std=gnu11 -O2 -Wall $(WSTYLE) -DU6E_AMIGA -DHAVE_RDR_AGA -DHAVE_RDR_ECS -DHAVE_RDR_RTG \
                 -Iplatform -Iplatform/amiga -Irender -Iengine -Idataformats -Ithird_party/c2p-68k/include
 # $(1)=output  $(2)=sources  $(3)=object subdir. The program's main is renamed u6e_main (platos_amiga.c's
 # main sets the machine up and calls it on a bigger stack).
@@ -914,7 +915,7 @@ define AMIGA_BUILD
 	@for s in $(2); do o=$(BUILD)/$(3)/`echo $$s | tr / _`.o; \
 	  m=; case $$s in *gamedemo.c|*selftest.c) m=-Dmain=u6e_main;; esac; \
 	  $(AMIGA_CC) $(AMIGA_CFLAGS) $(REL_DEF) $$m -c $$s -o $$o || exit 1; done
-	$(AMIGA_CC) -m68020 -msoft-float -noixemul -s -o $(1) $(BUILD)/$(3)/*.o
+	$(AMIGA_CC) $(AMIGA_CPU) -msoft-float -noixemul -s -o $(1) $(BUILD)/$(3)/*.o
 	@echo "built $(1) (Amiga, 68020)"
 endef
 $(BUILD)/amiga/U6E: $(AMIGA_SRC) $(wildcard platform/amiga/*.h) platform/firstrun.h
@@ -963,14 +964,14 @@ convert: $(BUILD)/CONVERT.TOS
 # The Amiga's converter (CONVERT, docs/design/amiga_port.md step 6): the same tools and convert.c with
 # U6E_AMIGA; tools/cv_amiga.h is forced into every file so the tools' "./NAME" paths reach AmigaDOS as
 # "NAME". 68020 like the Amiga game. Built with __MINT__ unset, so mkworld also writes the ECS's 32 colours.
-AMIGA_CV_FLAGS := -m68020 -msoft-float -noixemul -std=gnu11 -O2 -Wall -Wno-format $(WSTYLE) -DU6E_AMIGA -include tools/cv_amiga.h \
+AMIGA_CV_FLAGS := $(AMIGA_CPU) -msoft-float -noixemul -std=gnu11 -O2 -Wall -Wno-format $(WSTYLE) -DU6E_AMIGA -include tools/cv_amiga.h \
                   -Iplatform -Idataformats -Itools -Iengine
 $(BUILD)/amiga/CONVERT: $(CONVERT_SRC) tools/cv_amiga.c tools/cv_amiga.h $(foreach t,$(CONVERT_TOOLS),tools/$(t).c) platform/firstrun.h tools/cvhook.h
 	@mkdir -p $(BUILD)/obj_amiga_cv $(BUILD)/amiga
 	@for t in $(CONVERT_TOOLS); do $(AMIGA_CC) $(AMIGA_CV_FLAGS) -Dmain=$${t}_main -c tools/$$t.c -o $(BUILD)/obj_amiga_cv/$$t.o || exit 1; done
 	@for s in $(CONVERT_SRC) tools/cv_amiga.c; do o=$(BUILD)/obj_amiga_cv/`echo $$s | tr / _`.o; \
 	  $(AMIGA_CC) $(AMIGA_CV_FLAGS) -c $$s -o $$o || exit 1; done
-	$(AMIGA_CC) -m68020 -msoft-float -noixemul -o $@.dbg $(BUILD)/obj_amiga_cv/*.o
+	$(AMIGA_CC) $(AMIGA_CPU) -msoft-float -noixemul -o $@.dbg $(BUILD)/obj_amiga_cv/*.o
 	$(AMIGA_TC)/m68k-amigaos-strip -o $@ $@.dbg
 	@chmod 755 $@   # strip -o drops the x bit, and a host folder mounted on the Amiga gives it no 'e' bit without it
 convert-amiga: $(BUILD)/amiga/CONVERT

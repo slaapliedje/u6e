@@ -206,6 +206,14 @@
     host; Lhasa only extracts). The player unpacks the zip on a PC (or with an Amiga unzip) and copies
     the game's folder over, beside their DOS files.
   - Not yet: the bots on the Amiga build; a real A1200.
+- 2026-12-18, a 68000 Amiga: nothing in the engine needs a 68020 (the same code is GAMEST.PRG on the
+  ST); `-m68020` was the A1200's flag. `make AMIGA_CPU=-m68000 game-amiga` builds one (573 KB for U6), and on
+  `AMIGA_MACHINE=a500` (68000 at 7 MHz cycle-exact, ECS, 1 MB chip + 8 MB fast, Kickstart 3.2) it loads
+  the save and walks (pools: 886 KB chip, 6.3 MB fast). It is slow: a step's map redraw spreads over
+  0.5-1.2 s, against about 80 ms on the 68020 ECS machine (video of six steps each, the map window's
+  changed pixels per frame). The ECS present converts the whole picture in C every frame; the ST is
+  quick at 8 MHz on its 68000 paths (c2p_st.s, ppresent_st.s, the map drawn native-planar). Those are
+  for the ST's interleaved planes; the Amiga's are separate bitplanes, so they need adapting.
 - Testing sound and MIDI:
   - `AMIGA_SOUND=FILE` records Paula (SDL3's disk driver; the flatpak reads `SDL_AUDIO_DRIVER`, not
     SDL2's `SDL_AUDIODRIVER`). Under host load the recorder drops blocks of samples: allow a lag search.

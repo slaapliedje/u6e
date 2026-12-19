@@ -30,7 +30,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 D=${AMIGA_DISPLAY:-:151}; MACH=${AMIGA_MACHINE:-a1200}
-case $MACH in ecs) DEFKICK=$HOME/Amiberry/ROMs/CDTVA500A600A2000.47.115.rom ;; *) DEFKICK=$HOME/Amiberry/ROMs/kicka1200.rom ;; esac
+case $MACH in ecs|a500) DEFKICK=$HOME/Amiberry/ROMs/CDTVA500A600A2000.47.115.rom ;; *) DEFKICK=$HOME/Amiberry/ROMs/kicka1200.rom ;; esac
 case $MACH in rtg) DEFKICK=$HOME/Amiberry/ROMs/CDTVA500A600A2000.47.115.rom ;; esac
 KICK=${AMIGA_KICK:-$DEFKICK}
 SYSD=${AMIGA_SYS:-${XDG_CACHE_HOME:-$HOME/.cache}/u6e-amiga/sys}
