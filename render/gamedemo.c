@@ -4007,6 +4007,10 @@ static int g_keys_cmd;                           /* the keys are a COMMAND membe
 static void solo_end(world_t*w){ if(g_solo_m){ int m=g_solo_m; slot_swap(w,m); g_solo_m=0; g_avatar_ovr=0; } g_solo_on=0; g_keys_cmd=0; }   /* (the Avatar's own Solo has no swap) */
 static void solo_begin(world_t*w,int m,int on){ solo_end(w); slot_swap(w,m); g_solo_m=m; g_solo_on=on; g_avatar_ovr=g_atile[1]; }
 static int actor_real(int a){ return !g_solo_m?a:(a==1?g_solo_m:(a==g_solo_m?1:a)); }
+/* MD's actor 6 (Chsheket, a mechanical body: 240 hit points, no air, cold, berries, poison or steam leaks) by an actor SLOT: in solo
+ * mode the one alone takes slot 1 and the Avatar its slot, so DOS's `actor 6` tests are on the real number (2026-12-19:
+ * Chsheket alone at the pumping station's valve gasped for air and the Avatar's slot was spared) */
+static int md_is6(int a){ return actor_real(a)==6; }
 
 static void wind_tick(int level);                      /* wind.md (defined with the status line below) */
 static void arrest_step(const world_t*w,int i);
@@ -7902,7 +7906,7 @@ static int se_exting_tile(int tx,int ty,int n)
 /* SE's maximum HP (0x1810:0x62a): strength x 2 + level x 4, 1 to 255 */
 static int member(int i);
 static int se_max_hp(int a){ int m;
-    if(IS_MD){ if(a==6) return 240; if(!member(a)) return g_amaxhp[a]?g_amaxhp[a]:1;   /* MD (7d1:64e, md_use.md §3s); others: the creature table's (item 13e) */
+    if(IS_MD){ if(md_is6(a)) return 240; if(!member(a)) return g_amaxhp[a]?g_amaxhp[a]:1;   /* MD (7d1:64e, md_use.md §3s); others: the creature table's (item 13e) */
         m=2*g_astr[a]+24*(g_alevel[a]>0?g_alevel[a]:0); return m<1?1:m>255?255:m; }
     m=se_eff_str(a)*2+(g_alevel[a]>0?g_alevel[a]:0)*4; return m<1?1:m>255?255:m; }   /* GAME.EXE 0x1872a: 2 x strength + 4 x level, 1-255 */
 /* after SE's objlist is read (GAME.EXE 0xdedd, called at 0x64ef): every max HP is SE's rule; and until actor 33's talk
@@ -19527,7 +19531,7 @@ static int md_h_bucket(int n){   /* rule 42 (0x5ff82) */
 /* ---- the berries (md_use.md §3af) ---- */
 static int md_h_berry(int n){   /* rule 26 (0x60818) */
     int a=use_actor(), k=mdth_on(g_mdu.idx,g_mdu.row,g_mdu.ra,g_mdu.rs)-73, had=0; uint8_t*b=(a>=0&&a<16)?g_md_berry[a]:0;
-    if(a==6){ msgcat(n,"A mechanical person can't eat berries!"); return 0; }
+    if(md_is6(a)){ msgcat(n,"A mechanical person can't eat berries!"); return 0; }
     md_sfx(50);
     if(b) had=k==0?((b[0]&15)?g_alevel[a]:0):k==1?(b[0]>>4):k==2?(b[1]&15):0;
     n=msgcat(n,"You eat a Martian berry. You feel "); n=msgcat(n,had?"an increase in the":"a"); n=msgcat(n," strange ");
@@ -19659,7 +19663,7 @@ static int md_h_radium(int n){   /* rules 47 and 61 (0x5ca20) */
         oi=-1; for(int j=ti+1;j<g_ow.nobjs&&oi<0;j++) if(g_wobj[j].alive && g_wobj[j].x==g_wobj[ti].x && g_wobj[j].y==g_wobj[ti].y) oi=j;   /* the thing it lies on (DS:0xc59c) */
         if(oi<0){ msgcat(n,"It has no effect."); return 0; }
         on=g_wobj[oi].obj_n; }
-    if(!md_far_lv(a) && !has_readied(a,136) && a!=6){ g_poison[a]=1; g_cg.poisoned[a]=1; n=msgcat(n,"OUCH. It is very hot."); }
+    if(!md_far_lv(a) && !has_readied(a,136) && !md_is6(a)){ g_poison[a]=1; g_cg.poisoned[a]=1; n=msgcat(n,"OUCH. It is very hot."); }
     n=msgcat(n,"\n");
     if(tool==448){
         if(on!=290||oi<0){ msgcat(n,"It has no effect."); return 0; }
@@ -20396,7 +20400,7 @@ static void md_hazard_hit(int a,int t)
     if(oi<0 || md_unharmed(a) || !g_ahp[a]) return;
     k=g_wobj[oi].obj_n; hp=g_ahp[a];
     if(k==168) d=se_rand(1,20);
-    else if(k==209){ if(a==6) return; mode=3; d=md_roll(hp/2,se_max_hp(a)/2); }
+    else if(k==209){ if(md_is6(a)) return; mode=3; d=md_roll(hp/2,se_max_hp(a)/2); }
     else if(k==215){ md_sfx(21); d=se_rand(1,20)+se_rand(1,20); }
     else if(k==381) d=se_rand(1,10)+se_rand(1,10);
     else if(k==463){ world_t*w=(world_t*)g_wp; int px=w?(int)w->px:0, py=w?(int)w->py:0, m=(w&&w->level)?0xff:0x3ff;
@@ -20598,11 +20602,11 @@ static void md_member_tick(void)                          /* §10: air, warmth, 
     for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor, ax, ay, warm=0, cold=0;
         if(a<1||a>=U6_MAX_ACTORS||g_adead[a]||!g_ahp[a]||md_in_dream()) continue;
         if(g_turn_minutes>0 && !g_asleep[a] && actor_pos(a,&ax,&ay) && (!w||(iabs_(ax-(int)w->px)<20&&iabs_(ay-(int)w->py)<20))){
-            if(thin && a!=6 && !pack_count(a,131)){ if(!g_md_gasp[a]){ g_md_gasp[a]=1; md_say(a," gasps for air!"); } }
+            if(thin && !md_is6(a) && !pack_count(a,131)){ if(!g_md_gasp[a]){ g_md_gasp[a]=1; md_say(a," gasps for air!"); } }
             else if(g_md_gasp[a]){ g_md_gasp[a]=0; md_say(a," breathes easier!"); } }
         if(g_resting || g_cur_level!=0) continue;                                     /* the cold: on the surface, not while resting */
         for(int sl=0;sl<EQ_NSLOTS;sl++){ int on=g_aready[a][sl]; warm+=on==90?12:(on>=0&&on<40)?MD_WARM[on]:0; }
-        if(a!=6){ if(g_hour<=3||g_hour>=22) cold=warm<10?2:1; else if(g_hour<=6||g_hour>=18) cold=warm<10; }
+        if(!md_is6(a)){ if(g_hour<=3||g_hour>=22) cold=warm<10?2:1; else if(g_hour<=6||g_hour>=18) cold=warm<10; }
         if(!cold){ if(g_md_freeze[a]){ g_md_freeze[a]=0; md_say(a," feels warmer!"); } continue; }
         if(!g_md_freeze[a]){ g_md_freeze[a]=1; md_say(a," is freezing!"); }
         for(int m=0;m<g_turn_minutes&&g_ahp[a];m++){
@@ -20658,9 +20662,9 @@ static void md_status_tick(void)
     for(int a=1;a<U6_MAX_ACTORS;a++){ if(a!=1&&g_atile[a]==0xffff) continue;
         if(g_poison[a] && !se_rand(0,25)) g_poison[a]=0;
         if(g_charm[a] && !se_rand(0,25)) charm_end(a);
-        if(a==6) g_paralyze[a]=0;
+        if(md_is6(a)) g_paralyze[a]=0;
         if(g_se_wild[a] && !g_combat_mode) g_se_wild[a]=0;                          /* the wild bit (status 0x80) out of combat */
-        if(g_poison[a] && a!=6 && !se_rand(0,7) && g_ahp[a]) md_wound(0,1,a,-1); }
+        if(g_poison[a] && !md_is6(a) && !se_rand(0,7) && g_ahp[a]) md_wound(0,1,a,-1); }
     for(int a=1;a<=7;a++){ uint8_t*b=g_md_berry[a]; int in=g_aint[a]?g_aint[a]:10;   /* the powers wear off (0x13251; md_combat.md §5d) */
         if(g_md_gasp[a] && (in-=3)<1) in=1;
         for(int k=0;k<3;k++){ int sh=k==1?4:0, c=(b[k==2]>>sh)&15;
@@ -20670,14 +20674,14 @@ static void md_status_tick(void)
         for(int i=0;i<g_ow.ninv;i++){ int on=g_ow.inv[i].obj_n; if((g_ow.inv[i].owner?g_ow.inv[i].owner:1)!=a) continue;   /* what it carries (0x1336d) */
             if(on==160 && g_ow.inv[i].tile==(uint16_t)(basetile(160)+2) && !se_rand(0,9)){ g_ow.inv[i].tile=(uint16_t)(basetile(160)+1); msgcat(msg_end(),g_msg[0]?"\nSome ice has melted.":"Some ice has melted."); }
             else if(on==256 && !se_rand(0,9)){ pack_row_take(i,1); i--; msgcat(msg_end(),g_msg[0]?"\nSome ice has melted.":"Some ice has melted."); } }
-        if(!g_poison[a] && a!=6) for(int i=0;i<g_ow.ninv;i++){ int on=g_ow.inv[i].obj_n;
+        if(!g_poison[a] && !md_is6(a)) for(int i=0;i<g_ow.ninv;i++){ int on=g_ow.inv[i].obj_n;
             if((on==448||on==449) && (g_ow.inv[i].owner?g_ow.inv[i].owner:1)==a && !md_in_lead(i)){ char nm[40]; int n; actor_name(a,nm,sizeof nm);
                 if(nm[0]>='a'&&nm[0]<='z') nm[0]=(char)(nm[0]-32);
                 n=msgcat(msg_end(),"\n"); n=msgcat(n,nm); msgcat(n," is poisoned!"); g_poison[a]=1; break; } } } } }
 /* md_rest.md §11, the hour: each member uses a blob of oxium while the air is thin (0x136f2) */
 static void md_hour_air(void)
 {   if(g_resting || md_in_dream() || !(g_cg.talk_flags[16]&0x20)) return;
-    for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a<1||a>=U6_MAX_ACTORS||a==6||g_asleep[a]||g_adead[a]||!g_ahp[a]) continue;
+    for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a<1||a>=U6_MAX_ACTORS||md_is6(a)||g_asleep[a]||g_adead[a]||!g_ahp[a]) continue;
         if(!pack_count(a,131)){ if(!g_md_gasp[a]){ g_md_gasp[a]=1; md_say(a," gasps for air!"); } continue; }
         pack_take(a,131,1);
         if(!pack_count(a,131)){ if(!g_md_gasp[a]){ g_md_gasp[a]=1; md_say(a," gasps for air!"); } }
@@ -27383,6 +27387,11 @@ int main(int argc, char **argv)
                       dbg_num("MD air gasps=", okd);
                       md_hour_air(); okd=pack_count(1,131)==1 && !g_md_gasp[1]; g_msg[0]=0; md_hour_air(); okd=okd && !pack_count(1,131) && g_md_gasp[1] && strstr(g_msg," gasps for air!")!=0;
                       dbg_num("MD air oxium hourly=", okd);
+                      { int h6=g_ahp[6], d6=g_adead[6], s6=g_asleep[6]; g_ahp[6]=100; g_adead[6]=0; g_asleep[6]=0;   /* actor 6 alone: slot 1 holds her, the Avatar her slot */
+                        pack_take(1,131,999); g_md_gasp[1]=g_md_gasp[6]=0; solo_begin(&w,6,1); g_msg[0]=0; md_hour_air();
+                        okd=!g_md_gasp[1] && !strstr(g_msg," gasps for air!") && se_max_hp(1)==240; solo_end(&w);
+                        g_md_gasp[1]=g_md_gasp[6]=0; g_ahp[6]=(uint8_t)h6; g_adead[6]=(uint8_t)d6; g_asleep[6]=(uint8_t)s6; g_msg[0]=0;
+                        dbg_num("MD air spares actor 6 alone=", okd); }
                       { int h=g_ahp[1], m=g_amaxhp[1]; g_ahp[1]=5; g_amaxhp[1]=5; md_load_reset();   /* a load: the most HP by the rule, not the saved HP */
                         dbg_num("MD load max hp=", g_amaxhp[1]==2*g_astr[1]+24*g_alevel[1] && g_ahp[1]==5 && g_amaxhp[1]>5); g_ahp[1]=(uint8_t)h; g_amaxhp[1]=(uint8_t)m; sync_party_hp(); }
                       g_cg.talk_flags[16]=(uint8_t)tf16; g_md_gasp[1]=0;

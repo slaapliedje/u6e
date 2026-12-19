@@ -191,7 +191,7 @@ breathes easier. The lamp posts and the level of light follow (md_use.md §3h, m
 `MD rest berries`, `MD rest tent pitched`, `MD rest sunrise`, `MD rest until sunrise`, `MD rest heals`,
 `MD rest dream`, `MD rest dream keys`, `MD rest night`, `MD rest wake`, `MD rest hours`, `MD rest hours none`,
 `MD rest feels better`, `MD rest poison hurts`, `MD tent in the way`, `MD tent not flat`, `MD air gasps`,
-`MD air oxium hourly`, `MD cold freezing`, `MD cold warm clothes`, `MD ice melts`, `MD radium poisons`,
+`MD air oxium hourly`, `MD air spares actor 6 alone`, `MD cold freezing`, `MD cold warm clothes`, `MD ice melts`, `MD radium poisons`,
 `MD radium in lead`. Not yet seen on screen: the dream's page and the tent going up (the bot phase).
 
 ## 13. The engine
