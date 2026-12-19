@@ -15,7 +15,7 @@ Implemented by: /render gamedemo.c (gl_md `wt_act` = `md_wt_act`; `md_nearest_fo
 > - Tools        : objdump (8086), the RE workspace's mdread.py and twin.py.
 > - Validated by : `make check-md-use` "MD ai ..." (§12); not watched in DOS
 > - Confidence   : probable (read from the code)
-> - Last updated : 2026-12-13 (§1b, watched in DOS)
+> - Last updated : 2026-12-19 (§1 the walk's diagonal: no corner rule); 2026-12-13 (§1b, watched in DOS)
 
 ## 1. The switch (0x19ce2)
 
@@ -49,6 +49,14 @@ it (md_eggs.md §3) is wild only in a fight. Otherwise its worktype picks:
 | anything else | pays 5 |
 
 When the routine spent no points it pays 10, as in U6.
+
+**The walk's diagonal (0x195c1, read 2026-12-19).** The walk toward a place (0x196a5) tries its straight steps with
+the step 0x19301 and its diagonal with 0x195c1: the direction is the two straight ones' middle (north-west for north
+and west), and the step test (0x10a4f) is asked once, for the tile it goes to. The two tiles beside the diagonal are
+not read: MD has no corner rule for its creatures either (movement_turns.md §4, MD). Seen in play (the bot, 2026-12-19):
+the dreamed minotaur in the china shop's west doorway (55, 62), Tiffany standing at (55, 61) and the wall's edge east
+of it, reaches (56, 61) only so; with U6's corner rule it stayed at the doorway and Tiffany was never freed.
+Self-test `MD ai diagonal no corner rule`.
 
 ## 1b. Schedules and a loaded game
 

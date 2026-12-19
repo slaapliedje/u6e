@@ -11679,8 +11679,8 @@ static int try_diag(const world_t*w,int i,int a,int b)
     int d=(b==0&&a==6)?7:(a+b)>>1, M=U6_SURFACE_TILES-1, x=g_actx[i], y=g_acty[i], nx=(x+D8X[d])&M, ny=(y+D8Y[d])&M;
     pay(i,walk_points(w,x,y));
     if(g_gl->big_step){ int r=g_gl->big_step(w,i,d); if(r>=0) return r; }
-    if(!step_ok(w,i,nx,y) && !step_ok(w,i,x,ny)) return 0;
-    if(!step_ok(w,i,nx,ny)) return 0;
+    if(!(HAS_MD && rules_game()==RULES_MD) && !step_ok(w,i,nx,y) && !step_ok(w,i,x,ny)) return 0;   /* U6's corner rule; MD's diagonal (0x195c1) */
+    if(!step_ok(w,i,nx,ny)) return 0;                                                                   /* tests only where it goes (md_ai.md §1) */
     step_to(i,nx,ny,d); return 1; }
 static int walk_to(const world_t*w,int i,int tx,int ty)
 {
@@ -27600,6 +27600,18 @@ int main(int argc, char **argv)
                     d0=wrap_dist(g_actx[a],g_actx[foe],sp); g_pts[a]=20; md_range(&w,a); d1=wrap_dist(g_actx[a],g_actx[foe],sp);
                     dbg_num("MD ai range away=", foe>=0 && d1>d0); MDKILL(foe); build_blocked(); }
                 MDKILL(a); build_blocked();
+                /* a diagonal step between two blocked tiles (no corner rule, 0x195c1): the dreamed minotaur behind Tiffany */
+                { int ox=-1, oy=-1;
+                  for(int d_=2;d_<14&&ox<0;d_++) for(int e_=-6;e_<=6&&ox<0;e_++){ int x_=(px+d_)&M, y_=(py+e_)&M, ok_=1;
+                      for(int k_=0;k_<4;k_++){ int tx_=(x_+(k_&1))&M, ty_=(y_-(k_>>1))&M; if(!world_is_passable(&w,tx_,ty_)||npc_at(&w,tx_,ty_)>=0||(tx_==px&&ty_==py)) ok_=0; }
+                      if(ok_){ ox=x_; oy=y_; } }
+                  if(ox>=0){ int q=md_hatch_creature(&w,ox,oy,363), q1=md_hatch_creature(&w,(ox+1)&M,oy,363), q2=md_hatch_creature(&w,ox,(oy-1)&M,363);
+                      md_set_wt(q,0); md_set_wt(q1,0); md_set_wt(q2,0); g_actx[q]=(uint16_t)ox; g_acty[q]=(uint16_t)oy;
+                      g_actx[q1]=(uint16_t)((ox+1)&M); g_acty[q1]=(uint16_t)oy; g_actx[q2]=(uint16_t)ox; g_acty[q2]=(uint16_t)((oy-1)&M); build_blocked();
+                      g_pts[q]=20; (void)walk_to(&w,q,(ox+3)&M,(oy-3)&M);
+                      dbg_num("MD ai diagonal no corner rule=", q>=0&&q1>=0&&q2>=0 && g_actx[q]==((ox+1)&M) && g_acty[q]==((oy-1)&M));
+                      MDKILL(q); MDKILL(q1); MDKILL(q2); build_blocked(); }
+                  else dbg_num("MD ai diagonal no corner rule (no room)=", 1); }
                 /* 0xb: the airsquid turns */
                 ex=(px+1)&M; ey=(py+1)&M;                                  /* beside the party: it turns only within 2 */
                 { int q=md_hatch_creature(&w,ex,ey,378), k; md_set_align(q,0); md_set_wt(q,0xb); g_actx[q]=(uint16_t)ex; g_acty[q]=(uint16_t)ey; build_blocked();
