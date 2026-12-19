@@ -20419,7 +20419,7 @@ static void md_hazard_hit(int a,int t)
 /* a thing that can be broken (DS:0xe5c), and the plants (DS:0xe86) */
 static const uint16_t MD_BREAKS[5]={179,388,307,300,217};   /* the plants: MD_PLANTS (DS:0xe86) */
 static void md_obj_wound(int mode,int dmg,int oi)
-{   wobj_t*o=&g_wobj[oi]; int k=o->obj_n, x=o->x, y=o->y, n;
+{   wobj_t*o=&g_wobj[oi]; int k=o->obj_n, x=o->x, y=o->y;
     if(k==160){ int f=se_frame(oi);
         if(mode==3&&f==2){ msgcat(msg_tail(),"The ice thaws."); o->tile=(uint16_t)(basetile(160)+1); md_keep(oi); }
         else if(mode==1&&f==1){ msgcat(msg_tail(),"The water freezes."); o->tile=(uint16_t)(basetile(160)+3); md_keep(oi); }
@@ -20432,7 +20432,7 @@ static void md_obj_wound(int mode,int dmg,int oi)
         if(k==307){ msgcat(msg_tail(),"The pod splits open!"); obj_destroy(oi); if(g_wp) (void)se_hatch_creature(g_wp,x,y,384); build_blocked(); return; }
         if(k==388 && se_frame(oi)==0){ o->quality=(uint8_t)se_rand(11,18); md_sfx(0x22); }
         o->qty=(uint16_t)(o->qty-dmg); md_keep(oi); return; }
-    if(k==217){ md_sfx(26); n=se_frame(oi); o->obj_n=218; o->tile=(uint16_t)(basetile(218)+n); md_keep(oi); build_blocked(); return; }
+    if(k==217){ md_sfx(26); md_set_fr(oi,218,0); build_blocked(); return; }   /* the whole type word := 218, so frame 0 (0x9fcb; 218's frames 1-2 are a door that blocks), kept by the save */
     md_sfx(0); obj_destroy(oi); build_blocked(); }
 /* the struck one turns (0xa353; §3h) */
 static void md_turns(int dmg,int att,int def)
@@ -27248,8 +27248,8 @@ int main(int argc, char **argv)
                         ok=ok && r==0 && strstr(g_msg,"Out of ammunition!")!=0; }
                       dbg_num("MD blow freeze ray=", ok);
                       memset(g_aready[1],0,sizeof kr); memset(g_md_n[1],0,sizeof kn); MDCLEAN(fx2,fy2);
-                      b=persist_obj_new(217,0,fx2,fy2,0); if(b>=0){ g_wobj[b].qty=1; g_msg[0]=0; md_hurt(0,5,-1,b,1,0); }
-                      dbg_num("MD blow pitcher breaks=", b>=0 && g_wobj[b].alive && g_wobj[b].obj_n==218);
+                      b=persist_obj_new(217,2,fx2,fy2,0); if(b>=0){ g_wobj[b].qty=1; g_msg[0]=0; md_hurt(0,5,-1,b,1,0); }   /* a crystal glass (frame 2) */
+                      dbg_num("MD blow pitcher breaks=", b>=0 && g_wobj[b].alive && g_wobj[b].obj_n==218 && se_frame(b)==0 && world_is_passable(&w,fx2,fy2) && g_wobj[b].dirty!=0);
                       MDCLEAN(fx2,fy2); } else { dbg_num("MD blow freeze ray=",0); dbg_num("MD blow pitcher breaks=",0); }
                     s=fx>=0?se_hatch_creature(&w,fx,fy,345):-1;
                     if(s>=0){ g_adex[s]=1; g_ahp[s]=g_amaxhp[s]=200; sl=equip_ready(g_aready[1],43); pack_take(1,58,999); pack_new(1,58,0,2); g_msg[0]=0;

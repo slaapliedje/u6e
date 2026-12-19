@@ -10,7 +10,7 @@
 > - Validated by : `make combattest` "MD ready classes", "MD places", "MD weapons", "MD armour" (equip.c and combat.c against the tables below);
 >                  `make check-md-use` `MD death ...` (§3m).
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-14 (§1 the winged shoes' path piece at (201,155), built; §5a the crosshair's measure); 2026-12-11 (§3m the leader falls); 2026-12-09 (§3 a blow, §4 the creature table); 2026-12-07 (§1 readying, §2 weapons and armour)
+> - Last updated : 2026-12-19 (§3g a broken pitcher is frame 0); 2026-12-14 (§1 the winged shoes' path piece at (201,155), built; §5a the crosshair's measure); 2026-12-11 (§3m the leader falls); 2026-12-09 (§3 a blow, §4 the creature table); 2026-12-07 (§1 readying, §2 weapons and armour)
 
 ## 1. Readying (0x21e9c)
 
@@ -222,7 +222,9 @@ Only on the party's level, and only a damage of 0 or more.
   408 tree, 168 Porcupod, 170 flower, 171 hard-shelled plant, 300 devil plant, 307 devil pod, 299 hedge). It
   flashes; the heat ray burns a thing that burns (md_use.md §3c) to nothing. With hit points left: a devil pod
   `The pod splits open!` and a pod devil (384) stands there; a glow worm at frame 0 gets quality 11-18 and sound
-  0x22; the damage comes off. None left: a glass pitcher breaks (sound 26) into broken crystal (218) (and when
+  0x22; the damage comes off. None left: a glass pitcher breaks (sound 26) into broken crystal (218), frame 0 whatever its frame was (the
+  whole kind-and-frame word is set to 218, 0x9fcb: 218's frames 1 and 2 are a door that blocks, so a broken crystal glass
+  kept at frame 2 would wall a tile; found 2026-12-19 when the dream's minotaur penned itself in the china shop) (and when
   dreaming in the area 0x44 no pitcher is left in (55,55)..(71,71): actor 84's talk flag 0x40, md_dream.md §9); anything else is gone
   (sound 0).
 - A **bucket** (160): the heat ray thaws ice (frame 2): `The ice thaws.`, frame 1; the freeze ray freezes water.
