@@ -537,8 +537,10 @@ def seg_honor(p, kw):
     get_at(p, 411, 739, 247)
 
 def use_at(p, x, y):
-    """walk beside (x,y), U)se what is there; the state after"""
-    p.walk(x, y, adj=True); px, py = p.nav.pos()
+    """walk beside (x,y), U)se what is there; the state after. Beside it already (a diagonal too) stays put: the walk's
+    `beside` is the four straight sides, and MD's valve has two of them in a steam jet's line"""
+    px, py = p.nav.pos()
+    if max(abs(x - px), abs(y - py)) != 1 or (x - px, y - py) not in VDIR: p.walk(x, y, adj=True); px, py = p.nav.pos()
     return p.act('u', VDIR[(x - px, y - py)], 'use at (%d,%d)' % (x, y))
 
 def got_rune(p, rune, who):

@@ -148,6 +148,14 @@ def say(p, aid, words, yes=False):
 
 def shun_trex(a): return 1360 <= a.get('tile', 0) < 1456      # the tyrannosaurus (293-295): armour 255, only the spear of shamap stops it (se_combat.md §3c, §4)
 
+def shun_se(a):
+    """the foes a walk goes round, not at: the tyrannosaurus, and a carnivorous orchid's root (292) and heads (282). An
+    orchid never moves; its heads strike only beside them and reach at most 5 tiles from the root (se_eggs.md §6), so
+    walking off beats fighting it (2026-12-19: one hatched by the gem stand, and seven tries at the hub's plate were
+    lost, each walk turned aside to fight it and fed it the party one by one). Barrab's chapter fights it on purpose
+    (orchid_fight)"""
+    return shun_trex(a) or a.get('on') in (292, 282)
+
 def hazards(p, r=4):
     """the tiles within r of a tyrannosaurus (its body spans (x-1,y-1) to (x,y+2)), each the dearer the nearer: a way
     past it in a narrow place (the Urali ford, 7 tiles wide) keeps as far off as the place allows (2026-12-15: the
@@ -164,6 +172,11 @@ def hazards(p, r=4):
             for dx in range(x0, x1 + 1):
                 for dy in range(y0, y1 + 1):
                     t = ((a['x'] + dx) % 1024, (a['y'] + dy) % 1024); h[t] = h.get(t, 0) + 600
+        elif a.get('hostile') and a['hp'] > 0 and a.get('on') in (292, 282):   # an orchid: its heads' reach (root 292: 6 off), and beside a head
+            rr = 6 if a.get('on') == 292 else 1
+            for dx in range(-rr, rr + 1):
+                for dy in range(-rr, rr + 1):
+                    t = ((a['x'] + dx) % 1024, (a['y'] + dy) % 1024); h[t] = max(h.get(t, 0), 40 * (rr + 1 - max(abs(dx), abs(dy))) + (300 if rr == 1 else 0))
     return h
 
 REX_REACH = (((-2, 1), (-3, -1)), ((0, 2), (-2, 1)), ((-2, 1), (0, 2)), ((-3, -1), (-2, 1)))   # north, east, south, west (se_big.md §5)
@@ -306,7 +319,7 @@ def fetch(p, walk, r=4, only=None):
     far = {aid for aid, _, _ in far_members(p, r)}
     if only is not None: far &= set(only)
     if not far: return True
-    if getattr(p, 'shun', None) is shun_trex:                       # a soloist walks among the foes without striking: never
+    if getattr(p, 'shun', None) in (shun_trex, shun_se):            # a soloist walks among the foes without striking: never
         rex = [(a['x'], a['y']) for a in p.g.actors() if a.get('hostile') and a['hp'] > 0 and shun_trex(a)   # in a tyrannosaurus's reach
                and max(abs(a['x'] - home[0]), abs(a['y'] - home[1])) <= 10]   # (2026-12-15: the party died one by one there)
         if rex: p.log('  fetch put off: a tyrannosaurus at %s' % rex[0]); return False
@@ -2195,7 +2208,7 @@ def seg_barrab(p, kw):
                 p.log('  the orchid: %s' % [(a['id'], a['x'], a['y'], a['hp'], a.get('on')) for a in orchid_parts(p)])
                 if not orchid_parts(p): p.issue('route', 'no orchid hatched at %s' % (ORCHID_EGG,)); return
                 orchid_fight(p)
-            finally: p.shun = shun_trex
+            finally: p.shun = shun_se
             for _ in range(3):
                 b = [o for o in p.g.objects()[0] if o['obj'] == ORCHID_BULB and max(abs(o['x'] - ORCHID_EGG[0]), abs(o['y'] - ORCHID_EGG[1])) <= 12]
                 if not b: break
@@ -2673,7 +2686,7 @@ def main():
                 seen.append(k); import traceback; p.log('  WATCH: key %r (%s) put %d first: %r\n%s' % (k, why, st['party'][0]['id'], st['msg'][-60:], ''.join(traceback.format_stack(limit=8))))
             return st
         g.key = wkey
-    p.shun = shun_trex; p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p)    # (in view or not in a fight: it stalks)
+    p.shun = shun_se; p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p)    # (in view or not in a fight: it stalks)
     p.nav.moving_fn = lambda: rex_body(p)
     keep_party(p); p.nav.avoid |= level_changes(); p.nav.lazy = True
     def on_door(x, y, d, st):                                          # U)se in a direction takes the tile's top thing: a torch lying on a door (Barako's) is

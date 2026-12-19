@@ -2843,7 +2843,7 @@ def seg_metalwoman(p, kw):
     p.log('  Chsheket joins')
 
 # ---- the canals (md_walkthrough.md canals; md_use.md §3r rule 72; md_power.md §2g the steam jets) ----
-PUMP_STAIRS, PUMP_FOOT, VALVE_AT = (552, 427), (94, 41), (18, 44)   # (the stairs down 180 at (552,428) in frame 3: only their upper
+PUMP_STAIRS, PUMP_FOOT, VALVE_AT, VALVE_SIDE = (552, 427), (94, 41), (18, 44), (19, 45)   # (the stairs down 180 at (552,428) in frame 3: only their upper
                                                                     # row takes the party down, md_levels.md §1; the way up lands on (551,427))
 
 def through_scene(p, n=60):
@@ -2855,6 +2855,38 @@ def through_scene(p, n=60):
         if st.get('talk'): p.key('esc', 'the talk'); continue
         break
     p.idle()
+
+EIGHTHS = ((0, -1), (1, -1), (1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1))   # 0 north, clockwise (DS:0xae, DS:0xb6)
+
+JETS = (((20, 43), 5, 3), ((34, 45), 2, 3))   # the boiler's two steam jets (464) on level 4: place, eighth (quantity bits 5-7), length
+                                                # (quality's high nibble), from the new game's object list (md_power.md §2g)
+
+def jet_tiles(p):
+    """the tiles the boiler's steam jets blast (10-50 to each actor reached, 1 turn in 3 or 4: md_power.md §2g). The
+    first's line, (19,44) (18,45) (17,46), takes two of the valve's sides. Chsheket is spared the steam leaks (209), not
+    the jets (2026-12-19: she turned the valve from the jet's line on the ST and died; on the Falcon the Avatar came
+    away with 4 hit points). The map's own jets when the party sees them, else the new game's"""
+    seen = [(o['x'], o['y'], (o.get('qty', 0) >> 5) & 7, o.get('q', 0) >> 4) for o in p.g.objects()[0] if o['obj'] == 464]
+    out = set()
+    for x, y, e, n in seen or [(x, y, e, n) for (x, y), e, n in JETS]:
+        dx, dy = EIGHTHS[e]
+        for k in range(1, n + 1): out.add((x + dx * k, y + dy * k))
+    return out
+
+def rejoin(p, why, tries=3):
+    """party mode again after a member worked alone: `Not everyone is here.` while the soloist stands far from the others,
+    so it walks back beside the Avatar first (2026-12-19: Chsheket stayed alone by the pumping station's boiler after
+    the valve, the steam jets on her, and died). True in party mode (the game's own word, @S solo=)"""
+    for _ in range(tries):
+        st = p.key('0', 'party mode'); p.nav.refresh()
+        if not p.solo: return True
+        av = p.g.where(1)
+        p.log('  %s: party mode refused (%r); back to the Avatar at %s' % (why, st['msg'][-40:], av))
+        if av and av[2] == p.g.state['L']:
+            try: p.walk(av[0], av[1], near=2)
+            except NavError as e: p.log('  %s: back to the Avatar: %s' % (why, e))
+        p.idle()
+    p.issue('party', '%s: still alone (%s)' % (why, p.g.state.get('solo'))); return False
 
 def seg_canals(p, kw):
     """down the pumping station's stairs; Chsheket alone (metal: the steam jets by the boiler hurt the living) to the
@@ -2876,13 +2908,20 @@ def seg_canals(p, kw):
         md_torch(p, first=CHSHEKET)                                    # her own light: alone, the others' torch is left behind
     ids = [m['id'] for m in p.g.state['party']]
     who = ids.index(CHSHEKET) + 1 if CHSHEKET in ids else 1
+    jets = jet_tiles(p); p.nav.avoid |= {(4, x, y) for x, y in jets}
+    p.log('  the steam jets\' lines: %s' % sorted(jets))
     st = p.key(str(who), 'one alone'); p.solo = 'Solo' in st['msg']; p.log('  solo %d: %r' % (who, st['msg'][-40:]))
     try:
-        if not walk_to(p, VALVE_AT[0], VALVE_AT[1], 'to the valve', adj=True): return
-        st = use_at(p, *VALVE_AT); m = st['msg']; p.log('  the valve: %r' % m[m.rfind('Use-'):][:160])
+        sides = sorted(((VALVE_AT[0] + dx, VALVE_AT[1] + dy) for dx, dy in EIGHTHS if (VALVE_AT[0] + dx, VALVE_AT[1] + dy) not in jets),
+                       key=lambda t: abs(t[0] - VALVE_SIDE[0]) + abs(t[1] - VALVE_SIDE[1]))   # (the walk's `beside` is the four straight
+        for t in sides:                                                                   # sides, two of them in the jet's line: a
+            try: p.walk(*t); p.idle(); break                                              # diagonal one, (19,45), off it)
+            except NavError as e: p.log('  the valve from %s: %s' % (t, e))
+        if cheb(p.nav.pos(), VALVE_AT) > 1: p.issue('route', 'canals: not beside the valve (%s)' % (p.nav.pos(),)); return
+        st = use_at(p, *VALVE_AT); m = st['msg']; p.log('  the valve: %r from %s' % (m[m.rfind('Use-'):][:160], p.nav.pos()))
         through_scene(p)
     finally:
-        st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']; p.nav.refresh()
+        rejoin(p, 'after the valve')
     p.log('  hp: %s' % ' '.join('%d:%s/%s' % (m['id'], m.get('hp'), m.get('maxhp')) for m in p.g.state['party']))
     if not flag(p, CANALS_HOLDER, 0x40): p.issue('use', 'canals: the valve did not start the canals'); return
     hm_ck(p, 'cn_done')
