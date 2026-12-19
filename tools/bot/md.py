@@ -548,6 +548,13 @@ def seg_site1893(p, kw):
         c = on_tile(p, 589, 641, CRATE)
         if c and c[0].get('fr') == 1: open_at(p, 589, 641, CRATE)
         if take(p, 589, 641, SPRAYER): give_to(p, SPRAYER, porter_)
+    if count(p, LAMP_OIL) < 8 and any(o['obj'] == LAMP_OIL and (o['x'], o['y']) == (589, 641) for o in p.g.objects()[0]):
+        if take(p, 589, 641, LAMP_OIL):                 # the same crate's cans of lamp oil: the lantern burns one a light, and the
+            lh = next((r.get('own', 1) for r in p.g.objects()[1] if r['obj'] in (LANTERN, LIT_LANTERN)), None)   # pod's rusted cache door
+            lh = lh if lh and lh != 1 else max((m for m in p.g.state['party'] if m['id'] != 1),            # needs one (the ST run,
+                                               key=lambda m: (m.get('lim') or 0) - (m.get('wt') or 0), default={'id': 1})['id']   # 2026-12-19,
+            if lh != 1: give_to(p, LAMP_OIL, lh)        # came there with none); to the lantern's holder (it burns from its pack), the Avatar's room kept for the gun
+        p.log('  lamp oil: %d (%s)' % (count(p, LAMP_OIL), [(r.get('own', 1), r['qty']) for r in p.g.objects()[1] if r['obj'] == LAMP_OIL]))
     if not count(p, ELEPHANT_GUN) and take(p, 604, 634, ELEPHANT_GUN): give_to(p, ELEPHANT_GUN, porter_)
     for on, what in ((KILLER, 'weed killer'), (SPRAYER, 'weed sprayer'), (ELEPHANT_GUN, 'elephant gun')):
         if not count(p, on): p.issue('route', 'site1893: no %s' % what)
