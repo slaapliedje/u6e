@@ -1661,7 +1661,11 @@ def dream_enter(p, ck=None, seat=None, cabinet=None, lv=2):
     if cheb(p.nav.pos(), HELLAS_SEAT) > 2:                             # the walk there with the party (alone, the others standing
         if getattr(p, 'solo', False):                                  # in the gate shut the way: `no route`, Elysium, 2026-12-15)
             st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']
-        p.walk(*HELLAS_SEAT, near=2); p.idle()
+        try: p.walk(*HELLAS_SEAT, near=2)
+        except NavError as e:                                          # a map dumped before a gate or door changed (Elysium's, from
+            p.log('  to the seat: %s; the map again' % e)              # Tekapesh: `no route` till a restore took a fresh one, 2026-12-16
+            p.nav.refresh(); p.walk(*HELLAS_SEAT, near=2)              # and 2026-12-19)
+        p.idle()
     st = p.key('1', 'the Avatar alone'); p.log('  solo 1: %r' % st['msg'][-40:])
     p.walk(*HELLAS_SEAT); p.idle(); p.log('  the Avatar in the seat: %s %s' % (p.nav.pos(), where()))
     st = p.key('2', 'Spector alone'); p.log('  solo 2: %r at %s' % (st['msg'][-40:], p.nav.pos()))
