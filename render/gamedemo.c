@@ -15677,6 +15677,9 @@ static int load_game(world_t *w)
         g_actx[i] = (uint16_t)x; g_acty[i] = (uint16_t)y; g_actz[i] = (uint8_t)z;
         g_atile[i] = on ? (uint16_t)(basetile(on) + fr) : 0xffff;
         g_adead[i] = (uint8_t)sav_get_actor_dead(d, ol, i); if(g_adead[i]) g_atile[i] = 0xffff;   /* slain: not placed (objlist 0x800 bit 0x10) */
+        if(g_atile[i] != 0xffff){ int b_, t_ = npc_base_fc(basetile(on), &b_);   /* its kind, frames and facing from the saved picture, as at boot */
+            g_abase[i] = (uint16_t)b_; g_atpd[i] = (uint8_t)t_; g_facing[i] = t_ ? (uint8_t)((fr / t_) & 3) : 2; g_walkf[i] = 0; }   /* (init_npcs): until 2026-12-19 */
+        else g_atpd[i] = 0;                                                          /* a load kept the slot's old kind (the dream's minotaur loaded as kind 0) */
         if(IS_SE){ g_se_dl[i]=0; g_se_was[i]=0;                   /* SE's dead lie in their slots as their remains (se_combat.md §3i) */
             if(g_adead[i]){ if(on==249||on==280){ g_se_dl[i]=1; g_se_don[i]=(uint16_t)on; g_se_dfr[i]=(uint8_t)fr; } else g_se_dl[i]=2; } }
         g_astr[i] = d[ol + 0x900 + i]; g_adex[i] = d[ol + 0xa00 + i]; g_aint[i] = d[ol + 0xb00 + i];
@@ -24663,7 +24666,9 @@ int main(int argc, char **argv)
                     int kids=0; if(bi>=0) for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)bi) kids++; dbg_num("PS live contents=", kids);
                     dbg_num("PS template grew by records=", (int)((g_savetmpl_len-len0)/8)); dbg_num("PS saved body records=", PS_TMPL(body,vx,vy,w.level,(int*)0)); dbg_num("PS saved body contents=", PS_KIDS(body,vx,vy,w.level)); dbg_num("PS victim records left in inventory chunk=", sav_inv_owner_first(g_savetmpl,g_savetmpl_len,id)>=0);
                     (void)do_save(&w); dbg_num("PS objlist dead bit=", sav_get_actor_dead(g_savetmpl,g_objlist_off,id)); { const uint8_t*pb=g_savetmpl+g_objlist_off+0x100+id*3; dbg_num("PS saved position zero=", pb[0]==0&&pb[1]==0&&pb[2]==0); } dbg_num("PS saved hp=", g_savetmpl[g_objlist_off+0xe00+id]);
-                    dbg_num("PS load back ok=", load_game(&w)); dbg_num("PS actor still gone=", g_atile[id]==0xffff); dbg_num("PS dead flag loaded=", g_adead[id]);
+                    { int pj=-1; for(int j=2;j<U6_MAX_ACTORS&&pj<0;j++) if(j!=id&&g_atile[j]!=0xffff) pj=j; if(pj>=0) g_abase[pj]=0;   /* a stale kind in a slot is the save's again */
+                      dbg_num("PS load back ok=", load_game(&w)); dbg_num("PS kind after load=", pj>=0 && g_atile[pj]!=0xffff && actor_objn(pj)>0 && g_abase[pj]==(uint16_t)basetile(actor_objn(pj))); }
+                    dbg_num("PS actor still gone=", g_atile[id]==0xffff); dbg_num("PS dead flag loaded=", g_adead[id]);
                     int bi2=-1; for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==body && g_wobj[j].x==vx && g_wobj[j].y==vy && g_wobj[j].quality==id){ bi2=j; break; } dbg_num("PS body loaded=", bi2>=0);
                     int kids2=0; if(bi2>=0) for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)bi2) kids2++; dbg_num("PS loaded contents=", kids2);
                     if(bi2>=0 && body!=338 && !(pl_>1 && pq[1]=='b')){ teleport_party(&w,(vx+1)&(U6_SURFACE_TILES-1),vy); g_free_cast=1; (void)cast_spell(&w,1,magic_find("Resurrect"),-1,0); g_free_cast=0; PS_MSG("resurrect");
@@ -27485,9 +27490,10 @@ int main(int argc, char **argv)
                   for(int i=2;i<160&&a<0;i++) if(g_atile[i]!=0xffff && !g_adead[i] && !is_party_member(i) && !g_temp[i]){ a=i; ax=g_actx[i]; ay=g_acty[i]; az=g_actz[i]; }
                   s1=md_creature(&w,398,-1,kx,ky,0x16,1); s2=md_creature(&w,398,-1,tx,ky,8,0);
                   if(a>=0){ g_actx[a]=(uint16_t)kx; g_acty[a]=(uint16_t)((ky+2)&M); g_actz[a]=(uint8_t)w.level; }
-                  ok=s1>=0 && s2>=0 && do_save(&w) && load_game(&w);
+                  ok=s1>=0 && s2>=0 && do_save(&w); if(ok){ g_abase[s1]=0; g_atpd[s1]=0; } ok=ok && load_game(&w);   /* the slot's kind before the load is not the save's */
                   for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && actor_objn(i)==398){ if(g_actx[i]==kx && g_acty[i]==ky && !g_temp[i] && npc_live_worktype(i)==0x16) kept=i; else temp++; }
                   dbg_num("MD save keeps a kept creature=", ok && kept>=0 && temp==0);
+                  dbg_num("MD load gives a slot its saved kind=", ok && kept>=0 && g_abase[kept]==(uint16_t)basetile(398) && g_atpd[kept]==(uint8_t)npc_base_fc(basetile(398),&(int){0}));
                   dbg_num("MD save keeps a moved person=", ok && a>=0 && g_actx[a]==kx && g_acty[a]==((ky+2)&M));
                   if(kept>=0) md_gone(kept);
                   if(a>=0){ g_actx[a]=(uint16_t)ax; g_acty[a]=(uint16_t)ay; g_actz[a]=(uint8_t)az; }
