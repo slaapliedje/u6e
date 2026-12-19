@@ -8,7 +8,8 @@
 >                  .claude/skills/run-amiga-port/.
 > - Hardware refs : the Amiga Hardware Reference Manual (copper, bitplanes, Paula, CIA);
 >                  the OS calls are named at each use in the code, as on the Atari side.
-> - Status       : plan, 2026-12-17. Nothing built yet.
+> - Status       : plan 2026-12-17; steps 1-5 built, step 6 the converter, first start and packaging
+>                  built 2026-12-18 (the bots still to run). See Status.
 
 ## What carries over unchanged
 
@@ -81,7 +82,8 @@
 3. AGA backend: the game boots and plays in Amiberry; the four suites pass on the Amiga build.
 4. Paula sound and serial MIDI.
 5. ECS backend at 32 colours; RTG. (Done: 5a, 5b, 5c.)
-6. The Amiga converter, the release packaging (zip / ADF), bot runs.
+6. The Amiga converter, the release packaging (zip / ADF), bot runs. (Done: the converter, first start, icons, zip;
+   no ADF. The bots remain.)
 
 ## Status
 
@@ -172,6 +174,38 @@
     video line says "RTG card". A screenshot alone misled me: the original's art is dithered too, so the ECS
     16 colours and the card's 256 look alike in the opening; the throne room's floor and parchment tell them apart.
   - Atari: the 15 game programs are identical in code and data to the commit before.
+- 2026-12-18, step 6 (part): the converter, the first start, the icons, the zip.
+  - `CONVERT` (`make convert-amiga`): the same tools/convert.c and converters as CONVERT.TOS, built with
+    `-DU6E_AMIGA -include tools/cv_amiga.h`. Its screen is ANSI to the console (`Output()`), keys by `SetMode`
+    raw + `WaitForChar`; files by `Lock`/`Info`/`DeleteFile`/`Rename`/`Examine`/`ExNext`; memory by
+    `AvailMem`. cv_amiga.c maps `./NAME` to `NAME` (in AmigaDOS "." is not the current directory, a
+    leading "/" is the parent). 128 KB stack (libnix's `__stack`). No doubles: libnix routes them to
+    mathieeedoubbas.library from LIBS:, so mkworld's log figures are integers on the Amiga (same text).
+  - It writes U6.PAK, U6FE.PAK (U6), SAVE.000 and the 32-colour U6ECS.PAK. On the A1200 (Amiberry at
+    real speed) U6 99 s, SE 35 s, MD 64 s; all three games' packs `cmp`-identical to the PC's, the
+    saves differ in the 1-byte timestamp.
+  - It found a 68000 bug in the shared quantiser: Martian Dreams' story scene 4 came out in one colour
+    from CONVERT.TOS too (first_boot_convert.md §3, 2026-12-18). Fixed in tools/quant.h; the PC's packs
+    are unchanged, CONVERT.TOS's U6/SE/MD packs now match the PC's.
+  - First start (platform/firstrun.h, render/gamedemo.c): the game with only DOS files beside it says
+    "about N minutes on this computer", runs CONVERT on a key and starts the game when it is done.
+    The estimate: the A1200's times scaled by a speed probe (the Atari's memory loop timed by
+    `DateStamp`; 86 on the A1200, steady over 8 runs). CIA-A's time-of-day counter, read directly, did
+    not step once a frame in Amiberry.
+  - Started from Workbench, libnix opens `__stdiowin` for the text: the game's is
+    `CON:0/12/360/180/u6e/AUTO/CLOSE`, CONVERT's the same size (the default, a few lines with WAIT, cut
+    the converter's screen off). Seen on the A1200 booting Workbench 3.2 (`AMIGA_MACHINE=a1200wb`):
+    the folder shows both icons, the game's icon opens the notice, the converter runs in that console,
+    the opening follows. Workbench passes over GOG's `goggame-*.info` (not an icon) without a word.
+  - Icons (tools/amiga/mkicon.py): a Workbench tool icon for the game (an ankh), one for CONVERT (a disk,
+    an arrow, a pack), a drawer icon per game folder; 2 planes in the Workbench's 4 colours, no
+    position (Workbench places them).
+  - `make release`: each folder gets U6E, CONVERT and their icons, the zip a drawer icon per folder; the
+    programs keep the x bit (a host folder mounted on an Amiga refuses a file without it).
+  - Not made: an ADF (MD's program and CONVERT pass a DD floppy's 880 KB) or an LHA (no LHA writer on the
+    host; Lhasa only extracts). The player unpacks the zip on a PC (or with an Amiga unzip) and copies
+    the game's folder over, beside their DOS files.
+  - Not yet: the bots on the Amiga build; a real A1200.
 - Testing sound and MIDI:
   - `AMIGA_SOUND=FILE` records Paula (SDL3's disk driver; the flatpak reads `SDL_AUDIO_DRIVER`, not
     SDL2's `SDL_AUDIODRIVER`). Under host load the recorder drops blocks of samples: allow a lag search.

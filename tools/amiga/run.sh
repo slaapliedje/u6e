@@ -4,6 +4,8 @@
 #   run.sh suite OUTDIR PRG PAK SAVE TRIGGER DONE [TIMEOUT]
 #       boot PRG on a folder holding PAK as U6.PAK, SAVE as SAVE.000 and a file TRIGGER (each may be "-"), wait until
 #       CONSOLE.TXT holds DONE (or TIMEOUT s), then OUTDIR/console.txt = the console text (CR removed)
+#   run.sh until OUTDIR MOUNTDIR FILE PATTERN [TIMEOUT]   boot MOUNTDIR (a prepared folder with its own
+#       S/Startup-Sequence), wait until MOUNTDIR/FILE holds PATTERN (or TIMEOUT s), screenshot, stop
 #   run.sh shots OUTDIR MOUNTDIR SECONDS [EVERY]     boot MOUNTDIR (a prepared game folder), screenshot every EVERY s
 #   run.sh keys OUTDIR MOUNTDIR BOOTSECS STEP...     boot, wait, then each STEP: an xdotool key name, sleep:N,
 #       move:DX,DY (relative host pixels), click or rclick (held 0.3 s: Amiberry samples the button per frame);
@@ -11,9 +13,12 @@
 # AMIGA_EXTRA="FILE..." (suite): more files for the game folder, e.g. song files.
 #   run.sh sys SRC      make the graphics-card machine's system drive ($AMIGA_SYS) from SRC, a Workbench 3.2 folder
 #       with Picasso96 installed (its LIBS:Picasso96/uaegfx.card and DEVS:Monitors/uaegfx): the system folders
-#       are copied and S/Startup-sequence becomes ours (ENV: and T: in RAM:, the uaegfx monitor, then DH0:U6E)
+#       are copied and S/Startup-sequence becomes ours (ENV: and T: in RAM:, the uaegfx monitor, then DH0:U6E;
+#       or, when the game folder holds WB.REQ: RexxMast, LoadWB, then Execute DH0:WB.REQ, which can drive
+#       Workbench over ARexx, e.g. SYS:Rexxc/RX "ADDRESS WORKBENCH; ICON WINDOW 'U6E:' NAMES U6E OPEN")
 # AMIGA_MACHINE=a1200 (default: AGA, tools/amiga/a1200.uae.in), ecs (A600 chipset + 68020, ecs.uae.in) or rtg (the
-#   ecs machine plus Amiberry's UAE graphics card, rtg.uae.in; boots from $AMIGA_SYS, the game folder is still DH0:).
+#   ecs machine plus Amiberry's UAE graphics card, rtg.uae.in; boots from $AMIGA_SYS, the game folder is still DH0:),
+#   or a1200wb (the A1200 booting Workbench from $AMIGA_SYS, for the icons and a Workbench start).
 # AMIGA_MIDIOUT=NAME: the serial port's MIDI goes to that host MIDI port (an ALSA port name, e.g. aseqdump's).
 # AMIGA_SOUND=FILE (a path the flatpak can see, e.g. under ~/.cache) records the sound; unset = silent.
 # A game folder boots through a one-line S/Startup-Sequence that runs DH0:U6E (written here if missing).
@@ -63,6 +68,14 @@ suite)
     shot "$O/last.png"; stop
     tr -d '\r' < "$M/CONSOLE.TXT" > "$O/console.txt" 2>/dev/null
     echo "amiga suite $(basename "$O"): $st after $(( $(date +%s) - t0 )) s"; [ $st = done ] ;;
+until)
+    # until OUTDIR MOUNTDIR FILE PATTERN [TIMEOUT]: boot MOUNTDIR (a prepared folder with its own
+    # S/Startup-Sequence), wait until MOUNTDIR/FILE holds PATTERN, screenshot, stop
+    O=$1; M=$2; F=$3; P=$4; TMO=${5:-1800}; t0=$(date +%s); boot "$M" "$O"; st=timeout
+    while [ $(( $(date +%s) - t0 )) -lt "$TMO" ]; do sleep 5
+        if grep -aq "$P" "$M/$F" 2>/dev/null; then sleep 3; st=done; break; fi; done
+    shot "$O/last.png"; stop
+    echo "amiga until $(basename "$O"): $st after $(( $(date +%s) - t0 )) s"; [ $st = done ] ;;
 shots)
     O=$1; M=$2; S=${3:-60}; E=${4:-5}; boot "$M" "$O"; t=0
     while [ $t -lt "$S" ]; do sleep "$E"; t=$((t+E)); shot "$O/s$(printf %03d $t).png"; done; stop ;;
@@ -97,8 +110,13 @@ sys)
     rm -f "$SYSD"/S/Startup-[Ss]equence*
     printf '%s\n' 'C:MakeDir >NIL: RAM:ENV RAM:T RAM:Clipboards' 'Assign >NIL: ENV: RAM:ENV' 'Assign >NIL: T: RAM:T' \
         'Assign >NIL: ENVARC: SYS:Prefs/Env-Archive' 'C:Copy >NIL: ENVARC: RAM:ENV ALL NOREQ QUIET' \
-        'DEVS:Monitors/uaegfx >NIL:' 'CD DH0:' \
-        'DH0:U6E >DH0:OUT.TXT' > "$SYSD/S/Startup-sequence"
+        'Assign >NIL: LOCALE: SYS:Locale' 'Assign >NIL: LIBS: SYS:Classes ADD' 'Assign >NIL: REXX: S:' \
+        'Assign >NIL: HELP: LOCALE:Help DEFER' \
+        'DEVS:Monitors/uaegfx >NIL:' \
+        'IF EXISTS DH0:WB.REQ' \
+        'Path >NIL: RAM: C: SYS:Utilities SYS:Rexxc SYS:System S: SYS:Prefs SYS:WBStartup SYS:Tools SYS:Tools/Commodities' \
+        'SYS:System/RexxMast >NIL:' 'LoadWB' 'Execute DH0:WB.REQ' 'EndCLI >NIL:' 'ELSE' \
+        'CD DH0:' 'DH0:U6E >DH0:OUT.TXT' 'ENDIF' > "$SYSD/S/Startup-sequence"
     echo "system drive: $SYSD ($(du -sh "$SYSD" | cut -f1))" ;;
 *) echo "run.sh: suite | shots | keys | sys" >&2; exit 2 ;;
 esac

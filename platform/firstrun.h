@@ -16,6 +16,8 @@
 #define U6E_FIRSTRUN_H
 
 #ifdef U6E_AMIGA
+#include <exec/memory.h>
+#include <proto/exec.h>        /* the Amiga: exec AllocMem/FreeMem (the probe buffer) */
 #include <proto/dos.h>         /* the Amiga: dos.library Lock/UnLock, DateStamp, GetCurrentDirName */
 #else
 #include <osbind.h>
@@ -24,6 +26,17 @@
 #include <string.h>
 
 enum { FR_NONE = 0, FR_U6, FR_SE, FR_MD };
+
+/* the converter's file name beside the game, and the machine named in the first start's text */
+#ifdef U6E_AMIGA
+#define FR_CONVERT "CONVERT"
+#define FR_MACHINE "Amiga"
+#define FR_DESKTOP "Workbench"
+#else
+#define FR_CONVERT "CONVERT.TOS"
+#define FR_MACHINE "Atari"
+#define FR_DESKTOP "desktop"
+#endif
 
 /* the files a conversion cannot do without (mkworld/mksave stop without them); the rest of the DOS
  * set only adds front-end art and text, and mkworld goes without it */
@@ -140,11 +153,31 @@ static long fr_read_mch(void)
 static inline int fr_machine(void) { long m = Supexec(fr_read_mch); return m == 2 || m == 3 ? (int)m : 0; }
 
 #else
-/* the Amiga: a 200 Hz count from DateStamp (dos.library -192, 50 ticks a second); no speed probe or
- * machine family yet, so the estimate is the ST's figure (docs/design/amiga_port.md) */
+/* the Amiga: a 200 Hz count from DateStamp (dos.library -192, 50 ticks a second) */
 static inline long fr_ticks(void) { struct DateStamp d; DateStamp(&d); return (d.ds_Days * 1440L + d.ds_Minute) * 12000L + d.ds_Tick * 4L; }
-static inline long fr_speed(void) { return 0; }
-static inline int fr_machine(void) { return 0; }
+
+/* Speed probe, the Atari's (the same reads over 16 KB) timed by DateStamp: 10 of its 50 Hz ticks (0.2 s),
+ * read once a pass. (CIA-A's time-of-day counter, read directly, did not step once a frame in Amiberry.)
+ * Returns passes per 1/50 s (finer than the Atari's per 1/200 s), comparable only with other Amigas:
+ * each pass also costs a DateStamp call. */
+static inline long fr_speed(void)
+{
+    volatile uint8_t *buf = (volatile uint8_t *)AllocMem(16384, MEMF_ANY);
+    if (!buf) return 0;
+    for (long i = 0; i < 16384; i++) buf[i] = (uint8_t)i;
+    long passes = 0; unsigned idx = 0, sum = 0;
+    long t = fr_ticks();
+    while (fr_ticks() == t) ;                                   /* start on a tick edge */
+    long t0 = fr_ticks();
+    while (fr_ticks() - t0 < 40) {
+        for (int k = 0; k < 16; k++) { sum += buf[idx & 16383]; idx += 61; }
+        passes++;
+    }
+    buf[0] = (uint8_t)sum;
+    FreeMem((APTR)buf, 16384);
+    return passes / 10;
+}
+static inline int fr_machine(void) { return 4; }                /* the Amiga: its own row in fr_estimate_s */
 #endif
 
 /* The expected conversion time in seconds on this machine: the time measured on the stock machine of
@@ -152,6 +185,7 @@ static inline int fr_machine(void) { return 0; }
  * (the 68000 build on an ST, the 68020 build on a TT or Falcon), so a faster CPU card shortens it.
  * The probe alone can't stand in for the measured times: how much a 68030's caches help it depends on
  * the code's alignment, by up to 2x. Said as "about N minutes", so rough is fine. */
+#ifndef U6E_AMIGA
 static inline long fr_estimate_s(int g, long speed)
 {
     static const long stock_s[3][4] = {                     /* [family][game], measured (first_boot_convert.md §2a) */
@@ -165,6 +199,19 @@ static inline long fr_estimate_s(int g, long speed)
     if (speed < stock_speed[f] / 2) speed = stock_speed[f] / 2;      /* a probe gone wrong: stay near stock */
     return s * stock_speed[f] / speed;
 }
+#else
+/* the Amiga's: the times on an A1200 (68EC020 at 14 MHz, fast RAM; Amiberry at its real speed), scaled
+ * the same way; slower than half that machine is allowed for (an A1200 without fast RAM) */
+static inline long fr_estimate_s(int g, long speed)
+{
+    static const long stock_s[4] = { 0, 99, 35, 64 };       /* [game] in s, measured (docs/design/amiga_port.md, step 6) */
+    static const long stock_speed = 86;                      /* fr_speed() on that machine (steady over 8 probes) */
+    long s = stock_s[g < FR_U6 || g > FR_MD ? FR_U6 : g];
+    if (speed <= 0 || stock_speed <= 0) return s;
+    if (speed < stock_speed / 4) speed = stock_speed / 4;
+    return s * stock_speed / speed;
+}
+#endif
 
 #ifndef U6E_AMIGA
 /* ---- minimal AES binding (trap #2, d0 = 200), so the 68000 builds need no GEM library ---- */
@@ -222,7 +269,7 @@ static inline void fr_cwd(char *out, int cap)
 
 #else
 /* the Amiga has no AES: nothing hands over; the game runs the converter itself and waits (plat_exec) */
-static short fr_aes_global[15];
+static short fr_aes_global[15] __attribute__((unused));
 static inline int fr_appl_init(void) { return 0; }
 static inline void fr_appl_exit(void) { }
 static inline int fr_shel_read(char *cmd, char *tail) { (void)cmd; (void)tail; return 0; }

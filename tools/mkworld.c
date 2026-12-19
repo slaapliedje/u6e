@@ -341,8 +341,14 @@ static uint8_t *build_indoor_rle(const char *dir, const uint8_t *mapb, long mn,
       if (!ok || o != N) printf("indoor: RLE self-check FAILED (o=%d/%d)\n", o, N); }
 #endif
 
+#ifndef U6E_AMIGA
     printf("indoor: source=%s; %d tiles%s (%.2f%%); RLE %d->%ld bytes\n",
            src, nfloor+nwall, nwall?" (incl dilated walls)":"", 100.0*(nfloor+nwall)/(WORLDW*WORLDW), N, rl);
+#else
+    { long h = (long)((long long)(nfloor+nwall)*10000/(WORLDW*WORLDW));      /* hundredths: no doubles (quant_rms) */
+      printf("indoor: source=%s; %ld tiles%s (%ld.%02ld%%); RLE %ld->%ld bytes\n",
+             src, (long)(nfloor+nwall), nwall?" (incl dilated walls)":"", h/100, h%100, (long)N, rl); }
+#endif
     { struct { int x,y; const char *l; } ck[] = {
           {startx,starty,"start"},{316,367,"throne"},{313,350,"kitchen"},{303,355,"courtyard?"},
           {0,0,"open"},{500,500,"open"},{800,200,"open"} };
@@ -1197,7 +1203,13 @@ static void reserve_cycle(uint8_t pal_lvl[48], uint8_t lut[256], const uint8_t *
         lut[src_lo+i] = (uint8_t)(base + (i*nres)/src_len);
 }
 
-/* weighted RMS (0..255/ch) of a freq[256] histogram remapped through lut into the snapped palette. */
+/* weighted RMS (0..255/ch) of a freq[256] histogram remapped through lut into the snapped palette.
+ * The figures only go to the log. On the Amiga they are whole hundredths (rms_t long, RMS_F / RMS_A print
+ * them): its libnix does doubles through the IEEE libraries in LIBS:, which a bare machine lacks. */
+#ifndef U6E_AMIGA
+typedef double rms_t;
+#define RMS_F "%.2f"
+#define RMS_A(v) (v)
 static double quant_rms(const long freq[256], const uint8_t *palb, const uint8_t lut[256], const CCol snap[16])
 {
     double se=0; long wsum=0;
@@ -1207,6 +1219,24 @@ static double quant_rms(const long freq[256], const uint8_t *palb, const uint8_t
         se += (double)(dr*dr+dg*dg+db*db)*(double)freq[i]; wsum += freq[i]; }
     return wsum ? sqrt(se/(3.0*(double)wsum)) : 0.0;
 }
+#else
+typedef long rms_t;
+#define RMS_F "%ld.%02ld"
+#define RMS_A(v) (v)/100, (v)%100
+static long quant_rms(const long freq[256], const uint8_t *palb, const uint8_t lut[256], const CCol snap[16])
+{
+    unsigned long long se=0; long wsum=0;
+    for (int i=0;i<256;i++){ if(!freq[i]) continue;
+        int r=RGB6TO8(palb[i*3]), g=RGB6TO8(palb[i*3+1]), b=RGB6TO8(palb[i*3+2]);
+        long j=lut[i], dr=snap[j].r-r, dg=snap[j].g-g, db=snap[j].b-b;
+        se += (unsigned long long)(dr*dr+dg*dg+db*db)*(unsigned long long)freq[i]; wsum += freq[i]; }
+    if (!wsum) return 0;
+    unsigned long long v = se*1000000ULL/(3ULL*(unsigned long long)wsum), x = 0, bit = 1ULL<<62;   /* isqrt in thousandths, */
+    while (bit > v) bit >>= 2;                                                                      /* rounded to hundredths as */
+    while (bit) { if (v >= x+bit) { v -= x+bit; x = (x>>1)+bit; } else x >>= 1; bit >>= 2; }       /* the host's %.2f does */
+    return (long)((x+5)/10);
+}
+#endif
 
 /* U6WW single global palette: quantise the whole 2048-tile set (usage-weighted, transparent 255
  * excluded) to the scene-neutral optimised 16. Fills pal_lvl[48] + lut[256]; returns weighted RMS. */
@@ -1220,7 +1250,7 @@ static void terrain_count(const uint8_t tile[256])
     g_terr[255] = 0;
 }
 
-static double build_lowcolor(const uint8_t *palb,
+static rms_t build_lowcolor(const uint8_t *palb,
                              uint8_t pal_lvl[48], uint8_t pal_lvl4[48], uint8_t lut[256])
 {
     static long freq[256]; for (int i=0;i<256;i++) freq[i]=g_terr[i];
@@ -1233,11 +1263,11 @@ static double build_lowcolor(const uint8_t *palb,
     CCol snap[16]; quantize_colors(col,ncol,palb,pal_lvl,pal_lvl4,lut,snap,16-ST_CYC_SLOTS);
     reserve_cycle(pal_lvl, lut, palb,ST_CYC_SLOTS,ST_CYC_LO,ST_CYC_LEN,7);       /* fire -> slots 13..15, 3-bit + LUT */
     if(pal_lvl4) reserve_cycle(pal_lvl4,NULL,palb,ST_CYC_SLOTS,ST_CYC_LO,ST_CYC_LEN,15); /* STE 4-bit fire slots (LUT shared) */
-    double rms=quant_rms(freq,palb,lut,snap);
+    rms_t rms=quant_rms(freq,palb,lut,snap);
     long wsum=0; for (int i=0;i<256;i++) wsum+=freq[i];
-    printf("lowcolor (U6WW): optimised %d-colour ST palette from %d used colours, %ld px; weighted RMS %.2f "
+    printf("lowcolor (U6WW): optimised %d-colour ST palette from %d used colours, %ld px; weighted RMS " RMS_F " "
            "(+%d slots reserved for fire cycling 224-231)\n",
-           16-ST_CYC_SLOTS, ncol, wsum, rms, ST_CYC_SLOTS);
+           16-ST_CYC_SLOTS, ncol, wsum, RMS_A(rms), ST_CYC_SLOTS);
     for (int i=0;i<16;i++)
         printf("   pal[%2d] rgb3(%d,%d,%d) ~rgb6(%2d,%2d,%2d)\n", i,
                pal_lvl[i*3],pal_lvl[i*3+1],pal_lvl[i*3+2], pal_lvl[i*3]*9,pal_lvl[i*3+1]*9,pal_lvl[i*3+2]*9);
@@ -1259,8 +1289,9 @@ static void build_command_band(u6tileset_t *ts, const uint8_t *paper, const uint
     static CCol col[256]; int ncol=colors_from_freq(freq,palb,col);
     CCol snap[16]; quantize_colors(col,ncol,palb,pal_lvl,pal_lvl4,lut,snap,16);   /* command bar has no cycling ramp */
     long wsum=0; for (int i=0;i<256;i++) wsum+=freq[i];
-    printf("lowcolor (U6WX band1): command bar 16 from icons 400-409 + parchment, %d colours, %ld px; RMS %.2f\n",
-           ncol, wsum, quant_rms(freq,palb,lut,snap));
+    rms_t rms=quant_rms(freq,palb,lut,snap);
+    printf("lowcolor (U6WX band1): command bar 16 from icons 400-409 + parchment, %d colours, %ld px; RMS " RMS_F "\n",
+           ncol, wsum, RMS_A(rms));
 }
 
 #ifndef __MINT__
@@ -1306,8 +1337,9 @@ static void build_lowcolor32(const uint8_t *palb)
     static CCol col[256]; int ncol = colors_from_freq(freq, palb, col);
     CCol snap[E32_N]; quantize_colors32(col, ncol, palb, e32_pal, e32_lut, snap, E32_N-ST_CYC_SLOTS);
     reserve_cycle32(e32_pal, e32_lut, palb, ST_CYC_SLOTS, ST_CYC_LO, ST_CYC_LEN);
-    printf("lowcolor (ECS 32): game palette %d + %d fire slots, weighted RMS %.2f\n", E32_N-ST_CYC_SLOTS, ST_CYC_SLOTS,
-           quant_rms(freq, palb, e32_lut, snap));
+    rms_t rms = quant_rms(freq, palb, e32_lut, snap);
+    printf("lowcolor (ECS 32): game palette %d + %d fire slots, weighted RMS " RMS_F "\n", E32_N-ST_CYC_SLOTS, ST_CYC_SLOTS,
+           RMS_A(rms));
 }
 static void count_command_band32(u6tileset_t *ts, const uint8_t *paper, int icon_tiles)
 {
@@ -1355,8 +1387,9 @@ static int build_command_band32(const uint8_t *palb)
     const uint8_t *p8 = pal6to8(palb);
     for (int i = 0; i < 256; i++) e32_cb_lut[i] = e32_cross[i] && e32_lut[i] < ngen ? e32_lut[i]
                                                  : (uint8_t)q_nearest(fin, ngen, p8[i*3], p8[i*3+1], p8[i*3+2]);
-    printf("lowcolor (ECS 32): command bar %d of its own on band 0's 32 (%d slots change), RMS %.2f\n",
-           nbar, changed, quant_rms(e32_cb_freq, palb, e32_cb_lut, fin));
+    rms_t rms = quant_rms(e32_cb_freq, palb, e32_cb_lut, fin);
+    printf("lowcolor (ECS 32): command bar %d of its own on band 0's 32 (%d slots change), RMS " RMS_F "\n",
+           nbar, changed, RMS_A(rms));
     return changed;
 }
 static void write_ecs32(const char *pack_path, const uint8_t *palb)

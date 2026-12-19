@@ -17336,13 +17336,13 @@ static int first_start(void)
     if ((g==FR_U6 && !HAS_U6) || (g==FR_SE && !HAS_SE) || (g==FR_MD && !HAS_MD)){   /* before the long conversion */
         other_game(fr_game_name(g), g==FR_SE?"SAVAGE":g==FR_MD?"MARTIAN":"ULTIMA6"); return 1; }
 #endif
-    if (!fr_exists("CONVERT.TOS")) {
-        plat_con_puts("\r\n CONVERT.TOS is missing from this\r\n folder: it turns your DOS files\r\n"
+    if (!fr_exists(FR_CONVERT)) {
+        plat_con_puts("\r\n " FR_CONVERT " is missing from this\r\n folder: it turns your DOS files\r\n"
                " into the game's data. Copy it\r\n here from the game disk.\r\n\r\n Press a key.\r\n");
         plat_con_getc(); return 1; }
     long est = fr_estimate_s(g, fr_speed());
     plat_con_puts("\r\n "); plat_con_puts(fr_game_name(g)); plat_con_puts(": first start\r\n\r\n"
-           " Your DOS files must be converted\r\n for the Atari before the first game.\r\n"
+           " Your DOS files must be converted\r\n for the " FR_MACHINE " before the first game.\r\n"
            " This is done once and takes\r\n ");
     if (est < 45) plat_con_puts("under a minute");
     else { long m = (est + 30) / 60; char b[4]; int n = 0;   /* to the nearest minute */
@@ -17355,7 +17355,7 @@ static int first_start(void)
 
     char dir[128], cmd[160], self[160], tail[128];
     fr_cwd(dir, (int)sizeof dir);
-    strcpy(cmd, dir); strcat(cmd, "CONVERT.TOS");
+    strcpy(cmd, dir); strcat(cmd, FR_CONVERT);
     if (fr_appl_init() && fr_aes_global[1] == 1) {
         /* our own path, so the converter can start us again: what the shell launched (shel_read,
          * AES 120), made absolute against the current folder when the desktop gave just a name */
@@ -17367,13 +17367,13 @@ static int first_start(void)
         tail[0] = (char)n; memcpy(tail + 1, self, (size_t)n); tail[1 + n] = 0;
         fr_shel_write(0, cmd, tail);
         fr_appl_exit();
-        plat_con_puts("\r\n Starting CONVERT.TOS...\r\n");
+        plat_con_puts("\r\n Starting " FR_CONVERT "...\r\n");
         return 1;
     }
     if (fr_aes_global[0]) fr_appl_exit();       /* a multitasking AES: Pexec below, as with no AES */
     if (plat_mem_largest() < 1200L * 1024L) {
-        plat_con_puts("\r\n Not enough memory to convert from\r\n here. Run CONVERT.TOS from the\r\n"
-               " desktop, then start the game.\r\n\r\n Press a key.\r\n");
+        plat_con_puts("\r\n Not enough memory to convert from\r\n here. Run " FR_CONVERT " from the\r\n"
+               " " FR_DESKTOP ", then start the game.\r\n\r\n Press a key.\r\n");
         plat_con_getc(); return 1; }
     strcpy(tail, "\002-c");
     plat_exec(cmd, tail);

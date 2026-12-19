@@ -1,4 +1,4 @@
-u6e - Ultima VI for the Atari ST, TT and Falcon
+u6e - Ultima VI for the Atari ST, TT and Falcon, and the Amiga
 Version @VER@ - TEST RELEASE
 
 A new engine for Ultima VI: The False Prophet, playable from the intro
@@ -28,6 +28,25 @@ INSTALL
      on an ST, 1 to 2 minutes on a TT or Falcon (Savage Empire and
      Martian Dreams: 2 to 3 minutes on an ST, under half a minute on a
      TT or Falcon). It then starts the game.
+
+AMIGA
+  Needs a 68020 or better (an A500, A600 or A2000 needs an accelerator)
+  and fast RAM. Each game folder of this package also holds U6E (the
+  game) and CONVERT, with their Workbench icons.
+  1. Make a drawer with about 15 MB free and copy every file from your
+     DOS ULTIMA6 folder into it.
+  2. Copy U6E, CONVERT and their .info files into it, from the ULTIMA6
+     folder of this package (SAVAGE and MARTIAN for the other games).
+  3. Double-click U6E. The first time, it offers to convert your files:
+     about 2 minutes on an A1200 with fast RAM (Savage Empire and
+     Martian Dreams: about 1 minute). It then starts the game.
+  The picture: AGA (A1200, A4000) shows the 256 colours. OCS and ECS
+  show 32 colours in play and 16 in the cutscenes. A graphics card
+  (tested with Picasso96) shows the 256 colours and is used on its
+  own on an OCS or ECS machine; an empty file RTG.REQ beside the game
+  puts an AGA machine on its card, NATIVE.REQ keeps any machine on the
+  chipset. Paula plays the songs and effects, MIDI goes out of the
+  serial port, and F9 cycles the sources as on the Atari.
 
 PLAY
   Arrow keys walk. The first letter of a command starts it:
@@ -89,6 +108,8 @@ KNOWN LIMITS
     MiNT with XaAES and MagiC 6.2, and by a player on a Mega STe and
     a STacy.
     Real-machine reports are very welcome.
+  - The Amiga version is new and has been tested only in the Amiberry
+    emulator, on Kickstart 3.2 with 8 MB of fast RAM.
   - On a plain ST or STE, combat pauses briefly after each blow while the
     map is redrawn.
   - A TT with 4 MB and no TT-RAM draws on one screen to save

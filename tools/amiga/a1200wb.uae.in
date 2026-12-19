@@ -1,0 +1,17 @@
+config_description=u6e test machine: A1200 (68EC020, AGA) + 8 MB fast RAM, booting Workbench 3.2 from SYS: (the game folder is DH0:)
+kickstart_rom_file=@KICK@
+cpu_type=68ec020
+cpu_model=68020
+chipset=aga
+chipset_compatible=A1200
+chipmem_size=4
+fastmem_size=8
+cpu_speed=real
+cycle_exact=false
+filesystem2=rw,DH0:U6E:@MOUNT@,-128
+filesystem2=ro,DH1:System:@SYS@,1
+show_gui=no
+sound_output=exact
+gfx_width=720
+gfx_height=568
+gfx_fullscreen_amiga=false

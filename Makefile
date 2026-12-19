@@ -917,7 +917,7 @@ define AMIGA_BUILD
 	$(AMIGA_CC) -m68020 -msoft-float -noixemul -s -o $(1) $(BUILD)/$(3)/*.o
 	@echo "built $(1) (Amiga, 68020)"
 endef
-$(BUILD)/amiga/U6E: $(AMIGA_SRC) $(wildcard platform/amiga/*.h)
+$(BUILD)/amiga/U6E: $(AMIGA_SRC) $(wildcard platform/amiga/*.h) platform/firstrun.h
 	$(call AMIGA_BUILD,$@,$(AMIGA_SRC),obj_amiga)
 game-amiga: $(BUILD)/amiga/U6E
 .PHONY: game-amiga
@@ -959,6 +959,22 @@ $(BUILD)/CONVERT.TOS: $(CONVERT_SRC) $(foreach t,$(CONVERT_TOOLS),tools/$(t).c) 
 	  echo "CONVERT.TOS: $$b bytes of static buffers, over 256 KB: make the big statics heap blocks (first_boot_convert.md 2b)"; \
 	  rm -f $@; exit 1; fi
 convert: $(BUILD)/CONVERT.TOS
+
+# The Amiga's converter (CONVERT, docs/design/amiga_port.md step 6): the same tools and convert.c with
+# U6E_AMIGA; tools/cv_amiga.h is forced into every file so the tools' "./NAME" paths reach AmigaDOS as
+# "NAME". 68020 like the Amiga game. Built with __MINT__ unset, so mkworld also writes the ECS's 32 colours.
+AMIGA_CV_FLAGS := -m68020 -msoft-float -noixemul -std=gnu11 -O2 -Wall -Wno-format $(WSTYLE) -DU6E_AMIGA -include tools/cv_amiga.h \
+                  -Iplatform -Idataformats -Itools -Iengine
+$(BUILD)/amiga/CONVERT: $(CONVERT_SRC) tools/cv_amiga.c tools/cv_amiga.h $(foreach t,$(CONVERT_TOOLS),tools/$(t).c) platform/firstrun.h tools/cvhook.h
+	@mkdir -p $(BUILD)/obj_amiga_cv $(BUILD)/amiga
+	@for t in $(CONVERT_TOOLS); do $(AMIGA_CC) $(AMIGA_CV_FLAGS) -Dmain=$${t}_main -c tools/$$t.c -o $(BUILD)/obj_amiga_cv/$$t.o || exit 1; done
+	@for s in $(CONVERT_SRC) tools/cv_amiga.c; do o=$(BUILD)/obj_amiga_cv/`echo $$s | tr / _`.o; \
+	  $(AMIGA_CC) $(AMIGA_CV_FLAGS) -c $$s -o $$o || exit 1; done
+	$(AMIGA_CC) -m68020 -msoft-float -noixemul -o $@.dbg $(BUILD)/obj_amiga_cv/*.o
+	$(AMIGA_TC)/m68k-amigaos-strip -o $@ $@.dbg
+	@chmod 755 $@   # strip -o drops the x bit, and a host folder mounted on the Amiga gives it no 'e' bit without it
+convert-amiga: $(BUILD)/amiga/CONVERT
+.PHONY: convert-amiga
 
 # ---- TT single-backend build: the 256-colour TT backend (rdr_tt.c, 8-plane c2p) alone (the unified
 # game.prg also covers the TT). Same data + memory policy as every target: U6.PAK core + the U6FE.PAK
@@ -1536,17 +1552,17 @@ st-disks-st:
 st-disks-tt:
 	scripts/make-st-disks.sh --target tt $(STDISK_ARGS)
 
-# the player's zip: programs + CONVERT.TOS, no game data (needs no refdata to build)
+# the player's zip: programs + CONVERT.TOS, and the Amiga's U6E + CONVERT with icons; no game data (needs no refdata to build)
 .PHONY: release
 # The programs are built apart, in $(BUILD)/rel, with U6E_RELEASE: no test hooks (about 250 KB less
 # code; a 4 MB ST needs it). make check keeps using the ordinary builds; the bot uses bot-prg below.
 # Each game gets its own programs (U6E_GAME: only that game's code, memory_streaming.md "the diet, step 2"),
 # in $(BUILD)/rel/{u6,se,md}; the zip has a folder per game.
 release:
-	$(MAKE) BUILD=$(BUILD)/rel U6E_RELEASE=1 convert
-	$(MAKE) BUILD=$(BUILD)/rel/u6 U6E_RELEASE=1 U6E_GAME=U6 game game-st game-vcard
-	$(MAKE) BUILD=$(BUILD)/rel/se U6E_RELEASE=1 U6E_GAME=SE game game-st game-vcard
-	$(MAKE) BUILD=$(BUILD)/rel/md U6E_RELEASE=1 U6E_GAME=MD game game-st game-vcard
+	$(MAKE) BUILD=$(BUILD)/rel U6E_RELEASE=1 convert convert-amiga
+	$(MAKE) BUILD=$(BUILD)/rel/u6 U6E_RELEASE=1 U6E_GAME=U6 game game-st game-vcard game-amiga
+	$(MAKE) BUILD=$(BUILD)/rel/se U6E_RELEASE=1 U6E_GAME=SE game game-st game-vcard game-amiga
+	$(MAKE) BUILD=$(BUILD)/rel/md U6E_RELEASE=1 U6E_GAME=MD game game-st game-vcard game-amiga
 	PRG_BUILD=$(BUILD)/rel BUILD=$(BUILD) scripts/make-release.sh $(RELEASE_VERSION)
 
 # The bot's program (tools/bot: smoke.sh, se.py), $(BUILD)/bot/gamef.prg: the release Falcon build plus the

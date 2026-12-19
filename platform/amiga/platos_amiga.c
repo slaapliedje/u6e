@@ -39,6 +39,12 @@ struct Device  *TimerBase;
 volatile ULONG  g_amiga_vbl;
 ULONG           g_amiga_eclock_hz = 709379;
 
+/* Started from Workbench, libnix's startup opens this console for the program's text: the first-start notice and
+ * the converter's screen when the game runs CONVERT (it shares the console). Its default (the whole screen's width,
+ * a few lines, WAIT) cut the converter's lines off and stayed open after the game. 180 lines fit a 200-line NTSC
+ * Workbench; AUTO opens it only when something is written, CLOSE lets the player shut it. */
+char const *__stdiowin = "CON:0/12/360/180/u6e/AUTO/CLOSE";
+
 /* ---- the VERTB server ---- */
 static void (* volatile s_hooks[4])(void);
 static struct Interrupt s_vbl;
@@ -131,7 +137,9 @@ long plat_mem_largest(void)       { return (long)AvailMem(MEMF_ANY | MEMF_LARGES
 long plat_exec(const char *cmd, const char *tail)
 {
     char line[256]; int n = 0;
+    line[n++] = '"';                                     /* quoted: a folder name may hold spaces */
     for (int i = 0; cmd[i] && n < 200; i++) line[n++] = cmd[i] == '\\' ? '/' : cmd[i];
+    line[n++] = '"';
     if (tail && tail[0]) {
         line[n++] = ' ';
         for (int i = 0; i < (unsigned char)tail[0] && tail[1 + i] && n < (int)sizeof line - 1; i++) line[n++] = tail[1 + i];
