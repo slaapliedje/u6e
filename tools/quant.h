@@ -83,8 +83,10 @@ static int q_mean(int64_t sum, long w)
 }
 
 /* the split score of box col[lo..hi): its longest axis (0=r 1=g 2=b), that axis's lowest and highest
- * value, and range * total weight; or -1 for a box of one colour (never split) */
-static long q_box_score(const CCol *col, int lo, int hi, int *axis_out, int *mn_out, int *mx_out)
+ * value, and range * total weight; or -1 for a box of one colour (never split). 64 bits: range * weight
+ * passes 2^31 on a heavily weighted screen (Martian Dreams' story scene 4: 255 x 22.6 million), and a
+ * 32-bit long went negative there on the 68000, so no box was split and the screen got one colour. */
+static int64_t q_box_score(const CCol *col, int lo, int hi, int *axis_out, int *mn_out, int *mx_out)
 {
     *axis_out = 0; *mn_out = 0; *mx_out = 255;
     if (hi - lo < 2) return -1;
@@ -103,18 +105,18 @@ static long q_box_score(const CCol *col, int lo, int hi, int *axis_out, int *mn_
     if(dg>rng){rng=dg;axis=1;} if(db>rng){rng=db;axis=2;}
     *axis_out = axis;
     *mn_out = axis == 0 ? rmn : axis == 1 ? gmn : bmn; *mx_out = *mn_out + rng;
-    return (long)q_mul8(rng, wsum);                             /* biggest weighted spread */
+    return q_mul8(rng, wsum);                                   /* biggest weighted spread */
 }
 
 /* median-cut col[0..ncol) into K weighted boxes; write K centroid colours to pal. Returns box count.
  * Each box's score is worked out once, when the box is made: a split leaves the others alone. */
 static int q_median_cut(CCol *col, int ncol, int K, CCol *pal)
 {
-    typedef struct { int lo, hi, axis, mn, mx; long score; } Box;
+    typedef struct { int lo, hi, axis, mn, mx; int64_t score; } Box;
     Box box[64]; int nb = 1; box[0].lo = 0; box[0].hi = ncol;
     box[0].score = q_box_score(col, 0, ncol, &box[0].axis, &box[0].mn, &box[0].mx);
     while (nb < K) {
-        int best = -1; long bestscore = -1;
+        int best = -1; int64_t bestscore = -1;
         for (int i = 0; i < nb; i++)
             if (box[i].score > bestscore) { bestscore = box[i].score; best = i; }
         if (best < 0) break;

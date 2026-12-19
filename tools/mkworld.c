@@ -1419,7 +1419,7 @@ static void build_lc_freq(const uint8_t *pal6, const long *freq, int ramp_lo, in
         col[ncol].r=RGB6TO8(pal6[i*3]); col[ncol].g=RGB6TO8(pal6[i*3+1]); col[ncol].b=RGB6TO8(pal6[i*3+2]);
         { int mx=col[ncol].r, mn=col[ncol].r;      /* saturation weight: x1 + (max-min)/max */
           if(col[ncol].g>mx) mx=col[ncol].g; if(col[ncol].b>mx) mx=col[ncol].b; if(col[ncol].g<mn) mn=col[ncol].g; if(col[ncol].b<mn) mn=col[ncol].b;
-          col[ncol].w = freq[i] + (mx ? freq[i]*(mx-mn)/mx : 0); }
+          col[ncol].w = freq[i] + (mx ? (long)((int64_t)freq[i]*(mx-mn)/mx) : 0); }   /* (64 bits: q_box_score) */
         ncol++; }
     CCol pal[16]; int np = ncol ? q_median_cut(col,ncol,16-nr,pal) : 0;
     q_snap_pal(pal,np,3);

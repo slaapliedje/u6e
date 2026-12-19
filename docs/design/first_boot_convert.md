@@ -10,7 +10,7 @@ the Atari builds everything it needs on the first start. No Linux PC step.
 > - References   : distribution.md, memory_streaming.md, intro_sequence.md §1b.
 > - Confidence   : built and tested in Hatari (§3), with measured 68000 times (§2a): the converter runs in Hatari on a stock
 >   TT, Falcon and ST and its packs are byte-identical to the host build.
-> - Last updated : 2026-11-02
+> - Last updated : 2026-12-18 (the 68000 median-cut overflow, §3)
 
 ## 1. What the PC builds today
 
@@ -304,6 +304,18 @@ Not tested: MagiC's VDI path at 256 colours or more, and MagiC 6.3.
 U6.PAK and U6FE.PAK were `cmp`-identical to the reference every time. CONVERT.TOS alone on the
 4 MB ST converted Savage Empire in 37 s and Martian Dreams in 41 s (TT 4 s and 5 s, Falcon 9 s and
 10 s), their packs identical to the earlier build (the saves differ only in the timestamp).
+
+2026-12-18: Martian Dreams' pack from CONVERT.TOS was **not** identical to the host's (the earlier MD runs
+above were compared with the previous build, not the host). One 304-byte item differed: the ST 16 of the
+story's scene 4 (CSFE group 7, item 8) came out as one colour, every pixel mapped to 0. Its histogram is
+the heaviest of all (11.3 million, 3x any other screen but one), and `q_box_score` (tools/quant.h)
+returned range x weight as a `long`: 255 x 22.6 million is past 2^31, so on the 68000 every box's score
+went negative, none was ever split, and the median cut stopped at one box. On the host `long` is 64-bit.
+The score is now `int64_t` (and the saturation weight's product in `build_lc_freq` too); the host packs
+of all three games are unchanged, and CONVERT.TOS's MD pack is now identical to the host's (U6's and
+SE's were and still are). v0.9.5-beta, the first release with Martian Dreams, has the bug: on an ST or
+STE scene 4 of the story shows in one colour (the TT and Falcon don't use these 16). The Amiga build of
+the converter (CONVERT, docs/design/amiga_port.md step 6) found it.
 
 Where the 185 s go on the ST (U6): portrait palettes 63 s (the per-portrait quantiser), the 18
 front-end sections 72 s between them, the indoor map 19 s, tiles 13 s, the world tables 8 s and the
