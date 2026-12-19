@@ -124,12 +124,31 @@ void plat_timer_stop(void)
     g_timer_cb = 0;
 }
 
+/* The 200 Hz count is E clocks * 200 / f. A 64-bit division is a long libgcc routine on a 68000 (a 68020 has
+ * DIVU.L), and the game reads the clock often, so the count runs from a base that moves on in whole seconds:
+ * what is left is under a second of E clocks (< 2^20), and rest * 200 / f is 32-bit work. The base changes under
+ * exec Disable (-120) / Enable (-126); a read that meets a change (its sequence number moved) does the sum the
+ * long way, as before. */
+static volatile ULONG s_seq;
+static ULONG s_base_hi, s_base_lo, s_base_ticks, s_base_f;
+
 uint32_t plat_ticks_200hz(void)
 {
     struct EClockVal ev;
     ULONG f = ReadEClock(&ev);
-    uint64_t e = ((uint64_t)ev.ev_hi << 32) | ev.ev_lo;
-    return f ? (uint32_t)(e * 200u / f) : 0;
+    if (!f) return 0;
+    ULONG q = s_seq, bh = s_base_hi, bl = s_base_lo, bt = s_base_ticks, bf = s_base_f;
+    ULONG dl = ev.ev_lo - bl, dh = ev.ev_hi - bh - (ev.ev_lo < bl ? 1u : 0u);
+    if (q == s_seq && bf == f && dh == 0 && dl < f) return bt + dl * 200u / f;
+    uint64_t e = ((uint64_t)ev.ev_hi << 32) | ev.ev_lo, sec = e / f;      /* first read, or a second has gone */
+    uint32_t ticks = (uint32_t)(sec * 200u) + (uint32_t)(e - sec * f) * 200u / f;
+    if (q == s_seq) {
+        uint64_t b = sec * f;
+        Disable();
+        s_seq = q + 1; s_base_hi = (ULONG)(b >> 32); s_base_lo = (ULONG)b; s_base_ticks = (ULONG)(sec * 200u); s_base_f = f;
+        Enable();
+    }
+    return ticks;
 }
 
 void plat_date(int *year, int *month, int *day, int *hour, int *minute)

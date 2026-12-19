@@ -904,7 +904,8 @@ AMIGA_TC     ?= $(HOME)/dev/toolchains/amigaos-gcc16/bin
 AMIGA_CPU    ?= -m68020                # -m68000 for a plain 68000 Amiga (A500, A600, A2000)
 AMIGA_CC     := $(AMIGA_TC)/m68k-amigaos-gcc
 AMIGA_SRC    := $(sort $(wildcard platform/amiga/*.c)) $(filter engine/% dataformats/%,$(GAME_SRC)) \
-                render/render.c render/rdr_aga.c render/rdr_ecs.c render/rdr_rtg.c render/gamedemo.c third_party/c2p-68k/src/c2p_amiga.c
+                render/render.c render/rdr_aga.c render/rdr_ecs.c render/c2p_ecs.s render/rdr_rtg.c render/gamedemo.c \
+                third_party/c2p-68k/src/c2p_amiga.c
 AMIGA_CFLAGS := $(AMIGA_CPU) -msoft-float -noixemul -std=gnu11 -O2 -Wall $(WSTYLE) -DU6E_AMIGA -DHAVE_RDR_AGA -DHAVE_RDR_ECS -DHAVE_RDR_RTG \
                 -Iplatform -Iplatform/amiga -Irender -Iengine -Idataformats -Ithird_party/c2p-68k/include
 # $(1)=output  $(2)=sources  $(3)=object subdir. The program's main is renamed u6e_main (platos_amiga.c's
@@ -916,7 +917,7 @@ define AMIGA_BUILD
 	  m=; case $$s in *gamedemo.c|*selftest.c) m=-Dmain=u6e_main;; esac; \
 	  $(AMIGA_CC) $(AMIGA_CFLAGS) $(REL_DEF) $$m -c $$s -o $$o || exit 1; done
 	$(AMIGA_CC) $(AMIGA_CPU) -msoft-float -noixemul -s -o $(1) $(BUILD)/$(3)/*.o
-	@echo "built $(1) (Amiga, 68020)"
+	@echo "built $(1) (Amiga, $(patsubst -m%,%,$(strip $(AMIGA_CPU))))"
 endef
 $(BUILD)/amiga/U6E: $(AMIGA_SRC) $(wildcard platform/amiga/*.h) platform/firstrun.h
 	$(call AMIGA_BUILD,$@,$(AMIGA_SRC),obj_amiga)

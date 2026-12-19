@@ -800,6 +800,16 @@ static const uint8_t *g_convpal4;           /* nconvpal x 48, STE 4-bit (into th
 #else
 #define LC_SCREEN() (rdr_active_backend()==0)
 #endif
+/* the planar map (native-planar-st.md): the ST's shifter, or a 68000 Amiga's OCS/ECS display (in 16 colours there; a
+ * faster Amiga keeps the chunky path and the converter's 32 colours) */
+#if defined(HAVE_RDR_ST) || defined(HAVE_RDR_ECS)
+#define HAVE_RDR_PLANAR 1
+#endif
+#ifdef HAVE_RDR_ECS
+#define PLANAR_SCREEN() (rdr_active_backend()==5 && rdr_ecs_planar())
+#else
+#define PLANAR_SCREEN() (rdr_active_backend()==0)
+#endif
 /* front-end base 16+LUT (the game palette carried in the U6FE.PAK header) — restored between cutscene
  * scenes on ST. Points into the static header copy (g_fe_hdr), so it stays valid. */
 static const uint8_t *g_fe_base_lc;
@@ -4541,7 +4551,7 @@ static inline int smooth_lp(int X,int Y,const uint8_t*light){
  * incremental static layer is c2p'd per dirty cell. g_pd_valid gates the incremental path (0 => the
  * planar static must be fully rebuilt before shifting). All under HAVE_RDR_ST (ST backend linked). */
 static int se_window_taken(void){ return !IS_U6 && (g_talking||g_se_dream_a>0||g_md_dream_a>0||g_scene); }   /* SE's or MD's talk, dream or scene holds the map window (rules/se_screen.md §5) */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
 static int g_planar_allow = 1;          /* master enable (the bench clears it for the chunky baseline) */
 static int g_native_planar = 0;         /* planar compose active THIS frame (recomputed in compose_map) */
 static int g_planar_static = 0;         /* Phase 4c: STATIC compose targets g_pdimmed (planar-dimmed-direct) */
@@ -4609,7 +4619,7 @@ static void draw_cell_outline(uint8_t*tmp,int T,int cvx,int cvy,int tile)
         return; }
     if(g_predim){ int cc=cvy*VT+cvx; Lc=g_predim_vis[cc]?g_predim_light[cc]:0; }
     { uint8_t v=g_predim?g_darklut[Lc>>4][col]:(uint8_t)col; for(int k=0;k<256;k++) ol[k]=s[k]?TILE_TRANSPARENT:v; }
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     if(g_predim && g_native_planar){ int32_t pk=0x20000000|((int32_t)col<<17)|((int32_t)tile<<4)|(Lc>>4);   /* (apart from dim_tile's and dim_tile_d's keys) */
         if(g_planar_static) rdr_pstatic_blit(pk,ol,cvx,cvy);
         else if(!g_pd_dyngate || g_pd_dyngate[cvy*VT+cvx]) rdr_pdyn_cell(pk,ol,cvx,cvy); }
@@ -4638,7 +4648,7 @@ static void draw_cell(uint8_t*tmp,int T,int cvx,int cvy,int tile,int pass)
     if(g_predim){ int cc=cvy*VT+cvx;                       /* dim-at-draw: pre-dimmed variant for this cell */
         int Lc=g_predim_vis[cc]?g_predim_light[cc]:0;      /* full 0..255 cell light */
         src = g_dim_dither ? dim_tile_d(tile,Lc) : dim_tile(tile,Lc>>4);
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
         if(g_native_planar){                               /* blit this dimmed cell planar (masked) */
             int32_t pk = g_dim_dither ? (0x40000000|((int32_t)tile<<6)|(Lc>>2))   /* == dim_tile_d key */
                                       : (((int32_t)tile<<4)|(Lc>>4));             /* == dim_tile key   */
@@ -4753,7 +4763,7 @@ static const uint8_t *dim_tile_d(int tile, int Lc){
     }
     return g_dimcache[slot];
 }
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
 /* BASE-tile pre-dim variant for the native-planar STATIC compose (Phase 4c): like dim_tile/dim_tile_d
  * but maps transparent (255) -> 0 BEFORE the darklut, exactly as fill_tiles does, so the result is
  * OPAQUE (no 255) and forms the static layer's foundation. Matches dim_cell_into for base pixels, so
@@ -5004,7 +5014,7 @@ static uint32_t fg_index_selftest(int32_t left,int32_t top){
     int sv_pd=g_predim;
     const uint8_t *sv_og=g_pd_objgate;
     int c0=g_clip_x0,c1=g_clip_x1,c2=g_clip_y0,c3=g_clip_y1;
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     int sv_np=g_native_planar, sv_cd=g_chunky_dyn, sv_ps=g_planar_static;
     g_native_planar=0; g_chunky_dyn=1; g_planar_static=0;   /* force the chunky path (non-ST is chunky-only already) */
 #endif
@@ -5013,7 +5023,7 @@ static uint32_t fg_index_selftest(int32_t left,int32_t top){
     for(int i=0;i<TMP_T*TMP_T;i++){ A[i]=0; B[i]=0; }
     g_fg_use_full=1; draw_view_objects(A,TMP_T,left,top,1);   /* reference: full g_obkt scan */
     g_fg_use_full=0; draw_view_objects(B,TMP_T,left,top,1);   /* candidate: sparse g_fgbkt   */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     g_native_planar=sv_np; g_chunky_dyn=sv_cd; g_planar_static=sv_ps;
 #endif
     g_predim=sv_pd; g_pd_objgate=sv_og;
@@ -5027,7 +5037,7 @@ static uint32_t fg_index_selftest(int32_t left,int32_t top){
 static void fill_tiles(const world_t*w,int32_t left,int32_t top,int cx0,int cy0,int cx1,int cy1){
     for(int vy=cy0;vy<cy1;vy++)for(int vx=cx0;vx<cx1;vx++){
         int tile=anim_tile(world_tile(w,left+vx,top+vy));
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
         if(g_planar_static){                                       /* 4c: base -> g_pdimmed (planar dimmed, opaque) */
             int cc=vy*VT+vx; int Lc=g_predim_vis[cc]?g_predim_light[cc]:0;
             const uint8_t*bs=dim_tile_base(tile,Lc,g_dim_dither);
@@ -5053,7 +5063,7 @@ static uint8_t g_pd_dirty[VT*VT];       /* incremental: 1 = cell's base was re-b
 static uint8_t g_pd_anim[VT*VT];        /* idle recompose: 1 = cell's STATIC content (base tile or a lower object) is frame-animated */
 static int     g_pd_anim_valid;         /* g_pd_anim is current for THIS view (idle frames reuse it; cleared on scroll/rebuild) */
 static int     g_pd_has_anim;           /* any cell in g_pd_anim set -> keep g_view_has_anim armed while idle */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
 /* Persistent g_ptmp + native-planar idle (ST only). g_pd_light is the planar path's own last-light tracker
  * (the chunky path uses g_dm_light); the rest is the dynamic-dirty patch mask + the arm flag. */
 static uint8_t g_pd_light[VT*VT];
@@ -5088,7 +5098,7 @@ static void mark_anim_cells(const world_t*w,int32_t left,int32_t top){
         }
         if(bx==bx1)break; } if(by==by1)break; }
 }
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
 /* Persistent g_ptmp (idle): mark cells covered by an animated DYNAMIC element. The animated OBJECT
  * footprints (lower AND foreground) are ALREADY in g_pd_dirty (via mark_anim_cells over g_obkt), so this
  * only adds the dynamic elements NOT in g_obkt — actors, the avatar, and fields — whose drawn pixels cycle
@@ -5303,7 +5313,7 @@ uint32_t g_ph1_actors, g_ph1_fg, g_ph1_nact;   /* ph1 split + in-view actor-draw
 #define SUB_T() ((void)0)
 #define SUB_ADD(acc) ((void)0)
 #endif
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
 /* The static layer's fingerprint: everything build_static draws from in the view, bar the light (which the
  * incremental path compares per cell). Objects in the view's buckets in draw order (index, place, tile,
  * kind, count), the animation step, the view and the level. A combat turn recomposes after every actor's
@@ -5343,7 +5353,7 @@ static void predim_compose_static(const world_t*w,const uint8_t*light,int dither
 #ifdef BENCH
     uint32_t subt;
 #endif
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     /* PLANAR-DIRECT static -> g_pdimmed (Phase 4c): compose the dimmed static straight from planar tiles,
      * NO chunky dim, NO c2p. Own dirty tracker g_pd_light so it never interferes with the chunky verify. */
     if(g_native_planar){
@@ -5558,7 +5568,7 @@ static uint32_t chunky_idle_selftest(const world_t*w){
     static uint8_t snap[TMP_T*TMP_T], plight[VT*VT], pvis[VT*VT];
     uint32_t diff=0;
     int sv_ls=g_light_style, sv_ia=g_idle_allow; uint32_t sv_ctr=g_anim_ctr;
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     int sv_np=g_native_planar; g_native_planar=0;      /* force the chunky path (the ST bench is planar by default) */
 #endif
     g_light_style=LSTY_PREDIM_DITHER;
@@ -5574,7 +5584,7 @@ static uint32_t chunky_idle_selftest(const world_t*w){
         for(int i=0;i<TMP_T*TMP_T;i++) if(snap[i]!=g_dimmed_map[i]) diff++;
     }
     g_light_style=sv_ls; g_idle_allow=sv_ia; g_anim_ctr=sv_ctr;
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     g_native_planar=sv_np;
 #endif
     g_tmp_valid=0; g_dm_valid=0; g_pd_anim_valid=0;    /* leave caches invalid for the caller's next compose */
@@ -5594,7 +5604,7 @@ static int g_xh_cell=-1;
 /* the hit flash's cell as the last compose had it before the flash went on (ST planar map): fx_clear
  * puts those 16x16 pixels back instead of recomposing the view. g_fxs_ok: saved and nothing drawn over the
  * flash afterwards (crosshair, moongate ghost, roof, the border's fray at the view's edge). */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
 static uint16_t g_fxs[64];
 #endif
 static int g_fxs_vx=-1, g_fxs_vy=-1, g_fxs_ok;
@@ -5617,11 +5627,11 @@ static void compose_map(const world_t*w)
     int predim = (g_light_style==LSTY_PREDIM || g_light_style==LSTY_PREDIM_DITHER || g_light_style==LSTY_SMOOTH_PREDIM);
     g_dim_dither = (g_light_style==LSTY_PREDIM_DITHER);
     g_dim_smooth = (g_light_style==LSTY_SMOOTH_PREDIM);   /* SMOOTH-PREDIM: per-pixel bilinear baked into the cached static */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     /* Native-planar enable (recomputed each frame): master switch + PREDIM + ST backend + single-LUT
      * (a band raster gives each row its own LUT, which pre-converted planar tiles can't honour). On the
      * off->on edge or after a palette (LUT) change, force a planar-static rebuild. */
-    { int elig = g_planar_allow && predim && !g_dim_smooth && rdr_active_backend()==0 && rdr_native_planar_ok()
+    { int elig = g_planar_allow && predim && !g_dim_smooth && PLANAR_SCREEN() && rdr_native_planar_ok()
                && !se_window_taken();   /* SMOOTH-PREDIM is per-pixel -> chunky only; SE's talk, dream and scenes are drawn in g_back's map window */
       if(elig){ if(!g_native_planar){ g_pd_valid=0; rdr_pcursor_invalidate(); } /* enabled -> rebuild + drop stale cursor save-under */
                 if(rdr_planar_take_dirty()) g_pd_valid=0;   /* LUT changed (new scene) -> rebuild       */
@@ -5684,7 +5694,7 @@ static void compose_map(const world_t*w)
         if(g_dim_smooth) smooth_compose_static(w,plight,pvis);   /* SMOOTH-PREDIM: per-pixel bilinear cached static */
         else             predim_compose_static(w,plight,g_dim_dither);
         SUB_T(); if(g_chunky_dyn) memcpy(tmp,g_dimmed_map,sizeof tmp); SUB_ADD(g_ph0_copy);   /* dimmed static -> compose buffer (skipped when planar-only) */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
         /* planar g_ptmp = static layer. IDLE (persistent g_ptmp): g_ptmp already holds last frame's whole
          * composite; instead of the full g_pdimmed->g_ptmp copy + a full ph1 redraw, restore ONLY the
          * dynamic-dirty cells (D = static-changed g_pd_dirty | animated actor/avatar/field g_dyn_anim) and
@@ -5764,7 +5774,7 @@ static void compose_map(const world_t*w)
     g_fxs_ok=0; g_fxs_vx=g_fxs_vy=-1;
     if(g_fx_on){ int32_t fvx=((int32_t)g_fx_x-left)&(U6_SURFACE_TILES-1), fvy=((int32_t)g_fx_y-top)&(U6_SURFACE_TILES-1);
         if(fvx<VT&&fvy<VT){
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
             if(g_native_planar && !g_fx_extra && fvx>0&&fvy>0&&fvx<VT-1&&fvy<VT-1 && (!g_pd_dyngate||g_pd_dyngate[fvy*VT+fvx])){
                 rdr_pcell_save((int)fvx,(int)fvy,g_fxs); g_fxs_vx=(int)fvx; g_fxs_vy=(int)fvy; g_fxs_ok=1; }
 #endif
@@ -5804,13 +5814,13 @@ static void compose_map(const world_t*w)
                 for(int r=0;r<16;r++){uint8_t*d=tmp+(vy*16+r)*T+vx*16; const uint8_t*s=src+r*16;
                     for(int c=0;c<16;c++) if(s[c]!=TILE_TRANSPARENT) d[c]=s[c];}
             }
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
             if(g_native_planar && (!g_pd_dyngate || g_pd_dyngate[vy*VT+vx]))
                 rdr_pdyn_cell(0x20000000|di, src, vx, vy); /* roof cell -> g_ptmp (planar, undimmed; idle: dirty cells only) */
 #endif
         }
     }
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     /* the frayed border (draw_border_tiles' tiles 432-439), undimmed and last. draw_border_tiles puts its ring at
      * screen 16c, and the map's px 0..159 show at screen 8..167 (MAP_INSET), so each border tile covers map px
      * 16c-8..16c+7: half of a ring tile shows, over the map's edge. The planar map covers that half each frame
@@ -5854,7 +5864,7 @@ static void compose_map(const world_t*w)
     PH_BEGIN();
     if(se_window_taken()){ g_predim=0; PH_END(3); return; }   /* SE's talk text (and the dream's) holds the map window (rules/se_screen.md §5) */
     if(predim){                                     /* DIM-AT-DRAW: tmp is already dimmed + fully composited */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
         if(g_native_planar) rdr_pframe_end();       /* Blitter: drain this frame's queued dynamic tile blits into g_ptmp */
 #endif
 #if defined(BENCH) && defined(HAVE_RDR_ST)
@@ -5943,7 +5953,7 @@ static uint32_t smooth_predim_selftest(world_t*w){
     uint32_t diff=0;
     int sv_ls=g_light_style, sv_ia=g_idle_allow; uint32_t sv_ctr=g_anim_ctr;
     int basepx=(int)w->px, basepy=(int)w->py;
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     int sv_np=g_native_planar, sv_pa=g_planar_allow; g_planar_allow=0;   /* force chunky reference on ST */
 #endif
     for(int sc=0; sc<3; sc++){
@@ -5964,7 +5974,7 @@ static uint32_t smooth_predim_selftest(world_t*w){
             for(int x=g_mx0;x<g_mx1;x++) if(p[x]!=snap[y*span+x]) diff++; }
     }
     g_light_style=sv_ls; g_idle_allow=sv_ia; g_anim_ctr=sv_ctr; w->px=(uint16_t)basepx; w->py=(uint16_t)basepy;
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     g_native_planar=sv_np; g_planar_allow=sv_pa;
 #endif
     g_tmp_valid=0; g_dm_valid=0; g_pd_anim_valid=0;
@@ -10535,6 +10545,9 @@ static void cursor_erase(void)
 }
 static void cursor_draw(int lx,int ly)
 {
+#ifdef HAVE_RDR_ECS
+    if(rdr_active_backend()==5) rdr_pcursor_hide();   /* the planar map's pointer is a hardware sprite: off while g_back has one */
+#endif
     int ox=lx-g_chx, oy=ly-g_chy;
     if(ox<0)ox=0;
     if(oy<0)oy=0;
@@ -10552,7 +10565,7 @@ static int g_cur_onx=-1, g_cur_ony=-1;   /* where the cursor is currently shown 
 /* present a frame with the cursor on top, leaving the backbuffer cursor-free so
  * the next compose never has to reason about it. (Full present clears the old
  * cursor position automatically.) */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
 /* clamp the cursor's top-left (mouse pos minus hotspot) to the screen — mirrors cursor_draw. Only the
  * native-planar present paths use it. */
 static void cursor_pos(int lx,int ly,int*ox,int*oy)
@@ -10560,7 +10573,7 @@ static void cursor_pos(int lx,int ly,int*ox,int*oy)
   if(x+g_cw>LW)x=LW-g_cw; if(y+g_ch>LH)y=LH-g_ch; *ox=x; *oy=y; }
 #endif
 
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
 /* SE's top strip (sky, sun or moon, the eyes: draw_border_tiles) is in g_back over the map's top row of cells, which
  * the planar map does not show: a map present shows it only when it changed (a c2p of it costs ~40 ms on an 8 MHz ST) */
 static uint8_t g_se_strip[16*MAPSZ];
@@ -10574,7 +10587,7 @@ static void se_strip_present(void)
 static void present_frame(void)
 {
     KP(2);
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
   if(PLANAR_LIVE && !g_peer_on){                          /* panel from g_back, inner map from planar (the gem's view is drawn into g_back) */
       rdr_present_diff_pmap();                             /* c2p of what changed in g_back since the last present, not under the planar map, no Vsync
                                                               (the pointer comes off only where a write lands under it: rdr_st pcur_guard) */
@@ -10597,7 +10610,7 @@ static void compose_cursor(const world_t*w){ g_idle_allow=1; compose_map(w); g_i
 static void present_map(void)
 {
     KP(3);
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
   if(PLANAR_LIVE){                                        /* shifted planar copy of g_ptmp == c2p(map), 5.5x faster */
       rdr_ppresent();                                     /* redraw the map (the pointer comes off if it is over it) */
       if(IS_SE) se_strip_present();
@@ -10613,7 +10626,7 @@ static void present_map(void)
 static void present_panel_rect(int x,int y,int w,int h)
 {
     int x0=x&~15, w0=((x+w+15)&~15)-x0;
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     if(g_native_planar){ rdr_present_rect_doubled(x0,y,w0,h,LH);
         if(g_cw){ int ox,oy; cursor_pos(g_mx,g_my,&ox,&oy); rdr_pcursor_place(g_curpix,g_cw,g_ch,ox,oy); g_cur_onx=ox; g_cur_ony=oy; }
         return; }
@@ -10629,7 +10642,7 @@ static void present_panel_rect(int x,int y,int w,int h)
 static void present_cursor(void)
 {
     if(!g_cw) return;
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     if(PLANAR_LIVE){                                                 /* bare move: map unchanged, just move the cursor */
         int ox,oy; cursor_pos(g_mx,g_my,&ox,&oy); rdr_pcursor_place(g_curpix,g_cw,g_ch,ox,oy);
         g_cur_onx=ox; g_cur_ony=oy; return; }
@@ -10666,7 +10679,7 @@ static void dump_shot(void)
     for(int y=0;y<H;y++) plat_fwrite(f, ROW(y), W);             /* 320 bytes/row */
     plat_fclose(f);
     plat_con_puts("SHOT.DAT written (320x200 indexed + palette)\r\n");
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     /* CAVEAT: under native planar (ST + PREDIM) g_chunky_dyn=0 leaves g_back's inner map STALE — the
      * displayed map lives in the planar screen, not here. The pixel-perfect SHOT rig is Falcon-only
      * (native planar never activates there); for ST pixel dumps use SMOOTH lighting or the AVI capture. */
@@ -11131,11 +11144,11 @@ static void fx_show(const world_t*w,int x,int y,int tile,int vbls){
 /* Clearing it: on the ST's planar map the flash's cell gets back the pixels saved just before the flash was
  * drawn (g_fxs), which is all that changed; a whole recompose there cost 0.3-0.9 s a blow at 8 MHz. Elsewhere,
  * or when something was drawn over the flash, a full compose. */
-#if defined(KEYPROF) && defined(HAVE_RDR_ST)
+#if defined(KEYPROF) && defined(HAVE_RDR_PLANAR)
 static int g_fxverify, g_fxv_diff, g_fxv_n;   /* prof build, FXVERIFY.REQ: each restore checked against a full recompose */
 #endif
 static void fx_clear(const world_t*w){ KP(17); if(!g_fx_on) return; g_fx_on=0;
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     if(g_native_planar && g_fxs_ok){ rdr_pcell_restore(g_fxs_vx,g_fxs_vy,g_fxs); g_fxs_ok=0;
 #ifdef KEYPROF
         if(g_fxverify){ extern const uint8_t *rdr_ptmp_peek(int32_t*); int32_t nb; const uint8_t *pp=rdr_ptmp_peek(&nb);
@@ -11147,7 +11160,7 @@ static void fx_clear(const world_t*w){ KP(17); if(!g_fx_on) return; g_fx_on=0;
 #endif
     compose_map(w); present_map(); }
 /* the view changes pixel by pixel in a fixed shift-register order, over a few frames (moongates.md §5); to_black: to black */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
 static void present_map_cursor(void){ if(g_native_planar&&g_cw){ int ox,oy; cursor_pos(g_mx,g_my,&ox,&oy); rdr_pcursor_show(g_curpix,g_cw,g_ch,ox,oy); g_cur_onx=ox; g_cur_ony=oy; } }
 #endif
 static void view_dissolve(const world_t*w,int to_black);
@@ -11157,8 +11170,8 @@ static void view_dissolve(const world_t*w,int to_black)
     if(oldv) for(int y=0;y<S_;y++) memcpy(oldv+y*S_,ROW(MAPY+E_+y)+MAPX+E_,S_);
     compose_map(w);
     {   int at_once=!oldv||g_bot||g_look_test;                     /* no room for the copies: it just changes */
-#ifdef HAVE_RDR_ST
-        if(!at_once&&rdr_active_backend()==0&&rdr_pdissolve_begin()){ if(!to_black) present_map(); rdr_pcursor_hide(); rdr_pdissolve_end(to_black); present_map_cursor(); plat_chip_reset(mk_); return; }
+#ifdef HAVE_RDR_PLANAR
+        if(!at_once&&PLANAR_SCREEN()&&rdr_pdissolve_begin()){ if(!to_black) present_map(); rdr_pcursor_hide(); rdr_pdissolve_end(to_black); present_map_cursor(); plat_chip_reset(mk_); return; }
 #endif
         if(at_once){ present_map(); plat_chip_reset(mk_); return; } }
     for(int y=0;y<S_;y++){ if(to_black) memset(newv+y*S_,0,S_); else memcpy(newv+y*S_,ROW(MAPY+E_+y)+MAPX+E_,S_); memcpy(ROW(MAPY+E_+y)+MAPX+E_,oldv+y*S_,S_); }
@@ -16465,7 +16478,7 @@ static int g_tremor_dbg;
 static uint8_t g_quake_sv[(SE_MAPY1-SE_MAPY0+3)*(SE_MAPX1-SE_MAPX0+3)];
 static void se_tremor(int m,int n)
 {   enum{ X0=SE_MAPX0-1, Y0=SE_MAPY0-1, W=SE_MAPX1-SE_MAPX0+3, H=SE_MAPY1-SE_MAPY0+3 };
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     int pl=PLANAR_LIVE;                              /* the ST's planar map: shown moved, from the composite (its pixel
                                                       * past the window's edge is the map's, not the frame's, as here) */
 #else
@@ -16478,7 +16491,7 @@ static void se_tremor(int m,int n)
     for(int f=0;f<n;f++){
         if(IS_MD) md_sfx(0); else se_sfx(1);                 /* (MD's shake, 0xf289: its effect 0) */
         int rx=se_rand(8-m,8+m)-8, ry=se_rand(16-m,16+m)-16;
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
         if(pl){ rdr_ppresent_offset(rx,ry); if(g_cw){ int ox,oy; cursor_pos(g_mx,g_my,&ox,&oy); rdr_pcursor_place(g_curpix,g_cw,g_ch,ox,oy); g_cur_onx=ox; g_cur_ony=oy; } }
         else
 #endif
@@ -23640,7 +23653,7 @@ int main(int argc, char **argv)
     g_gl = IS_SE ? &gl_se : IS_MD ? &gl_md : &gl_u6;   /* the game layer (game_layer.md) */
 #endif
     if(!IS_U6){ g_mo=0; g_mx0=SE_MAPX0; g_mx1=SE_MAPX1+1; g_my0=SE_MAPY0; g_my1=SE_MAPY1+1; }   /* SE's and MD's map window (rules/se_screen.md §2, md_screen.md §2) */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
     rdr_planar_geom(g_mo,g_mx0,g_mx1,g_my0,g_my1);       /* the ST's planar map shows there too (native-planar-st.md §9) */
 #endif
     rules_select(IS_SE ? RULES_SE : IS_MD ? RULES_MD : RULES_U6);                    /* whose weapon, armour and creature tables (se_combat.md) */
@@ -24109,7 +24122,7 @@ int main(int argc, char **argv)
      * plain headless scene captures still render the game). "Journey Onward" returns
      * here and play begins. INTRO.REQ plays the cutscene directly (headless capture of
      * Phase 2 without navigating the menu). (shapes.md; Phase 1/2.) */
-#if defined(KEYPROF) && defined(HAVE_RDR_ST)
+#if defined(KEYPROF) && defined(HAVE_RDR_PLANAR)
     { int32_t vl_=0; if(TEST_REQ("FXVERIFY.REQ",&vl_)) g_fxverify=1; }   /* prof build: each cheap hit-flash clear checked against a full recompose (KPFX verify) */
 #endif
     apply_chargen();   /* if a character was created, it becomes the Avatar (name/stats) for play */
@@ -24871,10 +24884,10 @@ int main(int argc, char **argv)
             for(int id_=0;id_<SESFX_N;id_++){ se_sfx(id_); uint32_t t_=plat_ticks_200hz(); while(plat_ticks_200hz()-t_<300){ plat_dma_music_pump(); se_shadow_pump(); } }
             dbg_num("SESFX done=", 1); } }
     {   int32_t tl_=0; if(IS_SE && TEST_REQ("TREMOR.REQ",&tl_) && tl_>0){   /* test: the tremor's frames and bursts, and its roll at the trap door */
-#ifdef HAVE_RDR_ST
-            if(rdr_active_backend()==0){ g_light_style=LSTY_PREDIM; g_tmp_valid=0; }   /* (the ST's style, chosen later at boot: the planar map) */
+#ifdef HAVE_RDR_PLANAR
+            if(PLANAR_SCREEN()){ g_light_style=LSTY_PREDIM; g_tmp_valid=0; }   /* (the ST's style, chosen later at boot: the planar map) */
 #endif
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
             if(tl_>=3 && ((char*)TEST_REQ("TREMOR.REQ",&tl_))[0]=='h'){ char*q_=(char*)TEST_REQ("TREMOR.REQ",&tl_);   /* "h" dx dy (bytes, '0'+1+d): the view shown moved, held */
                 compose_map(&w); present_map(); dbg_num("TREMOR hold planar=",PLANAR_LIVE); if(PLANAR_LIVE) rdr_ppresent_offset(q_[1]-'1',q_[2]-'1'); for(;;) vsync_pump(); }
 #endif
@@ -29724,8 +29737,8 @@ int main(int argc, char **argv)
     { static int ls_done=0;
       if(!ls_done){ int32_t rl=0; char *rq=(char*)plat_load_file("LIGHTSTY.REQ",1,&rl);
           if(rq && rl>0 && rq[0]>='0' && rq[0]<='5'){ g_light_style=rq[0]-'0'; g_tmp_valid=0; }   /* '5' = SMOOTH-PREDIM */
-#ifdef HAVE_RDR_ST
-          else if(rdr_active_backend()==0){ g_light_style=LSTY_PREDIM; g_tmp_valid=0; }  /* ST-shifter default: PREDIM
+#ifdef HAVE_RDR_PLANAR
+          else if(PLANAR_SCREEN()){ g_light_style=LSTY_PREDIM; g_tmp_valid=0; }  /* ST-shifter default: PREDIM
                                           * (the low-colour lighting style + the native-planar present path). */
 #endif
           else { g_light_style=LSTY_SMOOTH_PREDIM; g_tmp_valid=0; }  /* TT/Falcon default: SMOOTH-PREDIM = per-pixel
@@ -29735,7 +29748,7 @@ int main(int argc, char **argv)
                                           * but ~4x faster idle (TT idle 114->26, Falcon 231->64 ms) — the best of both. Plain
                                           * SMOOTH ('0') is kept as the fidelity reference; PREDIM_DITHER ('4') is the low-colour
                                           * fast mode (visible dither); daytime (uniform light) is byte-identical across all. */
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
           { int32_t pl=0; char*pq=(char*)plat_load_file("PLANAR.REQ",1,&pl);   /* '0' = force chunky (A/B control) */
             if(pq && pl>0 && pq[0]=='0') g_planar_allow=0; }
 #endif
@@ -30191,7 +30204,7 @@ int main(int argc, char **argv)
             dbg_num("music backend (1=MIDI 2=DMA 3=PSG)=", music_active_backend());
             dbg_num("music from_cache=", plat_dma_music_cached()); } }
 
-#ifdef HAVE_RDR_ST
+#if defined(HAVE_RDR_ST) || defined(U6E_AMIGA)
     /* headless native-planar capture (2c): AUTOWALK.REQ (byte = step count) walks the avatar east that
      * many tiles through compose_map + present_map — the native-planar present when PREDIM+ST — so the
      * capture shows a WALKED frame produced by rdr_ppresent (not the boot full-present). Cursor forced
@@ -30251,7 +30264,7 @@ int main(int argc, char **argv)
 #ifdef KEYPROF
         uint32_t kp_it=plat_ticks_200hz(); for(int k_=0;k_<18;k_++) g_kp[k_]=0; int kp_key=0;
 #endif
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
         rdr_pcursor_auto(g_native_planar && g_cw && !g_peer_on, g_chx, g_chy);   /* the pointer follows the mouse at the VBL while a pass composes */
 #endif
         int mlx,mly,mbtn; read_mouse_logical(&mlx,&mly,&mbtn);
@@ -30652,7 +30665,7 @@ int main(int argc, char **argv)
             b[n++]=' '; b[n++]='c'; b[n++]='m'; b[n++]='='; b[n++]=(char)('0'+g_combat_mode); b[n++]=' '; b[n++]='r'; b[n++]='='; b[n++]=(char)('0'+(redraw!=0)); b[n++]='\r'; b[n++]='\n'; b[n]=0; plat_con_puts(b);
             if(g_kp_bbn){ dbg_num("  KPBB calls=",g_kp_bbn); g_kp_bbn=0; }
             if(g_kp[16]||g_kp[17]){ dbg_num("  KPFX show ms=",(int)g_kp[16]*5); dbg_num("  KPFX clear ms=",(int)g_kp[17]*5); }
-#ifdef HAVE_RDR_ST
+#ifdef HAVE_RDR_PLANAR
             if(g_fxverify){ dbg_num("  KPFX verify clears=",g_fxv_n); dbg_num("  KPFX verify diff bytes=",g_fxv_diff); }
 #endif
             for(int k_=0;k_<g_kpn;k_++){ dbg_num("  KPA actor=",g_kpa[k_]); dbg_num("      wt=",g_kpw[k_]); dbg_num("      ms=",g_kpd[k_]*5); } } g_kpn=0; }

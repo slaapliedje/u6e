@@ -183,6 +183,9 @@ int      rdr_active_backend(void);
  * game_lut) or bands (band_lut) are up, the ECS display shows the file's 32 colours in their place. d stays
  * the caller's (keep it for the run). */
 void     rdr_ecs32_data(const uint8_t *d, int32_t n, const uint8_t *game_lut, const uint8_t *band_lut);
+/* 1 = this OCS/ECS display draws the map planar (native-planar-st.md), as the ST does: on a 68000, in the ST's 16
+ * colours (the 32-colour file is not used there). The pointer is then a hardware sprite. */
+int      rdr_ecs_planar(void);
 #endif
 
 #endif

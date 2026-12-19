@@ -214,6 +214,27 @@
   changed pixels per frame). The ECS present converts the whole picture in C every frame; the ST is
   quick at 8 MHz on its 68000 paths (c2p_st.s, ppresent_st.s, the map drawn native-planar). Those are
   for the ST's interleaved planes; the Amiga's are separate bitplanes, so they need adapting.
+- 2026-12-19, the 68000 Amiga made playable (A500/A600/A2000 with fast RAM):
+  - The slowness above was not the drawing. `plat_ticks_200hz` divided a 64-bit E-clock count, which a
+    68000 does in a long libgcc routine (a 68020 has DIVU.L), and the game reads the clock very often.
+    It now runs from a base that moves on in whole seconds, so a read is 32-bit work (plattime_amiga.c).
+    A 4-step walk on `AMIGA_MACHINE=a500` (AUTOWALK): 29071 -> 4041 ms a step (compose 2031 -> 161,
+    the NPCs 26305 -> 3772, present 720 -> 95), against 3279 ms on an 8 MHz ST. A pure-CPU check (the
+    OPL synth loop) ran at 85% of the ST's speed, as 7.09 against 8 MHz should.
+  - The ST's native-planar map runs on ECS (rdr_ecs.c includes render/planar_tile.h, planar_cache.h and
+    planar_layers.h, moved verbatim out of rdr_st.c; the ST's objects are unchanged). The composite stays
+    in the ST's interleaved layout; `prow` and `ppresent_at` copy it into the separate bitplanes (bytes,
+    since a plane word's halves are 8-px groups). It is on for a 68000 (`AttnFlags` without AFF_68020),
+    with 4 planes, so in play it stays at 16 colours (rdr_ecs32_data skips the 32-colour file); a 68020
+    keeps the chunky path and its 32 colours. `ECSPLANAR.REQ` (dev builds) forces it on.
+  - With the planar map the pointer is a hardware sprite: sprites 0-3 as two attached pairs (15
+    colours, registers 17-31, set from the band the pointer is in), placed from a VERTB hook.
+  - gamedemo.c: `HAVE_RDR_PLANAR` (ST or ECS) guards the planar code, and `PLANAR_SCREEN()` stands for the
+    ST-only `rdr_active_backend()==0` tests; the Atari programs build byte-identical (only the object
+    folder's name in the debug symbols differs).
+  - The 68020 ECS machine with `ECSPLANAR.REQ`: compose 169 -> 38 ms a step, present 78 -> 22; the map's
+    pixels and the pointer's match the chunky path's (AUTOWALK skips draw_border_tiles, so its chunky
+    shots lack the map's frayed edge; the game loop draws it).
 - Testing sound and MIDI:
   - `AMIGA_SOUND=FILE` records Paula (SDL3's disk driver; the flatpak reads `SDL_AUDIO_DRIVER`, not
     SDL2's `SDL_AUDIODRIVER`). Under host load the recorder drops blocks of samples: allow a lag search.

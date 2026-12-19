@@ -3,7 +3,9 @@
  * (docs/design/amiga_port.md, step 5). The counterpart of rdr_st.c: the game draws into the same 8-bit chunky
  * back buffer, and the pack's host-quantised 16-colour data (the ST's: U6WW palette + LUT, U6WX bands, U6WY
  * conversation palettes, U6WZ cycle slots, the U6WS 4-bit companions) picks the colours. At present each row
- * goes through its band's 256->16 LUT and then chunky-to-planar (the user's MIT c2p-68k, 4 planes). Where the
+ * goes through its band's 256->16 LUT on the way to the bitplanes (c2p_ecs.s: the LUT folded into the ST's plane
+ * spread table, so the mapping costs nothing), and a full present converts only the 16-pixel groups that changed
+ * since the last one (g_shadow, as the ST's rdr_present_diff: a 68000 pays ~60 cycles a pixel). Where the
  * ST switches palettes between bands with a Timer-B raster interrupt, the copper does it here, for nothing.
  * In play the game's own 16 and its bands give way to 32 colours in 5 planes when the converter's ECS file
  * is there (U6ECS.PAK, tools/mkworld.c write_ecs32; rdr_ecs32_data): the backend knows the game's palette by
@@ -27,10 +29,11 @@
 #include "render.h"
 #include "platmem.h"
 #include "platinput.h"
-#include "c2p_amiga.h"
+#include "platfile.h"
 #include "amiga_sys.h"
 
 #include <exec/types.h>
+#include <exec/execbase.h>
 #include <graphics/gfxbase.h>
 #include <graphics/view.h>
 #include <hardware/custom.h>
@@ -67,7 +70,10 @@
 #define COP_WORDS (2 * (9 + 2 * NPL + 16 + NCOL + (MAXB - 1) * (2 + NCOL)) + 2)
 
 static uint8_t  *g_back;                   /* chunky 320x200, the game's (fast RAM when there is some) */
-static uint8_t  *g_map;                    /* the same through the rows' LUTs: 0..15, what c2p reads */
+static uint8_t  *g_shadow;                 /* chunky copy of what the shown planes hold (the diff present), or NULL */
+static int       g_shadow_ok;              /* the copy matches the shown planes */
+static uint32_t *g_comb;                   /* MAXB x 256: each band's LUT folded with the plane spread (c2p_ecs.s) */
+static uint8_t  *g_hi;                     /* MAXB x 1024: plane 4's bit at 4*c, for 5 planes */
 static uint8_t  *g_set[2];                 /* two plane sets in chip RAM */
 static int       g_vis, g_flip;
 static UWORD    *g_cop[2], *g_cop_bpl[2], *g_cop_col0[2];
@@ -88,10 +94,34 @@ static int       g_nb;                     /* bands (0 or 1 = one palette for th
 static uint8_t   g_band_y0[MAXB];
 static UWORD     g_band_col[MAXB][NCOL];   /* 12-bit $0RGB */
 static uint8_t   g_band_lut[MAXB][256];
-static const uint8_t *g_row_lut[AH];
+static uint8_t   g_row_b[AH];              /* each row's band */
 static ULONG     g_used[MAXB];             /* the slots each band's LUT can give */
 static ULONG     g_moved[MAXB];            /* the slots the running list rewrites at each band */
 static ULONG     g_sticky;                 /* slots a band rewrites even when equal (band 0's cycle slots) */
+static const uint8_t *g_row_lut[AH];       /* each row's 256 -> 16 LUT (its band's): the planar map's tiles take the map's */
+
+/* the planar map (native-planar-st.md), a 68000's path: the ST's compose (planar_*.h) in the ST's layout, which the
+ * present spreads to the separate planes. Only with the ST's 16 colours (4 planes); the pointer is then sprites 0-3,
+ * two attached pairs side by side (15 colours, registers 17-31), so the planes never carry it */
+static int       g_planar_cap;             /* this machine draws the map planar: a 68000 (or ECSPLANAR.REQ, a test) */
+#define SPR_H    24                        /* the pointer's rows at most (the ST's PCUR_MAX) */
+#define SPR_W    (2 + 2 * SPR_H + 2)       /* words a sprite: POS, CTL, two a row, the end */
+static UWORD    *g_spr;                    /* 4 x SPR_W words in chip RAM */
+static UWORD     g_spr_col[16];            /* colour registers 16-31 (the sprites') while 4 planes show */
+static volatile int g_spr_on, g_spr_auto;  /* the pointer is shown; the VBL moves it to the mouse */
+static int       g_spr_x, g_spr_y, g_spr_w, g_spr_h, g_spr_hx, g_spr_hy;
+static void planar_mark_dirty(void);       /* (planar_cache.h) a LUT change: the planar caches are stale */
+
+/* ngroups 16-pixel groups of chunky src into plane bytes dst, dst+PLANE_BYTES... (render/c2p_ecs.s) */
+extern void c2pe_comb(const uint8_t *src, const uint32_t *comb, uint8_t *dst, long ngroups, const uint8_t *hi);
+
+/* row y's groups [g0, g0+gn) of g_back into the plane set `set`, through the row's band */
+static void c2p_row(uint8_t *set, int y, int g0, int gn)
+{
+    int b = g_row_b[y];
+    c2pe_comb(g_back + (int32_t)y * AW + g0 * 16, g_comb + b * 256, set + (int32_t)y * PITCH + g0 * 2, gn,
+              g_npl == 5 ? g_hi + b * 1024 : NULL);
+}
 
 static UWORD col12_4(const uint8_t *rgb) { return (UWORD)(((rgb[0] & 15) << 8) | ((rgb[1] & 15) << 4) | (rgb[2] & 15)); }
 static UWORD col12(const uint8_t *rgb)
@@ -125,13 +155,14 @@ static void cop_build(int n)
         cl = cop_move(cl, (UWORD)(R_BPL1PTH + p * 4), (UWORD)(a >> 16));
         cl = cop_move(cl, (UWORD)(R_BPL1PTH + p * 4 + 2), (UWORD)a);
     }
-    ULONG ns = (ULONG)g_nullspr;
     for (int s = 0; s < 8; s++) {
+        ULONG ns = (ULONG)((g_spr && s < 4) ? g_spr + s * SPR_W : g_nullspr);
         cl = cop_move(cl, (UWORD)(R_SPR0PTH + s * 4), (UWORD)(ns >> 16));
         cl = cop_move(cl, (UWORD)(R_SPR0PTH + s * 4 + 2), (UWORD)ns);
     }
     g_cop_col0[n] = cl + 1;
-    for (int c = 0; c < NCOL; c++) cl = cop_move(cl, (UWORD)(R_COLOR00 + c * 2), g_band_col[0][c]);
+    for (int c = 0; c < NCOL; c++)
+        cl = cop_move(cl, (UWORD)(R_COLOR00 + c * 2), (c >= 16 && g_npl == 4) ? g_spr_col[c - 16] : g_band_col[0][c]);
     int wrapped = 0, v0 = vstart();
     for (int b = 1; b < g_nb; b++) {
         /* only the slots that differ from the band above (or that band 0's cycling changes, g_sticky). A MOVE
@@ -172,35 +203,43 @@ static void cop_point(uint8_t *set)
         }
 }
 
-static void planes_of(uint8_t *set, unsigned char *pl[NPL])
-{
-    for (int p = 0; p < NPL; p++) pl[p] = set + (ULONG)p * PLANE_BYTES;
-}
-
 static void rdr_at_exit(void);
+static void rows_from_bands(void);
+
+static void *any_alloc(int32_t n) { void *p = plat_alloc_fast(n); return p ? p : plat_alloc_chip(n); }
+static bool planar_alloc(void);
+static int target_set(void);
 
 bool rdr_init(const platform_caps_t *caps)
 {
     (void)caps;
     if (!GfxBase) return false;
-    g_back = (uint8_t *)plat_alloc_fast(AW * AH);
-    if (!g_back) g_back = (uint8_t *)plat_alloc_chip(AW * AH);
-    g_map = (uint8_t *)plat_alloc_fast(AW * AH);
-    if (!g_map) g_map = (uint8_t *)plat_alloc_chip(AW * AH);
+    g_back = (uint8_t *)any_alloc(AW * AH);
+    g_shadow = rdr_low_mem ? NULL : (uint8_t *)any_alloc(AW * AH);
+    g_comb = (uint32_t *)any_alloc(MAXB * 256 * sizeof(uint32_t));
+    g_hi = (uint8_t *)any_alloc(MAXB * 1024);
     g_set[0] = (uint8_t *)plat_alloc_chip(SET_BYTES);
     g_set[1] = rdr_low_mem ? NULL : (uint8_t *)plat_alloc_chip(SET_BYTES);
     g_cop[0] = (UWORD *)plat_alloc_chip(COP_WORDS * sizeof(UWORD));
     g_cop[1] = (UWORD *)plat_alloc_chip(COP_WORDS * sizeof(UWORD));
     g_nullspr = (UWORD *)plat_alloc_chip(16);
-    if (!g_back || !g_map || !g_set[0] || !g_cop[0] || !g_cop[1] || !g_nullspr) return false;
+    if (!g_back || !g_comb || !g_hi || !g_set[0] || !g_cop[0] || !g_cop[1] || !g_nullspr) return false;
+    g_planar_cap = !(SysBase->AttnFlags & AFF_68020);
+#ifndef U6E_RELEASE
+    if (plat_fsize_path("ECSPLANAR.REQ") > 0) g_planar_cap = 1;   /* test: the 68000's path on a faster CPU */
+#endif
+    if (g_planar_cap) {
+        g_spr = (UWORD *)plat_alloc_chip(4 * SPR_W * sizeof(UWORD));
+        if (!g_spr || !planar_alloc()) { g_planar_cap = 0; g_spr = NULL; }
+        else memset(g_spr, 0, 4 * SPR_W * sizeof(UWORD));
+    }
     memset(g_back, 0, AW * AH);
-    memset(g_map, 0, AW * AH);
     memset(g_set[0], 0, SET_BYTES);
     if (g_set[1]) memset(g_set[1], 0, SET_BYTES);
     memset(g_nullspr, 0, 16);
     for (int i = 0; i < 256; i++) g_band_lut[0][i] = (uint8_t)(i & 15);   /* until the game's LUT comes */
-    for (int y = 0; y < AH; y++) g_row_lut[y] = g_band_lut[0];
     g_nb = 0; g_vis = 0; g_flip = 0; g_cur = 0;
+    rows_from_bands();
     cop_build(0); cop_build(1);
     rdr_ui_yoff = 0; rdr_ui_yscale = 1;
     g_oldview = GfxBase->ActiView;
@@ -208,7 +247,7 @@ bool rdr_init(const platform_caps_t *caps)
     WaitTOF(); WaitTOF();
     CUSTOM->cop1lc = (ULONG)g_cop[0];
     CUSTOM->copjmp1 = 0;
-    CUSTOM->dmacon = (UWORD)(DMAF_SETCLR | DMAF_MASTER | DMAF_RASTER | DMAF_COPPER);
+    CUSTOM->dmacon = (UWORD)(DMAF_SETCLR | DMAF_MASTER | DMAF_RASTER | DMAF_COPPER | (g_spr ? DMAF_SPRITE : 0));
     g_cop_frame = g_amiga_vbl;
     plat_mouse_hook_init(AW, AH);
     g_shown = 1;
@@ -217,8 +256,10 @@ bool rdr_init(const platform_caps_t *caps)
     return true;
 }
 
+static void spr_vbl(void);
 void rdr_shutdown(void)
 {
+    if (g_spr) { amiga_vbl_hook_remove(spr_vbl); g_spr_auto = 0; }
     plat_mouse_hook_shutdown();
     g_shown = 0;
     if (!GfxBase) return;
@@ -242,8 +283,6 @@ void rdr_set_ste_mode(int on) { g_is_ste = on ? 1 : 0; }
 int  rdr_is_ste(void) { return g_is_ste; }
 void rdr_prefer_truecolor(int on) { (void)on; }
 
-static void map_rect(int x0, int x1, int y0, int y1);
-
 static ULONG lut_used(const uint8_t *lut)
 {
     ULONG m = 0;
@@ -258,9 +297,8 @@ static void set_planes(int npl)
     if (npl == g_npl) return;
     g_npl = npl; g_ncol = 1 << npl;
     if (npl == 5 && g_shown) {
-        map_rect(0, AW, 0, AH);
-        unsigned char *pl[NPL]; planes_of(g_set[g_vis], pl);
-        c2p_amiga_n(g_map, pl, AW, AH, PITCH, (short)g_npl);
+        for (int y = 0; y < AH; y++) c2p_row(g_set[g_vis], y, 0, AW / 16);
+        if (g_shadow && !g_flip) { memcpy(g_shadow, g_back, AW * AH); g_shadow_ok = 1; }
     }
 }
 
@@ -270,9 +308,17 @@ static void rows_from_bands(void)
     for (int b = 0; b < nb; b++) {
         int r0 = b ? g_band_y0[b] : 0, r1 = (b + 1 < nb) ? g_band_y0[b + 1] : AH;
         if (r1 > AH) r1 = AH;
-        for (int y = r0; y < r1; y++) g_row_lut[y] = g_band_lut[b];
+        for (int y = r0; y < r1; y++) { g_row_b[y] = (uint8_t)b; g_row_lut[y] = g_band_lut[b]; }
         g_used[b] = lut_used(g_band_lut[b]);
+        uint32_t *c = g_comb + b * 256; uint8_t *h = g_hi + b * 1024; const uint8_t *l = g_band_lut[b];
+        for (int i = 0; i < 256; i++) {                          /* the LUT folded into the plane spread */
+            unsigned v = l[i];
+            c[i] = ((uint32_t)(v & 1) << 24) | ((uint32_t)((v >> 1) & 1) << 16) | ((uint32_t)((v >> 2) & 1) << 8) | ((v >> 3) & 1);
+            h[i * 4] = (uint8_t)((v >> 4) & 1);
+        }
     }
+    g_shadow_ok = 0;                                             /* the same chunky now gives other planes */
+    planar_mark_dirty();
 }
 
 /* the ECS file's bands (or its one palette): 32 colours, 4-bit levels */
@@ -295,6 +341,7 @@ static void use32(int bands)
 void rdr_ecs32_data(const uint8_t *d, int32_t n, const uint8_t *game_lut, const uint8_t *band_lut)
 {
     e32_lut = 0;
+    if (g_planar_cap) return;                                   /* the planar map: the ST's 16 */
     if (!d || n < 5 + 96 + 256 + 1 || memcmp(d, "U6EC", 4) || d[4] != NCOL) return;
     const uint8_t *q = d + 5, *end = d + n;
     const uint8_t *pal = q, *lut = q + 96; q += 96 + 256;
@@ -372,26 +419,265 @@ void rdr_debug_info(uint32_t out[12])
     for (int i = 3; i < 12; i++) out[i] = 0;
 }
 
-/* g_back -> g_map through the rows' LUTs, columns [x0, x1) of rows [y0, y1) */
-static void map_rect(int x0, int x1, int y0, int y1)
+/* ================= the planar map (native-planar-st.md) =================
+ * The ST's compose, shared word for word (planar_tile.h, planar_cache.h, planar_layers.h): the map's tiles converted
+ * once to 4 planes + mask and cached, the static layer g_pdimmed and the frame's g_ptmp in the ST's layout (16-pixel
+ * groups, 4 plane words each), in fast RAM. There is no BLiTTER queue here (the CPU blits, as on a plain ST), and the
+ * present below spreads g_ptmp's plane words to the Amiga's separate planes. */
+#define g_has_blitter  0
+#define g_blit_compose 0
+static void blitter_flush(void) { }
+#define blitter_enqueue(dst, stride_w, key, pt, x, y) ((void)0)
+#define PLANAR_EXTRA_OK (g_planar_cap && g_npl == 4)
+/* the ST's c2p4_lut_asm (render/c2p_st.s), in C: only the full rebuild (a bench check) and a cell's convert use it */
+static void c2p4_lut_asm(const uint8_t *src, const uint8_t *lut, uint16_t *dst, long ngroups)
 {
-    for (int y = y0; y < y1; y++) {
-        const uint8_t *lut = g_row_lut[y], *s = g_back + (int32_t)y * AW + x0;
-        uint8_t *d = g_map + (int32_t)y * AW + x0;
-        for (int x = x0; x < x1; x++) *d++ = lut[*s++];
+    for (long g = 0; g < ngroups; g++, src += 16, dst += 4) {
+        uint16_t p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+        for (int c = 0; c < 16; c++) {
+            unsigned n = lut[src[c]] & 15u;
+            p0 = (uint16_t)((p0 << 1) | (n & 1)); p1 = (uint16_t)((p1 << 1) | ((n >> 1) & 1));
+            p2 = (uint16_t)((p2 << 1) | ((n >> 2) & 1)); p3 = (uint16_t)((p3 << 1) | ((n >> 3) & 1));
+        }
+        dst[0] = p0; dst[1] = p1; dst[2] = p2; dst[3] = p3;
     }
+}
+#include "planar_tile.h"
+#include "planar_cache.h"
+#include "planar_layers.h"
+
+static bool planar_alloc(void)
+{
+    g_pcache  = (planar_tile_t *)any_alloc(PLANAR_SLOTS * sizeof(planar_tile_t));
+    g_pkey    = (int32_t *)any_alloc(PLANAR_SLOTS * sizeof(int32_t));
+    g_pdimmed = (uint16_t *)any_alloc(PMAP_BYTES);
+    g_ptmp    = (uint16_t *)any_alloc(PMAP_BYTES);
+    if (!g_pcache || !g_pkey || !g_pdimmed || !g_ptmp) return false;
+    memset(g_pdimmed, 0, PMAP_BYTES); memset(g_ptmp, 0, PMAP_BYTES);
+    return true;
+}
+int rdr_ecs_planar(void) { return g_planar_cap; }
+
+/* g_ptmp's row r, composite bytes [b0, b1) (8 pixels each), to screen row Y from screen byte c0, each plane: a plane
+ * word's two bytes are its two 8-pixel halves, so byte b is the low or high byte of group b/2's word */
+static void prow(uint8_t *set, int Y, int r, int b0, int b1, int c0)
+{
+    const uint16_t *srow = g_ptmp + (int32_t)r * PMAP_STRIDE_W;
+    for (int p = 0; p < 4; p++) {
+        uint8_t *d = set + (int32_t)p * PLANE_BYTES + (int32_t)Y * PITCH + c0;
+        const uint8_t *q = (const uint8_t *)(srow + (b0 >> 1) * 4 + p) + (b0 & 1);
+        int b = b0;
+        if (b & 1) { *d++ = *q; q += 7; b++; }
+        for (; b + 1 < b1; b += 2, q += 8, d += 2) { d[0] = q[0]; d[1] = q[1]; }
+        if (b < b1) *d = *q;
+    }
+}
+/* 8 composite pixels from pixel x of row r, plane p (0 outside the composite) */
+static uint8_t pbits(int r, int x, int p)
+{
+    if (r < 0 || r >= PMAP_ROWS) return 0;
+    const uint16_t *srow = g_ptmp + (int32_t)r * PMAP_STRIDE_W;
+    unsigned v = 0;
+    for (int k = 0; k < 2; k++) {                       /* the two groups the 8 pixels can span, as 32 bits */
+        int g = (x >> 4) + k;
+        v = (v << 16) | ((g >= 0 && g < PMAP_GROUPS) ? srow[g * 4 + p] : 0u);
+    }
+    return (uint8_t)(v >> (24 - (x & 15)));
+}
+/* the shown part of the planar map: composite pixel (x+dx, y+dy) at screen (x+ox, y+ox) (rdr_planar_geom). Both
+ * layouts (U6 ox 8, SE ox 0) are whole bytes; a moved view (the tremor) takes its bytes a bit at a time */
+static void ppresent_at(int dx, int dy)
+{
+    uint8_t *set = g_set[target_set()];
+    const int ox = g_pm_ox, x0 = g_pm_x0, x1 = g_pm_x1;
+    if (!dx && !dy && !(ox & 7) && !(x0 & 7) && !(x1 & 7)) {
+        for (int y = g_pm_y0; y < g_pm_y1; y++) prow(set, y + ox, y, x0 >> 3, x1 >> 3, (x0 + ox) >> 3);
+    } else {
+        for (int y = g_pm_y0; y < g_pm_y1; y++)
+            for (int X = (x0 + ox) & ~7; X < x1 + ox; X += 8) {
+                int sx = X - ox + dx; uint8_t m = 0xFF;
+                if (X < x0 + ox) m = (uint8_t)(0xFFu >> ((x0 + ox) - X));
+                if (X + 8 > x1 + ox) m &= (uint8_t)(0xFFu << (X + 8 - (x1 + ox)));
+                for (int p = 0; p < 4; p++) {
+                    uint8_t *d = set + (int32_t)p * PLANE_BYTES + (int32_t)(y + ox) * PITCH + (X >> 3);
+                    *d = (uint8_t)((*d & ~m) | (pbits(y + dy, sx, p) & m));
+                }
+            }
+    }
+}
+void rdr_ppresent(void) { ppresent_at(0, 0); }
+void rdr_ppresent_offset(int dx, int dy) { ppresent_at(dx, dy); }
+
+/* The view changes a pixel at a time, in a fixed shift-register order (moongates.md §6), as on the ST: the old picture
+ * shows from the second plane set while the caller presents the new one into the first, and the 160 x 160 square is
+ * carried across; to_black: to colour 0 */
+int rdr_pdissolve_begin(void)
+{
+    if (!g_set[1] || g_flip) return 0;
+    g_shadow_ok = 0;
+    memcpy(g_set[g_vis ^ 1], g_set[g_vis], (size_t)g_npl * PLANE_BYTES);
+    WaitTOF(); cop_point(g_set[g_vis ^ 1]);
+    return 1;
+}
+void rdr_pdissolve_end(int to_black)
+{
+    enum { VX = 8, VY = 8, VS = 160 };
+    uint8_t *sv = g_set[g_vis ^ 1]; const uint8_t *sf = g_set[g_vis];
+    uint16_t st = 1;
+    do {                                                /* 16-bit sums only: a 32-bit divide is a library call on the 68000 */
+        uint16_t y = (uint16_t)(st / VS);
+        if (y < VS) {
+            uint16_t x = (uint16_t)(st - (uint16_t)((y << 7) + (y << 5))), px = (uint16_t)(x + VX);
+            uint8_t m = (uint8_t)(0x80u >> (px & 7)), nm = (uint8_t)~m;
+            uint16_t off = (uint16_t)((uint16_t)((y + VY) * PITCH) + (px >> 3));
+            for (int p = 0; p < g_npl; p++) {
+                uint8_t *d = sv + (int32_t)p * PLANE_BYTES + off;
+                *d = to_black ? (uint8_t)(*d & nm) : (uint8_t)((*d & nm) | (sf[(int32_t)p * PLANE_BYTES + off] & m));
+            }
+        }
+        st = (st & 1) ? (uint16_t)((st >> 1) ^ 0x6000u) : (uint16_t)(st >> 1);
+    } while (st != 1);
+    if (to_black) memcpy(g_set[g_vis], sv, (size_t)g_npl * PLANE_BYTES);
+    else {                                              /* pixel (0,0) comes last */
+        int32_t off = (int32_t)VY * PITCH + (VX >> 3); uint8_t m = (uint8_t)(0x80u >> (VX & 7));
+        for (int p = 0; p < g_npl; p++) { uint8_t *d = sv + (int32_t)p * PLANE_BYTES + off;
+            *d = (uint8_t)((*d & ~m) | (sf[(int32_t)p * PLANE_BYTES + off] & m)); }
+    }
+    WaitTOF(); cop_point(g_set[g_vis]);
+}
+
+/* ---- the pointer, sprites 0-3: pair 0+1 its left 16 pixels, pair 2+3 the next 16, each pair attached (4 bits a
+ * pixel: 0 clear, 1-15 colour registers 17-31). Its colours are those of its top row's band; the planes never hold it,
+ * so a present never has to take it off. Positions: DIWSTRT's start ($81 across, vstart() down) is screen (0,0). */
+static void spr_pos(int x, int y)
+{
+    int v0 = vstart() + y, v1 = v0 + g_spr_h;
+    for (int k = 0; k < 4; k++) {
+        int h = 0x80 + x + (k >> 1) * 16;
+        UWORD *s = g_spr + k * SPR_W;
+        s[0] = (UWORD)(((v0 & 0xFF) << 8) | ((h >> 1) & 0xFF));
+        s[1] = (UWORD)(((v1 & 0xFF) << 8) | ((k & 1) << 7) | (((v0 >> 8) & 1) << 2) | (((v1 >> 8) & 1) << 1) | (h & 1));
+    }
+}
+static void spr_off(void) { if (g_spr) for (int k = 0; k < 4; k++) { g_spr[k * SPR_W] = 0; g_spr[k * SPR_W + 1] = 0; } }
+static uint8_t g_spr_pix[SPR_H * SPR_H];          /* the shape the sprites hold */
+static int g_spr_band = -1;
+/* the shape into the sprites' rows; colours: each 16-colour index the shape uses gets a sprite value 1-15 */
+static void spr_shape(const uint8_t *curpix, int w, int h, int band)
+{
+    const uint8_t *lut = g_band_lut[band];
+    int8_t val[16]; int nv = 0;
+    for (int i = 0; i < 16; i++) val[i] = 0;
+    for (int r = 0; r < h; r++) {
+        UWORD w4[2][4] = { { 0, 0, 0, 0 }, { 0, 0, 0, 0 } };
+        for (int c = 0; c < w && c < 32; c++) {
+            uint8_t v = curpix[r * w + c]; if (v == 255) continue;
+            int n = lut[v] & 15;
+            if (!val[n]) { if (nv >= 15) continue; val[n] = (int8_t)++nv; g_spr_col[nv] = g_band_col[band][n]; }
+            int sv = val[n], bit = 15 - (c & 15), pr = c >> 4;
+            for (int b = 0; b < 4; b++) if ((sv >> b) & 1) w4[pr][b] |= (UWORD)(1u << bit);
+        }
+        for (int pr = 0; pr < 2; pr++) {                /* even sprite: bits 0,1; odd: bits 2,3 */
+            UWORD *e = g_spr + (pr * 2) * SPR_W + 2 + r * 2, *o = g_spr + (pr * 2 + 1) * SPR_W + 2 + r * 2;
+            e[0] = w4[pr][0]; e[1] = w4[pr][1]; o[0] = w4[pr][2]; o[1] = w4[pr][3];
+        }
+    }
+    for (int k = 0; k < 4; k++) { UWORD *e = g_spr + k * SPR_W + 2 + h * 2; e[0] = 0; e[1] = 0; }
+    for (int n = 0; n < 2; n++) if (g_cop_col0[n])
+        for (int c = 17; c < 32; c++) g_cop_col0[n][c * 2] = g_spr_col[c - 16];
+    if (curpix != g_spr_pix) memcpy(g_spr_pix, curpix, (size_t)w * h);
+    g_spr_w = w; g_spr_h = h; g_spr_band = band;
+}
+static void spr_clamp(int *ox, int *oy)
+{
+    if (*ox > AW - g_spr_w) *ox = AW - g_spr_w;
+    if (*oy > AH - g_spr_h) *oy = AH - g_spr_h;
+    if (*ox < 0) *ox = 0;
+    if (*oy < 0) *oy = 0;
+}
+static void spr_vbl(void)
+{
+    if (!g_spr_auto || !g_spr_on) return;
+    int x, y, b; plat_mouse(&x, &y, &b);
+    x -= g_spr_hx; y -= g_spr_hy; spr_clamp(&x, &y);
+    if (x != g_spr_x || y != g_spr_y) { g_spr_x = x; g_spr_y = y; spr_pos(x, y); }
+}
+void rdr_pcursor_place(const uint8_t *curpix, int w, int h, int ox, int oy)
+{
+    if (!g_spr) return;
+    if (w > 32) w = 32;
+    if (h > SPR_H) h = SPR_H;
+    int band = g_row_b[oy < 0 ? 0 : oy >= AH ? AH - 1 : oy];
+    if (w != g_spr_w || h != g_spr_h || band != g_spr_band || memcmp(g_spr_pix, curpix, (size_t)w * h)) {
+        g_spr_on = 0; spr_off(); spr_shape(curpix, w, h, band); }
+    if (g_spr_auto) { int x, y, b; plat_mouse(&x, &y, &b); ox = x - g_spr_hx; oy = y - g_spr_hy; spr_clamp(&ox, &oy); }
+    g_spr_x = ox; g_spr_y = oy; spr_pos(ox, oy); g_spr_on = 1;
+}
+void rdr_pcursor_show(const uint8_t *curpix, int w, int h, int ox, int oy) { rdr_pcursor_place(curpix, w, h, ox, oy); }
+void rdr_pcursor_hide(void) { g_spr_on = 0; spr_off(); }
+void rdr_pcursor_invalidate(void) { }
+void rdr_pcursor_auto(int on, int hx, int hy)
+{
+    if (!g_spr) return;
+    g_spr_hx = hx; g_spr_hy = hy;
+    if (on) (void)amiga_vbl_hook_add(spr_vbl);
+    g_spr_auto = on ? 1 : 0;
 }
 
 static int target_set(void) { return (g_flip && g_set[1]) ? (g_vis ^ 1) : g_vis; }
+
+/* the whole screen, converting only the 16-pixel groups of g_back that differ from the copy (runs of them). hole: not
+ * groups h0..h1-1 of rows y0..y1-1, which the planar map is presented over at once (as the ST's present_diff_hole) */
+void rdr_present_rect(int x, int y, int w, int h);   /* (defined below) */
+static int g_hole_stale;    /* a present left g_back's map area unshown (the planar map covered it) */
+static void present_diff_hole(int y0, int y1, int h0, int h1)
+{
+    if (y1 > y0) g_hole_stale = 1;
+    else if (g_hole_stale && g_shadow_ok && !g_flip) {      /* a whole-screen diff after the planar map: the planes there show */
+        g_hole_stale = 0;                                    /* the planar map, not what the copy says, so show it all */
+        rdr_present_rect(16, g_pm_ox + g_pm_y0, 144, g_pm_y1 - g_pm_y0);
+    }
+    uint8_t *set = g_set[g_vis];
+    if (!g_shadow || !g_shadow_ok || g_flip) {
+        if (y1 > y0) {
+            rdr_present_rect(0, 0, AW, y0); rdr_present_rect(0, y1, AW, AH - y1);
+            rdr_present_rect(0, y0, h0 * 16, y1 - y0); rdr_present_rect(h1 * 16, y0, AW - h1 * 16, y1 - y0);
+        } else for (int y = 0; y < AH; y++) c2p_row(set, y, 0, AW / 16);
+        if (g_shadow && !g_flip) { memcpy(g_shadow, g_back, AW * AH); g_shadow_ok = 1; }
+        return;
+    }
+    for (int y = 0; y < AH; y++) {
+        int skip = y >= y0 && y < y1;
+        const uint32_t *a = (const uint32_t *)(g_back + (int32_t)y * AW);
+        uint32_t *c = (uint32_t *)(g_shadow + (int32_t)y * AW);
+        int g = 0;
+        while (g < AW / 16) {
+            const uint32_t *pa = a + g * 4, *pc = c + g * 4;
+            if (skip && g == h0) { g = h1; continue; }
+            if (pa[0] == pc[0] && pa[1] == pc[1] && pa[2] == pc[2] && pa[3] == pc[3]) { g++; continue; }
+            int g1 = g + 1;
+            while (g1 < AW / 16 && !(skip && g1 == h0)) { const uint32_t *qa = a + g1 * 4, *qc = c + g1 * 4;
+                if (qa[0] == qc[0] && qa[1] == qc[1] && qa[2] == qc[2] && qa[3] == qc[3]) break; g1++; }
+            c2p_row(set, y, g, g1 - g);
+            memcpy(c + g * 4, pa, (size_t)(g1 - g) * 16);
+            g = g1;
+        }
+    }
+}
+static void present_diff(void) { present_diff_hole(0, 0, 0, 0); }
+void rdr_present_diff(void) { present_diff_hole(0, 0, 0, 0); }
+/* the same, but not under the planar map (groups 1-9 of its rows): rdr_ppresent draws over it at once */
+void rdr_present_diff_pmap(void) { present_diff_hole(g_pm_ox + g_pm_y0, g_pm_ox + g_pm_y1, 1, 10); }
 
 static void present_rows(int lh)
 {
     if (lh < 1) lh = 1;
     if (lh > AH) lh = AH;
-    map_rect(0, AW, 0, lh);
     int t = target_set();
-    unsigned char *pl[NPL]; planes_of(g_set[t], pl);
-    c2p_amiga_n(g_map, pl, AW, (short)lh, PITCH, (short)g_npl);
+    if (t == g_vis && lh == AH && g_shadow && g_shadow_ok) { present_diff(); return; }
+    for (int y = 0; y < lh; y++) c2p_row(g_set[t], y, 0, AW / 16);
+    if (t == g_vis && g_shadow) { memcpy(g_shadow, g_back, (size_t)lh * AW); if (lh == AH) g_shadow_ok = 1; }
+    else g_shadow_ok = 0;                                        /* flipping: the copy follows neither set */
     if (t != g_vis) { WaitTOF(); g_vis = t; cop_point(g_set[t]); }
 }
 
@@ -406,10 +692,11 @@ void rdr_present_rect_doubled(int x, int y, int w, int h, int lh)
     if (x + w > AW) w = AW - x;
     if (y + h > lh) h = lh - y;
     if (w <= 0 || h <= 0) return;
-    int x0 = x & ~7, x1 = (x + w + 7) & ~7;
-    map_rect(x0, x1, y, y + h);
-    unsigned char *pl[NPL]; planes_of(g_set[g_vis], pl);
-    c2p_amiga_n_rect(g_map, AW, pl, PITCH, (short)x0, (short)y, (short)(x1 - x0), (short)h, (short)g_npl);
+    int g0 = x >> 4, gn = ((x + w + 15) >> 4) - g0;
+    for (int yy = y; yy < y + h; yy++) {
+        c2p_row(g_set[g_vis], yy, g0, gn);
+        if (g_shadow_ok) memcpy(g_shadow + (int32_t)yy * AW + g0 * 16, g_back + (int32_t)yy * AW + g0 * 16, (size_t)gn * 16);
+    }
 }
 
 void rdr_present_rect(int x, int y, int w, int h) { rdr_present_rect_doubled(x, y, w, h, AH); }
@@ -427,21 +714,21 @@ void rdr_scroll_left16(const uint8_t *chunky, int cw, int lh, int pan_x)
             memmove(row, row + 2, PITCH - 2);
         }
     for (int y = 0; y < lh; y++) {
-        const uint8_t *lut = g_row_lut[y], *s = chunky + (int32_t)y * cw + pan_x + (AW - 16);
-        uint8_t *d = g_map + (int32_t)y * AW + (AW - 16);
-        for (int i = 0; i < 16; i++) d[i] = lut[s[i]];
+        int b = g_row_b[y];
+        c2pe_comb(chunky + (int32_t)y * cw + pan_x + (AW - 16), g_comb + b * 256, set + (int32_t)y * PITCH + (AW - 16) / 8, 1,
+                  g_npl == 5 ? g_hi + b * 1024 : NULL);
     }
-    unsigned char *pl[NPL]; planes_of(set, pl);
-    c2p_amiga_n_rect(g_map, AW, pl, PITCH, AW - 16, 0, 16, (short)lh, (short)g_npl);
+    g_shadow_ok = 0;                                             /* the planes no longer show g_back */
 }
 
-void rdr_flip_begin(void) { if (g_set[1]) g_flip = 1; }
+void rdr_flip_begin(void) { if (g_set[1]) { g_flip = 1; g_shadow_ok = 0; } }
 
 void rdr_flip_end(void)
 {
     if (!g_flip) return;
     g_flip = 0;
     if (g_vis != 0) { memcpy(g_set[0], g_set[g_vis], SET_BYTES); WaitTOF(); g_vis = 0; cop_point(g_set[0]); }
+    g_shadow_ok = 0;
 }
 
 void rdr_test_hscroll(int v) { (void)v; }
