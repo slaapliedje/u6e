@@ -36,8 +36,8 @@ Speed (idle frame rate, measured in Hatari): about **13 fps on a stock TT** and 
 stock Falcon**, both with no Fast RAM.
 
 **Savage Empire and Martian Dreams** run on the same engine, each from its own programs: every
-rule found in their DOS games is built, from the intro and character creation to the ending, but
-neither has been played from start to finish yet ([docs/design/se_md_checklist.md](docs/design/se_md_checklist.md)).
+rule found in their DOS games is built, from the intro and character creation to the ending, and our
+test bot has played each from a new game to its ending ([docs/design/se_md_checklist.md](docs/design/se_md_checklist.md)).
 
 What is still rough is listed under [Known issues](#known-issues). This is a **test release**:
 expect bugs, and please report them (see [Reporting bugs](#reporting-bugs)).
@@ -133,8 +133,8 @@ cancels; with nothing to cancel, it asks whether to quit. The mouse works on the
 
 - Where u6e knowingly behaves differently from the original (for example, a summoned creature
   does not stay once the party leaves), the difference is listed in [docs/rules/deviations.md](docs/rules/deviations.md).
-- Savage Empire and Martian Dreams can be played, but neither has been played from start to
-  finish yet: expect bugs there, and please report them.
+- Savage Empire and Martian Dreams have each been played from start to finish by our test bot
+  (on the TT/Falcon program), but by few people yet: expect bugs there, and please report them.
 - Transfer a Character has been tried with real ST and DOS saves from Ultima IV and V, made by
   the games themselves, but only with new characters: a veteran's high level, or the all-zero
   karma of a real Avatar, has only been tried with test files.

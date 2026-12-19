@@ -117,9 +117,9 @@ KNOWN LIMITS
     memory, so a cutscene can tear.
   - MagiC on a 4 MB ST leaves too little memory for the game: start
     the ST without MagiC.
-  - Savage Empire and Martian Dreams can be played: every rule found
-    in the DOS games is built, but neither has been played from start
-    to finish yet. Expect bugs there, and please report them.
+  - Savage Empire and Martian Dreams have each been played from start
+    to finish by our test bot, on the TT/Falcon program, but by few
+    people yet. Expect bugs there, and please report them.
 
 BUGS
   Please say which machine or emulator, which program, what you did and
