@@ -24,7 +24,7 @@ Tracked in: /docs/INDEX.md · Checklist: design/se_md_checklist.md item 13d
 > - Tools        : objdump -m i8086; the RE workspace's mdread.py, md_usetab.py; tools/objsurvey (names)
 > - Validated by : `make check-md-use` (MD use ... wants)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-15 (§3f, §3i: slips 30-31 built, the user's choice); 2026-12-14 (§3ag the gate's frames: a frame 0 or 1 piece takes two balls; §3ae the barge's lever built); 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
+> - Last updated : 2026-12-19 (§3f: the burn-out line after the turn's own); 2026-12-15 (§3f, §3i: slips 30-31 built, the user's choice); 2026-12-14 (§3ag the gate's frames: a frame 0 or 1 piece takes two balls; §3ae the barge's lever built); 2026-12-08 (the target picker §2a; rule 60 §3j; reading §3k; readied by use §3l; the tent read §3m; the
 >                  manuscript and the mirror §3n; the spittoon, slippers, buckets, valve and air bottle §3o-§3s; the instruments §3t;
 >                  2026-12-13: the drill finds a larger thing's part in front, §3ai)
 
@@ -155,7 +155,9 @@ has used its movement points (0x1ad88), i.e. once a world turn. For each party m
 hand (readied): half the time (a roll of 0 or 1) it burns: fuel over the minutes passed: the minutes are taken
 off; else it runs out: the lit oil lamp and lit lantern turn unlit with no fuel, `The <unlit name> is out of
 fuel.`; a lit torch, lit candle or lit candelabra is gone, `The <lit name> went out.` (DOS prints the name without
-an article or capital, a slip the engine fixes; §6). Lights on the map or in the pack do not burn down. (The same routine's heat, cold and
+an article or capital, a slip the engine fixes; §6). Each line goes to the message scroll after what the turn's
+command printed (`Party mode`, then `The lantern is out of fuel.`), not over it; until 2026-12-19 the engine's
+message box showed only the light's line (found by the bot). Lights on the map or in the pack do not burn down. (The same routine's heat, cold and
 air checks are item 13f's.)
 
 ### 3g. Taking off (the unready routine 0x221e8, 0x2213d)

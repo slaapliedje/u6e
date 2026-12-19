@@ -20243,8 +20243,9 @@ static void md_burn_tick(const world_t*w){ (void)w;
             if(!md_lit(on) || !rng_range(&g_crng,2)) continue;
             if(g_md_q[a][sl]>g_turn_minutes){ g_md_q[a][sl]=(uint8_t)(g_md_q[a][sl]-g_turn_minutes); continue; }   /* the minutes passed come off (md_use.md §3f) */
             if(on==116||on==118){ g_aready[a][sl]=(uint16_t)(on-1); g_md_q[a][sl]=0; obj_name((uint16_t)basetile(on-1),nm,sizeof nm);
-                n=msgcat(0,"The "); n=msgcat(n,nm); msgcat(n," is out of fuel."); }
-            else { obj_name((uint16_t)basetile(on),nm,sizeof nm); n=msgcat(0,g_dos_slips?"":"The "); n=msgcat(n,nm); msgcat(n," went out.");   /* slip 31: DOS has no article */
+                n=msgcat(msg_end(),g_msg[0]?"\n":""); n=msgcat(n,"The "); n=msgcat(n,nm); msgcat(n," is out of fuel."); }   /* after the turn's own lines, */
+            else { obj_name((uint16_t)basetile(on),nm,sizeof nm); n=msgcat(msg_end(),g_msg[0]?"\n":"");                     /* as DOS's scroll: not over them */
+                n=msgcat(n,g_dos_slips?"":"The "); n=msgcat(n,nm); msgcat(n," went out.");   /* slip 31: DOS has no article */
                 (void)equip_unready(g_aready[a],sl); g_md_q[a][sl]=0; g_md_n[a][sl]=0; }
             equip_refold(a); } } }
 /* MD's level of light (0x138f8; §3h): 7 by day from 7:20 to 17:20, a step each ten minutes from 6:40 and to 18:00,
@@ -26652,8 +26653,8 @@ int main(int argc, char **argv)
                   { int k=0; while(k<64 && r>=0 && g_aready[a][r]) { g_msg[0]=0; md_burn_tick(&w); k++; }
                     dbg_num("MD use candle went out=", r>=0 && !g_aready[a][r] && strstr(g_msg,g_dos_slips?"lit candle went out.":"The lit candle went out.")!=0); }
                   r=equip_ready(g_aready[a],118); if(r>=0) g_md_q[a][r]=1;
-                  { int k=0; while(k<64 && r>=0 && g_aready[a][r]==118) { g_msg[0]=0; md_burn_tick(&w); k++; }
-                    dbg_num("MD use lantern out of fuel=", r>=0 && g_aready[a][r]==117 && g_md_q[a][r]==0 && strstr(g_msg,"The lantern is out of fuel.")!=0); }
+                  { int k=0; while(k<64 && r>=0 && g_aready[a][r]==118) { strcpy(g_msg,"Party mode"); g_msg_append=0; md_burn_tick(&w); k++; }   /* after the turn's own line */
+                    dbg_num("MD use lantern out of fuel=", r>=0 && g_aready[a][r]==117 && g_md_q[a][r]==0 && strstr(g_msg,"Party mode\nThe lantern is out of fuel.")!=0); }
                   if(r>=0){ g_aready[a][r]=118; g_md_q[a][r]=77; }
                   { uint32_t c0=w.clock; w.clock=(uint32_t)((24u*60u*2u-(uint32_t)g_start_min)%(24u*60u)); mr=md_ambient(&w); w.clock+=12u*60u; int day=md_ambient(&w); w.clock=c0;
                     dbg_num("MD use light level=", mr==2 && day==7); }
