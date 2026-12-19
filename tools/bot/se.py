@@ -328,8 +328,10 @@ def fetch(p, walk, r=4, only=None):
                 try: walk(fm[0][1], fm[0][2], near=3)
                 except NavError as e: p.log('  to %d: %s' % (fm[0][0], e))
             st = p.key('0', 'party mode')
-        p.solo = 'Party' not in st['msg']
-        p.log('  %r; far now %s' % (st['msg'][-30:], far_members(p, r)))
+        p.solo = not ('Party' in st['msg'] or ('Not everyone' not in st['msg'] and not far_members(p, 8)))   # the key ends solo mode unless
+        p.log('  %r; far now %s' % (st['msg'][-30:], far_members(p, r)))   # someone is over 8 off; a light's burn-out line that turn replaces
+                                                                            # "Party mode" (2026-12-19: the flag stayed, and the next save put
+                                                                            # member 4 alone again, so the Avatar's tongs went to the wrong doll)
         if p.solo: p.issue('party', 'party mode refused after the fetch: %r' % st['msg'][-40:])
     for aid, mx, my in [m for m in far_members(p, r) if only is None or m[0] in only][:1]:   # cut off but for a cave's tile (a soloist may not enter it): led over it instead
         try: walk(mx, my, near=2)
@@ -637,9 +639,10 @@ def retried(p, name, fn, tries=4, expect=()):
     for kind, detail in held: p.issue(kind, detail)
     if lost: p.issue('party', '%s: the last try lost %s' % (name, sorted(lost)))
 
-def hub(p, legs, tries=4):
+def hub(p, legs, tries=8):
     """plate rides through the hub: every surface ride passes the hub and its egg's 6 drones hatch 1 time in 4 on
-    arrival (se_eggs.md §2-3)"""
+    arrival (se_eggs.md §2-3). Eight tries: on the ST (2026-12-19) the drones were there on four tries running and
+    took two members each time"""
     def go():
         for i, (q, rush) in enumerate(legs): ride(p, q, rush and i == 0)   # out of the hub: its drones fought, not fled (a night key is 2 minutes of their blows on the rear)
     retried(p, 'hub', go, tries)
@@ -1349,7 +1352,9 @@ def seg_disquiqui(p, kw):
             swap_weapon(p, SHAMAP_SPEAR)                                 # only now: its one blow is spent on whatever it lands on (a lesser foe on the way dies of it)
             peace(p); st = p.key('1', 'solo'); p.solo = True; p.nav.refresh(); p.log('  solo: %r' % st['msg'][-40:])
             if not p.g.state['combat']: p.key('b', 'combat on')
-            for _ in range(80):                                          # the spear of Shamap becomes a plain spear when its blow lands
+            for _ in range(250):                                         # the spear of Shamap becomes a plain spear when its blow lands
+                                                                         # (250 keys: from the wrong side of the rocks west of it the way
+                                                                         # round is 83 steps, and an awake one moves: the ST run, 2026-12-19)
                 if not shamap() or p.g.state['over']: break
                 a = p.actor(SHARPTOOTH)
                 if not a: p.log('  Sharptooth out of sight'); break
@@ -1362,7 +1367,10 @@ def seg_disquiqui(p, kw):
                     keep = p.nav.temp; p.nav.temp = {**keep, **{t: 1 for t in body}}
                     try: path = p.nav.route(x, y, {(a['x'] + dx, a['y'] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - body, limit=20000)
                     finally: p.nav.temp = keep
-                    p.key(VDIR[(path[0][0] - x, path[0][1] - y)] if path else 'space', 'close in')
+                    if not path and not getattr(p, '_st_noway', 0):
+                        p._st_noway = 1; p.log('  no way to Sharptooth\'s side from %s: it at (%d,%d) %s' % ((x, y), a['x'], a['y'], {k: a.get(k) for k in ('sl', 'on', 'wt')}))
+                    st = p.key(VDIR[(path[0][0] - x, path[0][1] - y)] if path else 'space', 'close in')
+                    if os.environ.get('SE_SHARP_LOG'): p.log('  close in: at %s, it (%d,%d); path %d to %s -> %s' % ((x, y), a['x'], a['y'], len(path or []), path and path[-1], p.nav.pos()))
             if p.g.state['combat']: p.key('b', 'combat off')
             a = p.actor(SHARPTOOTH); p.log('  Sharptooth after the spear: %s; spear of Shamap %d' % (a and {k: a.get(k) for k in ('x', 'y', 'sl', 'on')}, shamap()))
             if shamap(): p.issue('route', 'the spear of Shamap never landed'); return
