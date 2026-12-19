@@ -1553,18 +1553,20 @@ st-disks-st:
 st-disks-tt:
 	scripts/make-st-disks.sh --target tt $(STDISK_ARGS)
 
-# the player's zip: programs + CONVERT.TOS, and the Amiga's U6E + CONVERT with icons; no game data (needs no refdata to build)
+# the player's zip: programs + CONVERT.TOS (RELEASE_AMIGA=1: and the Amiga's U6E + CONVERT with icons); no game data (needs no refdata to build)
 .PHONY: release
 # The programs are built apart, in $(BUILD)/rel, with U6E_RELEASE: no test hooks (about 250 KB less
 # code; a 4 MB ST needs it). make check keeps using the ordinary builds; the bot uses bot-prg below.
 # Each game gets its own programs (U6E_GAME: only that game's code, memory_streaming.md "the diet, step 2"),
 # in $(BUILD)/rel/{u6,se,md}; the zip has a folder per game.
+RELEASE_AMIGA ?= 0
+RELEASE_AMIGA_T := $(if $(filter 1,$(RELEASE_AMIGA)),game-amiga)
 release:
-	$(MAKE) BUILD=$(BUILD)/rel U6E_RELEASE=1 convert convert-amiga
-	$(MAKE) BUILD=$(BUILD)/rel/u6 U6E_RELEASE=1 U6E_GAME=U6 game game-st game-vcard game-amiga
-	$(MAKE) BUILD=$(BUILD)/rel/se U6E_RELEASE=1 U6E_GAME=SE game game-st game-vcard game-amiga
-	$(MAKE) BUILD=$(BUILD)/rel/md U6E_RELEASE=1 U6E_GAME=MD game game-st game-vcard game-amiga
-	PRG_BUILD=$(BUILD)/rel BUILD=$(BUILD) scripts/make-release.sh $(RELEASE_VERSION)
+	$(MAKE) BUILD=$(BUILD)/rel U6E_RELEASE=1 convert $(if $(filter 1,$(RELEASE_AMIGA)),convert-amiga)
+	$(MAKE) BUILD=$(BUILD)/rel/u6 U6E_RELEASE=1 U6E_GAME=U6 game game-st game-vcard $(RELEASE_AMIGA_T)
+	$(MAKE) BUILD=$(BUILD)/rel/se U6E_RELEASE=1 U6E_GAME=SE game game-st game-vcard $(RELEASE_AMIGA_T)
+	$(MAKE) BUILD=$(BUILD)/rel/md U6E_RELEASE=1 U6E_GAME=MD game game-st game-vcard $(RELEASE_AMIGA_T)
+	RELEASE_AMIGA=$(RELEASE_AMIGA) PRG_BUILD=$(BUILD)/rel BUILD=$(BUILD) scripts/make-release.sh $(RELEASE_VERSION)
 
 # The bot's program (tools/bot: smoke.sh, se.py), $(BUILD)/bot/gamef.prg: the release Falcon build plus the
 # three files the bot stages (BOT.REQ, MAGIC.REQ, BOTTOUGH.TXT). The bot plays what a player runs, in a
