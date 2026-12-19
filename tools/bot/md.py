@@ -88,6 +88,23 @@ def tool_on(p, tool, x, y, what):
 HOLDERS = (80, 83, 85, 86, 87, 89, 104, 284, 304)       # bags, chests, trunks, crates, the open barrel (md_use.md §3a)
 ROOFS = (186,)                                           # the greenhouse's glass roof lies over its piles
 
+def carrier_get(p, x, y, what):
+    """G)et the top of the pile at (x,y) by the member with the most room, played alone: the leader takes (md_look.md
+    §5), and alone the one played is the leader. For what the Avatar's load refuses (`The total is too heavy.`: the
+    east cache's elephant gun over its 58 rifle rounds, 2026-12-19). The state after, or None"""
+    party = p.g.state['party']; ids = [m['id'] for m in party]
+    room = sorted((m.get('lim', 0) - m.get('wt', 0), m['id']) for m in party if m['id'] != 1 and m['hp'] > 0)
+    if not room or room[-1][0] < 20 or p.solo: return None
+    who = room[-1][1]
+    st = p.key(str(ids.index(who) + 1), 'alone'); p.nav.refresh()
+    if 'Solo' not in st['msg']: p.log('  %s: solo %d refused: %r' % (what, who, st['msg'][-40:])); return None
+    try:
+        p.walk(x, y, adj=True); px, py = p.nav.pos()
+        st = p.act('g', VDIR[(x - px, y - py)], what); p.log('  %d (room %d) gets: %r' % (who, room[-1][0], st['msg'][-60:]))
+    except (NavError, KeyError) as e: p.log('  %s: %d alone: %s' % (what, who, e)); st = None
+    finally: rejoin(p, what)
+    return st
+
 def take(p, x, y, obj_n, tries=10):
     """G)et obj_n from the pile at (x,y): G)et takes the pile's top (objblk.md "Stacks"), so a thing above it that is not
     wanted is pushed aside with M)ove first (onto a neighbouring tile, or into a container there: md_move.md §3a); True
@@ -102,14 +119,25 @@ def take(p, x, y, obj_n, tries=10):
         if top['obj'] == obj_n or top['obj'] in HOLDERS:
             st = p.act('g', d, 'get at (%d,%d)' % (x, y)); p.log('  get at (%d,%d): %r' % (x, y, st['msg'][-80:]))
             if count(p, obj_n) > c0: return True
-            if 'too heavy' in st['msg']: p.log('  loads: %s' % ' '.join('%d:%s/%s' % (m['id'], m.get('wt'), m.get('lim')) for m in p.g.state['party'])); return False
+            if 'too heavy' in st['msg']:
+                p.log('  loads: %s' % ' '.join('%d:%s/%s' % (m['id'], m.get('wt'), m.get('lim')) for m in p.g.state['party']))
+                carrier_get(p, x, y, 'get at (%d,%d)' % (x, y))
+                return count(p, obj_n) > c0
             continue
+        said = []
         for dd, (dx, dy) in sorted(((k, v) for k, v in ((VDIR[t], t) for t in VDIR)), key=lambda kv: (x + kv[1][0], y + kv[1][1]) == (px, py)):
             p.act('m', d, 'move %s aside' % top.get('name', ''))
-            st = p.key(dd, 'where')
-            if 'Blocked' not in st['msg'] and 'nowhere' not in st['msg'] and 'not possible' not in st['msg']: break
+            st = p.key(dd, 'where'); said.append('%s %s' % (dd, st['msg'][-20:].replace('|', ' ').strip()))
+            if 'Blocked' not in st['msg'] and 'nowhere' not in st['msg'] and 'not possible' not in st['msg']: said = None; break
             p.idle()
-        p.log('  %s aside: %r' % (top.get('name', ''), st['msg'][-40:])); p.idle()
+        if said:                                                   # no side takes it (the east cache's trunk, (897,635): the
+            p.log('  %s aside: nowhere (%s); taken instead' % (top.get('name', ''), '; '.join(said)))   # Belgian combine on
+            st = p.act('g', d, 'get the %s' % top.get('name', ''))                                     # its 58 rifle rounds)
+            if 'too heavy' in st['msg'] or 'too much' in st['msg']:
+                st = carrier_get(p, x, y, 'the %s' % top.get('name', ''))
+                if not st or 'too heavy' in st['msg'] or 'too much' in st['msg']: p.log('  ... too heavy for anyone'); break
+        else: p.log('  %s aside: %r' % (top.get('name', ''), st['msg'][-40:]))
+        p.idle()
     p.issue('get', 'no obj %d from (%d,%d): %r' % (obj_n, x, y, p.g.state['msg'][-120:])); return False
 
 GUNS = ((44, 1), (42, 2), (45, 3), (42, 4), (21, 1), (36, 1))    # rifle on the Avatar, revolver on Spector, the Belgian combine on Nellie (roster order);
@@ -190,6 +218,13 @@ def supply(p, keep=10):
                 if 'How many' in st['msg']: p.g.type(str(n))
                 st = p.aim_at(who, 'to %d' % who); p.idle()
                 p.log('  %d rounds (%d) to %d: %r' % (n, a, who, st['msg'][-40:]))
+                if 'carrying too much' in st['msg'] and not getattr(p, '_supply_shed', False):   # 16 things carried, or the weight
+                    p._supply_shed = True                                                         # (md_move.md §4: the rounds weigh
+                    try:                                                                          # nothing; the Avatar held 30 things
+                        together(p); make_room(p, who, keep=12, spare=SHED_KEEP + tuple(AMMO) + (57, 58, 59, 60, 63, 64))   # and fought the sextellegers with
+                        shed(p, max(20, obj_wt(a) * n + 5), who=who)                               # a saber, 2026-12-19)
+                        return supply(p, keep)
+                    finally: p._supply_shed = False
                 if loaded(p, who): break
             if loaded(p, who): break
 
@@ -402,7 +437,7 @@ def stow_radium(p):
         for _ in range(3):
             if not [r for r in pack_rows(p, o) if not r.get('in', 0)]: break
             if not count(p, LEAD_BOX): p.log('  radium %d loose, no lead box' % o); return False
-            se.gather(p); p.idle()
+            together(p); p.idle()
             who = next(r.get('own', 1) for r in pack_rows(p, o) if not r.get('in', 0))
             box = next(r.get('own', 1) for r in pack_rows(p, LEAD_BOX))
             if box != who:                                             # (a container carried by another: `That container belongs to someone else!`)
@@ -705,7 +740,7 @@ def md_light(p):
             if owner(LANTERN) != who: continue
         oil = owner(LAMP_OIL)                                       # the oil burns from the holder's own pack: all of it there (a
         if oil is not None and oil != who and not count(p, LAMP_OIL, who):   # pack thing moves only between members `here`: seen, within 4)
-            se.gather(p); p.idle(); give_to(p, LAMP_OIL, who); p.idle()
+            together(p); p.idle(); give_to(p, LAMP_OIL, who); p.idle()
             p.log('  oil to %d: %d there' % (who, count(p, LAMP_OIL, who)))
         p.log('  oil: %s, for %d' % ([(r.get('own', 1), r.get('in', 0), r['qty']) for r in p.g.objects()[1] if r['obj'] == LAMP_OIL], who))
         st = se.use_on_pack(p, TINDER, LANTERN, 'the tinder box On the lantern (held by %d)' % who); p.idle()
@@ -727,7 +762,7 @@ def md_torch(p, first=None):
     order = [m['id'] for m in p.g.state['party'] if m['id'] != 1] + [1]
     if first is not None: order = [first]
     for who in order:
-        se.gather(p); p.idle(); give_to(p, TORCH, who); p.idle()
+        together(p); p.idle(); give_to(p, TORCH, who); p.idle()
         if not count(p, TORCH, who): continue
         st = se.use_on_pack(p, TINDER, TORCH, 'the tinder box On a torch (held by %d)' % who); p.idle()   # (rule 28 asks the leader's own tinder box)
         if p.g.state.get('pf'): p.key('f10', 'shut the display')
@@ -1380,7 +1415,7 @@ def seg_power(p, kw):
         if not surface(p): return
         by_the_south(p)
         morning(p, 'Trippet by day')
-        se.gather(p); p.idle(); make_room(p, 1, spare=(TORN_BELT,)); shed(p, obj_wt(BELT) + 5, keep=SHED_KEEP + (TORN_BELT,))   # a script's NEW onto a full pack is made at the
+        together(p); p.idle(); make_room(p, 1, spare=(TORN_BELT,)); shed(p, obj_wt(BELT) + 5, keep=SHED_KEEP + (TORN_BELT,))   # a script's NEW onto a full pack is made at the
         out = p.talk_to(TRIPPET, ['fix', 'bye'], 'Trippet'); p.log('  Trippet: %s' % [(k, t[-160:]) for k, t in (out or [])]); p.idle()   # feet (§6c)
         if not count(p, BELT): ground_take(p, BELT, 'the mended belt')
         if not count(p, BELT): p.issue('route', 'power: Trippet did not mend the belt'); return
@@ -1414,7 +1449,7 @@ def towers(p):
     gloved = lambda: any(r['obj'] == RUBBER_GLOVES for r in p.g.ready if r['id'] == 1)
     def glove():
         if gloved(): return
-        se.gather(p); p.idle()                                       # (a hand-over needs the holder in view: at night on the
+        together(p); p.idle()                                       # (a hand-over needs the holder in view: at night on the
         unready(p, 1, range(33, 40), 'other gloves off')            # surface, unlit, "That person isn't here!")
         ready(p, RUBBER_GLOVES, 1)                                   # they fill the hands slot (md_combat.md §1)
     if p.g.state['L'] != 0: glove()                                 # in the plant, by the lantern's light
@@ -2551,13 +2586,21 @@ CAMERA, PLATE, PHOTO, AZURITE, HEARTSTONE, METALWOMAN, RCHIPS = 184, 32, 185, 42
 HEARST, MELIES_P, CUTTER, CHSHEKET, SHERMAN = 52, 43, 117, 6, 5
 CAMERA_AT, ICE_HOLE, CHIP_BODY, MWOMAN_AT, CUTTER_AT = (613, 472), (318, 280), (132, 26), (122, 20), (134, 25)
 
+def together(p):
+    """every member within reach of a hand-over (3): passed turns, else the far ones fetched in solo mode (a follower
+    can stop short of a corridor: Carnegie's yard, 2026-12-19, where the cannonballs' room was made by hand-overs
+    that all said `Out of range!`)"""
+    if se.gather(p): return True
+    if getattr(p, 'solo', False): return False
+    return se.fetch(p, p.walk, r=3)
+
 def make_room(p, who=1, keep=13, spare=()):
     """member who's pack under 16 loose things (converse.md §6c: a script's NEW onto a full pack refuses; Hearst gives
     the azurite to the Avatar himself): loose things of his but the tools the route needs go to the roomiest member in
     view, one kind at a time"""
     x, y = p.nav.pos(); pos = {a['id']: (a['x'], a['y']) for a in p.g.actors()}
     near = [m['id'] for m in p.g.state['party'] if m['id'] != who and m['id'] in pos and max(abs(pos[m['id']][0] - x), abs(pos[m['id']][1] - y)) <= 4]
-    for _ in range(12):
+    for _ in range(24):                                  # (the Avatar held 30 things on the ST run, 2026-12-19)
         if loose(p, who) <= keep or not near: break
         rows = [r for r in p.g.objects()[1] if r.get('own', 1) == who and not r.get('in', 0) and r['obj'] not in spare]
         if not rows: break
@@ -2584,7 +2627,7 @@ def talk_where(p, aid, words, name, hand=None, first=None):
     a = p.g.where(aid)
     if not a or a[2] != p.g.state['L']: p.issue('route', '%s not on L%d (%s)' % (name, p.g.state['L'], a)); return None
     if not walk_to(p, a[0], a[1], 'to ' + name, adj=True): return None
-    se.gather(p); p.idle()                                             # a script's OBJINPARTY sees only members in view (vm_seen, 5 tiles)
+    together(p); p.idle()                                             # a script's OBJINPARTY sees only members in view (vm_seen, 5 tiles)
     if hand: to_roomy(p, hand[0], hand[1], near=True); p.idle()
     if first: first()
     out = p.talk_to(aid, words, name, yes=True) or []
@@ -2674,14 +2717,18 @@ def restock(p, want=40):
         if cheb(p.nav.pos(), EAST_AMMO[0][:2]) < 60:
             try: walk_to(p, EAST_AMMO[0][0], EAST_AMMO[0][1], 'to the east cache', adj=True)   # (the boxes listed only near: the 40 x 40 window)
             except NavError as e: p.log('  restock east: %s' % e)
+            p.log('  restock east: at %s, the boxes %s' % (p.nav.pos(), [(o['x'], o['y'], o['obj'], o.get('fr')) for o in p.g.objects()[0]
+                                                                     if any(cheb((o['x'], o['y']), b[:2]) == 0 for b in EAST_AMMO)]))
             for x, y, holder in EAST_AMMO:
                 try:
                     box = on_tile(p, x, y, holder)
                     if box and box[0].get('fr') == 2 and holder == CRATE and count(p, PRYBAR): tool_on(p, PRYBAR, x, y, 'pry the crate at (%d,%d)' % (x, y))
                     box = on_tile(p, x, y, holder)
                     if box and box[0].get('fr') == 1: open_at(p, x, y, holder)
-                except NavError as e: p.log('  restock east: %s' % e); continue
-                for a in (59, 57):
+                    elif box and box[0].get('fr') == 0 and not any((o['x'], o['y']) == (x, y) and o['obj'] in (57, 58, 59) for o in p.g.objects()[0]):
+                        search_at(p, x, y)                                 # open already: what it held may be inside again (a save
+                except NavError as e: p.log('  restock east: %s' % e); continue   # before 2026-12-19 wrote searched-out things back in)
+                for a in (59, 57, 58):                                             # (58: the shells, for Nellie's Belgian combine)
                     while any(o['obj'] == a and (o['x'], o['y']) == (x, y) for o in p.g.objects()[0]):
                         if not take(p, x, y, a): break
         else: p.log('  restock east: not there (%s)' % (p.nav.pos(),))
@@ -3839,19 +3886,24 @@ SHED_KEEP = (TINDER, LANTERN, LIT_LANTERN, TORCH, LIT_TORCH, LAMP_OIL, TONGS, RE
 def shed(p, need, who=1, keep=SHED_KEEP):
     """member who's load lightened until `need` tenths of a stone more fit (a script's NEW onto a pack refuses what
     is too heavy: Carnegie's cannonballs, 15 stones): its heaviest loose things to the member with the most room"""
-    se.gather(p); p.idle()                                             # (a hand-over needs the taker within 4, se_move.md §5)
-    for _ in range(10):
+    together(p); p.idle()                                             # (a hand-over needs the taker within 4, se_move.md §5)
+    tried = set()
+    for _ in range(16):
         ld = {m['id']: (m.get('wt') or 0, m.get('lim') or 0) for m in p.g.state['party']}
         if who not in ld or ld[who][1] - ld[who][0] >= need: return True
-        rows = sorted((r for r in p.g.objects()[1] if r.get('own', 1) == who and not r.get('in', 0) and r['obj'] not in keep),
-                      key=lambda r: -obj_wt(r['obj']) * max(1, r.get('qty') or 1))
-        if not rows: break
-        r = rows[0]; wt = obj_wt(r['obj']) * max(1, r.get('qty') or 1); gave = False
-        for to in sorted((m for m in ld if m != who and ld[m][1] - ld[m][0] >= wt), key=lambda m: ld[m][0] - ld[m][1]):
-            p.log('  shed: %s (%d) from %d to %d; loads %s' % (r.get('name'), r['obj'], who, to, ld))
-            give_to(p, r['obj'], to); p.idle()
-            w1 = next((m.get('wt') or 0 for m in p.g.state['party'] if m['id'] == who), 0)
-            if w1 < ld[who][0]: gave = True; break
+        rows = sorted((r for r in p.g.objects()[1] if r.get('own', 1) == who and not r.get('in', 0) and r['obj'] not in keep
+                       and r['obj'] not in tried), key=lambda r: -obj_wt(r['obj']) * max(1, r.get('qty') or 1))
+        gave = False
+        for r in rows:                                   # the heaviest that someone has room for (a big stack no one can take
+            wt = obj_wt(r['obj']) * max(1, r.get('qty') or 1)   # gives way to the next: Carnegie's cannonballs, 2026-12-19)
+            if wt <= 0: continue
+            for to in sorted((m for m in ld if m != who and ld[m][1] - ld[m][0] >= wt), key=lambda m: ld[m][0] - ld[m][1]):
+                p.log('  shed: %s (%d) from %d to %d; loads %s' % (r.get('name'), r['obj'], who, to, ld))
+                give_to(p, r['obj'], to); p.idle()
+                w1 = next((m.get('wt') or 0 for m in p.g.state['party'] if m['id'] == who), 0)
+                if w1 < ld[who][0]: gave = True; break
+            tried.add(r['obj'])
+            if gave: break
         if not gave: break
     ld = {m['id']: (m.get('wt') or 0, m.get('lim') or 0) for m in p.g.state['party']}
     p.issue('item', 'shed: %d has no room for %d (loads %s)' % (who, need, ld)); return False
@@ -3875,8 +3927,11 @@ def seg_theft(p, kw):
     capsule (looked at: Spector), Roosevelt names Rasputin, Peary asks for steel balls, Carnegie makes them; then the
     gun barge's cannon at Argyre's gate (th_gate)"""
     if flag(p, 65, 0x04): p.log('  the gate is down already'); return
+    armed = False
     for step in (th_microscope, th_strap, th_colony, th_balls):
-        if not step(p): return
+        if not armed and p.g.state['L'] == 0: arm(p); armed = True   # the guns loaded (room for the rounds made) on the surface,
+        if not step(p): return                                        # before the sextellegers' land by the 1893 capsule: three
+                                                                      # members died there with a saber (2026-12-19)
     th_gate(p)
 
 GUN_Q, GUN_HOME = 5, (1000, 532)                         # the small gun barge: 12 parts about its controller, the cannon (333,
