@@ -58,6 +58,18 @@ class Player:
         self.ilog = open(os.path.join(outdir, 'issues.jsonl'), 'a')
         self.dead_k = -1; self.hp_seen = {}; self.meant = set(); self.looted = set(); game.watch = self.watch   # meant: companions killed on purpose
 
+    @property
+    def solo(self):
+        """solo mode: the game's own word when its report has one (@S solo=, the one alone; 2026-12-19: a flag set from
+        the scroll's lines went stale when a light's line or a talk took the key's "Party mode", and the next save put
+        someone alone again), else what the bot last set"""
+        st = getattr(getattr(self, 'g', None), 'state', None)
+        if st and 'solo' in st: return bool(st['solo'])
+        return getattr(self, '_solo', False)
+
+    @solo.setter
+    def solo(self, v): self._solo = v
+
     # ---- issue log ------------------------------------------------------------------------------
     def issue(self, kind, detail, shot=True):
         st = self.g.state or {}

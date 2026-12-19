@@ -43,9 +43,13 @@ def checkpoint(p, hd, out, name):
     p.idle()
     for t in range(3):
         peace(p)                                        # (each try: a foe's blow while waiting puts it back on)
+        sid = (p.g.state or {}).get('solo')                             # the one alone before the save (None: the report has no solo=)
         solo = getattr(p, 'solo', False) and getattr(p, 'solo_key', None)
         _checkpoint(p, hd, out, name); msg = p.g.state['msg']
         if 'saved' in msg.lower():
+            if sid is not None:                                         # after the save the list is in party order: its key from there
+                ids = [m['id'] for m in p.g.state['party']]
+                solo = str(ids.index(sid) + 1) if sid and sid in ids else None
             if solo:                                                    # the save ends solo mode (do_save): the one alone again
                 st = p.key(solo, 'alone again after the save')          # (2026-12-16: the party followed the Avatar to the
                 p.log('  alone again after the save: %r' % st['msg'][-30:])   # Syrtis car and stood in its way)
