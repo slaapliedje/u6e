@@ -2712,7 +2712,9 @@ def main():
             if getattr(p, 'ended', False): log('== %s: the game has ended (%.0fs)' % (s, time.time() - ts)); break
             far = far_members(p, 8) if s not in ('passmap', 'edges', 'where', 'gear', 'actors', 'state', 'follow', 'give', 'keys', 'reach') else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
-            failed = ', '.join(i['kind'] for i in p.issues[n0:] if i['kind'] in ('route', 'crash'))
+            failed = ', '.join(i['kind'] for i in p.issues[n0:] if i['kind'] in ('route', 'crash')   # a chapter's own failure names it
+                               or str(i.get('detail', '')).startswith(s + ':'))   # (`raxachk: the ammonoids fought, no talk`: its
+                                                                                    # checkpoint, saved anyway, lost the hatched maw, 2026-12-19)
             st = g.state
             log('== %s done in %.0fs: L%d (%d,%d) keys %d issues %d chiefs %s' % (s, time.time() - ts, st['L'], st['X'], st['Y'], st['k'],
                 len(p.issues), [CHIEFS[c] for c in chiefs(p)] if s not in ('smoke', 'talk') else '-'))

@@ -48,8 +48,8 @@ class Player:
             k = 'right' if cx < dx else 'left' if cx > dx else 'down' if cy < dy else 'up'
             st = self.key(k)
         st = self.key('ret', why)
-        while st['verb'] == 'A': st = self.key('ret', why)
-        return st
+        while st['verb'] == 'A' and not st.get('talk'): st = self.key('ret', why)   # (a kill can open a talk: an Enter there is an
+        return st                                                                 # empty reply that ends it, Raxachk's, 2026-12-19)
 
     def __init__(self, game, outdir, refdir, log=print):
         self.g, self.out, self.log, self.ref = game, outdir, log, refdir

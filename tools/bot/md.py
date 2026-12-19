@@ -4532,6 +4532,41 @@ def ra_melee(p, what, turns=300):
     p.log('  %s: %d turns, hp %s -> %s, at %s (%s), talk %s; %s' % (what, n, hp0, dream_hp(p), p.nav.pos(), ra_where(p), p.g.state.get('talk'),
           ' | '.join(msgs)[-600:]))
 
+AMMO_NECK = (118, 242)     # the way's arrival: walls east and west, so only the three tiles north of it touch it (the tile
+                           # south of it, (118,243), is the way back up to the north room, 2026-12-19)
+
+def ra_hold(p, at, what, turns=300, idle=40):
+    """a dream's fight from a neck: the dream self stands on `at` and strikes whatever steps beside him, else passes;
+    after `idle` passes with foes left and none coming, the open fight (ra_melee) instead. Bare hands against six
+    ammonoids in the open lost three times on the ST run (2026-12-19)"""
+    room, hp0, msgs = ra_where(p), dream_hp(p), []
+    if p.nav.pos() != at:
+        x, y = p.nav.pos(); d = VDIR.get((at[0] - x, at[1] - y))
+        if d: p.key(d, 'into the neck'); p.nav.refresh()
+    if p.nav.pos() != at: p.log('  %s: not into the neck %s (at %s): the open fight' % (what, at, p.nav.pos())); return ra_melee(p, what, turns)
+    if not p.g.state['combat']: p.key('b', 'combat on')
+    n = waited = 0
+    for n in range(turns):
+        if p.g.state.get('talk') or ra_where(p) != room: break
+        x, y = p.nav.pos()
+        fs = [a for a in p.g.actors() if a['id'] != 1 and a.get('hostile') and a['hp'] > 0]
+        if not fs: break
+        near = [a for a in fs if max(abs(a['x'] - x), abs(a['y'] - y)) <= 1]
+        if near:
+            waited = 0; f = min(near, key=lambda a: a['hp']); p.key('a', 'attack')
+            if p.g.state['verb'] != 'A': p.key('esc', 'no attack'); continue
+            p.aim_fire(f['x'] - x, f['y'] - y, 'attack %d' % f['id'])
+        else:
+            waited += 1
+            if waited > idle: p.log('  %s: none came to the neck in %d turns: the open fight' % (what, idle)); break
+            p.key('space', 'hold the neck')
+        m = p.g.state['msg'].strip()
+        if m and (not msgs or msgs[-1] != m): msgs.append(m)
+    p.log('  %s (held at %s): %d turns, hp %s -> %s, at %s (%s), talk %s; %s' % (what, at, n, hp0, dream_hp(p), p.nav.pos(), ra_where(p),
+          p.g.state.get('talk'), ' | '.join(msgs)[-600:]))
+    if not p.g.state.get('talk') and ra_where(p) == room and any(a.get('hostile') and a['hp'] > 0 for a in p.g.actors() if a['id'] != 1):
+        ra_melee(p, what, turns)
+
 def ra_beans(p):
     """his `ente`, Y: event 108, the party to his west room (110,23); the six jumping beans hatch (DS:0x13f0) and the foe
     count is 6. The machete from the dreamstuff (112,22); the last bean killed: his flags |= 0x0a and his talk (`more
@@ -4556,7 +4591,10 @@ def ra_beans(p):
 def ra_berry(p):
     """the brown berry (74) from the west room's dreamstuff, one eaten (`sensitivity to the feelings of objects`: the
     second count, md_use.md §3af); out by the teleporter (112,23), back to the hall by the bridge (117,23)"""
+    if flag(p, RAXACHK, 0x10): return True                         # (the ammonoids beaten already: a resume from the east room)
     if ra_where(p) == 'west':
+        ra_grab(p, MACHETE_STUFF, MACHETE, 'machete')             # (the beans gone, its dreamstuff is in reach: the machete for the
+                                                                  # ammonoids, when a fall to the beans lost it)
         if ra_dstuff(p, BERRY_STUFF, BROWN_BERRY, 'the brown berries') and not getattr(p, 'ate_brown', False):
             st = p.use_pack(BROWN_BERRY); p.log('  a brown berry eaten: %r' % (st and st['msg'][-120:])); p.idle()
             p.ate_brown = bool(st and 'feelings of objects' in st['msg'])
@@ -4571,7 +4609,8 @@ def ra_ammonoids(p):
     egg (115,236): md_levels.md §2 step 6). The last one killed: his flags |= 0x12, his talk: `a REAL monster!`, event
     110, the party to the east room (130,24)"""
     if flag(p, RAXACHK, 0x10): return True
-    for attempt in range(3):
+    for attempt in range(5):                                       # (the first try comes straight from the beans, hurt: a fall
+                                                                   # gives the dream self his full hit points again)
         if ra_where(p) == 'hall':                                  # his Y (0x04 set: he asks); after a fall (0x09: `not yet
             if flag(p, RAXACHK, 0x04) or not attempt: ra_talk(p, [], True, 'the second challenge')   # done!`) the bridge north
             if ra_where(p) == 'hall':
@@ -4585,10 +4624,12 @@ def ra_ammonoids(p):
                   [(a['id'], a['x'], a['y'], a['hp']) for a in p.g.actors() if a.get('on') == 363 and a['hp'] > 0]))
         if ra_where(p) != 'ammo': return p.issue('route', 'raxachk: not in the ammonoids\' room (%s)' % (p.nav.pos(),))
         if not any(a.get('on') == 363 and a['hp'] > 0 for a in p.g.actors()): return p.issue('combat', 'raxachk: no ammonoids hatched at %s' % (p.nav.pos(),))
-        ra_melee(p, 'the ammonoids')
+        ra_hold(p, AMMO_NECK, 'the ammonoids')
         if p.g.state.get('talk') == RAXACHK: break
         if ra_where(p) == 'hall': p.log('  the dream self fell to the ammonoids (attempt %d): back in the hall' % attempt); continue
         break
+    if flag(p, RAXACHK, 0x10) and ra_where(p) == 'east':          # his talk came and went during the fight's last keys (it sends
+        p.log('  the ammonoids beaten: his flags %02x, in the east room' % tflag(p, RAXACHK)); return True   # the party east)
     if not ra_answer(p, True, 'after the ammonoids'): return p.issue('combat', 'raxachk: the ammonoids fought, no talk (hp %s)' % dream_hp(p))
     return ra_where(p) == 'east' or p.issue('talk', 'raxachk: not sent to the east room (%s, flags %02x)' % (p.nav.pos(), tflag(p, RAXACHK)))
 
@@ -4873,7 +4914,9 @@ def main():
             if getattr(p, 'ended', False): log('== %s: the game has ended (%.0fs)' % (s, time.time() - ts)); break
             far = far_members(p, 8) if s not in ('where',) else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
-            failed = ', '.join(i['kind'] for i in p.issues[n0:] if i['kind'] in ('route', 'crash'))
+            failed = ', '.join(i['kind'] for i in p.issues[n0:] if i['kind'] in ('route', 'crash')   # a chapter's own failure names it
+                               or str(i.get('detail', '')).startswith(s + ':'))   # (`raxachk: the ammonoids fought, no talk`: its
+                                                                                    # checkpoint, saved anyway, lost the hatched maw, 2026-12-19)
             st = g.state
             log('== %s done in %.0fs: L%d (%d,%d) keys %d issues %d' % (s, time.time() - ts, st['L'], st['X'], st['Y'], st['k'], len(p.issues)))
     finally:
