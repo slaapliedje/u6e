@@ -29,7 +29,8 @@ def prepare(hd, tough, start=None):
     if os.path.isdir(hd): shutil.rmtree(hd)
     os.makedirs(hd)
     b = os.path.join(ROOT, 'build')
-    for src, dst in (('MD.PAK', 'U6.PAK'), ('SAVE.MD', 'SAVE.000'), ('bot-md/gamef.prg', 'GAMEF.PRG'), ('NEWDESK.INF', 'NEWDESK.INF')):
+    prg = ('bot-md-st/gamest.prg', 'GAMEST.PRG') if MACHINE == 'st' else ('bot-md/gamef.prg', 'GAMEF.PRG')   # make bot-prg (bot-prg-st)
+    for src, dst in (('MD.PAK', 'U6.PAK'), ('SAVE.MD', 'SAVE.000'), prg, ('NEWDESK.INF', 'NEWDESK.INF')):
         shutil.copyfile(os.path.join(b, src), os.path.join(hd, dst))
     if start:
         x, y = start.split(',')

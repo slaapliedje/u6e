@@ -13,7 +13,15 @@
 #include <mint/linea.h>   /* GCURX/GCURY/MOUSE_BT line-A globals */
 
 static uint8_t s_conterm;
-static long conterm_click_off(void){ volatile uint8_t *c=(volatile uint8_t*)0x484; s_conterm=*c; *c=(uint8_t)(s_conterm&~1); return 0; }
+/* conterm ($484): bit 0 the key click, bit 1 TOS's own key repeat. The bot's build (U6E_BOT) clears bit 1 too: under
+ * Hatari a key's release can reach the ST late while the game is busy (the bot's map dump), and TOS then repeated the
+ * key, a second F4 rewriting the dump as the bot read it (2026-12-19, SE on a 4 MB ST). Players keep the repeat. */
+#ifdef U6E_BOT
+#define CONTERM_OFF 3
+#else
+#define CONTERM_OFF 1
+#endif
+static long conterm_click_off(void){ volatile uint8_t *c=(volatile uint8_t*)0x484; s_conterm=*c; *c=(uint8_t)(s_conterm&~CONTERM_OFF); return 0; }
 static long conterm_put_back(void){ *(volatile uint8_t*)0x484=s_conterm; return 0; }
 static void conterm_restore(void){ Supexec(conterm_put_back); }
 

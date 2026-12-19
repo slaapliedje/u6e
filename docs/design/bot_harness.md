@@ -9,7 +9,7 @@
 > - Validated by  : the first milestone run (castle, drawbridge, Britain) on an emulated stock
 >                   4 MB Falcon, 2026-10-30: 3,600 keys, 22 NPCs talked through every keyword.
 > - Confidence   : confirmed (the harness works); the walkthrough itself is in progress.
-> - Last updated : 2026-12-10 (§5b: one bot program per game); 2026-12-08 (§5b: the bot's own program, make bot-prg; 2026-12-04 BOTEDGE.BIN's diagonal bits; 2026-12-01 §5b: SE's crafting through the display's containers; pass_unhurt)
+> - Last updated : 2026-12-19 (§5: the ST bot programs, TOS key repeat off in the bot build); 2026-12-10 (§5b: one bot program per game); 2026-12-08 (§5b: the bot's own program, make bot-prg; 2026-12-04 BOTEDGE.BIN's diagonal bits; 2026-12-01 §5b: SE's crafting through the display's containers; pass_unhurt)
 
 ## 1. Purpose
 
@@ -89,10 +89,13 @@ The emulator never outlives its run: Hatari can ignore SIGTERM, so the child is 
 PR_SET_PDEATHSIG (SIGKILL when the harness dies), a failed start kills it, quit falls back to a
 hard kill, and SIGTERM/SIGHUP run the run's cleanup. For a hand-run Hatari use `timeout -s KILL`.
 
-Other machines (`BOT_MACHINE`): `falcon` (the default), `tt`, `st` (GAMEST.PRG; the first report
-can take minutes, and each key is held 3 ms, `BOT_KEYHOLD`: pressed and released together, about
-1 ms apart, TOS 1.04 and 2.06 sometimes kept repeating the key, 18 Spaces typed into a
-conversation, although every release byte was read), and the Amiga ones, `a1200`, `ecs`, `a500`,
+Other machines (`BOT_MACHINE`): `falcon` (the default), `tt`, `st` (GAMEST.PRG from `make bot-prg-st`,
+build/bot{,-se,-md}-st/gamest.prg, a 4 MB Mega ST with TOS 1.04; the first report can take minutes). On
+the ST, TOS's own key repeat turned bot keys into several: a key's release can reach the ST late while
+the game is busy, and TOS repeated it (18 Spaces typed into a conversation; a second F4 rewriting the
+pass dump as the bot read it, a NavError "0 bytes"; stray "Pass!" turns in Martian Dreams). So the bot's
+build (`U6E_BOT`) turns TOS's key repeat off, conterm ($484) bit 1, with the key click's bit 0
+(platinput.c; players keep the repeat), and each key is held 3 ms, `BOT_KEYHOLD`. The Amiga ones, `a1200`, `ecs`, `a500`,
 `rtg`: the drive folder holds the Amiga bot build as `U6E`
 (`make BUILD=build/bot-amiga U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=U6 game-amiga`, with
 `AMIGA_CPU=-m68000` for an A500) and the same data. The game runs in Amiberry on its own hidden X
@@ -111,6 +114,7 @@ pass dumps of the surface at 6.5 minutes each, which is why F4's wait is 20 minu
   make-check scenarios (~280 KB of code) had left the 4 MB Falcon 16 KB in play, and the U6 run broke for
   want of memory (memory_streaming.md). Since 2026-12-10 it is one program per game, as the player's are:
   build/bot/gamef.prg carries only U6 (smoke.sh's U6 run), build/bot-se/gamef.prg only SE (se.py on the Falcon).
+  `make bot-prg-st` builds the same three for the plain ST (se.py and md.py take them with `BOT_MACHINE=st`).
 
 - **U6**: castle + bridge on a fresh drive. The run is deterministic, so `run.log` (times cut)
   and `transcripts.json` must match a baseline taken at a known-good commit

@@ -1573,13 +1573,19 @@ release:
 # three files the bot stages (BOT.REQ, MAGIC.REQ, BOTTOUGH.TXT). The bot plays what a player runs, in a
 # player's memory: the dev build's test scenarios (~280 KB) had left a 4 MB Falcon 16 KB in play
 # (memory_streaming.md, 2026-12-08).
-.PHONY: bot-prg
+.PHONY: bot-prg bot-prg-st
 # Like the player's, one program per game: $(BUILD)/bot/gamef.prg plays U6, $(BUILD)/bot-se/gamef.prg SE,
 # $(BUILD)/bot-md/gamef.prg MD.
 bot-prg:
 	$(MAKE) BUILD=$(BUILD)/bot U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=U6 game-falcon
 	$(MAKE) BUILD=$(BUILD)/bot-se U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=SE game-falcon
 	$(MAKE) BUILD=$(BUILD)/bot-md U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=MD game-falcon
+
+# the same for the plain ST (BOT_MACHINE=st): the release ST programs with the bot's hooks
+bot-prg-st:
+	$(MAKE) BUILD=$(BUILD)/bot-st U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=U6 game-st
+	$(MAKE) BUILD=$(BUILD)/bot-se-st U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=SE game-st
+	$(MAKE) BUILD=$(BUILD)/bot-md-st U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=MD game-st
 
 clean:
 	rm -rf $(BUILD)

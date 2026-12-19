@@ -170,9 +170,19 @@ class Game:
             m = re.fullmatch(r'hatari-event keypress 0x([0-9a-f]+)', s)
             if m: self._xdo('windowfocus', self.win); self._xdo('key', '--clearmodifiers', XK[int(m.group(1), 16)])
             return
+        m = re.fullmatch(r'hatari-event keypress (0x[0-9a-f]+)', s)
+        if m and self.hold() > 0:                          # a raw key press (an ending's pages) held as press() holds it
+            self.cmd('hatari-event keydown ' + m.group(1)); time.sleep(self.hold()); s = 'hatari-event keyup ' + m.group(1)
         # opened per command: Hatari polls the FIFO non-blocking and prints an error on every empty
         # read while a writer holds it open
         with open(self.fifo, 'w') as f: f.write(s + '\n')
+
+    def hold(self):
+        # seconds a key is held (press, wait, release, as a hand does); 0 = both at once. On the ST, both at once (the
+        # release ~1 ms after the press) sometimes left TOS 1.04 and 2.06 repeating the key until the next one, 18 Spaces
+        # typed into a conversation (2026-12-19: no byte lost, every release read); a 3 ms hold, ~60 ms of ST time at the
+        # bot's ~20x fast-forward, never did. $BOT_KEYHOLD overrides.
+        return float(os.environ.get('BOT_KEYHOLD', '0.003' if self.machine == 'st' else '0'))
 
     def key(self, code, timeout=60, shift=False, ctrl=False):
         """press one key and wait for the report that covers it; a conversation's page wait is
@@ -193,14 +203,7 @@ class Game:
         else:
             if shift: self.cmd('hatari-event keydown 0x%02x' % K['shift']); time.sleep(0.02)
             if ctrl: self.cmd('hatari-event keydown 0x%02x' % K['ctrl']); time.sleep(0.02)
-            # seconds the key is held (press, wait, release, as a hand does); 0 = both at once. On the ST, both at once (the
-            # release ~1 ms after the press) sometimes left TOS 1.04 and 2.06 repeating the key until the next one, 18 Spaces
-            # typed into a conversation (2026-12-19: no byte lost, every release read); a 3 ms hold, ~60 ms of ST time at the
-            # bot's ~20x fast-forward, never did. $BOT_KEYHOLD overrides.
-            hold = float(os.environ.get('BOT_KEYHOLD', '0.003' if self.machine == 'st' else '0'))
-            if hold > 0:
-                self.cmd('hatari-event keydown 0x%02x' % code); time.sleep(hold); self.cmd('hatari-event keyup 0x%02x' % code)
-            else: self.cmd('hatari-event keypress 0x%02x' % code)   # hex: a lone digit is taken as that character, and '08' is not octal
+            self.cmd('hatari-event keypress 0x%02x' % code)   # (held on the ST: cmd); hex: a lone digit is taken as that character, and '08' is not octal
             if shift: time.sleep(0.02); self.cmd('hatari-event keyup 0x%02x' % K['shift'])
             if ctrl: time.sleep(0.02); self.cmd('hatari-event keyup 0x%02x' % K['ctrl'])
         self.keys += 1
