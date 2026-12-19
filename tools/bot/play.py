@@ -103,7 +103,9 @@ class Player:
 
     def key(self, k, what=''):
         st = self.g.key(k)
-        while st.get('more'): st = self.g.key('space')                   # the scroll's next page takes a key
+        for _ in range(40):                                              # the scroll's next page takes a key; not while an answer
+            if not st.get('more') or st.get('mantra'): break             # is awaited (a dream, a mantra: every key goes to it, and
+            st = self.g.key('space')                                     # the page waits until it is answered; MD's dream, 2026-12-19)
         if isinstance(k, str) and k.isdigit() and k != '0' and 'Solo' in st.get('msg', '')[-30:]: self.solo_key = k   # (a save ends
         self.check(what or str(k)); return st                            # solo mode: se.checkpoint puts it back with this key)
 
