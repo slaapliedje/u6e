@@ -1745,7 +1745,7 @@ def hd_lenin(p):
         if p.g.state['L'] != 2: break
         p.key('space', 'the waking')
     p.log('  after Lenin: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, LENIN)))
-    if not tflag(p, LENIN) & 0x80: p.issue('talk', 'dream: Lenin not rescued (flags 0x%02x)' % tflag(p, LENIN)); return False
+    if not tflag(p, LENIN) & 0x80: p.issue('route', 'dream: Lenin not rescued (flags 0x%02x)' % tflag(p, LENIN)); return False
     return True
 
 TIFFANY, RUG, CAPE, BULL = 84, 161, 162, 398
@@ -1793,7 +1793,7 @@ def hd_tiffany(p):
         if k % 10 == 0: p.log('  %d: the minotaur %s; %r' % (k, [(a['x'], a['y']) for a in p.g.actors() if a.get('on') == BULL], st['msg'][-60:]))
     wake_out(p)
     p.log('  after Tiffany: L%d %s, her flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, TIFFANY)))
-    if not tflag(p, TIFFANY) & 0x80: p.issue('talk', 'dream: Tiffany not freed (flags 0x%02x)' % tflag(p, TIFFANY)); return False
+    if not tflag(p, TIFFANY) & 0x80: p.issue('route', 'dream: Tiffany not freed (flags 0x%02x)' % tflag(p, TIFFANY)); return False
     return True
 
 CARVER, CARVER_TP, CARVER_BOX, GARDEN = 86, (97, 57), (0, 66, 45, 122), (25, 111)
@@ -1843,6 +1843,25 @@ def on_pod(p, tool, what):
     if not st.get('talk') and st.get('verb') != 'X': p.idle()
     return st
 
+BODY = 337                                                          # a creature's body (frame by kind: 5 a cave worm)
+
+def body_aside(p, x, y):
+    """a creature killed on (x,y) leaves its body there, the pile's top: U)se and the tools' "On" then reach it, not what lies
+    under it (2026-12-19: a cave worm killed on Carver's pod took the last bloom's pick and the pod knife). M)oved aside,
+    as take() moves a thing above the one it wants; True if no body is on top any more"""
+    for _ in range(3):
+        pile = [o for o in p.g.objects()[0] if (o['x'], o['y']) == (x, y) and o['obj'] not in ROOFS]
+        if not pile or pile[-1]['obj'] != BODY: return True
+        px, py = p.nav.pos(); d = VDIR.get((x - px, y - py))
+        if not d: p.log('  body at (%d,%d): not beside it' % (x, y)); return False
+        st = p.g.state
+        for dd, (dx, dy) in sorted(((k, v) for k, v in ((VDIR[t], t) for t in VDIR)), key=lambda kv: (x + kv[1][0], y + kv[1][1]) == (px, py)):
+            p.act('m', d, 'move the body aside'); st = p.key(dd, 'where')
+            if 'Blocked' not in st['msg'] and 'nowhere' not in st['msg'] and 'not possible' not in st['msg']: break
+            p.idle()
+        p.log('  %s aside from (%d,%d): %r' % (pile[-1].get('name', 'body'), x, y, st['msg'][-40:])); p.idle()
+    return False
+
 def hd_carver(p):
     """Carver (86): his talk (event 55) leaves 4 wormsbane seeds, the pod knife and a bucket that never empties in a
     dream, a seedling at (25,111) and 12 cave worms; blooming wormsbane keeps the worms off until the pod is ripe
@@ -1857,7 +1876,7 @@ def hd_carver(p):
         out = p.talk_to(CARVER, [], 'Carver', yes=True)
         p.log('  Carver: %s' % [(w, t[-120:]) for w, t in (out or [])])
         p.log('  given: seeds %d, knife %d, bucket %s' % (count(p, WSEED), count(p, PODKNIFE), [r['fr'] for r in p.g.objects()[1] if r['obj'] == BUCKET]))
-    if not count(p, PODKNIFE): p.issue('talk', 'dream: Carver gave no pod knife'); return False
+    if not count(p, PODKNIFE): p.issue('route', 'dream: Carver gave no pod knife'); return False
     sneak0 = getattr(p, 'sneak', False); p.sneak = True
     cheb = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1]))
     try:
@@ -1866,6 +1885,7 @@ def hd_carver(p):
             if p.g.state['L'] != 2 or tflag(p, CARVER) & 0x80: break
             pod = next((o for o in p.g.objects()[0] if o['obj'] == COVERED and (o['x'], o['y']) == GARDEN), None)
             if not pod: eaten = True; break
+            if cheb(p.nav.pos(), GARDEN) <= 1 and not body_aside(p, *GARDEN): p.issue('route', 'dream: a body on the pod stays'); break
             wb = wb_at(p, *GARDEN)
             if pod['fr'] >= 3 and wb is None:                                 # ripe, and nothing over it: the knife reaches it
                 st = on_pod(p, PODKNIFE, 'the pod knife on the pod')
@@ -1917,7 +1937,7 @@ def hd_carver(p):
         p.sneak = sneak0
     wake_out(p)
     p.log('  after Carver: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, CARVER)))
-    if not tflag(p, CARVER) & 0x80: p.issue('talk', 'dream: Carver not rescued (flags 0x%02x)' % tflag(p, CARVER)); return False
+    if not tflag(p, CARVER) & 0x80: p.issue('route', 'dream: Carver not rescued (flags 0x%02x)' % tflag(p, CARVER)); return False
     return True
 
 WELLS, WELLS_TP, WELLS_BOX = 82, (103, 57), (86, 6, 128, 47)
@@ -2943,7 +2963,7 @@ def ed_melies(p):
     if st and st.get('talk'): p._converse(st['talk'], st, [], 'Melies', True)
     wake_out(p)
     p.log('  after Melies: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, MELIES)))
-    if not tflag(p, MELIES) & 0x80: p.issue('talk', 'dream: Melies not rescued (flags 0x%02x)' % tflag(p, MELIES)); return False
+    if not tflag(p, MELIES) & 0x80: p.issue('route', 'dream: Melies not rescued (flags 0x%02x)' % tflag(p, MELIES)); return False
     return True
 
 LOWELL, LOWELL_BOX, SHOES, CUPID, MIRROR, CANAL_WORM = 80, (116, 150, 207, 206), 15, 40, 147, 379
@@ -3008,7 +3028,7 @@ def ed_lowell(p):
     if st and st.get('talk'): p._converse(st['talk'], st, [], 'Lowell', True)
     wake_out(p)
     p.log('  after Lowell: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, LOWELL)))
-    if not tflag(p, LOWELL) & 0x80: p.issue('talk', 'dream: Lowell not rescued (flags 0x%02x)' % tflag(p, LOWELL)); return False
+    if not tflag(p, LOWELL) & 0x80: p.issue('route', 'dream: Lowell not rescued (flags 0x%02x)' % tflag(p, LOWELL)); return False
     return True
 
 CLEMENS, CLEM_BOX, PAGE, MANUSCRIPT, BARGE_CTL, BARGE_PART, MAILBOX = 87, (134, 6, 232, 72), 122, 88, 418, 417, (219, 68)
@@ -4094,7 +4114,7 @@ def ed_clemens(p):
     if st and st.get('talk'): p._converse(st['talk'], st, [], 'Clemens', True)
     wake_out(p)
     p.log('  after Clemens: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, CLEMENS)))
-    if not tflag(p, CLEMENS) & 0x80: p.issue('talk', 'dream: Clemens not rescued (flags 0x%02x)' % tflag(p, CLEMENS)); return False
+    if not tflag(p, CLEMENS) & 0x80: p.issue('route', 'dream: Clemens not rescued (flags 0x%02x)' % tflag(p, CLEMENS)); return False
     return True
 
 EARP, WEST_BOX, AUCTIONEER, MARSHALL, DOLLARS, SABER, BODY = 83, (8, 16, 40, 58), 90, 92, 24, 56, 341
@@ -4147,7 +4167,7 @@ def ed_earp(p):
     p.log('  Marshall: %r' % (out and out[-1][1][-100:]))
     wake_out(p)
     p.log('  after Earp: L%d %s, his flags 0x%02x' % (p.g.state['L'], p.nav.pos(), tflag(p, EARP)))
-    if not tflag(p, EARP) & 0x80: p.issue('talk', 'dream: Earp not rescued (flags 0x%02x)' % tflag(p, EARP)); return False
+    if not tflag(p, EARP) & 0x80: p.issue('route', 'dream: Earp not rescued (flags 0x%02x)' % tflag(p, EARP)); return False
     return True
 
 # ---- the second dream (md_walkthrough.md argyredream; md_dream.md §2.4, §5, §11) ----

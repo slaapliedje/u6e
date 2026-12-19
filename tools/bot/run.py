@@ -2275,7 +2275,9 @@ def checkpoint(p, hd, out, name):
 def restore(p, name):
     """after boot: Ctrl-R, slot 1, Enter (the checkpoint was copied into the drive folder before boot)"""
     p.g.key('r', ctrl=True); p.key('1', 'slot 1'); st = p.key('ret', 'restore')
-    p.nav.refresh()
+    p.nav.refresh(); p.solo = False                                  # a save ends solo mode, so a restored game is in party mode (2026-12-19:
+                                                                     # a death mid-fetch skipped the flag's reset, and each later save put
+                                                                     # member 2 alone again: no rest, no talk with Intanya)
     p.log('  restored %s: %r at L%d (%d,%d) day %d %02d:%02d' % (name, st['msg'], st['L'], st['X'], st['Y'], st['day'], st['min'] // 60, st['min'] % 60))
 
 def main():
