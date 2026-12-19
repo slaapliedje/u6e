@@ -4796,6 +4796,7 @@ def main():
     p.out_of_ammo = out_of_ammo
     if not p.tough: p.rest_if_hurt = lambda frac=0.5, hours=8: md_rest(p, frac)
     if p.tough: p.heal_up = lambda *a, **k: 1
+    p.remap = True                                      # (a walk with no route takes the map again once: play.walk)
     p.shoot_range = 5                                   # the rifle reaches 9 (md_combat.md §2): shoot what is on screen
     if p.tough:                                          # tough: no foe can hurt, so walk on past them; the tiles they stand on stay shut
         p.nav.hazard_fn = None; p.sneak = True               # (a creeping cactus field: they never move, so walking into them loops for ever)

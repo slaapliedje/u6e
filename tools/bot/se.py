@@ -2686,6 +2686,7 @@ def main():
                 seen.append(k); import traceback; p.log('  WATCH: key %r (%s) put %d first: %r\n%s' % (k, why, st['party'][0]['id'], st['msg'][-60:], ''.join(traceback.format_stack(limit=8))))
             return st
         g.key = wkey
+    p.remap = True                                         # (a walk with no route takes the map again once: play.walk)
     p.shun = shun_se; p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: hazards(p)    # (in view or not in a fight: it stalks)
     p.nav.moving_fn = lambda: rex_body(p)
     keep_party(p); p.nav.avoid |= level_changes(); p.nav.lazy = True

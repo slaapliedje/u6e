@@ -633,6 +633,9 @@ class Player:
             beside = lambda s: bool(ignore and s['foes'] and not sneak) and any(a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and not (getattr(self, 'shun', None) and self.shun(a)) and max(abs(a['x'] - s['X']), abs(a['y'] - s['Y'])) <= 1 for a in self.g.actors())   # one walked past comes up beside
             try: st = self.nav.goto(tx, ty, on_step=lambda s: stopped(s) or (s['foes'] > ignore and not sneak) or guard(s) or (hit(s) and near()) or beside(s), on_block=blocker, **kw)
             except NavError:
+                if getattr(self, 'remap', False) and not waits[1:]:     # SE's and MD's: a map dumped before a door or gate changed (Yunapotli's
+                    waits.append(1); self.log('  no route to (%d,%d): the map again' % (tx, ty))   # doors, the Elysium gate,
+                    self.nav.refresh(); continue                         # 2026-12-19): taken again once (U6's walks keep theirs, as the baseline)
                 x0, y0 = self.nav.pos()                                  # boxed in by foes (a sneaking walk keeps their tiles shut): fight
                 box = [a for a in self.foes() if max(abs(a['x'] - x0), abs(a['y'] - y0)) <= 2]   # those beside us, once a group
                 bs = tuple(sorted(a['id'] for a in box))
