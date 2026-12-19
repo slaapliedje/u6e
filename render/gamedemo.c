@@ -7366,6 +7366,36 @@ static int spill_container(int ci,int*np){
     return found;
 }
 
+/* the search (U6 and SE's search, md_look.md §3; the bodies' too): what a holder holds goes out onto its tile and
+ * STAYS there, a thing of the map like any other (save_load.md §5 "Searched out"). Its records leave the holder for
+ * the map in the save template at once, as a broken holder's do; written back as still inside, they were in the
+ * open box again after the next load (2026-12-19: MD's east ammunition cache, its trunk's 58 rifle rounds) */
+static int objects_reconcile(const world_t *w);
+static int is_temp_obj(int i); static int rec_locate(int i,int32_t*cpos,int*k,int depth);
+static int spill_keep(int ci,int*np){
+    const world_t*w=g_wp; int32_t cpos=0; int k=-1, have=0;
+    if(w && g_savetmpl && !is_temp_obj(ci)){ (void)objects_reconcile(w); have=rec_locate(ci,&cpos,&k,0); }
+    int found=spill_container(ci,np);
+    for(int j=0;j<g_ow.nobjs && found && have;j++){ wobj_t*c=&g_wobj[j];
+        if(c->origin!=(uint16_t)ci || !c->alive || c->parent!=WOBJ_PARENT_NONE || is_temp_obj(j)) continue;
+        int ck=sav_find_child(g_savetmpl,g_savetmpl_len,cpos,k,c->obj_n,is_stackable(c->obj_n)?-1:c->quality);
+        if(ck<0) continue;                                    /* (no record of its own: the save's old way, by its holder) */
+        sav_spill_k(g_savetmpl,cpos,ck,c->x,c->y,w->level);
+        c->origin=WOBJ_PARENT_NONE; c->dirty=WOBJ_DIRTY_STATE; }
+    return found; }
+
+/* (self-test) the first real holder on this level with a recorded thing inside is searched: the thing lies on its
+ * tile and its record is on the map now, not in the holder (save_load.md §5 "Searched out") */
+static int dbg_search_keeps(void){
+    int ci=-1, kid=-1; int32_t cp; int kk;
+    for(int i=0;i<g_ow.nobjs && ci<0;i++){ if(!g_wobj[i].alive || is_temp_obj(i)) continue;
+        for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)i && !is_temp_obj(j)){
+            if(rec_locate(j,&cp,&kk,0) && (g_savetmpl[cp+2+kk*8]&0x18)==0x08){ ci=i; kid=j; } break; } }
+    if(ci<0) return -1;
+    int n_=0; (void)spill_keep(ci,&n_);
+    return g_wobj[kid].alive && g_wobj[kid].origin==WOBJ_PARENT_NONE && g_wobj[kid].x==g_wobj[ci].x && g_wobj[kid].y==g_wobj[ci].y
+           && rec_locate(kid,&cp,&kk,0) && (g_savetmpl[cp+2+kk*8]&0x18)==0; }
+
 static void ring_bell(void);
 static int npc_at(const world_t*w,int x,int y);
 static int32_t actor_carried(int a);
@@ -7413,19 +7443,19 @@ static int use_object_inner(int idx)
         g_wobj[idx].tile--;
         if(trap_child(idx)>=0){ g_msg[0]=0; trap_fire(idx); while(g_msg[n]) n++; n=msgcat(n,"\n"); } else n=msgcat(0,"opened!\n");
         n=msgcat(n,"Searching here, you find ");
-        if(!spill_container(idx,&n)) n=msgcat(n,"nothing");
+        if(!spill_keep(idx,&n)) n=msgcat(n,"nothing");
         msgcat(n,".");
         build_blocked(); return 1; }
     if(o==192||o==186){                              /* a crate, a barrel: a closed one opens; either is searched */
         int fr=(int)g_wobj[idx].tile - basetile(o), n=0;
         if(fr==1){ g_wobj[idx].tile--; g_msg[0]=0; } else n=msgcat(0,"Not usable\n");
         n=msgcat(n,"Searching here, you find ");
-        if(!spill_container(idx,&n)) n=msgcat(n,"nothing");
+        if(!spill_keep(idx,&n)) n=msgcat(n,"nothing");
         msgcat(n,".");
         build_blocked(); return 1; }
     if(container_searchable(idx)){                   /* bag/basket/drawer/desk/body...: search directly */
         int n=msgcat(0,"Searching here, you find ");
-        int found=spill_container(idx,&n); if(!found) n=msgcat(n,"nothing");
+        int found=spill_keep(idx,&n); if(!found) n=msgcat(n,"nothing");
         msgcat(n,".");
         return found?1:0;
     }
@@ -8471,7 +8501,7 @@ static int se_use_object(int idx)
         else n=msgcat(0,"\nNot possible.");
         if(se_frame(idx)!=0) return 0;               /* the search takes only an open crate */
         n=msgcat(n,"\nSearching here, you find ");
-        int found=spill_container(idx,&n); if(!found) n=msgcat(n,"nothing");
+        int found=spill_keep(idx,&n); if(!found) n=msgcat(n,"nothing");
         msgcat(n,".");
         return 1;
     }
@@ -9634,7 +9664,7 @@ static int look_search(int idx,int n)
         for(int j=0;j<g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j];
             if(j!=idx && o->alive && o->x==g_wobj[idx].x && o->y==g_wobj[idx].y && !(g_tflags3[o->tile]&0x10)){ idx=j; on=o->obj_n; t=o->tile; break; } }
     if(on_in(g_on.box,3,on) && t!=basetile(on)){ msgcat(n,"nothing."); return 0; }   /* closed */
-    int found=spill_container(idx,&n);
+    int found=spill_keep(idx,&n);
     msgcat(n,found?".":"nothing.");
     return found>0; }
 static int do_look(world_t*w,int dx,int dy)
@@ -18059,7 +18089,7 @@ static int se_search(int idx,int n)
     if((on==188 && se_frame(idx)!=0) || on==97) return 0;              /* a shut crate, the empty jar */
     for(int j=0;j<g_ow.nobjs&&!any;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)idx) any=1;
     if(!any){ msgcat(n,"\n\nSearching here, you find nothing."); return 0; }
-    n=msgcat(n,"\n\nSearching here, you find "); (void)spill_container(idx,&n); msgcat(n,".");
+    n=msgcat(n,"\n\nSearching here, you find "); (void)spill_keep(idx,&n); msgcat(n,".");
     return 1; }
 static int se_look(world_t*w,int dx,int dy)
 {   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), hx, hy, n=msgcat(0,"You see ");
@@ -18126,7 +18156,7 @@ static int se_get(world_t*w,int dx,int dy)
     if(on==249){ int any=0;                                              /* the body: what it holds comes out, then it is taken */
         for(int j=0;j<g_ow.nobjs&&!any;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)idx) any=1;
         n=msgcat(n,"\nSearching the body, you find ");
-        if(any){ (void)spill_container(idx,&n); n=msgcat(n,"."); } else n=msgcat(n,"nothing.");
+        if(any){ (void)spill_keep(idx,&n); n=msgcat(n,"."); } else n=msgcat(n,"nothing.");
         if(!se_take(idx,a)) msgcat(n,"\n" SE_TOO_MUCH);
         build_blocked(); return 1; }
     if(on==209){ int sl=!g_aready[a][EQ_ARM]?EQ_ARM:!g_aready[a][EQ_ARM2]?EQ_ARM2:-1;   /* the lit torch into a free hand */
@@ -18204,7 +18234,7 @@ static int md_search(int idx,int n)
     if(!md_container(on) || (on<337 && g_wobj[idx].tile!=basetile(on))) return 0;
     for(int j=0;j<g_ow.nobjs&&!any;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)idx) any=1;
     if(!any){ msgcat(n,"\nSearching here, you find nothing."); return 0; }
-    n=msgcat(n,"\nSearching here, you find "); (void)spill_container(idx,&n); msgcat(n,".");
+    n=msgcat(n,"\nSearching here, you find "); (void)spill_keep(idx,&n); msgcat(n,".");
     return 1; }
 static int md_look(world_t*w,int dx,int dy)
 {   int tx=(int)((w->px+dx)&(U6_SURFACE_TILES-1)), ty=(int)((w->py+dy)&(U6_SURFACE_TILES-1)), hx, hy, n=msgcat(0,"You see ");
@@ -18263,7 +18293,7 @@ static int md_get(world_t*w,int dx,int dy)
     if(on==341){ int any=0;
         for(int j=0;j<g_ow.nobjs&&!any;j++) if(!g_wobj[j].alive && g_wobj[j].parent==(uint16_t)idx) any=1;
         n=msgcat(n,"\nSearching the body, you find ");
-        if(any){ (void)spill_container(idx,&n); n=msgcat(n,"."); } else n=msgcat(n,"nothing!");
+        if(any){ (void)spill_keep(idx,&n); n=msgcat(n,"."); } else n=msgcat(n,"nothing!");
         if(!se_take(idx,a)) msgcat(n,"\nYou are carrying too much already.");
         build_blocked(); return 1; }
     if((on==411||on==458||on==314||on==206) && !(qual&1)){ msgcat(n,"Won't budge !"); g_verb_pts=0; return 0; }
@@ -24463,6 +24493,7 @@ int main(int argc, char **argv)
                 dbg_num("PU chest into chest refused=", g_wobj[cc].alive && (int)g_wobj[cc].x==ex && !strcmp(g_msg,"Not possible"));
                 obj_destroy(cc); build_blocked();
                 { int n_=0; int found=spill_container(ch,&n_); dbg_num("PU search spills=", found); }
+                dbg_num("search keeps on the map=", dbg_search_keeps());
                 int ontile=0; for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive && (int)g_wobj[j].x==ex2 && (int)g_wobj[j].y==ey) ontile++;
                 dbg_num("PU objects on the chest tile=", ontile);
                 for(int j=0;j<g_ow.nobjs;j++) if(g_wobj[j].alive && (int)g_wobj[j].x==ex2 && (int)g_wobj[j].y==ey) obj_destroy(j); build_blocked();
@@ -27392,6 +27423,7 @@ int main(int argc, char **argv)
                         okd=!g_md_gasp[1] && !strstr(g_msg," gasps for air!") && se_max_hp(1)==240; solo_end(&w);
                         g_md_gasp[1]=g_md_gasp[6]=0; g_ahp[6]=(uint8_t)h6; g_adead[6]=(uint8_t)d6; g_asleep[6]=(uint8_t)s6; g_msg[0]=0;
                         dbg_num("MD air spares actor 6 alone=", okd); }
+                      dbg_num("MD search keeps on the map=", dbg_search_keeps());
                       { int h=g_ahp[1], m=g_amaxhp[1]; g_ahp[1]=5; g_amaxhp[1]=5; md_load_reset();   /* a load: the most HP by the rule, not the saved HP */
                         dbg_num("MD load max hp=", g_amaxhp[1]==2*g_astr[1]+24*g_alevel[1] && g_ahp[1]==5 && g_amaxhp[1]>5); g_ahp[1]=(uint8_t)h; g_amaxhp[1]=(uint8_t)m; sync_party_hp(); }
                       g_cg.talk_flags[16]=(uint8_t)tf16; g_md_gasp[1]=0;
@@ -28023,11 +28055,12 @@ int main(int argc, char **argv)
             for(int i=0;i<g_ow.nobjs;i++){
                 if(!g_wobj[i].alive) continue;
                 g_wobj[i].obj_n=188; g_wobj[i].tile=(uint16_t)basetile(188);                    /* -> SE crate */
-                int child=-1; for(int j=0;j<g_ow.nobjs;j++) if(j!=i && !g_wobj[j].alive){ child=j; break; }
+                int child=-1; for(int j=0;j<g_ow.nobjs;j++) if(j!=i && !g_wobj[j].alive && !g_wobj[j].dirty){ child=j; break; }   /* (not the food just eaten: a destroyed record is deleted, not spilled) */
                 if(child>=0){ g_wobj[child].parent=(uint16_t)i; g_wobj[child].alive=0;
                     dbg_num("SE cont child alive0=", g_wobj[child].alive);                       /* 0 (in basket) */
                     use_object(i); dbg_num("SE cont child spilled=", g_wobj[child].alive); }     /* expect 1 */
                 break; }
+            dbg_num("SE search keeps on the map=", dbg_search_keeps());
             /* DOOR (se_use.md §4): the waking hut's door (412,289, shut at frame 5) opens to (411,289) frame 1 and
              * lets the party out. A door open at frame 1 two tiles east shuts east to frame 5, opens back to frame 1,
              * and won't shut onto a crate. And the usable list: a basket is not. */

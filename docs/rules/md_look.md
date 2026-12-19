@@ -8,7 +8,7 @@
 > - Tools        : objdump (8086), the RE workspace's mdread.py / fndiff.py / twin.py; tools/objsurvey
 > - Validated by : `make check-md-use` (the game booted on MD.PAK on an emulated Falcon; §6)
 > - Confidence   : probable (read, not yet watched in DOS)
-> - Last updated : 2026-12-14 (§2a the reflective surface shows who stands south of it; §2 the broken strap: Spector's talk; §5 the light things and top tiles go into the pack); 2026-12-08 (the sprayer's flag is Bernhardt's talk flag)
+> - Last updated : 2026-12-19 (§3 what a search brings out stays on the map in a save); 2026-12-14 (§2a the reflective surface shows who stands south of it; §2 the broken strap: Spector's talk; §5 the light things and top tiles go into the pack); 2026-12-08 (the sprayer's flag is Bernhardt's talk flag)
 
 Implemented in render/gamedemo.c (`md_look`, `md_look_pack`, `md_counted`, `md_get`), the gl_md game layer.
 
@@ -74,7 +74,8 @@ Only beside the leader, only a container (DS:0xd60: 80 backpack, 81 large sack, 
 257 hole, 104 open barrel, 284 open crate, 285 bag), not in a pack or readied; an ignored thing gives way to the
 thing under it, as SE. A container numbered below 337 is searched only in frame 0 (shut ones are not). With nothing
 inside: `\nSearching here, you find nothing.`; else `\nSearching here, you find ` and each thing inside goes out
-onto the container's tile, named by count or article: `A`, `A and B`, `A, B and C`, then `.`.
+onto the container's tile, named by count or article: `A`, `A and B`, `A, B and C`, then `.`. They stay
+there: a save keeps them on the map (save_load.md §5 step 0).
 
 ## 4. Counts (0x4bf5, the list DS:0xdd6)
 

@@ -14,7 +14,7 @@ compiled for target), /render gamedemo.c `load_game()`.
 >   fold parity host-vs-target (§3); §5 write-back proven by LOAD.REQ modes 2/3 (two save->load
 >   cycles) and by loading the target-written file in real ScummVM (tools/savecheck.sh).
 > - Confidence   : confirmed
-> - Last updated : 2026-12-04 (§5 SE writes every live actor's position)
+> - Last updated : 2026-12-19 (§5 step 0: searched-out things go on the map in the save at once); 2026-12-04 (§5 SE writes every live actor's position)
 
 ## 1. What loading restores (the exact mutable set the save carries)
 
@@ -157,6 +157,15 @@ insert / delete paths below (which fix the chunk count, links and the trailer), 
 bit we don't model survives untouched. Steps,
 in this order (each later step looks for what an earlier one produced):
 
+0. **Searched out** (not a step of S)ave: done at the search itself). What a search brings out of a
+   holder (U6's and SE's search, MD's search md_look.md §3, a body G)otten in SE and MD) lies on the
+   holder's tile as a thing of the map, as in the originals: each one's record leaves the holder for
+   the map at once (the save template is reconciled first, then the child record found under the
+   holder's gets the holder's tile and level, as a broken holder's contents do, combat.md §3b), and
+   the thing is a plain changed map object from then on. Until 2026-12-19 the records stayed in the
+   holder and only the things taken were written out: after a load what was left lay inside the open
+   holder again (MD's east ammunition cache: the steamer trunk's 58 rifle rounds, an elephant gun and
+   its rounds). Self-tests `search keeps on the map` (MDUSE, SEUSE, PUSH.REQ).
 1. **Taken items** (world object dead + dirty): the on-map / in-container record becomes
    carried by the Avatar (loc 0x10, x = owner 1).
 2. **Changed map objects** (dirty, alive): frame, position and — for boats — quality are
