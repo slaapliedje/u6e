@@ -77,7 +77,7 @@ void amiga_vbl_hook_remove(void (*fn)(void))
 }
 
 /* ---- console ---- */
-#ifndef U6E_RELEASE
+#if !defined(U6E_RELEASE) || defined(U6E_BOT)        /* CONSOLE.TXT: the dev build's, and the bot's reports (tools/bot/u6bot.py) */
 static BPTR s_conlog;
 void amiga_con_mirror(const char *s) { if (s_conlog) Write(s_conlog, (APTR)s, (LONG)strlen(s)); }
 #else
@@ -175,7 +175,7 @@ static void sys_close(void)
     if (s_timer_open) { CloseDevice((struct IORequest *)&s_treq); s_timer_open = 0; TimerBase = 0; }
     if (s_prog_dir) { CurrentDir(s_old_dir); UnLock(s_prog_dir); s_prog_dir = 0; }
     if (s_our_dir) { UnLock(s_our_dir); s_our_dir = 0; }
-#ifndef U6E_RELEASE
+#if !defined(U6E_RELEASE) || defined(U6E_BOT)
     if (s_conlog) { Close(s_conlog); s_conlog = 0; }
 #endif
     if (GfxBase) { CloseLibrary((struct Library *)GfxBase); GfxBase = 0; }
@@ -201,7 +201,7 @@ int main(int argc, char **argv)
     AddIntServer(INTB_VERTB, &s_vbl); s_vbl_added = 1;
     BPTR pd = GetProgramDir();
     if (pd && (s_prog_dir = DupLock(pd)) != 0) s_old_dir = CurrentDir(s_prog_dir);
-#ifndef U6E_RELEASE
+#if !defined(U6E_RELEASE) || defined(U6E_BOT)
     s_conlog = Open((CONST_STRPTR)"CONSOLE.TXT", MODE_NEWFILE);
 #endif
     s_argc = argc; s_argv = argv;

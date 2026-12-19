@@ -5,7 +5,12 @@
 The game, started with BOT.REQ in its folder, prints one '@S' line after each key it has handled
 (docs/design/bot_harness.md). Game.key() sends one ST scancode through Hatari's command FIFO and
 returns the parsed report whose key count has caught up. Dumps: actors() (F2), objects() (F3),
-passmap() (F4, reads BOTPASS.BIN from the drive folder)."""
+passmap() (F4, reads BOTPASS.BIN from the drive folder).
+
+On an Amiga (machine a1200 / ecs / a500 / rtg, the tools/amiga/*.uae.in machines) the game runs in Amiberry
+on its own hidden X display (tools/amiga/run.sh start / stop; $BOT_AMIGA_DISPLAY, default :158): the drive
+folder must hold the Amiga program as U6E, its reports are read from CONSOLE.TXT as it grows, and each key
+goes in by xdotool, the ST scancode turned into its X key name. Amiberry has no fast-forward: real time."""
 import ctypes, os, re, select, signal, subprocess, time
 
 def _die_with_parent():
@@ -23,6 +28,14 @@ SHIFTED = {'<': ',', '>': '.', '?': '/', '!': '1', '"': "'", ':': ';'}
 K = dict(ctrl=0x1d, ret=0x1c, esc=0x01, bksp=0x0e, tab=0x0f, up=0x48, down=0x50, left=0x4b, right=0x4d,
          f1=0x3b, f2=0x3c, f3=0x3d, f4=0x3e, f5=0x3f, f10=0x44, space=0x39, shift=0x2a, plus=0x4e, minus=0x4a, star=0x66,
          upleft=0x67, upright=0x69, downleft=0x6d, downright=0x6f)          # the keypad's 7 9 1 3: the diagonals
+_XN = {' ': 'space', ',': 'comma', '.': 'period', '/': 'slash', '-': 'minus', "'": 'apostrophe', ';': 'semicolon'}
+XK = {v: _XN.get(c, c) for c, v in SC.items()}                       # ST scancode -> X key name (the Amiga's xdotool)
+XK.update({0x1d: 'Control_L', 0x1c: 'Return', 0x01: 'Escape', 0x0e: 'BackSpace', 0x0f: 'Tab', 0x48: 'Up', 0x50: 'Down',
+           0x4b: 'Left', 0x4d: 'Right', 0x2a: 'Shift_L', 0x4e: 'KP_Add', 0x4a: 'KP_Subtract', 0x66: 'KP_Multiply',
+           0x67: 'KP_7', 0x69: 'KP_9', 0x6d: 'KP_1', 0x6f: 'KP_3'})
+XK.update({0x3b + i: 'F%d' % (i + 1) for i in range(10)})
+AMIGA = ('a1200', 'ecs', 'a500', 'rtg')
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DIRS = {(0, -1): 'up', (0, 1): 'down', (-1, 0): 'left', (1, 0): 'right'}
 
 def parse_state(line):
@@ -55,7 +68,10 @@ class Game:
         os.makedirs(self.out, exist_ok=True)
         for f in ('BOTPASS.BIN', 'BOTDOOR.TXT'):
             if os.path.exists(os.path.join(self.hd, f)): os.unlink(os.path.join(self.hd, f))
-        open(os.path.join(self.hd, 'BOT.REQ'), 'w').write('n')
+        self.amiga = machine in AMIGA; self.machine = machine
+        # 'n': the reports through Hatari's NatFeats; on an Amiga the console ('c'): NatFeats' opcode $7300 is illegal there
+        open(os.path.join(self.hd, 'BOT.REQ'), 'w').write('c' if self.amiga else 'n')
+        if self.amiga: return self._amiga_start(machine, log, timeout)
         self.fifo = os.path.join(self.out, 'fifo')
         if os.path.exists(self.fifo): os.unlink(self.fifo)
         env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy')
@@ -89,8 +105,49 @@ class Game:
         except BaseException: self.p.kill(); self.p.wait(); raise   # a start that fails leaves no emulator behind
         self.keys = self.state['k']
 
+    def _amiga_start(self, machine, log, timeout):
+        self.disp = os.environ.get('BOT_AMIGA_DISPLAY', ':158')
+        self.con, self.fpos, self.p, self.win = os.path.join(self.hd, 'CONSOLE.TXT'), 0, None, None
+        if os.path.exists(self.con): os.unlink(self.con)
+        self.log = open(log or os.path.join(self.out, 'console.log'), 'w')
+        self.buf = b''; self.keys = 0; self.state = None; self.watch = None
+        self._run_sh('start', self.hd, self.out, machine=machine)
+        try:
+            self.state = self.wait(lambda l: l.startswith('@S'), max(timeout, 300))
+            ids = subprocess.run(['xdotool', 'search', '--name', 'Amiberry'], env=dict(os.environ, DISPLAY=self.disp),
+                                 capture_output=True, text=True).stdout.split()
+            if not ids: raise RuntimeError('no Amiberry window on ' + self.disp)
+            self.win = ids[0]
+        except BaseException: self._run_sh('stop'); raise
+        self.keys = self.state['k']
+
+    def _run_sh(self, *args, machine=None):
+        env = dict(os.environ, AMIGA_DISPLAY=self.disp)
+        if machine: env['AMIGA_MACHINE'] = machine
+        subprocess.run(['sh', os.path.join(ROOT, 'tools', 'amiga', 'run.sh')] + list(args), env=env, check=True,
+                       stdout=subprocess.DEVNULL)
+
+    def _xdo(self, *args):
+        r = subprocess.run(['xdotool'] + list(args), env=dict(os.environ, DISPLAY=self.disp), stdout=subprocess.DEVNULL,
+                           stderr=subprocess.PIPE, text=True)
+        if os.environ.get('BOT_XDO_LOG'):                  # each call, its exit code and its complaint
+            with open(os.environ['BOT_XDO_LOG'], 'a') as f: f.write('%.2f %r rc=%d %s\n' % (time.time(), args, r.returncode, r.stderr.strip()[:200]))
+
     def lines(self, timeout):
         """yield console lines until timeout (seconds without a complete line)"""
+        last = time.time()
+        while self.amiga:                                  # the Amiga: CONSOLE.TXT as it grows
+            while b'\n' in self.buf:
+                ln, self.buf = self.buf.split(b'\n', 1)
+                s = ln.decode('latin-1').rstrip('\r')
+                self.log.write(s + '\n'); self.log.flush()
+                yield s
+            try:
+                with open(self.con, 'rb') as f: f.seek(self.fpos); d = f.read()
+            except FileNotFoundError: d = b''
+            if d: self.fpos += len(d); self.buf += d; last = time.time(); continue
+            if time.time() - last > timeout: return
+            time.sleep(0.05)
         while True:
             while b'\n' in self.buf:
                 ln, self.buf = self.buf.split(b'\n', 1)
@@ -109,6 +166,10 @@ class Game:
         raise TimeoutError('no matching console line within %ss' % timeout)
 
     def cmd(self, s):
+        if self.amiga:                                     # (Hatari's commands: only a key press has an Amiga twin)
+            m = re.fullmatch(r'hatari-event keypress 0x([0-9a-f]+)', s)
+            if m: self._xdo('windowfocus', self.win); self._xdo('key', '--clearmodifiers', XK[int(m.group(1), 16)])
+            return
         # opened per command: Hatari polls the FIFO non-blocking and prints an error on every empty
         # read while a writer holds it open
         with open(self.fifo, 'w') as f: f.write(s + '\n')
@@ -126,11 +187,22 @@ class Game:
         """press one key and wait for the report that covers it; the console lines printed in
         between (dumps) are kept in self.got"""
         if isinstance(code, str): code = K[code] if code in K else SC[code]
-        if shift: self.cmd('hatari-event keydown 0x%02x' % K['shift']); time.sleep(0.02)
-        if ctrl: self.cmd('hatari-event keydown 0x%02x' % K['ctrl']); time.sleep(0.02)
-        self.cmd('hatari-event keypress 0x%02x' % code)   # hex: a lone digit is taken as that character, and '08' is not octal
-        if shift: time.sleep(0.02); self.cmd('hatari-event keyup 0x%02x' % K['shift'])
-        if ctrl: time.sleep(0.02); self.cmd('hatari-event keyup 0x%02x' % K['ctrl'])
+        if self.amiga:
+            self._xdo('windowfocus', self.win)
+            self._xdo('key', '--clearmodifiers', ('ctrl+' if ctrl else '') + ('shift+' if shift else '') + XK[code])
+        else:
+            if shift: self.cmd('hatari-event keydown 0x%02x' % K['shift']); time.sleep(0.02)
+            if ctrl: self.cmd('hatari-event keydown 0x%02x' % K['ctrl']); time.sleep(0.02)
+            # seconds the key is held (press, wait, release, as a hand does); 0 = both at once. On the ST, both at once (the
+            # release ~1 ms after the press) sometimes left TOS 1.04 and 2.06 repeating the key until the next one, 18 Spaces
+            # typed into a conversation (2026-12-19: no byte lost, every release read); a 3 ms hold, ~60 ms of ST time at the
+            # bot's ~20x fast-forward, never did. $BOT_KEYHOLD overrides.
+            hold = float(os.environ.get('BOT_KEYHOLD', '0.003' if self.machine == 'st' else '0'))
+            if hold > 0:
+                self.cmd('hatari-event keydown 0x%02x' % code); time.sleep(hold); self.cmd('hatari-event keyup 0x%02x' % code)
+            else: self.cmd('hatari-event keypress 0x%02x' % code)   # hex: a lone digit is taken as that character, and '08' is not octal
+            if shift: time.sleep(0.02); self.cmd('hatari-event keyup 0x%02x' % K['shift'])
+            if ctrl: time.sleep(0.02); self.cmd('hatari-event keyup 0x%02x' % K['ctrl'])
         self.keys += 1
         want, self.got = self.keys, []
         for s in self.lines(timeout):
@@ -193,7 +265,7 @@ class Game:
         if os.path.exists(ep): os.remove(ep)                # written only by a game with its own step rule (SE)
         t0 = time.time()
         for _ in range(4):                                   # the report can come before the dump's line (just after a restore): ask again
-            self.key('f4', timeout=180)
+            self.key('f4', timeout=1200 if self.amiga else 180)   # (an A1200 in real time: ~7 min for U6's surface)
             s = next((l for l in self.got if l.startswith('@P')), '')
             if not s:
                 try: s = self.wait(lambda l: l.startswith('@P'), 10)
@@ -212,6 +284,10 @@ class Game:
 
     def shot(self, name=None):
         import glob
+        if self.amiga:
+            f = os.path.join(self.out, name or 'shot%d.png' % int(time.time() * 1000))
+            subprocess.run(['import', '-window', 'root', f], env=dict(os.environ, DISPLAY=self.disp), stderr=subprocess.DEVNULL)
+            return f
         before = set(glob.glob(self.out + '/*.png')); self.cmd('hatari-shortcut screenshot')
         for _ in range(100):
             time.sleep(0.05); new = set(glob.glob(self.out + '/*.png')) - before
@@ -221,8 +297,12 @@ class Game:
                 return f
 
     def quit(self):
-        try: self.cmd('hatari-shortcut quit'); self.p.wait(timeout=10)
-        except BaseException: pass
-        if self.p.poll() is None: self.p.kill(); self.p.wait()   # hatari can ignore SIGTERM: kill it outright
+        if self.amiga:
+            try: self._run_sh('stop')
+            except BaseException: pass
+        else:
+            try: self.cmd('hatari-shortcut quit'); self.p.wait(timeout=10)
+            except BaseException: pass
+            if self.p.poll() is None: self.p.kill(); self.p.wait()   # hatari can ignore SIGTERM: kill it outright
         try: os.unlink(os.path.join(self.hd, 'BOT.REQ'))
         except OSError: pass

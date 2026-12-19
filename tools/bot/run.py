@@ -2296,7 +2296,8 @@ def main():
     else: open(demo, 'w').write('1')
     def stop(sig, frame): raise SystemExit('signal %d' % sig)         # SIGTERM/SIGHUP run the finally below
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGHUP, stop)
-    g = Game(hd, out, machine=os.environ.get('BOT_MACHINE', 'falcon')); p = Player(g, out, REF, log)
+    mach = os.environ.get('BOT_MACHINE', 'falcon')
+    g = Game(hd, out, machine=mach, timeout=900 if mach == 'st' else 120); p = Player(g, out, REF, log)   # (an ST boots slowly, as in se.py/md.py)
     if REAL_MAGIC: p.SELLS = ()                                         # nothing is sold in this run: no spoils to carry
     p.on_no_book = lambda: ready(p, 57, 1) if carried(p, 57) else None
     t0 = time.time()

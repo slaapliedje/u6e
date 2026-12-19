@@ -89,6 +89,19 @@ The emulator never outlives its run: Hatari can ignore SIGTERM, so the child is 
 PR_SET_PDEATHSIG (SIGKILL when the harness dies), a failed start kills it, quit falls back to a
 hard kill, and SIGTERM/SIGHUP run the run's cleanup. For a hand-run Hatari use `timeout -s KILL`.
 
+Other machines (`BOT_MACHINE`): `falcon` (the default), `tt`, `st` (GAMEST.PRG; the first report
+can take minutes, and each key is held 3 ms, `BOT_KEYHOLD`: pressed and released together, about
+1 ms apart, TOS 1.04 and 2.06 sometimes kept repeating the key, 18 Spaces typed into a
+conversation, although every release byte was read), and the Amiga ones, `a1200`, `ecs`, `a500`,
+`rtg`: the drive folder holds the Amiga bot build as `U6E`
+(`make BUILD=build/bot-amiga U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=U6 game-amiga`, with
+`AMIGA_CPU=-m68000` for an A500) and the same data. The game runs in Amiberry on its own hidden X
+display (`tools/amiga/run.sh start` / `stop`, `$BOT_AMIGA_DISPLAY`, default `:158`); BOT.REQ holds
+`c`, so the reports go to CONSOLE.TXT, which the bot reads as it grows; keys go in by xdotool
+(`BOT_XDO_LOG=FILE` logs each call). Amiberry has no fast-forward: on the A1200, U6's castle
+segment took 24 minutes (2026-12-19, 0 issues, the same end state as the ST's), 13 of them two
+pass dumps of the surface at 6.5 minutes each, which is why F4's wait is 20 minutes there.
+
 ## 5b. The smoke check, and Savage Empire
 
 `make bot-smoke` (tools/bot/smoke.sh) is the quick check after a change, about 4 minutes:

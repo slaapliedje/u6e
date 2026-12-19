@@ -7,6 +7,8 @@
 #   run.sh until OUTDIR MOUNTDIR FILE PATTERN [TIMEOUT]   boot MOUNTDIR (a prepared folder with its own
 #       S/Startup-Sequence), wait until MOUNTDIR/FILE holds PATTERN (or TIMEOUT s), screenshot, stop
 #   run.sh shots OUTDIR MOUNTDIR SECONDS [EVERY]     boot MOUNTDIR (a prepared game folder), screenshot every EVERY s
+#   run.sh start MOUNTDIR OUTDIR    boot MOUNTDIR, capture the mouse and return: the caller drives it (the bot,
+#       tools/bot/u6bot.py: keys by xdotool on $AMIGA_DISPLAY, reports from MOUNTDIR/CONSOLE.TXT); run.sh stop ends it
 #   run.sh keys OUTDIR MOUNTDIR BOOTSECS STEP...     boot, wait, then each STEP: an xdotool key name, sleep:N,
 #       move:DX,DY (relative host pixels), click or rclick (held 0.3 s: Amiberry samples the button per frame);
 #       a screenshot after each. The mouse is captured by a click at the window centre 4 s after launch.
@@ -54,6 +56,14 @@ boot() {   # boot MOUNTDIR OUTDIR
         $SND com.blitterstudio.amiberry --log --config "$CFG" -G >"$2/amiberry.log" 2>&1 & )
 }
 shot() { DISPLAY=$D import -window root "$1" 2>/dev/null; }
+# capture the mouse before the game starts: Amiberry's first click in the window grabs the host
+# pointer, and from then on only RELATIVE host moves reach the Amiga (OpenUA's finding). Sets W, the window.
+capture() {
+    sleep 4; W=$(DISPLAY=$D xwininfo -root -tree | grep -io '0x[0-9a-f]* "Amiberry' | head -1 | cut -d' ' -f1)
+    G=$(DISPLAY=$D xwininfo -id "$W" | awk '/Absolute upper-left X/{x=$4} /Absolute upper-left Y/{y=$4} /Width/{w=$2} /Height/{h=$2} END{print x+w/2, y+h/2}')
+    DISPLAY=$D xdotool windowfocus "$W"; DISPLAY=$D xdotool mousemove $G
+    DISPLAY=$D xdotool mousedown 1; sleep 0.3; DISPLAY=$D xdotool mouseup 1
+}
 mode=${1:?mode}; shift
 case $mode in
 suite)
@@ -80,13 +90,7 @@ shots)
     O=$1; M=$2; S=${3:-60}; E=${4:-5}; boot "$M" "$O"; t=0
     while [ $t -lt "$S" ]; do sleep "$E"; t=$((t+E)); shot "$O/s$(printf %03d $t).png"; done; stop ;;
 keys)
-    O=$1; M=$2; B=${3:-40}; shift 3; boot "$M" "$O"
-    # capture the mouse before the game starts: Amiberry's first click in the window grabs the host
-    # pointer, and from then on only RELATIVE host moves reach the Amiga (OpenUA's finding)
-    sleep 4; W=$(DISPLAY=$D xwininfo -root -tree | grep -io '0x[0-9a-f]* "Amiberry' | head -1 | cut -d' ' -f1)
-    G=$(DISPLAY=$D xwininfo -id "$W" | awk '/Absolute upper-left X/{x=$4} /Absolute upper-left Y/{y=$4} /Width/{w=$2} /Height/{h=$2} END{print x+w/2, y+h/2}')
-    DISPLAY=$D xdotool windowfocus "$W"; DISPLAY=$D xdotool mousemove $G
-    DISPLAY=$D xdotool mousedown 1; sleep 0.3; DISPLAY=$D xdotool mouseup 1
+    O=$1; M=$2; B=${3:-40}; shift 3; boot "$M" "$O"; capture
     sleep $((B > 4 ? B - 4 : 1)); shot "$O/k00_boot.png"; i=0
     for k in "$@"; do i=$((i+1))
         case $k in
@@ -99,6 +103,9 @@ keys)
         esac
         shot "$O/k$(printf %02d $i)_$(echo "$k" | tr ':,' '__').png"
     done; stop ;;
+start)
+    boot "${1:?MOUNTDIR}" "${2:?OUTDIR}"; capture ;;
+stop) stop ;;
 sys)
     SRC=${1:?Workbench 3.2 folder with Picasso96}
     [ -f "$SRC/Libs/Picasso96/uaegfx.card" ] && [ -f "$SRC/Devs/Monitors/uaegfx" ] || {
@@ -118,5 +125,5 @@ sys)
         'SYS:System/RexxMast >NIL:' 'LoadWB' 'Execute DH0:WB.REQ' 'EndCLI >NIL:' 'ELSE' \
         'CD DH0:' 'DH0:U6E >DH0:OUT.TXT' 'ENDIF' > "$SYSD/S/Startup-sequence"
     echo "system drive: $SYSD ($(du -sh "$SYSD" | cut -f1))" ;;
-*) echo "run.sh: suite | shots | keys | sys" >&2; exit 2 ;;
+*) echo "run.sh: suite | until | shots | keys | start | stop | sys" >&2; exit 2 ;;
 esac
