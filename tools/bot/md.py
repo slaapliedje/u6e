@@ -499,7 +499,8 @@ def _md_rest(p, frac, why, force):
     if j >= 0 and not any(a in m[j:j + 32] for a in ('? Y', '? N', '?Y', '?N')): st = p.key('y', 'rest until')
     st = p.rest_out(); p.idle()
     p.log('  rested (%s): %s -> %s' % (why, hp0, ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in p.g.state['party'])))
-    return True
+    if p.g.state['L']: md_light(p)                                  # below ground the rest's hours burn the lantern out (180 minutes a can):
+    return True                                                     # lit again, or M)ove finds `nothing!` in the dark (cooter's crate, the ST run 2026-12-19)
 
 def md_heal(p, frac=0.6, tries=8):
     """MD has no healing spell: Dr. Blood (18) heals the party at the capsule (`heal`: "You are now well."), so a
@@ -787,6 +788,7 @@ def cooter_way(p):
         if p.foes(): p.fight(); p.idle(); continue
         if p.nav.pos() == (91, 209): break
     if p.nav.pos() != (91, 209): p.issue('route', 'cooter: not below the crate: at %s' % (p.nav.pos(),)); return False
+    md_light(p)                                                     # (in the dark M)ove answers `nothing!`)
     st = p.key('1', 'the Avatar alone'); p.log('  solo: %r' % st['msg'][-30:])
     steps = [('k', 'upright'), ('m', 'upleft', 'down'), ('m', 'left', 'down'), ('k', 'left'), ('k', 'up'),
              ('m', 'up', 'up'), ('k', 'up'), ('m', 'up', 'upright'), ('k', 'up')]
