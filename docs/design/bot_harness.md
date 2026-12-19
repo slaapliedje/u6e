@@ -9,7 +9,7 @@
 > - Validated by  : the first milestone run (castle, drawbridge, Britain) on an emulated stock
 >                   4 MB Falcon, 2026-10-30: 3,600 keys, 22 NPCs talked through every keyword.
 > - Confidence   : confirmed (the harness works); the walkthrough itself is in progress.
-> - Last updated : 2026-12-19 (§5: the ST bot programs, TOS key repeat off in the bot build); 2026-12-10 (§5b: one bot program per game); 2026-12-08 (§5b: the bot's own program, make bot-prg; 2026-12-04 BOTEDGE.BIN's diagonal bits; 2026-12-01 §5b: SE's crafting through the display's containers; pass_unhurt)
+> - Last updated : 2026-12-19 (§5: the ST bot programs, TOS key repeat off in the bot build; §5b: a whole game's chapter order, SE's refit); 2026-12-10 (§5b: one bot program per game); 2026-12-08 (§5b: the bot's own program, make bot-prg; 2026-12-04 BOTEDGE.BIN's diagonal bits; 2026-12-01 §5b: SE's crafting through the display's containers; pass_unhurt)
 
 ## 1. Purpose
 
@@ -157,6 +157,15 @@ the list shown; M)ove, a thing inside, then the crosshair onto the container's p
 (0x118,0x10) takes it out a level; M)ove, a loose thing, then a container's cell puts it in. SE's "On " is the
 armed verb X in the report (the prompt is not in the message). A third opt-in hook, `Player.pass_unhurt`, passes
 by for 300 keys a foe that a fight left unhurt and out of reach (SE: a swimmer in the river east of Kurak).
+
+A whole game from a new one (2026-12-19), one chapter after another, each saved (`save:NAME`) so a failure is fixed and
+resumed from that game's own last save (`--from NAME` and the rest of the list; `BOT_STOP=1` stops at the first failure):
+
+- **SE** (se.py): start rafkin lab grenades jimmy party pindiro topuru bluestone urali fabozz aiela kurak barako
+  disquiqui jukari haakur sakkhra barrab yolaru nahuatlaprep gem **refit** kotl kotlloot panel drum supply march queen
+  ending. `refit` (pinde from the pouch by plate 13, Intanya's heal, food, torches) does nothing when the party is
+  stocked; a party that reaches the Kotl city with no food heals nothing by resting (se_rest.md §4).
+- **MD** (md.py): its chapters in md.py's SEGS order, start to the ending.
 
 ## 6. Found by the bot so far (2026-10-30, all fixed)
 
