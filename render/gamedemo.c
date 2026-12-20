@@ -14792,13 +14792,47 @@ static int build_party_records(uint8_t *out)
     return nr;
 }
 
+/* THE TEMPORARIES A SAVE KEEPS (save_load.md §5b): SE's and MD's hatched creatures, what they carry, and the
+ * temporary things on the map around the party, written as DOS writes them (status 0x20, objlist 0x000 bit 0x20) */
+static int temp_saves(int i)
+{   int on;
+    if(!(IS_SE||IS_MD) || i<192 || i>=U6_MAX_ACTORS || !g_temp[i] || g_atile[i]==0xffff || g_adead[i] || is_party_member(i)) return 0;
+    on=actor_objn(i);
+    return on>0 && !(IS_SE && (on==292||on==282)); }            /* SE's orchids: where DOS keeps a head's root is not yet known */
+static int temp_obj_saves(int j)
+{   const wobj_t*o=&g_wobj[j]; int on=o->obj_n;
+    if(!(IS_SE||IS_MD) || !o->alive || o->parent!=WOBJ_PARENT_NONE || !is_temp_obj(j)) return 0;
+    if(on==461 || j==g_rest_fire) return 0;                      /* MD's dream teleporters: not yet; the camp's fire */
+    if(IS_SE){ for(int p=0;p<8;p++) if(g_se_blanket[p]==j) return 0;
+        if(on==292 || se_dead_of(j)>0) return 0; }                /* an orchid's stalk; SE's dead lie as their slots' remains */
+    return 1; }
+static void temp_rec_qty(uint8_t*r,int on,int qty,int quality)  /* as a kept object's record (reconcile_new) */
+{   if(is_stackable(on)){ r[6]=(uint8_t)(qty&0xff); r[7]=(uint8_t)((qty>>8)&0xff); } else { r[6]=(uint8_t)(qty>1?qty:0); r[7]=(uint8_t)quality; } }
+#define TEMP_REC_MAX 400
+static int temp_records(const world_t*w,uint8_t*out,uint8_t*chunk)
+{   static uint8_t rec[TEMP_REC_MAX*8], ch[TEMP_REC_MAX]; int nr=0, k=0;
+    for(int i=192;i<U6_MAX_ACTORS;i++) if(temp_saves(i))          /* what each carries: chunk 0, held by it */
+        for(int e=0;e<g_nkit[i-160];e++){ const kit_t*t=&g_kit[i-160][e]; if(t->flags&KIT_INCHEST) continue;
+            for(int c=0;c<(t->copies?t->copies:1) && nr<TEMP_REC_MAX;c++){
+                sav_encode_record(rec+8*nr,((t->flags&KIT_READY)?0x18:0x10)|0x21,i,0,0,t->obj_n,t->frame,0,0);
+                temp_rec_qty(rec+8*nr,t->obj_n,t->qty,t->quality); ch[nr++]=0; } }
+    for(int j=0;j<(int)g_ow.nobjs && nr<TEMP_REC_MAX;j++){ const wobj_t*o=&g_wobj[j]; int fr, st;
+        if(!temp_obj_saves(j)) continue;
+        fr=(int)o->tile-basetile(o->obj_n); if(fr<0||fr>63) fr=0;
+        st=0x20|((o->owned&WOBJ_OWNED)?0:0x01)|(IS_MD?(o->owned&WOBJ_INVIS):0);
+        sav_encode_record(rec+8*nr,st,o->x,o->y,w->level,o->obj_n,fr,0,0); temp_rec_qty(rec+8*nr,o->obj_n,o->qty,o->quality);
+        ch[nr++]=(uint8_t)(2+(w->level==0?((o->y>>7)&7)*8+((o->x>>7)&7):64+w->level-1)); }
+    for(int c=0;c<2+64+5;c++) for(int r=0;r<nr;r++) if(ch[r]==c){ memcpy(out+8*k,rec+8*r,8); chunk[k++]=(uint8_t)c; }   /* in chunk order */
+    return k; }
+
 /* the file, safely (save_load.md §2b): the old copies move only once the new save is whole */
 static int save_commit(const world_t *w, const uint8_t *d, int32_t n, const uint8_t *party, int np)
 {
     static const char TMP[]="SAVED.TMP"; char a[12], b[12]; int s=g_save_slot; int32_t wl=0;
-    int rc=sav_write_rebuilt(TMP, d, n, party, np, g_pooled, U6_MAX_ACTORS, &wl);
+    static uint8_t more[TEMP_REC_MAX*8], mch[TEMP_REC_MAX]; int nm=(IS_SE||IS_MD)?temp_records(w,more,mch):0;
+    int rc=sav_write_rebuilt_more(TMP, d, n, party, np, g_pooled, U6_MAX_ACTORS, more, mch, nm, &wl);
     if(rc!=0){ save_path(a,s,2); plat_fdelete(a);       /* full? the oldest copy goes, once */
-        rc=sav_write_rebuilt(TMP, d, n, party, np, g_pooled, U6_MAX_ACTORS, &wl); }
+        rc=sav_write_rebuilt_more(TMP, d, n, party, np, g_pooled, U6_MAX_ACTORS, more, mch, nm, &wl); }
     if(rc!=0){ plat_fdelete(TMP); msgcat(0,"Disk full. Not saved."); return 0; }
     save_index_load();
     save_path(a,s,2); plat_fdelete(a);
@@ -14852,15 +14886,18 @@ static int do_save(const world_t *w)
             else if(IS_SE && g_se_dl[i]==2) sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], 6);   /* none: on level 6 (0xa5d:0x19bf) */
             else sav_set_actor_pos(d, off, i, 0, 0, 0); } }
     if(g_gl->ol_talk)                         /* SE/MD: everyone else where they are now (a script's move, EVENT 175, MD's people put out of the world, lasts: save_load.md §5) */
-        for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && !g_adead[i] && !g_temp[i] && g_actz[i]!=0xff && !is_party_member(i))
+        for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && !g_adead[i] && (!g_temp[i]||temp_saves(i)) && g_actz[i]!=0xff && !is_party_member(i))
             sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], g_actz[i]);
     if(g_gl->ol_talk)                         /* SE/MD: the creature slots 192-254 as they are: a kept creature (made, not temporary: MD's minotaur, SE's */
-        for(int i=192;i<U6_MAX_ACTORS;i++){   /* helper beast) whole, every other slot empty, as the games start them (save_load.md §5) */
+        for(int i=192;i<U6_MAX_ACTORS;i++){   /* helper beast) and a hatched one (save_load.md §5b) whole, every other slot empty (save_load.md §5) */
             uint8_t *ob=d+off+0x400+i*2; int on, fr;
             if(g_adead[i] || is_party_member(i)) continue;
-            if(g_atile[i]!=0xffff && !g_temp[i] && (on=actor_objn(i))>0){ fr=(int)g_atile[i]-basetile(on); if(fr<0||fr>63) fr=0;
+            if(g_atile[i]!=0xffff && (!g_temp[i]||temp_saves(i)) && (on=actor_objn(i))>0){ fr=(int)g_atile[i]-basetile(on); if(fr<0||fr>63) fr=0;
                 ob[0]=(uint8_t)(on&0xff); ob[1]=(uint8_t)(((on>>8)&3)|(fr<<2));
-                sav_set_actor_stats(d,off,i,g_ahp[i],g_astr[i],g_adex[i],g_aint[i]); sav_set_actor_exp(d,off,i,g_aexp[i]); d[off+0xff1+i]=(uint8_t)g_alevel[i]; }
+                sav_set_actor_stats(d,off,i,g_ahp[i],g_astr[i],g_adex[i],g_aint[i]); sav_set_actor_exp(d,off,i,g_aexp[i]); d[off+0xff1+i]=(uint8_t)g_alevel[i];
+                if(g_temp[i]){ d[off+i]=(uint8_t)((d[off+i]&~0xba)|0x20|(g_ainvis[i]?0x02:0)|(g_se_wild[i]?0x80:0));   /* temporary, hidden, wild (objlist 0x000) */
+                    if(IS_MD){ d[off+0x600+i*2]=g_md_rwq[i]; d[off+0x601+i*2]=g_md_link[i]; } }                     /* MD: its quantity and quality (a tentacle's maw) */
+                else d[off+i]&=(uint8_t)~0x20; }
             else ob[0]=ob[1]=0; }
     sav_set_alcohol(d, off+OL_GLOB, g_alcohol);
     if(IS_MD){ d[off+0x1d05]=g_md_dizzy; d[off+0x1d27]=g_md_female; memcpy(d+off+0x1d2f, g_md_berry, sizeof g_md_berry);   /* formats/objlist.md §4b */
@@ -15673,6 +15710,46 @@ static void load_vessel(world_t*w)
  * are a concatenated OBJBLK stream (u6obj_decode_world parses records + container parents), the
  * objlist carries actors/party/clock/player. All transient buffers come from a chip mark/reset
  * region, so a load costs no permanent memory. Surface-focused, like do_save. */
+/* a loaded save's temporaries (save_load.md §5b): out of the template as it is adopted, back as the engine's
+ * runtime ones once the load knows the level it ends on (a save in a dream ends on the dream's) */
+static struct { uint8_t chunk, r[8]; int16_t parent; } g_tt[TEMP_REC_MAX];
+static int     g_ntt;
+static uint8_t g_tt_actor[U6_MAX_ACTORS], g_tt_fl[U6_MAX_ACTORS], g_tt_wt[U6_MAX_ACTORS], g_tt_qty[U6_MAX_ACTORS], g_tt_q[U6_MAX_ACTORS];
+static int  tt_keep(int on){ return on==461; }                   /* MD's dream teleporters keep their records (the new game's 16 are temporary) */
+static void tt_take(void*ctx,int chunk,const uint8_t*r,int parent)
+{   (void)ctx; if(g_ntt>=TEMP_REC_MAX) return;
+    g_tt[g_ntt].chunk=(uint8_t)chunk; memcpy(g_tt[g_ntt].r,r,8); g_tt[g_ntt].parent=(int16_t)parent; g_ntt++; }
+static int32_t temps_take(uint8_t*d,int32_t n)                  /* d: the buffer the load decodes from */
+{   int32_t o=sav_objlist_off(d,n); const uint8_t*ol;
+    if(o<0) return n; ol=d+o;
+    for(int i=192;i<U6_MAX_ACTORS;i++){ int on=ol[0x400+i*2]|((ol[0x401+i*2]&3)<<8);   /* objlist 0x000 bit 0x20: hatched */
+        if(!on || !(ol[i]&0x20) || sav_get_actor_dead(d,o,i)) continue;
+        g_tt_actor[i]=1; g_tt_fl[i]=ol[i]; g_tt_wt[i]=ol[0x11f1+i]; g_tt_qty[i]=ol[0x600+i*2]; g_tt_q[i]=ol[0x601+i*2]; }
+    return sav_take_temps(d,n,g_tt_actor,U6_MAX_ACTORS,tt_keep,tt_take,0); }
+static void temps_restore(const world_t*w)
+{   if(!(IS_SE||IS_MD)){ g_ntt=0; return; }
+    for(int i=192;i<U6_MAX_ACTORS;i++){ int f, wt;
+        if(!g_tt_actor[i] || g_atile[i]==0xffff || g_adead[i]) continue;
+        if((int)g_actz[i]!=w->level){ g_atile[i]=0xffff; continue; }   /* (elsewhere: the unload's, md_eggs.md §2; DOS's saves hold none) */
+        f=g_tt_fl[i]; wt=g_tt_wt[i];
+        g_temp[i]=1; g_ainvis[i]=(uint8_t)((f&0x02)?1:0); g_se_wild[i]=(uint8_t)((f&0x80)?1:0);
+        g_summon[i]=0; g_summon_life[i]=0; g_charm[i]=0; g_ally[i]=0; g_alert[i]=g_align_hostile[i]; g_pts[i]=(int8_t)(g_adex[i]?g_adex[i]:1);
+        g_sched_st[i]=0; g_wt_force[i]=0; hatched_worktype(i,wt); g_wt_keep[i]=(uint8_t)wt;
+        if(IS_MD){ g_md_rwq[i]=g_tt_qty[i]; g_md_link[i]=g_tt_q[i]; }
+        g_nkit[i-160]=0; for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[i][sl]=0; g_aweapon[i]=0; g_aac[i]=0; }
+    for(int k=0;k<g_ntt;k++){ const uint8_t*r=g_tt[k].r; int loc=r[0]&0x18, on=r[4]|((r[5]&3)<<8), fr=r[5]>>2, j;
+        int x=r[1]|((r[2]&3)<<8), y=(r[2]>>2)|((r[3]&0xf)<<6), z=r[3]>>4, st=is_stackable(on), qty=st?(r[6]|(r[7]<<8)):(r[6]?r[6]:1), q=st?0:r[7];
+        if(!qty) qty=1;
+        if(g_tt[k].chunk==0){ if((loc==0x10||loc==0x18) && x>=192 && x<U6_MAX_ACTORS && g_temp[x]) kit_add(x,on,qty,q,fr,1,loc==0x18?KIT_READY:0); continue; }
+        if(loc!=0 || z!=w->level) continue;                        /* (what lay inside one: the engine writes none) */
+        if((j=temp_obj_new(on,fr,x,y,q))<0) break;
+        g_wobj[j].qty=(uint16_t)qty; g_wobj[j].owned=(uint8_t)(((r[0]&1)?0:WOBJ_OWNED)|(IS_MD?(r[0]&WOBJ_INVIS):0)); }
+    for(int i=192;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_nkit[i-160]){ uint16_t set[EQ_NSLOTS]={0};   /* readied again, and folded */
+        for(int e=0;e<g_nkit[i-160];e++) if(g_kit[i-160][e].flags&KIT_READY) (void)equip_ready(set,g_kit[i-160][e].obj_n);
+        for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[i][sl]=set[sl];
+        equip_fold(set,&g_aweapon[i],&g_aac[i]); }
+    g_ntt=0; memset(g_tt_actor,0,sizeof g_tt_actor); build_blocked(); }
+
 static int load_game(world_t *w)
 {
     plat_mark mk = plat_chip_mark();
@@ -15693,6 +15770,11 @@ static int load_game(world_t *w)
     int tmpl_now = g_savetmpl && n <= g_savetmpl_cap;
     if(tmpl_now){ memcpy(g_savetmpl, d, (size_t)n); g_savetmpl_len = n; g_objlist_off = sav_objlist_off(g_savetmpl, n);
         plat_chip_reset(mk); d = g_savetmpl; }
+    g_ntt = 0; memset(g_tt_actor, 0, sizeof g_tt_actor);
+    if(IS_SE || IS_MD){                                                  /* the temporaries out of what is decoded (save_load.md §5b) */
+        n = temps_take(d, n); ol = sav_objlist_off(d, n);
+        if(tmpl_now){ g_savetmpl_len = n; g_objlist_off = ol; }
+        so = sav_surface_off(d, n); se = sav_surface_end(d, n); ive = sav_inv_end(d, n); }
 
     if(g_talking) end_talk();
     g_show_inv = 0; g_show_status = 0; g_pending_verb = 0;
@@ -15701,7 +15783,7 @@ static int load_game(world_t *w)
     g_se_free_ok=0;                                               /* SE's free list is built again from the loaded actors */
     for(int j=0;j<g_ow.nobjs;j++) if(se_dead_of(j)>0) g_wobj[j].alive=0;   /* the old remains; the loaded dead get theirs below */
     g_nmoved = 0; g_horse_moved = -1;                                        /* every record is at its saved position again */
-    for(int i = 0; i < U6_MAX_ACTORS; i++) g_temp[i] = 0;                    /* hatched creatures are not saved */
+    for(int i = 0; i < U6_MAX_ACTORS; i++) g_temp[i] = 0;                    /* hatched ones come back at the end (temps_restore) */
 
     /* 2) ACTORS from the objlist (objlist.md; all little-endian) */
     for(int i = 0; i < U6_MAX_ACTORS; i++){
@@ -15803,6 +15885,7 @@ static int load_game(world_t *w)
     se_remains_sync(w);                                           /* SE's dead lie as their remains again */
     md_power_load();                                              /* MD's machines, canals and lamps as the flags say (md_power.md §2e) */
     if(IS_MD) md_dream_resume(w);                                 /* saved in a dream (md_dream.md §1) */
+    temps_restore(w);                                             /* the hatched creatures and things, on the level it ends on */
     msgcat(0, "Game restored.");
     g_md_kill=0;                                                  /* MD: a load clears DS:0xf15 (0x22796; md_save.md §1) */
     md_time_now(0);                                               /* MD: the time routine (0x22810; md_rest.md §10) */
@@ -27527,19 +27610,39 @@ int main(int argc, char **argv)
                 dbg_num("MD save round trip=", sv && ld && g_cmode[2]==7 && g_alevel[2]==5 && g_rest_counter==9 && g_cg.talk_flags_hi[5]==0x40 && g_cg.talk_flags[118]==t118 && clock_minutes(&w)==mod0);
                 dbg_num("MD save keeps the unknown block=", same);
                 dbg_num("MD save berries and dizziness=", g_md_berry[2][0]==0x35 && g_md_berry[15][1]==0x07 && g_md_dizzy==3);
-                { int M=md_span(&w)-1, kx=((int)w.px+3)&M, ky=(int)w.py, tx=((int)w.px-3)&M, s1, s2, ok, kept=-1, temp=0, a=-1, ax=0, ay=0, az=0;   /* a kept creature and a moved person last */
+                { int M=md_span(&w)-1, kx=((int)w.px+3)&M, ky=(int)w.py, tx=((int)w.px-3)&M, s1, s2, ok, kept=-1, temp=0, tk=-1, a=-1, ax=0, ay=0, az=0;   /* a kept creature and a moved person last */
                   for(int i=2;i<160&&a<0;i++) if(g_atile[i]!=0xffff && !g_adead[i] && !is_party_member(i) && !g_temp[i]){ a=i; ax=g_actx[i]; ay=g_acty[i]; az=g_actz[i]; }
                   s1=md_creature(&w,398,-1,kx,ky,0x16,1); s2=md_creature(&w,398,-1,tx,ky,8,0);
                   if(a>=0){ g_actx[a]=(uint16_t)kx; g_acty[a]=(uint16_t)((ky+2)&M); g_actz[a]=(uint8_t)w.level; }
                   ok=s1>=0 && s2>=0 && do_save(&w); if(ok){ g_abase[s1]=0; g_atpd[s1]=0; } ok=ok && load_game(&w);   /* the slot's kind before the load is not the save's */
-                  for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && actor_objn(i)==398){ if(g_actx[i]==kx && g_acty[i]==ky && !g_temp[i] && npc_live_worktype(i)==0x16) kept=i; else temp++; }
+                  for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && actor_objn(i)==398){ if(g_actx[i]==kx && g_acty[i]==ky && !g_temp[i] && npc_live_worktype(i)==0x16) kept=i;
+                      else if(g_actx[i]==tx && g_acty[i]==ky && g_temp[i] && wt_now(i)==8) tk=i; else temp++; }
                   dbg_num("MD save keeps a kept creature=", ok && kept>=0 && temp==0);
+                  dbg_num("MD save keeps a hatched one hatched=", ok && tk>=0);   /* save_load.md §5b: as DOS, temporary still */
                   dbg_num("MD load gives a slot its saved kind=", ok && kept>=0 && g_abase[kept]==(uint16_t)basetile(398) && g_atpd[kept]==(uint8_t)npc_base_fc(basetile(398),&(int){0}));
                   dbg_num("MD save keeps a moved person=", ok && a>=0 && g_actx[a]==kx && g_acty[a]==((ky+2)&M));
-                  if(kept>=0) md_gone(kept);
+                  if(kept>=0) md_gone(kept); if(tk>=0) md_gone(tk);
                   if(a>=0){ g_actx[a]=(uint16_t)ax; g_acty[a]=(uint16_t)ay; g_actz[a]=(uint8_t)az; }
                   ok=do_save(&w) && load_game(&w); for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && actor_objn(i)==398) ok=0;
-                  dbg_num("MD save frees a gone creature's slot=", ok && (a<0 || (g_actx[a]==ax && g_acty[a]==ay))); } }
+                  dbg_num("MD save frees a gone creature's slot=", ok && (a<0 || (g_actx[a]==ax && g_acty[a]==ay))); }
+                { int M=md_span(&w)-1, mx=((int)w.px+4)&M, my=(int)w.py, ox=(mx+1)&M, oy=(my+1)&M, m, t, o, ok, lm=-1, lt=-1, lo=-1;   /* the temporaries (save_load.md §5b) */
+                  m=md_creature(&w,373,-1,mx,my,0x12,0); t=md_creature(&w,362,3,mx,(my+2)&M,0x19,0); o=temp_obj_new(24,0,ox,oy,0);
+                  if(m>=0) g_ainvis[m]=1; if(t>=0) g_md_link[t]=(uint8_t)m; if(o>=0) g_wobj[o].qty=7;
+                  ok=m>=0 && t>=0 && o>=0 && do_save(&w);
+                  if(ok){ md_gone(m); md_gone(t); obj_destroy(o); }          /* what comes back is the save's */
+                  ok=ok && load_game(&w);
+                  for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && g_temp[i]){
+                      if(actor_objn(i)==373 && g_actx[i]==mx && g_acty[i]==my) lm=i;
+                      if(actor_objn(i)==362 && g_actx[i]==mx && g_acty[i]==((my+2)&M)) lt=i; }
+                  for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==24 && g_wobj[j].x==ox && g_wobj[j].y==oy) lo=j;
+                  dbg_num("MD save keeps a hidden maw=", ok && lm>=0 && wt_now(lm)==0x12 && g_ainvis[lm]==1);
+                  dbg_num("MD save keeps a tentacle linked=", ok && lt>=0 && lm>=0 && g_md_link[lt]==lm && wt_now(lt)==0x19);
+                  dbg_num("MD save keeps a hatched thing=", ok && lo>=0 && is_temp_obj(lo) && g_wobj[lo].qty==7);
+                  if(lm>=0) md_gone(lm); if(lt>=0) md_gone(lt); if(lo>=0) obj_destroy(lo);
+                  ok=do_save(&w) && load_game(&w);
+                  for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && (actor_objn(i)==373||actor_objn(i)==362)) ok=0;
+                  for(int j=0;j<(int)g_ow.nobjs;j++) if(g_wobj[j].alive && g_wobj[j].obj_n==24 && g_wobj[j].x==ox && g_wobj[j].y==oy) ok=0;
+                  dbg_num("MD save forgets the gone ones=", ok); } }
             if(g_savetmpl && w.level==0){ int x0=w.px, y0=w.py, all, pw=g_cg.talk_flags[115];   /* the level changes (rules/md_levels.md §7) */
                 #define MDAT(X,Y) do{ g_msg[0]=0; g_msg_append=0; teleport_party(&w,(X),(Y)); }while(0)
                 MDAT(128,140); { int c=persist_obj_new(86,0,128,140,0); (void)c; } build_blocked();
@@ -29247,7 +29350,14 @@ int main(int argc, char **argv)
                       int qon=q[0x400+s*2]|((q[0x401+s*2]&3)<<8);
                       int ld2=load_game(&w); int j2=se_rem_obj(s);
                       dbg_num("SE dead saved in its slot=", sv2 && sp && qon==g_se_don[s] && ld2 && g_se_dl[s]==1 && j2>=0 && g_wobj[j2].x==tx && g_wobj[j2].y==ty);
-                      if(j2>=0) obj_destroy(j2); g_se_dl[s]=0; g_adead[s]=0; g_atile[s]=0xffff; build_blocked(); } }
+                      if(j2>=0) obj_destroy(j2); g_se_dl[s]=0; g_adead[s]=0; g_atile[s]=0xffff; build_blocked();
+                      { int m=se_hatch_creature(&w,tx,ty,320), lm=-1, kr=0, sv3, ld3;   /* a hatched man and his things (save_load.md §5b) */
+                        sv3=m>=0 && do_save(&w); if(m>=0){ g_atile[m]=0xffff; g_temp[m]=0; g_nkit[m-160]=0; }
+                        ld3=sv3 && load_game(&w);
+                        for(int i=192;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && g_temp[i] && actor_objn(i)==320 && g_actx[i]==tx && g_acty[i]==ty) lm=i;
+                        if(lm>=0) for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[lm][sl]==33||g_aready[lm][sl]==9) kr++;
+                        dbg_num("SE save keeps a hatched man and his kit=", ld3 && lm>=0 && kr==2 && g_nkit[lm-160]==2 && item_count(lm,33)==1);
+                        if(lm>=0){ g_atile[lm]=0xffff; g_temp[lm]=0; g_nkit[lm-160]=0; build_blocked(); } } } }
                   g_cmode[9]=cm; g_alevel[9]=lv; g_rest_counter=rc; g_alcohol=al; g_cg.talk_flags_hi[5]=th; g_cg.talk_flags[33]=t33; g_amaxhp[9]=(uint8_t)se_max_hp(9); }
                 break; } }
         }

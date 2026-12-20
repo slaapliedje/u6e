@@ -15,7 +15,7 @@ monsters.c (SE's creature table, se_combat.md §4).
 > - Tools        : objdump (i8086) on the unpacked image; our objname/senames dumpers.
 > - Validated by  : SEUSE self-test wants "SE egg ..." / "SE orchid ..." (§8); NOT yet compared with DOS running.
 > - Confidence   : probable (read from the code, not observed)
-> - Last updated : 2026-11-12
+> - Last updated : 2026-12-19 (§7: a save keeps the hatched); 2026-11-12
 
 ## 1. The egg
 
@@ -150,6 +150,8 @@ the one whose creature-table damage is higher.
 - DOS's window and free list are built as §2 and §4 say (the user's choice, 2026-11-22; until then the engine
   measured from the party and took the lowest free slot).
 - Engine: a game start or load looks at no eggs, as DOS; the first block change does.
+- A save keeps what eggs hatched, as DOS (0x65b7: the areas written whole, the objlist unfiltered):
+  save_load.md §5b. Not yet: the orchids (root and heads) and a bulb's egg made in play.
 
 ## 8. Test hook
 SEUSE self-test: `SE egg chance`, `SE egg counts`, `SE egg orchid heads`, `SE egg worktype`,

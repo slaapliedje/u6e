@@ -14,7 +14,7 @@ compiled for target), /render gamedemo.c `load_game()`.
 >   fold parity host-vs-target (§3); §5 write-back proven by LOAD.REQ modes 2/3 (two save->load
 >   cycles) and by loading the target-written file in real ScummVM (tools/savecheck.sh).
 > - Confidence   : confirmed
-> - Last updated : 2026-12-19 (§5 step 0: searched-out things go on the map in the save at once); 2026-12-04 (§5 SE writes every live actor's position)
+> - Last updated : 2026-12-19 (§5b: SE and MD keep their temporaries, as DOS); 2026-12-19 (§5 step 0: searched-out things go on the map in the save at once); 2026-12-04 (§5 SE writes every live actor's position)
 
 ## 1. What loading restores (the exact mutable set the save carries)
 
@@ -212,7 +212,7 @@ in this order (each later step looks for what an earlier one produced):
 5. **Actors**: party positions (aboard a boat: all at the boat), stats, experience; the ridden
    horse (absorbed) or the last dismounted horse gets its position; clock; created-avatar id.
    **The Savage Empire** also writes every other live actor's position (not the dead, already
-   written above, and not the egg-hatched temporaries, which a save does not keep): DOS's
+   written above; the egg-hatched temporaries as §5b says): DOS's
    objlist holds every actor's place, and SE's scripts move people for good (EVENT 175 takes
    the Fabozz head (25) from its cave on level 2 to (997,339) on the surface, converse.md §6c).
    Without it a load put the head back in the cave with its talk flag already set. Found
@@ -225,8 +225,9 @@ in this order (each later step looks for what an earlier one produced):
    is not temporary (a kept one, its temporary bit 0x20 cleared: MD's minotaur in the china
    shop, MD's scene creatures, SE's helper beast) whole, its object word (kind and frame), HP,
    strength, dexterity, intelligence, experience and level, besides the place, worktype and
-   status above; every other slot (a temporary, one gone) empty, as all three games' start
-   saves have them. DOS's objlist holds every actor, so a kept creature survives a load there.
+   status above. A temporary one is written the same way (§5b); every other slot (one gone) is
+   empty, as all three games' start saves have them. DOS's objlist holds every actor, so a kept
+   creature survives a load there.
    Until 2026-12-14 the object word was never written: the minotaur made on entering the
    china shop was gone after a load, and the bull rescue could not happen (found by the bot,
    md_walkthrough.md hellasdreams). check-md-use: "save keeps a kept creature", "save keeps a
@@ -264,6 +265,58 @@ every level switch, so the template always holds every level's current state.
 - **Worktype byte (usecode_vm.md §6b, 2026-10-26):** S)ave writes every scheduled or forced NPC's
   CURRENT worktype into objlist 0x11f1; a load re-applies a saved combat / flee code that differs
   from the schedule's (a guard sent after the party stays after it).
+
+## 5b. The temporaries: SE and MD keep them, as DOS (2026-12-19)
+
+**DOS.** Martian Dreams' save (0x2303e, called from 0x13c1a) first sets the egg window's
+corner (DS:0x133e-0x1342) to -1, then unloads and reloads the areas in memory (0x1eb2a: each loaded
+surface chunk through 0x1df12, a dungeon level through 0x1e727, then 0x1e8e1 at the party): that
+writes every object of those areas to its chunk file as it is, the temporary ones (status 0x20)
+too, and the eggs with their hatched bit (0x40). It runs no temporaries clear (0x1caad). Then it
+writes the objlist as the whole arrays in memory, unfiltered (objlist 0x000 = the object flags
+DS:0x3266, 0x100 the places, 0x400 the object words, 0x600 = DS:0x54ba each actor's quantity and
+quality, 0x800 the status, …), so a hatched creature is saved in its slot: kind, place, stats,
+worktype, its flags (0x20 temporary, 0x02 hidden, 0x80 wild) and its quality (a tentacle's maw,
+md_ai.md §9a; a rockworm's base or head). Its things are actor-inventory records held by it. The
+restore (0x22796 → 0x22831) reads it all back and runs no clear either; the corner is -1 again,
+so the next turn's window unloads only what is 20 tiles or more from its centre (md_eggs.md §2).
+The Savage Empire's save (0x65b7) is the same: corner -1, the areas unloaded and reloaded
+(0xa5d:0x32cc), the objlist arrays written whole. So in both games a save made after Raxachk's
+maw hatched has the maw after a restore, with its egg still marked hatched.
+
+**The engine** (until 2026-12-19 it emptied every temporary slot and wrote no runtime object, while
+the egg kept its hatched bit: a save between event 110 and the maw's death lost the maw for good,
+md_walkthrough.md raxachk). Now, in SE and MD:
+- **Creatures** (slots 192-254, `g_temp`): written whole like a kept one (§5 step 5), objlist
+  0x000 bit 0x20 set, 0x02 for hidden, 0x80 for wild; MD also its quantity and quality (0x600 /
+  0x601 + 2 × slot: `g_md_rwq`, `g_md_link`). A kept creature's bit 0x20 is cleared.
+- **What a creature carries** (its kit): records held by it in the actor-inventory chunk, readied
+  (0x18) or carried (0x10), status 0x21.
+- **Temporary things on the map** (runtime objects, `is_temp_obj`): a record each in its chunk on
+  the party's level, status 0x20 plus 0x01 when free to take (MD: plus its hidden bit 0x02).
+- These are written into the FILE only (`sav_write_rebuilt_more`, §6), never into the template:
+  in play a temporary has no record, as before.
+- **The load** (`temps_take`, `sav_take_temps`): from the file as it is read (the new template, or
+  its own copy when it is too big for the template's buffer), every slot 192-254 with a kind, bit
+  0x20 and not dead is a temporary, its flags, worktype and MD quantity/quality kept aside; every record held by one, and every
+  record on the map with status 0x20, comes out of the template (with what lies inside it). At the
+  end of the load (after a dream is resumed: md_dream.md §1), on the level the party ends on, each
+  such creature is temporary again with its hidden and wild bits, worktype (also as the one it goes
+  back to), MD's quantity and quality and its things (readied ones readied again); each such thing
+  on the map is a runtime object again with its quantity and status. Ones on another level are
+  dropped (DOS's saves hold none: its unload takes them).
+- **Not yet**: MD's dream teleporters (461) made in play are still not written: the new game's 16
+  are records with status 0x20 that every load must keep, and a runtime one carries its status in
+  a side table (md_dream.md §5); SE's orchids (root 292, heads 282, stalks) are not written, as
+  where DOS keeps a head's root is not yet read; SE's bulb eggs made in play (se_eggs.md §2) are
+  not written. Things inside a temporary one are not written. DOS's "original worktype" array is
+  not yet found: a loaded one goes back to the worktype it was saved with.
+- U6 is unchanged: its save writes no other actor (§5 step 5), and eggs.md §2's "never saved" is
+  not yet checked against U6's GAME.EXE.
+
+Self-tests: check-md-use `save keeps a hatched one hatched`, `save keeps a hidden maw`, `save keeps
+a tentacle linked`, `save keeps a hatched thing`, `save forgets the gone ones`; check-se-use `save
+keeps a hatched man and his kit`.
 
 ## 6. The written file: a streaming rebuild (2026-09-30)
 

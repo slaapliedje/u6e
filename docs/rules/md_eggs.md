@@ -15,7 +15,7 @@ is md_combat.md §4.
 > - Tools        : objdump (8086), the RE workspace's mdread.py and twin.py; a scratch count of the eggs chunk.
 > - Validated by : `make check-md-use` "MD egg ..." (§7); not watched in DOS
 > - Confidence   : probable (read from the code, not watched in DOS)
-> - Last updated : 2026-12-14 (§2: the unload with -1, every egg re-armed); 2026-12-11
+> - Last updated : 2026-12-19 (§5: a save keeps the hatched); 2026-12-14 (§2: the unload with -1, every egg re-armed); 2026-12-11
 
 ## 1. The egg
 Object 466. Its quantity is the hatch chance in percent; its contents are the embryos (an obj_n, a quantity, a
@@ -94,6 +94,8 @@ level 1, status 0x60. Experience 0, worktype 8, no kit.
 ## 5. Engine notes
 - The egg table holds 1,000 eggs and the loader 3,072 records when MD is built in (U6's and SE's sizes otherwise).
 - The rockworm's parts (370-372) and their unload wait for md_combat.md §3k.
+- A save keeps what eggs hatched (DOS 0x2303e writes the hatched creatures, their things and the
+  temporary things whole, with the eggs' hatched bit; the restore runs no clear): save_load.md §5b.
 
 ## 6. Not built
 The danger cue (the game's songs).

@@ -624,10 +624,12 @@ static void wr_u16(wr_t *w, int v){ uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 
 static uint16_t g_remap[REMAP_MAX];   /* chunk-local old index -> new index (0xffff = dropped) */
 
 /* Copy one chunk at d[pos] minus the party-held records (links re-indexed), then `nextra`
- * appended records whose links are relative to the first extra. Returns the next chunk's
- * offset in d, or -1 on a bad layout / oversized chunk. */
+ * appended records whose links are relative to the first extra, then `nmore` records as they
+ * are (on the map or held: no links). Returns the next chunk's offset in d, or -1 on a bad
+ * layout / oversized chunk. */
 static int32_t write_chunk_filtered(wr_t *w, const uint8_t *d, int32_t n, int32_t pos,
-                                    const uint8_t *held, int nact, const uint8_t *extra, int nextra)
+                                    const uint8_t *held, int nact, const uint8_t *extra, int nextra,
+                                    const uint8_t *more, int nmore)
 {
     if (pos < 0 || pos + 2 > n) return -1;
     int cnt = le16(d + pos); int32_t base = pos + 2;
@@ -638,7 +640,7 @@ static int32_t write_chunk_filtered(wr_t *w, const uint8_t *d, int32_t n, int32_
         int holder = rec_holder(d, base, cnt, r, held, nact, &direct);
         g_remap[k] = (holder >= 0) ? 0xffff : (uint16_t)nkept++;
     }
-    wr_u16(w, nkept + nextra);
+    wr_u16(w, nkept + nextra + nmore);
     for (int k = 0; k < cnt; k++){
         if (g_remap[k] == 0xffff) continue;
         const uint8_t *r = d + base + k * 8; uint8_t out[8];
@@ -665,20 +667,28 @@ static int32_t write_chunk_filtered(wr_t *w, const uint8_t *d, int32_t n, int32_
         }
         wr_put(w, out, 8);
     }
+    if (nmore > 0) wr_put(w, more, nmore * 8);
     return base + (int32_t)cnt * 8;
 }
 
 int sav_write_rebuilt(const char *path, const uint8_t *d, int32_t n, const uint8_t *party, int nparty,
                       const uint8_t *held, int nact, int32_t *out_len)
+{ return sav_write_rebuilt_more(path, d, n, party, nparty, held, nact, 0, 0, 0, out_len); }
+
+int sav_write_rebuilt_more(const char *path, const uint8_t *d, int32_t n, const uint8_t *party, int nparty,
+                           const uint8_t *held, int nact, const uint8_t *more, const uint8_t *more_chunk, int nmore,
+                           int32_t *out_len)
 {
     int32_t ol = sav_objlist_off(d, n); if (ol < 0 || n < 8) return -1;
     wr_t w; w.f = plat_fcreate(path); w.n = 0; w.err = 0; w.total = 0;
     if (w.f == PLAT_BADFILE) return -1;
     wr_put(&w, d, 4);                                                   /* version + game tag */
     int32_t pos = 4;
-    pos = write_chunk_filtered(&w, d, n, pos, held, nact, party, nparty);   /* actor inventories + party */
-    for (int c = 0; c < 1 + 64 + 5 && pos > 0; c++)                     /* eggs, surface, dungeons */
-        pos = write_chunk_filtered(&w, d, n, pos, held, nact, 0, 0);
+    int mk = 0;                                                         /* `more` is in chunk order */
+    for (int c = 0; c < 2 + 64 + 5 && pos > 0; c++){                    /* actor inventories + party; eggs, surface, dungeons */
+        int m0 = mk; while (mk < nmore && more_chunk[mk] == c) mk++;
+        pos = write_chunk_filtered(&w, d, n, pos, held, nact, c ? 0 : party, c ? 0 : nparty, more ? more + m0 * 8 : 0, mk - m0);
+    }
     if (pos < 0 || pos + 4 > n){ wr_flush(&w); plat_fclose(w.f); return -2; }
     int32_t osz = (int32_t)(d[pos] | (d[pos+1] << 8) | ((uint32_t)d[pos+2] << 16) | ((uint32_t)d[pos+3] << 24));
     int32_t tail = pos + 4 + osz;                                       /* start of any trailer */
@@ -750,6 +760,51 @@ int sav_find_child(const uint8_t *d, int32_t n, int32_t cpos, int parent_k, int 
 }
 
 int32_t sav_delete_at(uint8_t *d, int32_t n, int32_t cpos, int k){ return delete_record_k(d, n, cpos, k); }
+
+/* ---- the temporaries of a loaded save (docs/rules/save_load.md §5b) -------------------------- */
+#define TT_CHUNKS (2 + 64 + 5)
+/* is record k of the chunk (counted `chunk`: 0 inventories, 1 eggs, 2.. the map) a temporary?
+ * mark[] holds each earlier record's answer as the order it was taken in (-1: not taken) */
+static int tt_mark(const uint8_t *base, int cnt, int k, int chunk, const uint8_t *temp_actor, int nact,
+                   int (*keep)(int obj_n), const int16_t *mark)
+{
+    const uint8_t *r = base + k * 8; int loc = r[0] & 0x18, on = r[4] | ((r[5] & 3) << 8);
+    int rx = r[1] | ((r[2] & 3) << 8), ry = (r[2] >> 2) | ((r[3] & 0x0f) << 6);
+    if (chunk == 1) return 0;                                       /* the eggs stay */
+    if (loc == 0x08){ int link = ((ry & 0x3f) << 10) | rx; return link < k && link < cnt && mark[link] >= 0; }
+    if (chunk == 0) return (loc == 0x10 || loc == 0x18) && rx < nact && temp_actor[rx];
+    return loc == 0 && (r[0] & 0x20) && !(keep && keep(on));
+}
+int32_t sav_take_temps(uint8_t *d, int32_t n, const uint8_t *temp_actor, int nact, int (*keep)(int obj_n),
+                       void (*take)(void *ctx, int chunk, const uint8_t *rec, int parent), void *ctx)
+{
+    static int16_t mark[REMAP_MAX]; int32_t cpos[TT_CHUNKS], pos = 4; int taken = 0;
+    for (int c = 0; c < TT_CHUNKS; c++){                            /* each one, in the file's order, to `take` */
+        if (pos < 0 || pos + 2 > n) return n;
+        int cnt = le16(d + pos); const uint8_t *base = d + pos + 2;
+        if (cnt > REMAP_MAX || pos + 2 + (int32_t)cnt * 8 > n) return n;
+        cpos[c] = pos;
+        for (int k = 0; k < cnt; k++){
+            mark[k] = -1;
+            if (!tt_mark(base, cnt, k, c, temp_actor, nact, keep, mark)) continue;
+            const uint8_t *r = base + k * 8; int parent = -1;
+            if ((r[0] & 0x18) == 0x08){ int rx = r[1] | ((r[2] & 3) << 8), ry = (r[2] >> 2) | ((r[3] & 0x0f) << 6);
+                parent = mark[((ry & 0x3f) << 10) | rx]; }
+            mark[k] = (int16_t)taken++;
+            if (take) take(ctx, c, r, parent);
+        }
+        pos = pos + 2 + (int32_t)cnt * 8;
+    }
+    for (int c = TT_CHUNKS - 1; c >= 0; c--){                       /* then out: the last chunk first, each from its end */
+        int cnt = le16(d + cpos[c]); const uint8_t *base = d + cpos[c] + 2;
+        for (int k = 0; k < cnt; k++) mark[k] = (int16_t)(tt_mark(base, cnt, k, c, temp_actor, nact, keep, mark) ? 0 : -1);
+        for (int k = cnt - 1; k >= 0; k--){
+            if (mark[k] < 0) continue;
+            int32_t nn = delete_record_k(d, n, cpos[c], k); if (nn > 0) n = nn;
+        }
+    }
+    return n;
+}
 
 void sav_set_rec_qty(uint8_t *d, int32_t n, int32_t cpos, int k, int qty)
 {

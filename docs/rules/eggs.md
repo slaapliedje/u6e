@@ -29,7 +29,8 @@ An **egg** is object 335 on the map (invisible in play). Its record fields:
 - **contents** (in-container records linked to the egg) = the **embryos**: each has an obj_n,
   a `qty` (how many) and a `quality` (a creature's schedule worktype; 0 for plain objects).
 - status bit **0x40 = ACTIVE** (already hatched on this approach); 0x20 = TEMPORARY marks
-  what an egg produced (never saved). An EGG that is itself TEMPORARY hatches once: U6's data has one,
+  what an egg produced (never saved in U6 by the engine; not yet checked against U6's GAME.EXE: SE's and
+  MD's DOS saves keep them, save_load.md §5b). An EGG that is itself TEMPORARY hatches once: U6's data has one,
   the opening gargoyles in Lord British's throne room (307,350); a later DOS save no longer holds it, so
   it is spent (chance 0, kept by the save) when it hatches (found by the bot, 2026-11-07: until then it
   hatched three gargoyles on every visit to the throne room). Confidence: probable.

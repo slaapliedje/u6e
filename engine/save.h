@@ -170,6 +170,20 @@ int sav_write_file(const char *path, const uint8_t *buf, int32_t n);
 int sav_write_rebuilt(const char *path, const uint8_t *d, int32_t n, const uint8_t *party, int nparty,
                       const uint8_t *held, int nact, int32_t *out_len);
 
+/* As sav_write_rebuilt, with `nmore` further records (8 bytes each) appended as they are to the chunk
+ * more_chunk[k] names (0 the actor inventories, 1 the eggs, 2-65 the surface's in file order, 66-70 the
+ * dungeon levels), in that order; they hold no container links (save_load.md §5b: the temporaries). */
+int sav_write_rebuilt_more(const char *path, const uint8_t *d, int32_t n, const uint8_t *party, int nparty,
+                           const uint8_t *held, int nact, const uint8_t *more, const uint8_t *more_chunk, int nmore,
+                           int32_t *out_len);
+/* The temporaries out of a loaded save (save_load.md §5b): every record on the map with status 0x20 whose
+ * obj_n `keep` does not keep, every record carried or readied by an actor with temp_actor[a] set, and
+ * everything inside one of them. Each is passed to `take` first, in the file's order (chunk numbered as
+ * above; parent: the order in which its holder was taken, -1 when it lies on the map or is held), then all
+ * are deleted. Returns the new length. */
+int32_t sav_take_temps(uint8_t *d, int32_t n, const uint8_t *temp_actor, int nact, int (*keep)(int obj_n),
+                       void (*take)(void *ctx, int chunk, const uint8_t *rec, int parent), void *ctx);
+
 /* Encode one 8-byte object record (nuvie_save.md): a carried/readied record has owner in x. */
 void sav_encode_record(uint8_t *r, int status, int x, int y, int z, int obj_n, int frame, int qty, int quality);
 
