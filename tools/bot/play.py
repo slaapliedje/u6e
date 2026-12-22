@@ -94,7 +94,8 @@ class Player:
         self.hp_seen = hp
 
     def near_death(self, frac=0.35):
-        return [m['id'] for m in self.g.state['party'] if m['max'] and 0 < m['hp'] < m['max'] * frac and self.in_view(m['id']) and m['id'] != 9]   # Sherry's fall stops nothing: Help raises her
+        spare = getattr(self, 'spare_ids', (9,))                        # U6: Sherry's fall stops nothing (Help raises her); a game's own list
+        return [m['id'] for m in self.g.state['party'] if m['max'] and 0 < m['hp'] < m['max'] * frac and self.in_view(m['id']) and m['id'] not in spare]
 
     def in_view(self, aid):
         """is a member inside the 11x11 view? (a spell's crosshair finds 'nothing' beyond it, or in the dark)"""

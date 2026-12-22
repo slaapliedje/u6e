@@ -1474,6 +1474,24 @@ def invoke_heal(p, frac=0.6, tries=8):
     if n: p.log('  invoked x%d: party %s' % (n, ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in p.g.state['party'])))
     return n
 
+def crystal_heal(p, frac=0.35):
+    """the Kotl city's healing crystals (252, se_use.md §5v): U)se one `On ` a member below frac, healed to the full;
+    after Aphazz, when the pinde is gone (the panel's robosauruses and argent sergeants, the A1200 2026-12-22)"""
+    n = 0
+    if getattr(p, 'solo', False): return 0
+    for m in sorted(p.g.state['party'], key=lambda m: m['hp'] / max(1, m['max'])):
+        if not (m['max'] and 0 < m['hp'] < m['max'] * frac and p.in_view(m['id'])): continue
+        if not rows_of(p, CRYSTALS, inside=0):
+            if not rows_of(p, CRYSTALS): break
+            take_out(p, CRYSTALS, 'a crystal out of the pouch')
+        p.idle(); peace(p); st = p.use_pack(CRYSTALS)
+        if st is None: p.idle(); break
+        st = p.aim_at(m['id'], 'a crystal on %d' % m['id']); p.idle()
+        p.log('  crystal on %d: %r' % (m['id'], st['msg'][-60:]))
+        if 'healed' in st['msg']: n += 1
+    if n: p.log('  crystals x%d (%d left): party %s' % (n, count(p, CRYSTALS), ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in p.g.state['party'])))
+    return n
+
 def seg_totemdbg(p, kw):
     """dev: U, the display, then + a few times: the shown member and combat mode after each key"""
     st = p.g.state
@@ -2719,7 +2737,8 @@ def main():
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGHUP, stop)
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
-    p.heal_up = lambda frac=0.6, tries=8: invoke_heal(p, frac, tries)
+    p.heal_up = lambda frac=0.6, tries=8: invoke_heal(p, frac, tries) + crystal_heal(p)
+    p.spare_ids = ()                                     # (play.near_death's 9 is U6's Sherry; here 9 is Triolo, who fell unheeded)
     import run; run.lighten = lambda p_: se_lighten(p_)               # get_at's 'too heavy': SE's own unloading
     if os.environ.get('SE_WATCH'):                                  # dev: the first key after which the roster no longer leads with the Avatar
         okey = g.key; seen = []
