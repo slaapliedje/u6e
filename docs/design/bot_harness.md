@@ -114,8 +114,22 @@ iron, the theft, Argyre and its dream, Raxachk and the ending. What the run foun
 bot, none in the engine or the port: a give aimed by the report's cursor (0,0 during M)ove), so no
 clothes ever reached the Avatar; the 16-thing limit counting readied things too; a bag dropped to
 make room swallowing what was dropped after it; Sherman leaving with the wrench and the shovel; the
-barge to Syrtis sailing into the night. Savage Empire's A1200 run was stopped at `refit` for want of
-host memory and is still to finish.
+barge to Syrtis sailing into the night.
+
+Savage Empire was won on the A1200 the same day (`BOT_AMIGA_DISPLAY=:158 BOT_SE_HD=... python3
+tools/bot/se.py OUT ...`), every chapter on the A1200 from a new game, the queen falling to the
+Avatar alone as on the ST. Again nothing in the engine or the port; the bot's faults were: the
+refit ending at night beside the hub, whose drones then waited at the trap door (it now rests for
+day and rides out and back in while they stand there); the metal head handed over below, which
+walked the Avatar north of the Kotl stairs, the one way back being a step onto them; the Kotl
+healing crystals never used (now after Aphazz, from beside the one healed: `On ` reaches one tile
+from the holder); play.near_death skipping actor 9 in every game (U6's Sherry; in SE Triolo, who
+fell unheeded); no heal during a fetch, the Avatar beaten alone while a soloist walked (party mode
+first now); the refit skipping the pouch of 22 pinde while the party had 15, so the caves were
+reached with 7 (the supply chapter takes it now, and lightens the Avatar for food); the chapter
+reload treating a companion's death in the queen's caves as a lost try; and that lightening
+handing the black staff to Aiela, from whom it could not be taken back in the dark (M)ove's holder
+must be seen within 4 tiles), now kept and taken back by torchlight before the drum.
 
 ## 5b. The smoke check, and Savage Empire
 

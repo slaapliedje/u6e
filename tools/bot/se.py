@@ -778,7 +778,8 @@ def se_lighten(p, need=60, slots=1):
     """the Avatar laden (G)et takes into his pack: 'The total is too heavy.'): his heaviest things he does not use himself
     go one by one to the companion with the most room, from beside it (M)ove reaches a member beside only, se_move.md
     §5), until need more fits. Replaces U6's lighten in get_at (run.py), whose heavy list is U6's quest things"""
-    keep = {PINDE, TORCH, LIT_TORCH}
+    keep = {PINDE, TORCH, LIT_TORCH, BLACK_STAFF, CRYSTALS, SMALL_BONES}   # (the staff went to Aiela for room for food, and in the
+                                                                          # queen's caves no hand-over brought it back, 2026-12-22)
     fits = lambda me, all_: (not me.get('lim') or me['wt'] + need <= me['lim']) and things(p, 1, all_) + slots <= 16
     for _ in range(16):
         me = next(m for m in p.g.state['party'] if m['id'] == 1); all_ = p.g.objects()[1]
@@ -1481,16 +1482,45 @@ def crystal_heal(p, frac=0.35):
     if getattr(p, 'solo', False): return 0
     for m in sorted(p.g.state['party'], key=lambda m: m['hp'] / max(1, m['max'])):
         if not (m['max'] and 0 < m['hp'] < m['max'] * frac and p.in_view(m['id'])): continue
+        if m['id'] == 1: continue                                    # (the engine's `On ` finds no person on the Avatar's own tile,
+                                                                     # npc_at: a crystal meant for him went to Shamuru or nothing;
+                                                                     # whether DOS takes him there is still to read, 2026-12-22)
         if not rows_of(p, CRYSTALS, inside=0):
             if not rows_of(p, CRYSTALS): break
             take_out(p, CRYSTALS, 'a crystal out of the pouch')
+        rows = rows_of(p, CRYSTALS, inside=0)
+        if not rows: break
+        own = rows[0].get('own', 1); a = p.actor(m['id']) if m['id'] != 1 else None
+        if a and own != m['id']:                                     # `On ` reaches one tile from the holder (se_use.md §5v:
+            h = p.actor(own) if own != 1 else dict(zip(('x', 'y'), p.nav.pos()))   # `Out of range!`, Johann, the A1200 2026-12-22)
+            if h and max(abs(a['x'] - h['x']), abs(a['y'] - h['y'])) > 1:
+                if own != 1: p.log('  crystal: %d holds them, %d is not beside' % (own, m['id'])); continue
+                try: p.nav.goto(a['x'], a['y'], near=1)
+                except NavError as e: p.log('  crystal: to %d: %s' % (m['id'], e)); continue
         p.idle(); peace(p); st = p.use_pack(CRYSTALS)
         if st is None: p.idle(); break
-        st = p.aim_at(m['id'], 'a crystal on %d' % m['id']); p.idle()
+        x0, y0 = p.nav.pos(); a = p.actor(m['id']) if m['id'] != 1 else {'x': x0, 'y': y0}
+        if not a: p.idle(); continue
+        dx, dy = a['x'] - x0, a['y'] - y0                                # the `On ` crosshair starts where the last one was, not on the
+        st = p.g.state                                                   # Avatar (aim_at's start): a crystal for him went to Shamuru,
+        for _ in range(14):                                              # a body, nothing (the A1200 2026-12-22): walked by its place
+            cx, cy = int(st.get('cx', 0)), int(st.get('cy', 0))
+            if (cx, cy) == (dx, dy): break
+            st = p.key('right' if cx < dx else 'left' if cx > dx else 'down' if cy < dy else 'up', 'the crystal\'s crosshair')
+        st = p.key('ret', 'a crystal on %d' % m['id']); p.idle()
         p.log('  crystal on %d: %r' % (m['id'], st['msg'][-60:]))
         if 'healed' in st['msg']: n += 1
     if n: p.log('  crystals x%d (%d left): party %s' % (n, count(p, CRYSTALS), ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in p.g.state['party'])))
     return n
+
+def se_heal(p, frac=0.6, tries=8):
+    """Aphazz, then the crystals. In solo mode (a fetch) neither reaches the others: party mode first, as a player would
+    (the Avatar stood alone while a soloist walked, was beaten to near death and the try was lost: the panel and
+    the queen, the A1200 2026-12-22); the fetch then goes on with the next straggler"""
+    if getattr(p, 'solo', False):
+        st = p.key('0', 'party mode to heal')
+        if 'Party' in st['msg']: p.solo = False; p.log('  out of solo mode to heal')
+    return invoke_heal(p, frac, tries) + crystal_heal(p)
 
 def seg_totemdbg(p, kw):
     """dev: U, the display, then + a few times: the shown member and combat mode after each key"""
@@ -1715,7 +1745,9 @@ def provision(p, at, want=12, r=3):
     for _ in range(want * 2):
         if have() >= want: break
         av = [m for m in p.g.state['party'] if m['id'] == 1][0]
-        if av.get('wt', 0) > 0.85 * av.get('lim', 1): p.log('  provision: the Avatar is full'); break
+        if av.get('wt', 0) > 0.85 * av.get('lim', 1) and not se_lighten(p, need=int(0.2 * av.get('lim', 100)), slots=2):
+            p.log('  provision: the Avatar is full'); break                 # (his load handed round first: the A1200's run reached the
+                                                                            # queen with 1 food, the ST's with 10, 2026-12-22)
         fs = [o for o in p.g.objects()[0] if o['obj'] in FOODS and max(abs(o['x'] - at[0]), abs(o['y'] - at[1])) <= r and not o.get('in') and (o['x'], o['y']) not in skip]
         if not fs: break
         x, y = p.nav.pos(); o = min(fs, key=lambda o: abs(o['x'] - x) + abs(o['y'] - y))
@@ -2640,6 +2672,10 @@ def supply_core(p):
                 if get_at(p, at[0], at[1], 180, tries=4): break             # (at (556,314) a digging stick and a 131 lie on it)
             except NavError as e: p.log('  cloth at %s: %s' % (at, e))
         if food() < 12: provision(p, PLATE13_FOOD, want=12, r=16)
+        if count(p, PINDE) < 20:                                        # the pouch of 22 pinde by plate 13, if still there: the queen's
+            se_lighten(p, need=SE_W[182] + 22 * SE_W[PINDE], slots=1)   # caves have no healing but Aphazz (the A1200's run came with 7
+            try: get_at(p, *PLATE13_PINDE, 182)                         # and lost the Avatar three times; the ST's had 22, 2026-12-22)
+            except NavError as e: p.log('  supply: the pouch: %s' % e)
     cut_cloth(p)
     if count(p, 134): gather(p); tar_strips(p)
     tree_torches(p, TAR_TREE, 4)
@@ -2652,9 +2688,17 @@ def seg_march(p, kw):
     if not count(p, SMALL_BONES): p.issue('route', 'march: no small bones'); return
     def beat():
         gather(p); p.heal_up(0.95); p.rest_if_hurt(0.9)
-        if not count(p, SMALL_BONES, 1):
-            se_lighten(p, SE_W[SMALL_BONES]); give_to(p, SMALL_BONES, 1)
-            if not count(p, SMALL_BONES, 1): raise NavError('the small bones stayed with %s' % [r.get('own') for r in rows_of(p, SMALL_BONES)])
+        for obj in (SMALL_BONES, BLACK_STAFF):                          # the staff too (the queen's caves are dark and a hand-over there
+            if count(p, obj) and not count(p, obj, 1):                   # fails, below), so here: the holder beside, a torch at night
+                if not is_day(p): light(p, force=True)                   # (M)ove's holder must be seen within 4 tiles, se_here: at 02:00
+                own = [r.get('own') for r in rows_of(p, obj) if r.get('own', 1) != 1]   # unlit, `That person isn't here!`, 2026-12-22)
+                a = p.actor(own[0]) if own else None
+                if a and max(abs(a['x'] - p.nav.pos()[0]), abs(a['y'] - p.nav.pos()[1])) > 1:
+                    try: p.walk(a['x'], a['y'], near=1)
+                    except NavError as e: p.log('  to %d: %s' % (own[0], e))
+                se_lighten(p, SE_W[obj]); give_to(p, obj, 1)
+        if count(p, BLACK_STAFF) and not count(p, BLACK_STAFF, 1): raise NavError('the black staff stayed with %s' % [r.get('own') for r in rows_of(p, BLACK_STAFF)])
+        if not count(p, SMALL_BONES, 1): raise NavError('the small bones stayed with %s' % [r.get('own') for r in rows_of(p, SMALL_BONES)])
         st = use_at(p, *DRUM_AT); p.log('  the drum: %r' % (st and st['msg'][-140:])); p.idle()
         if p.g.state['L'] != 1: raise NavError('the drum did not move the party: L%d %s' % (p.g.state['L'], p.nav.pos()))
     retried(p, 'drum beat', beat, tries=2)
@@ -2737,7 +2781,7 @@ def main():
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGHUP, stop)
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
-    p.heal_up = lambda frac=0.6, tries=8: invoke_heal(p, frac, tries) + crystal_heal(p)
+    p.heal_up = lambda frac=0.6, tries=8: se_heal(p, frac, tries)
     p.spare_ids = ()                                     # (play.near_death's 9 is U6's Sherry; here 9 is Triolo, who fell unheeded)
     import run; run.lighten = lambda p_: se_lighten(p_)               # get_at's 'too heavy': SE's own unloading
     if os.environ.get('SE_WATCH'):                                  # dev: the first key after which the roster no longer leads with the Avatar
@@ -2776,8 +2820,9 @@ def main():
                 issue0 = p.issue                                        # deaths; what it lets through on its last try ends this try
                 def issue_t(kind, detail, shot=True, t=t):
                     issue0(kind, detail, shot)
-                    if t < TRIES - 1 and (kind == 'death' or kind == 'combat' and re.match(r'party member \d+ died', detail)):
-                        raise PartyDied(detail)
+                    if t < TRIES - 1 and (kind == 'death' or kind == 'combat' and re.match(r'party member \d+ died', detail)
+                                          and not getattr(p, 'brave', False)):   # (the queen's caves: companions may fall, as the
+                        raise PartyDied(detail)                                  # ST's won with the Avatar alone; only his death reloads)
                 p.issue = issue_t
                 try: SEGS[s](p, kw)
                 except PartyDied as e: danger = e
