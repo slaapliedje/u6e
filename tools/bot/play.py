@@ -322,7 +322,7 @@ class Player:
         return sorted(fs, key=lambda a: max(abs(a['x'] - x), abs(a['y'] - y)))
 
     def approach_path(self, f):
-        x, y = self.nav.pos()
+        self.nav.ensure(); x, y = self.nav.pos()                       # (a death mid-turn wakes the party on another level)
         goal = {(f['x'] + ddx, f['y'] + ddy) for ddx in (-1, 0, 1) for ddy in (-1, 0, 1) if ddx or ddy}
         goal = {t for t in goal if self.nav.cost(t[0], t[1]) is not None or t == (x, y)}
         if (x, y) in goal: return []
@@ -336,11 +336,14 @@ class Player:
         before = {o['i'] for o in self.g.objects()[0]} if loot else None
         if not self.g.state['combat']: self.key('b', 'combat on')
         stale = turns = misses = gone0 = 0; seen = {}; msgs = []; hp0 = {p['id']: p['hp'] for p in self.g.state['party']}
+        L0 = self.g.state['L']
         self.log('  fight at (%d,%d) L%d: %s' % (self.g.state['X'], self.g.state['Y'], self.g.state['L'],
                  ', '.join('#%d tile %d hp %d/%d' % (a['id'], a['tile'], a['hp'], a['max']) for a in self.foes())))
         while turns < max_turns:
             st = self.g.state
             if st['over']: self.issue('combat', 'game over in a fight'); return False
+            if st['L'] != L0:                                          # the Avatar fell and woke elsewhere (SE: Intanya's hut, the
+                self.log('  the party is on L%d now: the fight is over' % st['L']); break   # A1200 at Darden's, 2026-12-21)
             if not st['combat'] and not st['veh']: self.key('b', 'combat on')   # the recall ends combat mode, and followers stand aside without it
             fs = self.foes()
             if not fs:

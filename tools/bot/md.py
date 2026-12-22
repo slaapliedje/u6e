@@ -4845,6 +4845,8 @@ def unturned(g):
         return orig(code, *a, **k)
     g.press = press
 
+TRIES = 3                                               # a chapter's tries while a companion dies in it
+
 def main():
     args = sys.argv[1:]; ck = None
     if '--from' in args: i = args.index('--from'); ck = args[i + 1]; del args[i:i + 2]
@@ -4937,8 +4939,19 @@ def main():
                 if failed: log('== no checkpoint %s: the chapter before it failed (%s)' % (s[5:], failed)); continue                     # only fail in its wake)
                 checkpoint(p, hd, out, s[5:]); continue
             log('== segment %s' % s); ts = time.time(); n0 = len(p.issues)
-            try: SEGS[s](p, kw)
-            except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+            pre = 'pre-' + s; checkpoint(p, hd, out, pre)              # a companion's death reloads the chapter, as a player would
+            for t in range(TRIES):                                      # (SE's retried; the A1200, 2026-12-21: Nellie died in the
+                ids = {m['id'] for m in g.state['party']}               # power plant with the lantern and the tent, and the canal
+                try: SEGS[s](p, kw)                                     # tunnel failed in the dark two chapters on)
+                except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+                if getattr(p, 'ended', False): break
+                here = {m['id'] for m in g.state['party']}
+                lost = sorted(i for i in ids - here for d in (str(x.get('detail', '')) for x in p.issues[n0:]) if 'party member %d died' % i in d)
+                if not lost or t == TRIES - 1: break
+                log('  %s try %d lost %s: back to the save' % (s, t + 1, lost)); del p.issues[n0:]
+                restore(p, pre)
+                for _ in range(5 * (t + 1)): p.key('space', 'a few turns')   # the save replays the same dice: a wait so the next try differs
+                p.idle()
             if getattr(p, 'ended', False): log('== %s: the game has ended (%.0fs)' % (s, time.time() - ts)); break
             far = far_members(p, 8) if s not in ('where',) else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
