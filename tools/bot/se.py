@@ -2393,7 +2393,18 @@ def seg_kotl(p, kw):
     if p.g.state['L'] != 3:
         if not trap_open(p): p.issue('route', 'kotl: the trap door at %s is shut' % (TRAP_DOOR_AT,)); return
         def down():
+            for k in range(6):                                         # the hub's egg hatched its 6 drones on arrival (1 time in 4,
+                at = p.nav.pos()                                       # se_eggs.md §2): straight out by plate 6 to plate 13 and in
+                if p.g.state['L'] != 0 or not p.g.state.get('foes') or max(abs(at[0] - PLATES[6][0]), abs(at[1] - PLATES[6][1])) > 3: break
+                p.log('  drones at the hub: out to plate 13 and in again')   # again, as the thunder chapter does (the A1200 2026-12-22:
+                ride(p, 6, True); p.key('space', 'away from the hub')        # they waited at the trap door at 08:39 and killed the
+                ride(p, 13, False); p.key('space', 'the hub')                 # party, the Avatar too, on every try)
             gather(p); p.rest_if_hurt(0.6)
+            if not count(p, METAL_HEAD, 1):                            # the metal head to the Avatar up here: below, the statue's
+                se_lighten(p, SE_W[METAL_HEAD]); give_to(p, METAL_HEAD, 1)   # corridor lies south of the stairs, and a hand-over walked
+                                                                       # him to a member north of them, whence the only way back is
+                                                                       # a step onto them, up again (`no route` on every try, the
+                                                                       # A1200 2026-12-22)
             if not down_or_up(p, TRAP_DOOR_AT, 3): raise NavError('the trap door did not lead down')
             light(p)
         retried(p, 'kotl down', down)
@@ -2567,6 +2578,9 @@ def seg_refit(p, kw):
         except NavError as e: p.log('  refit: the pouch: %s' % e)
         p.log('  refit: pinde %d' % count(p, PINDE))
     supply_core(p)
+    if not is_day(p): daylight(p)                                       # the night here, not by the trap door: there the orchid's
+                                                                        # drones were waiting at 20:39 and killed the party on every
+                                                                        # try (the A1200 2026-12-22; the ST's refit ended at 05:30)
     gather(p); hub(p, ((13, False),))                                   # plate 13 rides to the hub's plate 6
     p.log('  refit done: pinde %d, torches %d, food %d, at %s' % (count(p, PINDE), count(p, TORCH), food(), p.nav.pos()))
 
