@@ -2536,9 +2536,11 @@ def loose(p, m):
     any other kind one each"""
     return sum(1 if (r['obj'] in STACKS or r['qty'] <= 1) else r['qty'] for r in p.g.objects()[1] if r.get('own', 1) == m and not r.get('in', 0))
 
-def to_roomy(p, obj_n, what, near=False):
+def to_roomy(p, obj_n, what, near=False, new=None):
     """what a script swaps (DELETE then NEW, onto the carrier) goes to the member with the most room first; near: only
-    to one in view, as a script's OBJINPARTY sees (vm_seen: 5 tiles from the leader)"""
+    to one in view, as a script's OBJINPARTY sees (vm_seen: 5 tiles from the leader). new: the kind the script makes,
+    whose weight the carrier must also have room for (2026-12-22: the camera went to no one, Sherman `carrying too much
+    already`, and Hearst's plate onto the Avatar's full pack came to nothing)"""
     r = [x for x in pack_rows(p, obj_n) if not x.get('in', 0)]
     if not r: return
     ids = [m['id'] for m in p.g.state['party']]
@@ -2546,9 +2548,15 @@ def to_roomy(p, obj_n, what, near=False):
         x, y = p.nav.pos(); pos = {a['id']: (a['x'], a['y']) for a in p.g.actors()}
         ids = [m for m in ids if m == 1 or (m in pos and max(abs(pos[m][0] - x), abs(pos[m][1] - y)) <= 4)]
     have = {m: loose(p, m) for m in ids}
-    best = min(ids, key=lambda m: (have[m], m))
-    p.log('  loose things: %s; %s on %d' % (have, what, r[0]['own']))
-    if (have.get(r[0]['own'], 99) >= 14 or r[0]['own'] not in have) and best != r[0]['own']: give_to(p, obj_n, best)
+    ld = {m['id']: (m.get('wt', 0), m.get('lim', 0)) for m in p.g.state['party']}
+    holder = r[0]['own']; w = obj_wt(obj_n); need = max(0, obj_wt(new) - w) if new else 0
+    fits = lambda m: ld.get(m, (0, 0))[1] - ld.get(m, (0, 0))[0] >= need + (0 if m == holder else w)
+    p.log('  loose things: %s; loads %s; %s on %d' % (have, {m: ld.get(m) for m in ids}, what, holder))
+    if holder in have and have[holder] < 14 and fits(holder): return
+    for m in sorted((m for m in ids if m != holder and have[m] < 14 and fits(m)), key=lambda m: (have[m], m)):
+        give_to(p, obj_n, m); p.idle()
+        if any(x['own'] == m for x in pack_rows(p, obj_n)): return
+    p.log('  %s: no one in view has room for it and what it becomes' % what)
 
 def tw_edison(p):
     """Edison (57) mends the broken motor (quality 0x02): `moto`, Y; a full pack and he keeps it until asked again"""
@@ -2670,16 +2678,51 @@ def make_room(p, who=1, keep=13, spare=()):
     view, one kind at a time"""
     x, y = p.nav.pos(); pos = {a['id']: (a['x'], a['y']) for a in p.g.actors()}
     near = [m['id'] for m in p.g.state['party'] if m['id'] != who and m['id'] in pos and max(abs(pos[m['id']][0] - x), abs(pos[m['id']][1] - y)) <= 4]
-    for _ in range(24):                                  # (the Avatar held 30 things on the ST run, 2026-12-19)
-        if loose(p, who) <= keep or not near: break
+    full = set()                                         # members who refused (`carrying too much already`: 16 things with what
+    for _ in range(24):                                  # their bags hold, or strength x 20, md_move.md §4) (the Avatar held 30
+        if loose(p, who) <= keep or not near: break      # things on the ST run, 2026-12-19; the same saber offered to Sherman
         rows = [r for r in p.g.objects()[1] if r.get('own', 1) == who and not r.get('in', 0) and r['obj'] not in spare]
-        if not rows: break
-        to = min(near, key=lambda m: loose(p, m))
+        if not rows: break                               # 24 times on the A1200, 2026-12-22)
+        ok = [m for m in near if m not in full]
+        if not ok: p.log('  make room: everyone near refused'); break
+        to = min(ok, key=lambda m: loose(p, m))
         if loose(p, to) >= 14: p.log('  make room: no one near has room'); break
-        r = rows[-1]
-        if not se.give_one(p, r['obj'], who, to): spare = tuple(spare) + (r['obj'],)
+        r = rows[-1]; n0 = loose(p, who)
+        se.give_one(p, r['obj'], who, to); p.idle()
+        if loose(p, who) >= n0:
+            if 'carrying too much' in p.g.state['msg'][-50:]: full.add(to)
+            else: spare = tuple(spare) + (r['obj'],)
+    bags = [r for r in p.g.objects()[1] if r.get('own', 1) == who and not r.get('in', 0) and r['obj'] in (80, 89)]
+    for _ in range(8):                                   # no one has room: spare things into the member's own backpack or carpet bag
+        if loose(p, who) <= keep or not bags: break      # (a script's NEW counts loose things only, under 16: se_vm_new; the
+        rows = [r for r in p.g.objects()[1] if r.get('own', 1) == who and not r.get('in', 0)   # A1200 2026-12-22: Hearst kept the
+                and r['obj'] not in spare + HOLDERS + DONE_WITH]           # azurite from 17 loose things)
+        if not rows: break
+        r = rows[-1]; n0 = loose(p, who)
+        st = se.move_pick(p, r, 'into the bag: %s' % r.get('name'))
+        if st is not None: st = p.display_pick(bags[0]); se.to_top(p)
+        p.log('  into the %s: %s: %r' % ('backpack' if bags[0]['obj'] == 80 else 'carpet bag', r.get('name'), st and st['msg'][-50:]))
         p.idle()
+        if loose(p, who) >= n0: spare = tuple(spare) + (r['obj'],)
+    floor = max(keep, 15)                                # (a script's NEW takes up to 15 loose things: no more is left behind)
+    if loose(p, who) > floor:                            # no one has room (`carrying too much already`): the pod chapter's tools,
+        x, y = p.nav.pos()                               # done with, are left on the ground (the A1200 2026-12-22: Hearst kept
+        taken = {(a['x'], a['y']) for a in p.g.actors()} | {(o['x'], o['y']) for o in p.g.objects()[0]}   # the azurite, every pack full)
+        spots = [(x + dx, y + dy) for dx, dy in VDIR if p.nav.cost(x + dx, y + dy) is not None and (x + dx, y + dy) not in taken]
+        p.log('  make room: setting down on %s' % spots[:3])           # (a tile a member stands on: `That is not possible.`)
+        mine = [r for r in p.g.objects()[1] if r.get('own', 1) == who and not r.get('in', 0)]
+        for r in [r for r in mine if r['obj'] not in STACKS and (r.get('qty') or 1) > 2 and r['obj'] not in spare]:
+            n = min((r.get('qty') or 1) - 2, loose(p, who) - floor)     # first a pile counted one by one (the ship's 8 wool overcoats
+            if n > 0 and spots:                                         # on the Avatar: 8 of his 20 loose things), two kept
+                drop_at(p, r['obj'], *spots[0], 'left behind: %d %s' % (n, r.get('name')), n, own=who); p.idle()
+        mine = [r for r in p.g.objects()[1] if r.get('own', 1) == who and not r.get('in', 0)]
+        blades = [r for r in mine if r['obj'] in MELEE]                 # then a spare blade, one kept (`for when the rounds run out`)
+        for r in [r for r in mine if r['obj'] in DONE_WITH] + sorted(blades, key=lambda r: MELEE.index(r['obj']))[1:]:
+            if loose(p, who) <= floor or not spots: break
+            drop_at(p, r['obj'], *spots[0], 'left behind: %s' % r.get('name'), r.get('qty') or 1, own=who); p.idle()
     p.log('  make room: %d has %d loose things' % (who, loose(p, who)))
+
+DONE_WITH = (160, 264, 242)                              # the pod chapter's bucket, scythe and knife: no later chapter uses them
 
 def ground_take(p, obj_n, what, r=2):
     """a thing a script made at the feet (its NEW onto a full pack: converse.md §6c) picked up, room made first"""
@@ -2698,7 +2741,7 @@ def talk_where(p, aid, words, name, hand=None, first=None):
     if not a or a[2] != p.g.state['L']: p.issue('route', '%s not on L%d (%s)' % (name, p.g.state['L'], a)); return None
     if not walk_to(p, a[0], a[1], 'to ' + name, adj=True): return None
     together(p); p.idle()                                             # a script's OBJINPARTY sees only members in view (vm_seen, 5 tiles)
-    if hand: to_roomy(p, hand[0], hand[1], near=True); p.idle()
+    if hand: to_roomy(p, hand[0], hand[1], near=True, new=hand[2] if len(hand) > 2 else None); p.idle()
     if first: first()
     out = p.talk_to(aid, words, name, yes=True) or []
     for w, t in out[1:]: p.log('  %s: %r -> %r' % (name, w, (t or '')[-170:]))
@@ -2828,7 +2871,8 @@ def mw_gem(p):
         h = p.g.state['min'] // 60
         if not 8 <= h < 18: morning(p, 'Hearst by day')
         if not to_island(p): return False
-        talk_where(p, HEARST, ['came', 'y'], 'Hearst', hand=(CAMERA, 'the camera'))
+        talk_where(p, HEARST, ['came', 'y'], 'Hearst', hand=(CAMERA, 'the camera', PLATE))
+        if not pack_rows(p, PLATE): ground_take(p, PLATE, 'the plate')        # (onto a full pack: at the feet, converse.md §6c)
         if not pack_rows(p, PLATE): p.issue('talk', 'metal woman: Hearst gave no plate'); return False
         hm_ck(p, 'mw_plate')
     if not pack_rows(p, PHOTO):
@@ -2837,14 +2881,19 @@ def mw_gem(p):
         h = p.g.state['min'] // 60
         if not 8 <= h < 18: morning(p, 'Melies by day')
         if by(p, ELYSIUM_PLACE, 40) and not open_gate(p, ELYSIUM_GATE, 'the Elysium gate'): p.issue('route', 'metal woman: the Elysium gate stays shut'); return False
-        talk_where(p, MELIES_P, ['deve', 'y'], 'Melies', hand=(PLATE, 'the plate'))
+        talk_where(p, MELIES_P, ['deve', 'y'], 'Melies', hand=(PLATE, 'the plate', PHOTO))
+        if not pack_rows(p, PHOTO): ground_take(p, PHOTO, 'the photograph')
         if not pack_rows(p, PHOTO): p.issue('talk', 'metal woman: Melies developed no photograph'); return False
     hm_ck(p, 'mw_photo')
     h = p.g.state['min'] // 60
     if not 8 <= h < 18: morning(p, 'Hearst by day')
     if not to_island(p): return False
-    talk_where(p, HEARST, ['phot', 'y'], 'Hearst', hand=(PHOTO, 'the photograph'),
-               first=lambda: make_room(p, 1, spare=(TINDER, LANTERN, LIT_LANTERN, TORCH, LIT_TORCH, PRYBAR, TONGS, PHOTO, 59, 57)))
+    keep = (TINDER, LANTERN, LIT_LANTERN, TORCH, LIT_TORCH, PRYBAR, TONGS, PHOTO, 59, 57)
+    talk_where(p, HEARST, ['phot', 'y'], 'Hearst', hand=(PHOTO, 'the photograph', AZURITE), first=lambda: make_room(p, 1, spare=keep))
+    if not pack_rows(p, AZURITE):                                      # (`I'll just keep it here`: the Avatar's pack full; room, then ask again)
+        make_room(p, 1, keep=10, spare=keep); shed(p, obj_wt(AZURITE) + 5)
+        talk_where(p, HEARST, ['phot', 'y'], 'Hearst again')
+    if not pack_rows(p, AZURITE): ground_take(p, AZURITE, 'the azurite')
     if not pack_rows(p, AZURITE): p.issue('talk', 'metal woman: Hearst gave no azurite'); return False
     return True
 
@@ -4955,7 +5004,8 @@ def main():
     p.walk_stop = (lambda s: False) if p.tough else (lambda s: md_night(p, s))   # tough: the night's cold hurts no one
     keep_party(p); p.mark_stale = True; p.nav.lazy = True; p.nav.avoid |= level_changes()
     p.nav.diag = 20                                     # diagonals, dear: the way out of the towers' stairs house is one (987,476)
-    p.pass_adjacent = True                              # a foe no blow has hurt in 40 turns is walked past even beside the party: the
+    p.pass_adjacent = True
+    p.fetch_fights = True                                             # se.fetch: foes beside a far member are fought, not walked past                              # a foe no blow has hurt in 40 turns is walked past even beside the party: the
                                                         # mine's rockworms in the way to the radium held the party there for ten fights
                                                         # until Spector fell (the A1200, 2026-12-22)
     p.stale_shot_limit = 10                             # foes only shot at, behind rock (the mine's ammonoids in their pocket): walked

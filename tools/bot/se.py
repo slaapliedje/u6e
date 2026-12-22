@@ -326,6 +326,15 @@ def fetch(p, walk, r=4, only=None):
         rex = [(a['x'], a['y']) for a in p.g.actors() if a.get('hostile') and a['hp'] > 0 and shun_trex(a)   # in a tyrannosaurus's reach
                and max(abs(a['x'] - home[0]), abs(a['y'] - home[1])) <= 10]   # (2026-12-15: the party died one by one there)
         if rex: p.log('  fetch put off: a tyrannosaurus at %s' % rex[0]); return False
+    if getattr(p, 'fetch_fights', False):                           # foes beside a far member: the party goes back to them and fights
+        fs = [(a['x'], a['y']) for a in p.g.actors() if a.get('hostile') and a['hp'] > 0 and a['id'] not in far]   # (a soloist walks
+        hot = [(aid, mx, my) for aid, mx, my in far_members(p, r) if aid in far   # past them without striking: Spector, full, fell
+               and any(max(abs(fx - mx), abs(fy - my)) <= 4 for fx, fy in fs)]    # twice by the Olympus summit's proto martians,
+        if hot:                                                                  # the A1200 2026-12-22)
+            p.log('  fetch put off: foes beside %s; back to them' % [h[0] for h in hot])
+            try: walk(hot[0][1], hot[0][2], near=2)
+            except NavError as e: p.log('  back to %d: %s' % (hot[0][0], e))
+            return False
     p.log('  fetching %s to %s' % (sorted(far), home))
     p.idle(); peace(p)
     try:
