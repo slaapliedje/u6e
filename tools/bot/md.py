@@ -2948,7 +2948,7 @@ def carry_heavy(p, x, y, obj_n, need, what):
             r = rows[-1]; tried.add(r['row'])
             if drop_at(p, r['obj'], spot[0], spot[1], '%s: %s down' % (what, r.get('name', r['obj'])), own=porter_): dropped.append(r['obj'])
         ld = load()
-        if ld[porter_][1] - ld[porter_][0] < need: p.issue('item', '%s: %d has no room (%s)' % (what, porter_, ld[porter_]))
+        if ld[porter_][1] - ld[porter_][0] < need: p.issue('room', '%s: %d has no room (%s)' % (what, porter_, ld[porter_]))
         ok = take(p, x, y, obj_n)
     finally:
         if porter_ != 1: st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']; p.idle(); p.nav.refresh()
@@ -3641,7 +3641,7 @@ def own_light(p, why):
     if any(r['obj'] in (LIT_TORCH, LIT_LANTERN) and r['id'] == 1 for r in p.g.ready): return True
     unready(p, 1, (44,), 'the rifle off for a torch')                # (the rifle fills both hands: `Your hands are full.`)
     ok = md_torch(p, first=1)
-    if not ok: p.issue('item', '%s: no light for the Avatar' % why)
+    if not ok: p.issue('light', '%s: no light for the Avatar' % why)   # (a warning, not FATAL: the ST run went on in the dark)
     return ok
 
 WARMTH = {1: 1, 6: 1, 7: 1, 9: 1, 10: 1, 31: 1, 33: 1, 34: 1, 35: 1, 38: 1,          # md_rest.md §10a step 2 (100b:15c)
@@ -3657,24 +3657,12 @@ def warmth(p):
     return {m['id']: w.get(m['id'], 0) for m in p.g.state['party']}
 
 def give_one(p, obj_n, who):
-    """M)ove one of obj_n that someone else carries loose to member who (the count asked for a stack: 1)"""
+    """M)ove one of obj_n that someone else carries loose to member who: se.give_one from its holder (this one aimed by
+    the report's cx/cy, which stay 0,0 during M)ove's `Where?`: every give went to `Nobody.`, so the Avatar never got
+    the parka or the hip boots, on the ST and the A1200 alike, 2026-12-22)"""
     rows = [r for r in p.g.objects()[1] if r['obj'] == obj_n and r.get('own', 1) != who and not r.get('in', 0)]
     if not rows: return False
-    p.idle(); p.key('m', 'move'); st = p.display_pick(rows[0])
-    if st is None: p.idle(); return False
-    if 'How many' in st['msg']: st = p.g.type('1') or p.g.state
-    a = p.actor(who) if who != 1 else None
-    if who != 1 and not a: p.log('  give: %d not in view; where: %s' % (who, p.g.where(who)))
-    tx, ty = (a['x'], a['y']) if a else p.nav.pos()
-    st = p.g.state
-    p.log('  aim at %d (%d,%d): the crosshair at (%s,%s)' % (who, tx, ty, st.get('cx'), st.get('cy')))
-    for _ in range(12):                                              # (it starts on the holder, not always the leader)
-        cx, cy = int(st['cx']), int(st['cy'])
-        if (cx, cy) == (tx, ty): break
-        st = p.key('right' if cx < tx else 'left' if cx > tx else 'down' if cy < ty else 'up', 'to the wearer')
-    st = p.key('ret', 'to the wearer'); p.idle()
-    p.log('  %s to %d: %r' % (rows[0].get('name', obj_n), who, st['msg'][-40:]))
-    return 'nobody' not in st['msg']
+    return se.give_one(p, obj_n, rows[0].get('own', 1), who)
 
 def dress_warm(p, why):
     """warmth 10 or more on everyone but actor 6 (who feels no cold): the cold from 18:00 is 1 under 10, else 0, until
@@ -3699,7 +3687,7 @@ def dress_warm(p, why):
     p.log('  %s: display inv=%s pf=%s' % (why, p.g.state.get('inv'), p.g.state.get('pf')))
     w = warmth(p); p.log('  %s: warmth %s' % (why, w))
     cold = [i for i, v in w.items() if v < 10 and i != 6]
-    if cold: p.issue('item', '%s: under warmth 10: %s' % (why, cold))
+    if cold: p.issue('cold', '%s: under warmth 10: %s' % (why, cold))   # (a warning: the cold strikes only at night)
 
 def voyage_prep(p, why):
     """the 13-hour sail to Olympus (a minute a canal tile) in one day, the party whole and warm: the canals' banks give
@@ -3745,6 +3733,7 @@ def seg_iron(p, kw):
     finally: p.barge_q = None
 
 def iron_steps(p):
+    waited = False
     for _ in range(16):
         stage = iron_stage(p); p.log('  iron: %s, L%d at %s' % (stage, p.g.state['L'], p.nav.pos()))
         if stage == 'pump':
@@ -3756,6 +3745,11 @@ def iron_steps(p):
                                                                                                        #  canals work: its lever was left so)
                     st = use_at(p, *BRIDGE12_LEVER); p.log('  the drawbridge: %r' % st['msg'][-80:]); p.idle()
                     if any(o['obj'] == 195 and o.get('q') == 12 and o['fr'] for o in p.g.objects()[0]): p.issue('use', 'iron: the drawbridge stays'); return
+                h = p.g.state['min'] // 60
+                if not waited and not 7 <= h < 11:                     # the six-hour sail to Syrtis in daylight: away after 11 it
+                    waited = True                                       # lands in the night's cold (2026-12-22: Nellie froze aboard
+                    dress_warm(p, 'the barge to Syrtis')                # on the A1200; on the ST the Avatar landed with 7 HP)
+                    fresh_day(p, 'the barge to Syrtis', by=11); continue
                 hm_ck(p, 'ir_hellas')
                 if not cargo_sail(p, SYRTIS_DOCK if not ore_car(p) else OLYMPUS_DOCK, 'the cargo barge'): return
                 continue
