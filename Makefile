@@ -962,6 +962,29 @@ $(BUILD)/CONVERT.TOS: $(CONVERT_SRC) $(foreach t,$(CONVERT_TOOLS),tools/$(t).c) 
 	  rm -f $@; exit 1; fi
 convert: $(BUILD)/CONVERT.TOS
 
+# The PC installer (docs/design/pc_installer.md): the converter's tools linked into a program for the player's PC,
+# which finds the DOS games, converts them there and copies what the Atari needs onto a card. u6e-install for
+# this PC, u6e-install.exe with MinGW (32-bit: it runs on every Windows).
+PCI_SRC := installer/pcinstall.c dataformats/u6lzw.c dataformats/u6lzc.c dataformats/u6lib.c dataformats/u6pal.c dataformats/u6tile.c \
+           dataformats/u6obj.c dataformats/u6shape.c dataformats/u6map.c engine/combat.c engine/rng.c
+PCI_TOOLS := mksave nuviesave mkworld
+comma := ,
+PCI_CFLAGS := -std=gnu11 -O2 -Wall $(WSTYLE) -Wno-unused-result -DU6E_CV_REAL -Iplatform -Idataformats -Itools -Iengine
+MINGW_CC ?= i686-w64-mingw32-gcc
+# $(call PCI_BUILD,compiler,output,object folder,link flags)
+define PCI_BUILD
+	@mkdir -p $(BUILD)/$(3)
+	@for t in $(PCI_TOOLS); do $(1) $(PCI_CFLAGS) -Dmain=$${t}_main -c tools/$$t.c -o $(BUILD)/$(3)/$$t.o || exit 1; done
+	$(1) $(PCI_CFLAGS) -o $(2) $(foreach t,$(PCI_TOOLS),$(BUILD)/$(3)/$(t).o) $(PCI_SRC) $(4) -lm
+endef
+PCI_DEPS := $(PCI_SRC) $(foreach t,$(PCI_TOOLS),tools/$(t).c) tools/cvhook.h
+$(BUILD)/u6e-install: $(PCI_DEPS)
+	$(call PCI_BUILD,$(HOSTCC),$@,obj_pci,)
+$(BUILD)/u6e-install.exe: $(PCI_DEPS)
+	$(call PCI_BUILD,$(MINGW_CC) -D__USE_MINGW_ANSI_STDIO=1,$@,obj_pciw,-static -s -Wl$(comma)--stack$(comma)8388608)
+pc-installer: $(BUILD)/u6e-install $(BUILD)/u6e-install.exe
+.PHONY: pc-installer
+
 # The Amiga's converter (CONVERT, docs/design/amiga_port.md step 6): the same tools and convert.c with
 # U6E_AMIGA; tools/cv_amiga.h is forced into every file so the tools' "./NAME" paths reach AmigaDOS as
 # "NAME". 68020 like the Amiga game. Built with __MINT__ unset, so mkworld also writes the ECS's 32 colours.
