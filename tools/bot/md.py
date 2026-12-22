@@ -763,6 +763,8 @@ def go_level(p, x, y, lv, what, there=None):
                 if p.nav.pos() != t: p.walk(*t); p.idle()
                 st = p.key(VDIR[(x - t[0], y - t[1])], what)
                 if there: p.log('  %s: stepped from %s: %r at %s' % (what, t, st['msg'][-80:], p.nav.pos()))
+                if 'party mode to enter' in st['msg'][-60:]:                 # (someone still alone: party mode, then this side again)
+                    rejoin(p, what); tried.discard(t)
             except NavError as e: p.log('  %s: by %s: %s' % (what, t, e)); continue
             break
         else: p.log('  %s: no tile beside (%d,%d) is reached' % (what, x, y))
@@ -2424,15 +2426,10 @@ def pod_body(p):
     finally:
         st2 = p.key('0', 'party mode'); p.solo = 'Party' not in st2['msg']; p.nav.refresh()
     p.idle()
-    for _ in range(3):                                                 # (`Not everyone is here.`: the carrier walks back to the others first)
-        if p.g.state['party'][0]['id'] == 1: break
-        av = p.g.where(1)
-        if av and av[2] == p.g.state['L']:
-            try: p.walk(av[0], av[1], near=2)
-            except NavError as e: p.log('  back to the party: %s' % e)
-        p.idle(); st2 = p.key('0', 'party mode'); p.solo = 'Party' not in st2['msg']
-        p.log('  party mode: %r at %s' % (st2['msg'][-60:], p.nav.pos()))
-    if p.g.state['party'][0]['id'] != 1: p.issue('party', 'pod: still alone after the panel (%s)' % [m['id'] for m in p.g.state['party']])
+    rejoin(p, 'pod: after the panel')                                  # (`Not everyone is here.`: the carrier walks back to the others first;
+                                                                       # the game's solo=, not the list's order: the list began with the
+                                                                       # Avatar while the carrier was still alone, the save put her alone
+                                                                       # again and the chamber to Elysium refused, the ST and A1200 2026-12-22)
     p.nav.refresh()
     for (x, y), on in stash:                                           # the spare things back
         take(p, x, y, on)
