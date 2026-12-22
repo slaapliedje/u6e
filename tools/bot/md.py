@@ -209,6 +209,23 @@ def loaded(p, who):
     guns = [r['obj'] for r in p.g.ready if r['id'] == who and r['obj'] in AMMO]
     return any(r['obj'] in AMMO[g] and r.get('own', 1) == who for g in guns for r in rows)
 
+def rounds_home(p):
+    """every rifle round (59) to the Avatar while the rifle is the party's only gun that fires them (the derringer and
+    the revolvers take pistol rounds): a hand-over mid-fight fails when the carrier is not beside him (`That person
+    isn't here!`, md_move.md §3b; the power plant's bushrats on the A1200, 2026-12-21, the rounds in a companion's pack)"""
+    p.g.objects()
+    if not any(r['id'] == 1 and r['obj'] == 44 for r in p.g.ready) or any(r['id'] != 1 and r['obj'] in (44, 45) for r in p.g.ready): return
+    rows = [r for r in p.g.objects()[1] if r['obj'] == 59 and r.get('own', 1) != 1 and not r.get('in', 0)]
+    if not rows: return
+    together(p)
+    for r in rows:
+        p.idle(); p.key('m', 'move'); st = p.display_pick(r)
+        if st is None: p.idle(); continue
+        if 'How many' in st['msg']: p.g.type(str(r['qty'] or 1))
+        st = p.aim_at(1, 'to 1'); p.idle()
+        p.log('  %d rifle rounds from %d to the Avatar: %r' % (r['qty'] or 1, r['own'], st['msg'][-40:]))
+    p.log('  the Avatar\'s rifle rounds: %d' % count(p, 59, 1))
+
 def supply(p, keep=10):
     """each member with a readied gun and no rounds for it gets half of the most anyone else carries (M)ove asks how
     many of a counted kind, md_move.md §3b): a companion in RANGE without rounds only says it has no ranged weapon"""
@@ -1427,7 +1444,9 @@ def seg_power(p, kw):
     coal Stoker stokes from the repaired belt puts the underground power on for good (md_ai.md §11d). Then the cable
     spool (199) to the towers: the Avatar, in rubber gloves, U)ses the pliers On it To a tower top (rule 8, §3z):
     the surface power"""
-    arm(p)
+    if not power_for_good(p) and p.g.state['L'] == 0 and not on_island(p):   # the plant's bushrats (24 hit points, in threes) took the
+        restock(p, rifle=80)                            # rifle's last rounds and two companions on the A1200 (2026-12-21): Olympus'
+    arm(p); rounds_home(p)                              # houses first, as for the summit and the mine
     lh = next((r['id'] for r in p.g.ready if r['obj'] in (LANTERN, LIT_LANTERN)), None)       # by day: all the lamp oil to the lantern's
     if lh and count(p, LAMP_OIL) > count(p, LAMP_OIL, lh): give_to(p, LAMP_OIL, lh); p.idle()   # holder, for every relighting below
     if not flag(p, 114, 0x04) and not count(p, BELT):
@@ -1482,7 +1501,12 @@ def towers(p):
     if not gloved():                                                 # bare hands on the cable: a shock each time (§3z)
         p.issue('route', 'power: no rubber gloves on the Avatar (%s)' % [(r['id'], r['obj']) for r in p.g.ready if r['obj'] == RUBBER_GLOVES]); return
     if count(p, PLIERS) and not any(r['obj'] == PLIERS and not r.get('in', 0) for r in p.g.objects()[1]): take_out(p, PLIERS, 'the pliers out of the bag')
-    if not any(r['obj'] == SPOOL and r.get('own', 1) == 1 and not r.get('in', 0) for r in p.g.objects()[1]): give_to(p, SPOOL, 1)
+    spooled = lambda: any(r['obj'] == SPOOL and r.get('own', 1) == 1 and not r.get('in', 0) for r in p.g.objects()[1])
+    if not spooled():                                                # room on him first: 16 things or his strength's weight
+        together(p); p.idle(); make_room(p, 1, spare=(SPOOL, PLIERS, RUBBER_GLOVES)); shed(p, obj_wt(SPOOL) + 5, keep=SHED_KEEP + (SPOOL, PLIERS))
+        give_to(p, SPOOL, 1)                                         # (the A1200, 2026-12-21: a companion had picked it up in the
+    if not spooled():                                                # plant and the Avatar was "carrying too much already")
+        p.issue('route', 'power: the cable spool not on the Avatar'); return
     px, py = p.nav.pos()                                            # rule 8's target: a tower top (201) or a live cable (215, the
     near = sorted({(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (TOWER_TOP, 215)},   # stoke turns the compound's
                   key=lambda t: max(abs(t[0] - px), abs(t[1] - py)))                              # 214 into 215: md_ai.md §11d)
@@ -2720,10 +2744,10 @@ def via_chamber(p, goal, what):
     if not ok: p.log('  %s: the chamber %d did not lead to %d (%s)' % (what, src, dst, p.nav.pos()))
     return ok
 
-def restock(p, want=40):
-    """rounds from Olympus' houses (MD has no theft rule) for the guns, when the party carries fewer than want rifle
-    rounds: opened or searched out onto the tile, taken, then each gun readied (arm)"""
-    if count(p, 59) + count(p, 57) >= want and count(p, 59) >= 30: arm(p); return True   # (the rifle's rounds: the Avatar's gun)
+def restock(p, want=40, rifle=30):
+    """rounds from Olympus' houses (MD has no theft rule) for the guns, when the party carries fewer than want rounds
+    or fewer than `rifle` rifle rounds: opened or searched out onto the tile, taken, then each gun readied (arm)"""
+    if count(p, 59) + count(p, 57) >= want and count(p, 59) >= rifle: arm(p); return True   # (the rifle's rounds: the Avatar's gun)
     if not on_island(p) and p.g.state['L'] == 0: via_chamber(p, COLONY_STAIRS, 'restock')
     if on_island(p) or p.g.state['L'] != 0: p.log('  restock: not in the colony'); return False
     for x, y, holder in COLONY_AMMO:
@@ -2735,7 +2759,7 @@ def restock(p, want=40):
         for a in (59, 57):
             while any(o['obj'] == a and (o['x'], o['y']) == (x, y) for o in p.g.objects()[0]):
                 if not take(p, x, y, a): break
-    if count(p, 59) + count(p, 57) < want or count(p, 59) < 30:        # Olympus' boxes emptied: the cache by the east chamber
+    if count(p, 59) + count(p, 57) < want or count(p, 59) < rifle:     # Olympus' boxes emptied: the cache by the east chamber
         via_chamber(p, EAST_AMMO[0][:2], 'restock east')               # (four boxes, some 250 rounds; one crate nailed: the pry bar)
         if cheb(p.nav.pos(), EAST_AMMO[0][:2]) < 60:
             try: walk_to(p, EAST_AMMO[0][0], EAST_AMMO[0][1], 'to the east cache', adj=True)   # (the boxes listed only near: the 40 x 40 window)
