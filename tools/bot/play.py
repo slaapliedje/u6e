@@ -358,15 +358,17 @@ class Player:
             stale = stale + 1 if total >= prev and gone <= gone0 else 0     # fresh ones keep coming (an egg field's hatchlings)
             gone0 = gone
             for a in fs: seen[a['id']] = a['hp']
-            if stale >= 40:
+            ssl = getattr(self, 'stale_shot_limit', None)                 # (MD) foes the party can only shoot at, none on foot (behind
+            if stale >= getattr(self, 'stale_limit', 40) or ssl and stale >= ssl and all(self.approach_path(a) is None for a in fs):   # rock:
+                                                                           # the rounds strike the rock; the A1200's mine, 2026-12-22)
                 who = ', '.join('%d@%d,%d hp%d' % (a['id'], a['x'], a['y'], a['hp']) for a in fs[:4])
                 if misses >= 20: self.log('  the Avatar missed %d times running (%s): too nimble for him (combat.md §2), moving on' % (misses, who))
                 elif all(a['max'] and a['hp'] * 3 <= a['max'] for a in fs): self.log('  the foes left are badly hurt and keep away (%s): fleeing, moving on' % who)
                 elif getattr(self, 'mark_stale', False):                 # (SE) walked past for a while, not fought over and over
-                    self.log('  no foe hurt in 40 turns (%s): walking past them' % who)
+                    self.log('  no foe hurt in %d turns (%s): walking past them' % (stale, who))
                     if not hasattr(self, 'unhurt'): self.unhurt = {}
                     self.unhurt.update({a['id']: self.g.state['k'] for a in fs})
-                else: self.issue('combat', 'no foe hurt in 40 turns (%s)' % who)
+                else: self.issue('combat', 'no foe hurt in %d turns (%s)' % (stale, who))
                 break
             f = fs[0]; x, y = self.nav.pos(); dx, dy = f['x'] - x, f['y'] - y
             if not getattr(self, 'tough', False) and any(m['max'] and 0 < m['hp'] < m['max'] * 0.4 for m in st['party']) and self.heal_up(0.4, tries=2):   # mend mid-fight (tough: no one is hurt, and heal_up is a stub)

@@ -9,7 +9,7 @@ game-neutral parts of se.py.
 MD_START=x,y starts the party there (a pack built with that start). The drive folder (BOT_MD_HD, default build/md-bot)
 is rebuilt from build/MD.PAK, build/SAVE.MD and the bot's MD program build/bot-md/gamef.prg each run:
 `make world-md bot-prg` first."""
-import json, os, shutil, signal, subprocess, sys, time
+import json, os, re, shutil, signal, subprocess, sys, time
 from u6bot import Game
 from play import Player, keywords, Danger
 from run import ckpt_dir, CKPT_FILES
@@ -143,12 +143,13 @@ def take(p, x, y, obj_n, tries=10):
         p.idle()
     p.issue('get', 'no obj %d from (%d,%d): %r' % (obj_n, x, y, p.g.state['msg'][-120:])); return False
 
-GUNS = ((44, 1), (42, 2), (41, 3), (42, 4), (21, 1), (36, 1))    # rifle on the Avatar, revolver on Spector, the derringer on Nellie (roster order);
-                                                        # not the Belgian combine: set to both (quality 0) it fires a rifle round and a
-                                                        # shell's spread, whose 12-tile cone strikes the party too (md_combat.md §3c; the
-                                                        # A1200 run, 2026-12-21: the Avatar killed by it beside a bushrat, and the
-                                                        # rifle's rounds spent twice as fast); the derringer fires pistol rounds, of
-                                                        # which there are plenty
+GUNS = ((44, 1), (42, 2), (45, 3), (42, 4), (21, 1), (36, 1))    # rifle on the Avatar, revolver on Spector, the Belgian combine on Nellie
+                                                        # (roster order). The combine's spread (12 tiles, 20 each, md_combat.md §3c) is
+                                                        # what clears the mine's cave worms, which come in swarms: with the derringer
+                                                        # instead the Avatar fired 85 rounds in one fight there (the A1200, 2026-12-22).
+                                                        # Its cone strikes the party too (it killed the Avatar once beside a bushrat,
+                                                        # 2026-12-21): a death reloads the chapter. Every rifle round goes to the Avatar
+                                                        # (rounds_home), so the combine fires shells only
                                                         # the wool overcoat and work gloves worn against the cold (md_rest.md: freezing)
 
 def arm(p):
@@ -161,12 +162,16 @@ def arm(p):
         if obj in AMMO:
             if not any(r['obj'] in AMMO[obj] for r in p.g.objects()[1]): continue   # no rounds for it anywhere: the blade stays
             unready(p, party[member - 1], MELEE, 'the blade off for the gun')  # (a sledge hammer fills both hands)
-            if obj == 41: unready(p, party[member - 1], (45,), 'the combine off for the derringer')
-        ready(p, obj, member)
+            if obj == 45: unready(p, party[member - 1], (41,), 'the derringer off for the combine')
+        lit = obj in (44, 45) and any(r['id'] == party[member - 1] and r['obj'] in (LANTERN, LIT_LANTERN, LIT_TORCH) for r in p.g.ready)
+        if lit: unready(p, party[member - 1], (LANTERN, LIT_LANTERN, LIT_TORCH), 'the light off for the gun')   # a two-handed gun:
+        ready(p, obj, member)                           # the lantern is put out and comes off (md_use.md §3g); md_light hands it on
+        if lit and p.g.state['L']: md_light(p)          # (Nellie held it lit when the combine came back, the A1200 2026-12-22)
     p.g.objects(); p.log('  readied: %s' % sorted((r['id'], r['obj']) for r in p.g.ready))
     supply(p)
-    for k, m in enumerate(p.g.state['party']):
-        if not loaded(p, m['id']): blade(p, k + 1)
+    if not getattr(p, 'fighting', False): rounds_home(p)  # between fights: the rifle's rounds all on the Avatar (the mine's cave
+    for k, m in enumerate(p.g.state['party']):          # worms on the A1200, 2026-12-22: the colony's 55 went into the others'
+        if not loaded(p, m['id']): blade(p, k + 1)      # packs and he was out of rounds two minutes in)
     md_modes(p)
     p.shoot_range = 5 if loaded(p, 1) else 1             # the rifle reaches 9 (md_combat.md §2): shoot what is on screen
 
@@ -207,23 +212,41 @@ def loaded(p, who):
     """member who has a readied gun and its rounds in its own pack (md_combat.md §3: looked for there, not readied)"""
     rows = p.g.objects()[1]                             # one dump: it also fills p.g.ready
     guns = [r['obj'] for r in p.g.ready if r['id'] == who and r['obj'] in AMMO]
-    return any(r['obj'] in AMMO[g] and r.get('own', 1) == who for g in guns for r in rows)
+    return any(r['obj'] in ((58,) if g == 45 else AMMO[g]) and r.get('own', 1) == who for g in guns for r in rows)   # (the combine:
+                                                        # its shells, which supply() gives it; a stray rifle round in Nellie's pack
+                                                        # counted as loaded and she got none, the A1200 2026-12-22)
+
+ROOM_KEPT = 30                                          # tenths of a stone left free on the Avatar by rounds_home: the quest's things
+                                                        # (the tongs, 1 stone, refused on the A1200 once the rounds filled him, 2026-12-22)
 
 def rounds_home(p):
-    """every rifle round (59) to the Avatar while the rifle is the party's only gun that fires them (the derringer and
-    the revolvers take pistol rounds): a hand-over mid-fight fails when the carrier is not beside him (`That person
-    isn't here!`, md_move.md §3b; the power plant's bushrats on the A1200, 2026-12-21, the rounds in a companion's pack)"""
+    """every rifle round (59) to the Avatar while no one else readies a rifle (the revolvers take pistol rounds, and
+    Nellie's combine is left its shells): a hand-over mid-fight fails when the carrier is not beside him (`That person
+    isn't here!`, md_move.md §3b; the power plant's bushrats on the A1200, 2026-12-21, the rounds in a companion's pack).
+    A round weighs 2 tenths of a stone (TILEFLAG): as many go as fit (lightening him first shuffled the quest's things
+    from pack to pack, and every companion already held 16 things, 2026-12-22)"""
     p.g.objects()
-    if not any(r['id'] == 1 and r['obj'] == 44 for r in p.g.ready) or any(r['id'] != 1 and r['obj'] in (44, 45) for r in p.g.ready): return
+    if not any(r['id'] == 1 and r['obj'] == 44 for r in p.g.ready) or any(r['id'] != 1 and r['obj'] == 44 for r in p.g.ready): return
     rows = [r for r in p.g.objects()[1] if r['obj'] == 59 and r.get('own', 1) != 1 and not r.get('in', 0)]
     if not rows: return
-    together(p)
+    together(p); w = obj_wt(59) or 1
+    mine = [r for r in p.g.objects()[1] if r['obj'] in MELEE and r.get('own', 1) == 1]
+    spare = [r for o in (55, 56, 50, 49) for r in p.g.objects()[1] if r['obj'] == o and r.get('own', 1) != 1 and not r.get('in', 0)]
+    if not mine and spare:                              # a blade of his own first, for when the rounds run out: with his pack full of
+        give_to(p, spare[0]['obj'], 1)                  # rounds no blade could reach him in the dark (the mine, the A1200 2026-12-22)
+        p.log('  a %s to the Avatar for when the rounds run out: %s' % (spare[0].get('name', spare[0]['obj']), count(p, spare[0]['obj'], 1)))
+    def room():
+        m = next((m for m in p.g.state['party'] if m['id'] == 1), {})
+        return (m.get('lim') or 0) - (m.get('wt') or 0)
     for r in rows:
+        q = r['qty'] or 1
+        n = min(q, max(0, (room() - ROOM_KEPT) // w))
+        if not n: p.log('  rifle rounds from %d: no room on the Avatar (%d)' % (r['own'], room())); break
         p.idle(); p.key('m', 'move'); st = p.display_pick(r)
         if st is None: p.idle(); continue
-        if 'How many' in st['msg']: p.g.type(str(r['qty'] or 1))
+        if 'How many' in st['msg']: p.g.type(str(n))
         st = p.aim_at(1, 'to 1'); p.idle()
-        p.log('  %d rifle rounds from %d to the Avatar: %r' % (r['qty'] or 1, r['own'], st['msg'][-40:]))
+        p.log('  %d of %d rifle rounds from %d to the Avatar: %r' % (n, q, r['own'], st['msg'][-40:]))
     p.log('  the Avatar\'s rifle rounds: %d' % count(p, 59, 1))
 
 def supply(p, keep=10):
@@ -234,7 +257,7 @@ def supply(p, keep=10):
         who = m['id']
         if loaded(p, who): continue                                 # (the Avatar too: his A)ttack fires from his own pack)
         for g in [r['obj'] for r in p.g.ready if r['id'] == who and r['obj'] in AMMO]:
-            for a in AMMO[g]:
+            for a in ((58,) if g == 45 else AMMO[g]):              # (the combine: shells; the rifle's rounds are the Avatar's)
                 rows = sorted((r for r in p.g.objects()[1] if r['obj'] == a and r.get('own', 1) != who and not r.get('in', 0)
                                and (r['qty'] or 1) > keep), key=lambda r: -(r['qty'] or 1))
                 if not rows: continue
@@ -245,8 +268,8 @@ def supply(p, keep=10):
                 st = p.aim_at(who, 'to %d' % who); p.idle()
                 p.log('  %d rounds (%d) to %d: %r' % (n, a, who, st['msg'][-40:]))
                 if 'carrying too much' in st['msg'] and not getattr(p, '_supply_shed', False):   # 16 things carried, or the weight
-                    p._supply_shed = True                                                         # (md_move.md §4: the rounds weigh
-                    try:                                                                          # nothing; the Avatar held 30 things
+                    p._supply_shed = True                                                         # (md_move.md §4; a rifle round weighs
+                    try:                                                                          # 2 tenths, TILEFLAG; he held 30 things
                         together(p); make_room(p, who, keep=12, spare=SHED_KEEP + tuple(AMMO) + (57, 58, 59, 60, 63, 64))   # and fought the sextellegers with
                         shed(p, max(20, obj_wt(a) * n + 5), who=who)                               # a saber, 2026-12-19)
                         return supply(p, keep)
@@ -595,8 +618,8 @@ def md_heal(p, frac=0.6, tries=8):
     return 1 if out and all(m['hp'] >= m['max'] * frac for m in p.g.state['party'] if m['max']) else 0
 
 KILLER, SPRAYER, ELEPHANT_GUN, DIBBS = 128, 129, 46, 4
-SITE_AMMO = ((587, 638, TRUNK, 57, None),)          # (x, y, box, rounds, to whom): 50 pistol rounds kept by the Avatar, the store supply()
-                                                    # shares out (the derringer's, the revolvers')
+SITE_AMMO = ((581, 634, CRATE, 58, 3), (587, 638, TRUNK, 57, None))    # (x, y, box, rounds, to whom): 90 shells to Nellie; 50 pistol rounds
+                                                    # kept by the Avatar, the store supply() shares out (the revolvers')
 
 def seg_site1893(p, kw):
     """the first expedition's capsule (md_walkthrough.md §1 site1893): the weed killer, the weed sprayer from its
@@ -1446,7 +1469,7 @@ def seg_power(p, kw):
     the surface power"""
     if not power_for_good(p) and p.g.state['L'] == 0 and not on_island(p):   # the plant's bushrats (24 hit points, in threes) took the
         restock(p, rifle=80)                            # rifle's last rounds and two companions on the A1200 (2026-12-21): Olympus'
-    arm(p); rounds_home(p)                              # houses first, as for the summit and the mine
+    arm(p)                                              # houses first, as for the summit and the mine (arm: rounds_home)
     lh = next((r['id'] for r in p.g.ready if r['obj'] in (LANTERN, LIT_LANTERN)), None)       # by day: all the lamp oil to the lantern's
     if lh and count(p, LAMP_OIL) > count(p, LAMP_OIL, lh): give_to(p, LAMP_OIL, lh); p.idle()   # holder, for every relighting below
     if not flag(p, 114, 0x04) and not count(p, BELT):
@@ -1528,6 +1551,8 @@ def towers(p):
 
 LEAD_BOX, TONGS, PANEL, RADIUM, HEADGEAR, POWER_UNIT, CABINET, DREAM_SEAT, LEVER = 139, 136, 458, 448, 296, 290, 457, 289, 196
 EDISON, LEGRANDE, JEAN, SPECTOR = 57, 59, 60, 2
+MINE_RIFLE = 120                                    # rifle rounds into the mine: its cave worms and rockworms took 94 in some
+                                                    # 200 turns on the A1200 (2026-12-22); below it, Olympus' houses and the east cache
 COLONY_STAIRS, TUNNEL_EAST = (691, 460), (155, 65)  # the canal service tunnel: the colony's stairs (to (154,64) L4) and its
 TUNNEL_WEST, ISLAND_STAIRS = (116, 65), (670, 462)  # east stairs back up; its west stairs up onto Olympus Mons' island
 MINE_IN, MINE_OUT = (635, 497), (179, 226)          # (to (669,462)) and the island's stairs down (to (115,64) L4); the mine:
@@ -1613,10 +1638,11 @@ def hm_mine(p):
     """through the tunnel onto Olympus Mons' island, into the mine: Jean (event 2) and a block of radium into the lead box"""
     def boxed(): return any(r['obj'] == RADIUM and r.get('in', 0) for r in p.g.objects()[1])
     if boxed(): return True
-    if count(p, 59) + count(p, 57) < 40 or count(p, 59) < 30:          # the mine's rockworms sit in the rock, where no blade
+    if count(p, 59) + count(p, 57) < 40 or count(p, 59) < MINE_RIFLE:  # the mine's rockworms sit in the rock, where no blade
         if p.g.state['L'] == 0 and on_island(p): off_island(p)          # reaches: with the guns dry the whole party died there
         elif p.g.state['L'] == 4 and p.nav.pos()[1] < 150: change_level(p, TUNNEL_EAST, 0, 'up into the colony to restock')   # (2026-12-15)
-        if p.g.state['L'] == 0 and not on_island(p): restock(p)
+        if p.g.state['L'] == 0 and not on_island(p): restock(p, rifle=MINE_RIFLE)
+    else: arm(p)                                                         # (arm: the rifle's rounds onto the Avatar, rounds_home)
     lv, (x, y) = p.g.state['L'], p.nav.pos()
     if lv == 4 and y < 150 and not change_level(p, TUNNEL_WEST, 0, 'up onto the island'): return False
     if p.g.state['L'] == 0:
@@ -4871,6 +4897,10 @@ def unturned(g):
 
 TRIES = 3                                               # a chapter's tries while a companion dies in it
 
+PartyDied = se.PartyDied                                # the party fell: the try ends at once (everyone wakes at the capsule a week on,
+                                                        # md_combat.md; the walk back from there only to be reloaded took many minutes;
+                                                        # BaseException: the walks' and rests' `except Exception` let it through)
+
 def main():
     args = sys.argv[1:]; ck = None
     if '--from' in args: i = args.index('--from'); ck = args[i + 1]; del args[i:i + 2]
@@ -4925,6 +4955,8 @@ def main():
     p.walk_stop = (lambda s: False) if p.tough else (lambda s: md_night(p, s))   # tough: the night's cold hurts no one
     keep_party(p); p.mark_stale = True; p.nav.lazy = True; p.nav.avoid |= level_changes()
     p.nav.diag = 20                                     # diagonals, dear: the way out of the towers' stairs house is one (987,476)
+    p.stale_shot_limit = 10                             # foes only shot at, behind rock (the mine's ammonoids in their pocket): walked
+                                                        # past after 10 unhurt turns, not 40 (40 rifle rounds a fight, the A1200 2026-12-22)
     p.heal_up = lambda frac=0.6, tries=8: md_heal(p, frac, tries)
     fight0 = p.fight
     def fighting(*a, **k):
@@ -4966,16 +4998,30 @@ def main():
             pre = 'pre-' + s; checkpoint(p, hd, out, pre)              # a companion's death reloads the chapter, as a player would
             for t in range(TRIES):                                      # (SE's retried; the A1200, 2026-12-21: Nellie died in the
                 ids = {m['id'] for m in g.state['party']}               # power plant with the lantern and the tent, and the canal
-                try: SEGS[s](p, kw)                                     # tunnel failed in the dark two chapters on)
+                danger = None                                           # tunnel failed in the dark two chapters on); a walk that
+                issue0 = p.issue                                        # gives up near death or stuck is reloaded too (the mine's
+                def issue_t(kind, detail, shot=True, t=t):              # ammonoids, no clear spot to rest, 2026-12-21)
+                    issue0(kind, detail, shot)
+                    if t < TRIES - 1 and (kind == 'death' or kind == 'combat' and re.match(r'party member \d+ died', detail)):
+                        raise PartyDied(detail)                     # (a companion's death is reloaded anyway: at once, not after
+                                                                    # the chapter's walk in the dark with the lantern on his body)
+                p.issue = issue_t
+                try: SEGS[s](p, kw)
+                except PartyDied as e: danger = e
+                except (Danger, NavError) as e:
+                    if t == TRIES - 1: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+                    danger = e
                 except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+                finally: p.issue = issue0
                 if getattr(p, 'ended', False): break
                 here = {m['id'] for m in g.state['party']}
                 lost = sorted(i for i in ids - here for d in (str(x.get('detail', '')) for x in p.issues[n0:]) if 'party member %d died' % i in d)
-                if not lost or t == TRIES - 1: break
-                log('  %s try %d lost %s: back to the save' % (s, t + 1, lost)); del p.issues[n0:]
+                if any(x['kind'] == 'death' for x in p.issues[n0:]): lost = sorted(set(lost) | {1})   # the party's death: everyone wakes
+                                                                # at the capsule a week on (md_combat.md), so the party looks whole
+                if (not lost and not danger) or t == TRIES - 1: break
+                log('  %s try %d lost %s%s: back to the save' % (s, t + 1, lost, ' (%s: %s)' % (type(danger).__name__, danger) if danger else '')); del p.issues[n0:]
                 restore(p, pre)
-                for _ in range(5 * (t + 1)): p.key('space', 'a few turns')   # the save replays the same dice: a wait so the next try differs
-                p.idle()
+                se.wait_turns(p, 5 * (t + 1))   # the save replays the same dice: a wait so the next try differs
             if getattr(p, 'ended', False): log('== %s: the game has ended (%.0fs)' % (s, time.time() - ts)); break
             far = far_members(p, 8) if s not in ('where',) else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))

@@ -9,7 +9,7 @@ SE_START=x,y starts the party there (a pack built with that start). The drive fo
 bot's SE program build/bot-se/gamef.prg each run: `make world-se bot-prg` first. smoke boots SE and checks that walking, looking,
 talking and save/restore answer; talk speaks every keyword of every scripted actor it can walk to
 (BOTTOUGH.TXT: the party takes no damage, so the jungle does not end the sweep)."""
-import json, os, shutil, signal, subprocess, sys, time
+import json, os, re, shutil, signal, subprocess, sys, time
 from u6bot import Game
 from play import Player, keywords, SKIP_WORDS, Danger
 from nav import NavError
@@ -631,6 +631,21 @@ def ride(p, q, rush=False):
     p.log('  plate %d (%d,%d): at %s' % (q, x, y, at))
     if max(abs(at[0] - tx), abs(at[1] - ty)) > 2: p.issue('route', 'plate %d did not take the party to (%d,%d): at %s' % (q, tx, ty, at))
 
+TRIES = 3                                               # a chapter's tries while a member dies in it
+
+class PartyDied(BaseException): pass                    # a death ends the chapter's try at once (BaseException: the walks' and rests'
+                                                        # `except Exception` let it through)
+
+def wait_turns(p, n):
+    """pass up to n turns so a reloaded save's dice differ, but none with a foe in view: passing beside the drones by
+    the trap door killed Aiela and the Avatar before the try began (the A1200, 2026-12-22)"""
+    for _ in range(n):
+        x, y = p.nav.pos()
+        if any(a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 8 for a in p.g.actors()):
+            p.log('  no wait: foes in view'); break
+        p.key('space', 'a few turns')
+    p.idle()
+
 def retried(p, name, fn, tries=4, expect=()):
     """run fn again from a save (checkpoint name) while a member dies on the way, as a player would reload. Issues
     of a try that is retried are only logged"""
@@ -654,8 +669,7 @@ def retried(p, name, fn, tries=4, expect=()):
         if (not lost and not danger) or t == tries - 1: break
         p.log('  %s try %d lost %s (%s): back to the save' % (name, t + 1, sorted(lost) or 'none (in danger)', '; '.join(d for _, d in held)[-200:]))
         restore(p, name)
-        for _ in range(5 * (t + 1)): p.key('space', 'a few turns')     # the save replays the same dice: a few turns' wait so the next try differs
-        p.idle()
+        wait_turns(p, 5 * (t + 1))     # the save replays the same dice: a few turns' wait so the next try differs
     for kind, detail in held: p.issue(kind, detail)
     if lost: p.issue('party', '%s: the last try lost %s' % (name, sorted(lost)))
 
@@ -2359,8 +2373,11 @@ def seg_kotl(p, kw):
     door (161) at (146,137) U)sed with him on screen slides open (§4)"""
     avoid_plates_below(p)
     arm(p); set_close(p)
-    if p.g.state['L'] == 0 and count(p, METAL_HEAD) and not count(p, METAL_HEAD, 1):   # to the Avatar up here, in daylight: below, a
-        daylight(p)                                                                     # holder in the dark is not "here"
+    if p.g.state['L'] == 0 and count(p, METAL_HEAD) and not count(p, METAL_HEAD, 1) and not p.foes():   # to the Avatar up here, in
+        daylight(p)                                                                     # daylight: below, a holder in the dark is not
+                                                                                        # "here". Not with foes in view: the night's
+                                                                                        # wait beside the orchid's drones killed the party
+                                                                                        # (the A1200, 2026-12-22); then below, by torchlight
         if not gather(p): fetch(p, p.walk)                                              # (by the gem stand the others cannot follow)
         se_lighten(p, SE_W[METAL_HEAD]); give_to(p, METAL_HEAD, 1)
         p.log('  metal head with %s' % [r.get('own') for r in rows_of(p, METAL_HEAD)])
@@ -2710,8 +2727,27 @@ def main():
                 if failed: log('== no checkpoint %s: the chapter before it failed (%s)' % (s[5:], failed)); continue                     # only fail in its wake)
                 checkpoint(p, hd, out, s[5:]); continue
             log('== segment %s' % s); ts = time.time(); n0 = len(p.issues)
-            try: SEGS[s](p, kw)
-            except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+            pre = 'pre-' + s; checkpoint(p, hd, out, pre)              # a death in the chapter reloads it, as a player would (as md.py;
+            for t in range(TRIES):                                      # the A1200, 2026-12-22: the drones by the trap door killed
+                ids = {m['id'] for m in g.state['party']}               # Rafkin, Triolo and Aiela, the pinde all offered, and the run
+                danger = None                                           # went on without them). A step's own retried() holds its
+                issue0 = p.issue                                        # deaths; what it lets through on its last try ends this try
+                def issue_t(kind, detail, shot=True, t=t):
+                    issue0(kind, detail, shot)
+                    if t < TRIES - 1 and (kind == 'death' or kind == 'combat' and re.match(r'party member \d+ died', detail)):
+                        raise PartyDied(detail)
+                p.issue = issue_t
+                try: SEGS[s](p, kw)
+                except PartyDied as e: danger = e
+                except Exception as e: p.issue = issue0; p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+                finally: p.issue = issue0
+                if getattr(p, 'ended', False) or not danger or t == TRIES - 1: break
+                log('  %s try %d lost (%s): back to the save' % (s, t + 1, danger)); del p.issues[n0:]
+                for _ in range(3):                                      # (the death came mid-fight: a prompt open, combat mode on,
+                    p.idle(); p.key('esc', 'clear'); peace(p)           # which refuses the restore as it does a save, se_save.md)
+                    restore(p, pre)
+                    if 'restored' in g.state['msg'].lower(): break
+                wait_turns(p, 5 * (t + 1))   # the save replays the same dice: a wait so the next try differs
             if getattr(p, 'ended', False): log('== %s: the game has ended (%.0fs)' % (s, time.time() - ts)); break
             far = far_members(p, 8) if s not in ('passmap', 'edges', 'where', 'gear', 'actors', 'state', 'follow', 'give', 'keys', 'reach') else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
