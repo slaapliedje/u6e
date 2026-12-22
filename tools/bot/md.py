@@ -4897,6 +4897,9 @@ def unturned(g):
 
 TRIES = 3                                               # a chapter's tries while a companion dies in it
 
+FATAL = ('route', 'crash', 'item', 'talk')               # a chapter's issues that end it: its checkpoint is not saved (`hellas:
+                                                        # no radium` named its chapter by another name, and a broken save went on,
+                                                        # the A1200 2026-12-22)
 PartyDied = se.PartyDied                                # the party fell: the try ends at once (everyone wakes at the capsule a week on,
                                                         # md_combat.md; the walk back from there only to be reloaded took many minutes;
                                                         # BaseException: the walks' and rests' `except Exception` let it through)
@@ -4955,6 +4958,9 @@ def main():
     p.walk_stop = (lambda s: False) if p.tough else (lambda s: md_night(p, s))   # tough: the night's cold hurts no one
     keep_party(p); p.mark_stale = True; p.nav.lazy = True; p.nav.avoid |= level_changes()
     p.nav.diag = 20                                     # diagonals, dear: the way out of the towers' stairs house is one (987,476)
+    p.pass_adjacent = True                              # a foe no blow has hurt in 40 turns is walked past even beside the party: the
+                                                        # mine's rockworms in the way to the radium held the party there for ten fights
+                                                        # until Spector fell (the A1200, 2026-12-22)
     p.stale_shot_limit = 10                             # foes only shot at, behind rock (the mine's ammonoids in their pocket): walked
                                                         # past after 10 unhurt turns, not 40 (40 rifle rounds a fight, the A1200 2026-12-22)
     p.heal_up = lambda frac=0.6, tries=8: md_heal(p, frac, tries)
@@ -5018,15 +5024,20 @@ def main():
                 lost = sorted(i for i in ids - here for d in (str(x.get('detail', '')) for x in p.issues[n0:]) if 'party member %d died' % i in d)
                 if any(x['kind'] == 'death' for x in p.issues[n0:]): lost = sorted(set(lost) | {1})   # the party's death: everyone wakes
                                                                 # at the capsule a week on (md_combat.md), so the party looks whole
-                if (not lost and not danger) or t == TRIES - 1: break
-                log('  %s try %d lost %s%s: back to the save' % (s, t + 1, lost, ' (%s: %s)' % (type(danger).__name__, danger) if danger else '')); del p.issues[n0:]
-                restore(p, pre)
+                bad = [x['detail'] for x in p.issues[n0:] if x['kind'] in FATAL]   # a step that gave up (`hellas: no radium`): again too
+                if (not lost and not danger and not bad) or t == TRIES - 1: break
+                log('  %s try %d lost %s%s%s: back to the save' % (s, t + 1, lost, ' (%s: %s)' % (type(danger).__name__, danger) if danger else '',
+                                                                   ' (%s)' % '; '.join(bad)[:160] if bad else '')); del p.issues[n0:]
+                for _ in range(3):                                      # (a death's wake-up scene swallowed the keys once and the
+                    p.idle(); p.key('esc', 'clear')                     # last try began at the capsule a week on, the A1200 2026-12-22)
+                    restore(p, pre)
+                    if 'restored' in g.state['msg'].lower(): break
                 se.wait_turns(p, 5 * (t + 1))   # the save replays the same dice: a wait so the next try differs
             if getattr(p, 'ended', False): log('== %s: the game has ended (%.0fs)' % (s, time.time() - ts)); break
             far = far_members(p, 8) if s not in ('where',) else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
-            failed = ', '.join(i['kind'] for i in p.issues[n0:] if i['kind'] in ('route', 'crash')   # a chapter's own failure names it
-                               or str(i.get('detail', '')).startswith(s + ':'))   # (`raxachk: the ammonoids fought, no talk`: its
+            failed = ', '.join(i['kind'] for i in p.issues[n0:] if i['kind'] in FATAL   # a chapter's own failure: its kind, or
+                               or str(i.get('detail', '')).startswith(s + ':'))   # it names it (`raxachk: the ammonoids fought, no talk`: its
                                                                                     # checkpoint, saved anyway, lost the hatched maw, 2026-12-19)
             st = g.state
             log('== %s done in %.0fs: L%d (%d,%d) keys %d issues %d' % (s, time.time() - ts, st['L'], st['X'], st['Y'], st['k'], len(p.issues)))

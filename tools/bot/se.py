@@ -637,13 +637,13 @@ class PartyDied(BaseException): pass                    # a death ends the chapt
                                                         # `except Exception` let it through)
 
 def wait_turns(p, n):
-    """pass up to n turns so a reloaded save's dice differ, but none with a foe in view: passing beside the drones by
-    the trap door killed Aiela and the Avatar before the try began (the A1200, 2026-12-22)"""
-    for _ in range(n):
-        x, y = p.nav.pos()
-        if any(a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 8 for a in p.g.actors()):
-            p.log('  no wait: foes in view'); break
-        p.key('space', 'a few turns')
+    """pass n turns so a reloaded save's dice differ; with a foe in view only n // 5 (the try's number): five passes
+    beside the drones by the trap door killed Aiela and the Avatar before the try began, and none replayed the same
+    death every try (the A1200, 2026-12-22)"""
+    x, y = p.nav.pos()
+    if any(a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 8 for a in p.g.actors()):
+        n = max(1, n // 5); p.log('  foes in view: %d turn(s) only' % n)
+    for _ in range(n): p.key('space', 'a few turns')
     p.idle()
 
 def retried(p, name, fn, tries=4, expect=()):
@@ -2739,6 +2739,9 @@ def main():
                 p.issue = issue_t
                 try: SEGS[s](p, kw)
                 except PartyDied as e: danger = e
+                except (Danger, NavError) as e:                         # a step's last retried() try giving up: the chapter again
+                    if t == TRIES - 1: p.issue = issue0; p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+                    danger = e
                 except Exception as e: p.issue = issue0; p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
                 finally: p.issue = issue0
                 if getattr(p, 'ended', False) or not danger or t == TRIES - 1: break

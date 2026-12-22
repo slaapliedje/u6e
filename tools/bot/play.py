@@ -317,7 +317,8 @@ class Player:
         d = lambda a: max(abs(a['x'] - x), abs(a['y'] - y))
         fs = [a for a in self.g.actors() if a['id'] != 1 and a.get('hostile') and a['hp'] > 0
               and d(a) <= 8 and not (shun and shun(a))
-              and (d(a) <= r or self.g.state['k'] - getattr(self, 'unhurt', {}).get(a['id'], -999) > 300)]   # (walked past for a while; never one in reach)
+              and (d(a) <= r and not getattr(self, 'pass_adjacent', False)   # (walked past for a while; never one in reach, unless
+                   or self.g.state['k'] - getattr(self, 'unhurt', {}).get(a['id'], -999) > 300)]   # pass_adjacent: MD's rockworms)
         fs = [a for a in fs if d(a) <= r or self.approach_path(a) is not None]
         return sorted(fs, key=lambda a: max(abs(a['x'] - x), abs(a['y'] - y)))
 
