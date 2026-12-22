@@ -2948,36 +2948,50 @@ def carry_heavy(p, x, y, obj_n, need, what):
             ld = load()
             if ld[porter_][1] - ld[porter_][0] >= need or not spot: break
             rows = [r for r in p.g.objects()[1] if r.get('own', 1) == porter_ and not r.get('in', 0) and (r['qty'] or 1) <= 1
-                    and r['row'] not in tried and r['obj'] not in (TINDER, LIT_TORCH, LIT_LANTERN, TORCH, LANTERN, LAMP_OIL)]
+                    and r['row'] not in tried and r['obj'] not in (TINDER, LIT_TORCH, LIT_LANTERN, TORCH, LANTERN, LAMP_OIL) + BAGS]
+                                                               # (no bag: what is dropped after it goes inside it, and the
+                                                               # bag is then too heavy to lift: the small pouch, the A1200
+                                                               # 2026-12-22, swallowed the rifle, the pick and the shovel)
             if not rows: break
             r = rows[-1]; tried.add(r['row'])
-            if drop_at(p, r['obj'], spot[0], spot[1], '%s: %s down' % (what, r.get('name', r['obj'])), own=porter_): dropped.append(r['obj'])
+            drop_at(p, r['obj'], spot[0], spot[1], '%s: %s down' % (what, r.get('name', r['obj'])), own=porter_)
+            dropped.append(r['obj'])                                   # (every one put down: drop_at's own answer missed the rifle,
+                                                                       # the pick and the shovel, the A1200 2026-12-22)
         ld = load()
         if ld[porter_][1] - ld[porter_][0] < need: p.issue('room', '%s: %d has no room (%s)' % (what, porter_, ld[porter_]))
         ok = take(p, x, y, obj_n)
     finally:
         if porter_ != 1: st = p.key('0', 'party mode'); p.solo = 'Party' not in st['msg']; p.idle(); p.nav.refresh()
-    for o in dropped:                                                  # the Avatar, the leader again, takes them back
-        if spot and not take(p, spot[0], spot[1], o): p.log('  %s: left %d at %s' % (what, o, spot))
+    for o in dropped:                                                  # the Avatar, the leader again, takes them back: from the
+        if not spot: break                                             # spot, or the tile beside it a take pushed it aside to
+        near = [(spot[0] + dx, spot[1] + dy) for dx, dy in ((0, 0),) + tuple(VDIR)]
+        at = [t for t in near if any(ob['obj'] == o and (ob['x'], ob['y']) == t for ob in p.g.objects()[0])]
+        if not any(take(p, t[0], t[1], o) for t in at): p.log('  %s: left %d near %s (%s)' % (what, o, spot, at))
     p.log('  %s carried by %s' % (what, [r.get('own', 1) for r in pack_rows(p, obj_n)]))
     return ok and bool(pack_rows(p, obj_n))
 
+BAGS = (80, 81, 82, 83, 85, 89, 285)                     # what holds things in a pack (md_names: sacks, pouches, bags, chests)
 QUEST_TOOLS = (WRENCH, SHOVEL, PRYBAR, PLIERS, TONGS, 96, KILLER, SPRAYER, TINDER, LAMP_OIL)   # what later chapters use
 
 def keep_tools(p, aid, why):
     """the quest's tools that member aid carries (loose or in its bags) to the others before it leaves the party: each
-    taken out of its bag, then M)oved to whoever has room for it (se.give_one tries the next on a refusal)"""
+    taken out of its bag, then M)oved to whoever has room for it, the next tried when one is `carrying too much`"""
     if not in_party(p, aid): return
     together(p); p.idle()
     for on in QUEST_TOOLS:
-        for _ in range(3):
+        full = set()
+        for _ in range(6):
             rows = [r for r in p.g.objects()[1] if r['obj'] == on and r.get('own', 1) == aid]
             if not rows: break
             if rows[0].get('in', 0): take_out(p, on, '%s: %s out of its bag' % (why, rows[0].get('name', on))); p.idle()
             ld = {m['id']: (m.get('wt') or 0, m.get('lim') or 0) for m in p.g.state['party']}
-            to = sorted((m for m in ld if m != aid and loose(p, m) < 15), key=lambda m: ld[m][0] - ld[m][1])
+            wt = obj_wt(on)
+            to = sorted((m for m in ld if m != aid and m not in full and loose(p, m) < 15 and ld[m][1] - ld[m][0] >= wt),
+                        key=lambda m: ld[m][0] - ld[m][1])
             if not to: p.issue('room', '%s: no one has room for %s' % (why, rows[0].get('name', on))); break
+            n0 = count(p, on, aid)
             se.give_one(p, on, aid, to[0]); p.idle()
+            if count(p, on, aid) >= n0: full.add(to[0])
     left = sorted({r.get('name', r['obj']) for r in p.g.objects()[1] if r['obj'] in QUEST_TOOLS and r.get('own', 1) == aid})
     p.log('  %s: tools still with %d: %s' % (why, aid, left))
 
@@ -3705,8 +3719,11 @@ def dress_warm(p, why):
         if not has():
             give_one(p, on, who)
             if not has():                                              # 16 things or the weight (`carrying too much`): room made
-                together(p); make_room(p, who, keep=13, spare=SHED_KEEP + (on,))   # first (the A1200 2026-12-22: the Avatar
-                shed(p, obj_wt(on) + 5, who=who); give_one(p, on, who)             # took neither parka nor boots)
+                together(p)                                            # first (the A1200 2026-12-22: the Avatar took neither parka
+                nr = sum(1 for r in p.g.ready if r['id'] == who)       # nor boots); the 16 count his readied things too (se_things)
+                make_room(p, who, keep=max(4, 14 - nr), spare=SHED_KEEP + (on,))
+                shed(p, obj_wt(on) + 5, who=who); give_one(p, on, who)
+        if not has(): p.log('  %s: %d took no %d' % (why, who, on)); continue   # (his own coat kept on: unreadied, he froze)
         if off: unready(p, who, (off,), '%d off %d' % (off, who))
         ready(p, on, ids.index(who) + 1)
     p.idle()
