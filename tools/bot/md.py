@@ -2857,10 +2857,15 @@ def restock(p, want=40, rifle=30):
     arm(p)
     return count(p, 59) + count(p, 57) > 0
 
+def mw_hearted(p):
+    """the heart stone is in the metal woman already (her quality bit 1, rule 65): carried, or lying with it (a run
+    resumed from mw_carried went back for the azurite, the A1200 2026-12-22)"""
+    return any(r['obj'] == METALWOMAN for r in p.g.objects()[1]) or any(o['obj'] == METALWOMAN and o.get('q', 0) & 1 for o in p.g.objects()[0])
+
 def mw_gem(p):
     """the azurite from Hearst (52): the camera from the Olympus summit for the plate (`came`), the plate developed by
     Melies (43, `deve`) into the photograph, the photograph for the gem (`phot`)"""
-    if pack_rows(p, AZURITE) or pack_rows(p, HEARTSTONE): return True
+    if pack_rows(p, AZURITE) or pack_rows(p, HEARTSTONE) or mw_hearted(p): return True
     if not pack_rows(p, PLATE) and not pack_rows(p, PHOTO):
         if not pack_rows(p, CAMERA):
             restock(p)                                                 # the summit's proto martians strike from 3 tiles, over its cliffs
@@ -2900,7 +2905,7 @@ def mw_gem(p):
 def mw_heartstone(p):
     """down the hole in the ice to the polar lab; the radium chips from the body by Cutter (the tongs) On Cutter (rule
     73: his flag 0x08); `fash`: he cuts the azurite into a heart stone"""
-    if pack_rows(p, HEARTSTONE): return True
+    if pack_rows(p, HEARTSTONE) or mw_hearted(p): return True
     if not off_island(p): return False
     if p.g.state['L'] == 0: via_chamber(p, ICE_HOLE, 'to the hole in the ice')
     if p.g.state['L'] != 4 and not go_level(p, ICE_HOLE[0], ICE_HOLE[1], 4, 'the hole in the ice'): p.issue('route', 'metal woman: not down the hole in the ice'); return False
@@ -2957,6 +2962,25 @@ def carry_heavy(p, x, y, obj_n, need, what):
     p.log('  %s carried by %s' % (what, [r.get('own', 1) for r in pack_rows(p, obj_n)]))
     return ok and bool(pack_rows(p, obj_n))
 
+QUEST_TOOLS = (WRENCH, SHOVEL, PRYBAR, PLIERS, TONGS, 96, KILLER, SPRAYER, TINDER, LAMP_OIL)   # what later chapters use
+
+def keep_tools(p, aid, why):
+    """the quest's tools that member aid carries (loose or in its bags) to the others before it leaves the party: each
+    taken out of its bag, then M)oved to whoever has room for it (se.give_one tries the next on a refusal)"""
+    if not in_party(p, aid): return
+    together(p); p.idle()
+    for on in QUEST_TOOLS:
+        for _ in range(3):
+            rows = [r for r in p.g.objects()[1] if r['obj'] == on and r.get('own', 1) == aid]
+            if not rows: break
+            if rows[0].get('in', 0): take_out(p, on, '%s: %s out of its bag' % (why, rows[0].get('name', on))); p.idle()
+            ld = {m['id']: (m.get('wt') or 0, m.get('lim') or 0) for m in p.g.state['party']}
+            to = sorted((m for m in ld if m != aid and loose(p, m) < 15), key=lambda m: ld[m][0] - ld[m][1])
+            if not to: p.issue('room', '%s: no one has room for %s' % (why, rows[0].get('name', on))); break
+            se.give_one(p, on, aid, to[0]); p.idle()
+    left = sorted({r.get('name', r['obj']) for r in p.g.objects()[1] if r['obj'] in QUEST_TOOLS and r.get('own', 1) == aid})
+    p.log('  %s: tools still with %d: %s' % (why, aid, left))
+
 def mw_woman(p):
     """the heart stone On the metal woman (rule 65), she carried up to the Elysium dream machine, laid in its seat and
     the panel used (§3ak case 4): Sherman makes room, Chsheket (6) joins"""
@@ -2977,8 +3001,9 @@ def mw_woman(p):
     if not any(o['obj'] == METALWOMAN and (o['x'], o['y']) == ELY_SEAT for o in p.g.objects()[0]):
         own = pack_rows(p, METALWOMAN)[0]['own']
         drop_at(p, METALWOMAN, ELY_SEAT[0], ELY_SEAT[1], 'the metal woman into the seat', own=own)
-    st = use_at(p, *ELY_CABINET); m = st['msg']; p.log('  the panel: %r' % m[m.rfind('Use-'):][:240])
-    for _ in range(60):                                                # the scene, Sherman's farewell, Chsheket's talk
+    keep_tools(p, SHERMAN, 'before Sherman leaves')                    # (he leaves with his pack: the wrench and the shovel the
+    st = use_at(p, *ELY_CABINET); m = st['msg']; p.log('  the panel: %r' % m[m.rfind('Use-'):][:240])   # iron chapter needs went
+    for _ in range(60):                                                # the scene, Sherman's farewell, Chsheket's talk   with him, the A1200 2026-12-22)
         st = p.g.state
         if st.get('scene') or st.get('cwait'): p.key('space', 'the scene'); continue
         if st.get('askc'): p.key('y', 'yes'); continue
@@ -3676,7 +3701,12 @@ def dress_warm(p, why):
             src = next((r['id'] for r in p.g.ready if r['obj'] == on and r['id'] != who), None)
             if src is None: p.log('  %s: no %d to wear' % (why, on)); continue
             unready(p, src, (on,), '%d off %d for %d' % (on, src, who))
-        if not any(r['obj'] == on and r.get('own', 1) == who and not r.get('in', 0) for r in p.g.objects()[1]): give_one(p, on, who)
+        has = lambda: any(r['obj'] == on and r.get('own', 1) == who and not r.get('in', 0) for r in p.g.objects()[1])
+        if not has():
+            give_one(p, on, who)
+            if not has():                                              # 16 things or the weight (`carrying too much`): room made
+                together(p); make_room(p, who, keep=13, spare=SHED_KEEP + (on,))   # first (the A1200 2026-12-22: the Avatar
+                shed(p, obj_wt(on) + 5, who=who); give_one(p, on, who)             # took neither parka nor boots)
         if off: unready(p, who, (off,), '%d off %d' % (off, who))
         ready(p, on, ids.index(who) + 1)
     p.idle()
@@ -4937,6 +4967,7 @@ def unturned(g):
 
 TRIES = 3                                               # a chapter's tries while a companion dies in it
 
+SOFT = ('light', 'cold', 'room')                        # warnings: a chapter goes on (the ST run went into the Syrtis mine unlit)
 FATAL = ('route', 'crash', 'item', 'talk')               # a chapter's issues that end it: its checkpoint is not saved (`hellas:
                                                         # no radium` named its chapter by another name, and a broken save went on,
                                                         # the A1200 2026-12-22)
@@ -5065,7 +5096,8 @@ def main():
                 lost = sorted(i for i in ids - here for d in (str(x.get('detail', '')) for x in p.issues[n0:]) if 'party member %d died' % i in d)
                 if any(x['kind'] == 'death' for x in p.issues[n0:]): lost = sorted(set(lost) | {1})   # the party's death: everyone wakes
                                                                 # at the capsule a week on (md_combat.md), so the party looks whole
-                bad = [x['detail'] for x in p.issues[n0:] if x['kind'] in FATAL]   # a step that gave up (`hellas: no radium`): again too
+                bad = [x['detail'] for x in p.issues[n0:] if x['kind'] in FATAL   # a step that gave up (`hellas: no radium`): again too
+                       or str(x.get('detail', '')).startswith(s + ':') and x['kind'] not in SOFT]   # (the same test as the stop's)
                 if (not lost and not danger and not bad) or t == TRIES - 1: break
                 log('  %s try %d lost %s%s%s: back to the save' % (s, t + 1, lost, ' (%s: %s)' % (type(danger).__name__, danger) if danger else '',
                                                                    ' (%s)' % '; '.join(bad)[:160] if bad else '')); del p.issues[n0:]
@@ -5078,7 +5110,7 @@ def main():
             far = far_members(p, 8) if s not in ('where',) else []
             if far and not getattr(p, 'solo', False): p.issue('party', 'members left behind at the end of %s: %s' % (s, far))
             failed = ', '.join(i['kind'] for i in p.issues[n0:] if i['kind'] in FATAL   # a chapter's own failure: its kind, or
-                               or str(i.get('detail', '')).startswith(s + ':'))   # it names it (`raxachk: the ammonoids fought, no talk`: its
+                               or str(i.get('detail', '')).startswith(s + ':') and i['kind'] not in SOFT)   # it names it (`raxachk: the ammonoids fought, no talk`: its
                                                                                     # checkpoint, saved anyway, lost the hatched maw, 2026-12-19)
             st = g.state
             log('== %s done in %.0fs: L%d (%d,%d) keys %d issues %d' % (s, time.time() - ts, st['L'], st['X'], st['Y'], st['k'], len(p.issues)))
