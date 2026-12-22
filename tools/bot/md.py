@@ -17,6 +17,7 @@ import se
 from se import restore, checkpoint, smoke, talk, keep_party, far_members, hazards, asks_on, peace, take_out, rows_of
 from run import get_at, count, use_at, give_to, ready
 from nav import VDIR, NavError
+from u6bot import AMIGA
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -30,8 +31,10 @@ def prepare(hd, tough, start=None):
     os.makedirs(hd)
     b = os.path.join(ROOT, 'build')
     prg = ('bot-md-st/gamest.prg', 'GAMEST.PRG') if MACHINE == 'st' else ('bot-md/gamef.prg', 'GAMEF.PRG')   # make bot-prg (bot-prg-st)
-    for src, dst in (('MD.PAK', 'U6.PAK'), ('SAVE.MD', 'SAVE.000'), prg, ('NEWDESK.INF', 'NEWDESK.INF')):
+    if MACHINE in AMIGA: prg = ('bot-md-amiga/amiga/U6E', 'U6E')                                   # make bot-prg-amiga
+    for src, dst in (('MD.PAK', 'U6.PAK'), ('SAVE.MD', 'SAVE.000'), prg) + ((('NEWDESK.INF', 'NEWDESK.INF'),) if MACHINE not in AMIGA else ()):
         shutil.copyfile(os.path.join(b, src), os.path.join(hd, dst))
+    if MACHINE in AMIGA: os.chmod(os.path.join(hd, 'U6E'), 0o755)        # (a host folder mounted on an Amiga: the x bit is its 'e')
     if start:
         x, y = start.split(',')
         subprocess.run([os.path.join(b, 'mkworld'), REF, os.path.join(hd, 'U6.PAK'), x, y] +

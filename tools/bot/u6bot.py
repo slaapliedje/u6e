@@ -10,7 +10,9 @@ passmap() (F4, reads BOTPASS.BIN from the drive folder).
 On an Amiga (machine a1200 / ecs / a500 / rtg, the tools/amiga/*.uae.in machines) the game runs in Amiberry
 on its own hidden X display (tools/amiga/run.sh start / stop; $BOT_AMIGA_DISPLAY, default :158): the drive
 folder must hold the Amiga program as U6E, its reports are read from CONSOLE.TXT as it grows, and each key
-goes in by xdotool, the ST scancode turned into its X key name. Amiberry has no fast-forward: real time."""
+goes in by xdotool, the ST scancode turned into its X key name. Amiberry has no fast-forward: real time, so a key's
+wait is $BOT_AMIGA_TSCALE (3) times the Atari's; AMIGA_CPU_SPEED=max (run.sh) runs the 68020 unthrottled, as on an
+accelerated A1200."""
 import ctypes, os, re, select, signal, subprocess, time
 
 def _die_with_parent():
@@ -208,6 +210,7 @@ class Game:
             if ctrl: time.sleep(0.02); self.cmd('hatari-event keyup 0x%02x' % K['ctrl'])
         self.keys += 1
         want, self.got = self.keys, []
+        if self.amiga: timeout *= float(os.environ.get('BOT_AMIGA_TSCALE', '3'))   # real time, no fast-forward: a long turn is long
         for s in self.lines(timeout):
             if s.startswith('@S') and int(re.search(r' k=(\d+)', s).group(1)) >= want:
                 self.state = parse_state(s); self.keys = self.state['k']

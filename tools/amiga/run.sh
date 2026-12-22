@@ -21,6 +21,7 @@
 # AMIGA_MACHINE=a1200 (default: AGA, tools/amiga/a1200.uae.in), ecs (A600 chipset + 68020, ecs.uae.in) or rtg (the
 #   ecs machine plus Amiberry's UAE graphics card, rtg.uae.in; boots from $AMIGA_SYS, the game folder is still DH0:),
 #   or a1200wb (the A1200 booting Workbench from $AMIGA_SYS, for the icons and a Workbench start).
+# AMIGA_CPU_SPEED=max: the CPU unthrottled (cpu_speed=max; the machine's file says real), as an accelerated machine.
 # AMIGA_MIDIOUT=NAME: the serial port's MIDI goes to that host MIDI port (an ALSA port name, e.g. aseqdump's).
 # AMIGA_SOUND=FILE (a path the flatpak can see, e.g. under ~/.cache) records the sound; unset = silent.
 # A game folder boots through a one-line S/Startup-Sequence that runs DH0:U6E (written here if missing).
@@ -45,6 +46,7 @@ boot() {   # boot MOUNTDIR OUTDIR
     if grep -q @SYS@ "$HERE/$MACH.uae.in" && [ ! -f "$SYSD/S/Startup-sequence" ]; then
         echo "run.sh: no system drive at $SYSD (run.sh sys SRC first)" >&2; exit 2; fi
     sed -e "s|@KICK@|$KICK|" -e "s|@MOUNT@|$1|" -e "s|@SYS@|$SYSD|" "$HERE/$MACH.uae.in" > "$CFG"
+    [ -n "${AMIGA_CPU_SPEED:-}" ] && sed -i "s/^cpu_speed=.*/cpu_speed=$AMIGA_CPU_SPEED/" "$CFG"
     [ -n "${AMIGA_MIDIOUT:-}" ] && printf 'amiberry.midiout_device_name=%s\nmidiout_device_name=%s\n' "$AMIGA_MIDIOUT" "$AMIGA_MIDIOUT" >> "$CFG"
     cp "$CFG" "$2/run.uae"
     xvfb; stop
