@@ -10067,6 +10067,8 @@ static int se_list_frame(int on)
 /* a roster row -> its g_party index: the member played alone sits in slot 1 (combat.md §8) but keeps its place in the
  * list, and the keys 1-8 and a click name the list's rows (DOS has no swap) */
 static int roster_slot(int row){ if(!g_solo_m) return row; int smi=member_index(g_solo_m); return row==0?smi:(row==smi?0:row); }
+static void status_step(int d){ int r=roster_slot(member_index(g_status_actor))+d;   /* the display's +/-: the list's rows, as DOS (no swap in */
+    if(r>=0&&r<g_nparty) g_status_actor=g_party[roster_slot(r)].actor; }          /* Solo: combat.md §8; found by the bot on the A1200, 2026-12-21) */
 static void draw_party_roster(uint8_t col)
 {
     if(IS_MD){ md_party_list(); return; }    /* MD's list (md_screen.md §4) */
@@ -26532,6 +26534,16 @@ int main(int argc, char **argv)
               solo_end(&w); ok=ok && (m>=16 || g_md_berry[m][0]==0x20) && g_md_berry[1][0]==s1;
               if(m<16) g_md_berry[m][0]=b1;
               dbg_num("MD solo keys name the list=", ok); }
+            if(g_nparty>=3){ /* combat.md §8: the display's +/- step through the list's rows while a companion plays alone (the A1200 bot,
+                                2026-12-21: the swapped slots took it 9, 1, 4 and never to the one playing) */
+              int m=g_party[2].actor, sa=g_status_actor, ok; int r0=actor_real(g_party[0].actor), r1=actor_real(g_party[1].actor), r2=actor_real(m);
+              solo_begin(&w,m,1);
+              g_status_actor=g_party[roster_slot(0)].actor; ok=actor_real(g_status_actor)==r0;
+              status_step(1); ok=ok && actor_real(g_status_actor)==r1;
+              status_step(1); ok=ok && actor_real(g_status_actor)==r2;
+              status_step(-1); ok=ok && actor_real(g_status_actor)==r1;
+              solo_end(&w); g_status_actor=sa;
+              dbg_num("MD solo display steps the list=", ok); }
             { /* md_ai.md §11d, md_combat.md §3h: Coker waiting (0x9b) is at work, not a foe; a worker the party strikes fights
                  back at 0xa0, a foe until the hour (found by the bot: the engine read Coker's wait as U6's fighting back) */
               int ok=0; uint8_t f=g_wt_force[112]; uint16_t fx=g_wt_fx[112], fy=g_wt_fy[112]; int8_t fs=g_wt_fsi[112];
@@ -30544,13 +30556,13 @@ int main(int argc, char **argv)
                     for(int k=0;k<10;k++) if(sc==altsc[k]){ g_default_verb=cmd_verb(k); redraw=1; a=0; in=IN_NONE; dx=dy=0; key=0; break; } }
                 int talk0=g_talking;                                /* a talk this key opens (U)se from the display: the Fabozz head's) stays up for the next */
                 { int fk=(key>>8)&0xFF;                             /* the status display's keys (equipment.md §5) */
-                  if(!g_bot && fk>=0x3B && fk<=0x42 && !g_pending_verb && !g_talking){ int m=fk-0x3B; if(m<g_nparty){ g_status_actor=g_party[m].actor; g_show_status=1; g_inv_open=0; g_show_inv=0; g_pan_focus=0; redraw=1; } a=0; in=IN_NONE; dx=dy=0; key=0; }
+                  if(!g_bot && fk>=0x3B && fk<=0x42 && !g_pending_verb && !g_talking){ int m=fk-0x3B; if(m<g_nparty){ g_status_actor=g_party[roster_slot(m)].actor; g_show_status=1; g_inv_open=0; g_show_inv=0; g_pan_focus=0; redraw=1; } a=0; in=IN_NONE; dx=dy=0; key=0; }
                   else if(fk==0x44 && !g_talking){ g_show_status=0; g_inv_open=0; g_show_inv=0; g_pan_focus=0; redraw=1; a=0; in=IN_NONE; dx=dy=0; }
                   else if(fk==0x43){ music_cycle_pref(); msgcat(0,music_pref_label()); redraw=1; a=0; in=IN_NONE; dx=dy=0; }   /* F9: the music source */
                   else if(a=='*' && !g_talking){ if(g_status_actor<1) g_status_actor=g_nparty?g_party[0].actor:1;
                       if(g_show_status){ g_show_status=0; g_inv_open=1; g_show_inv=1; } else { g_show_status=1; g_inv_open=0; g_show_inv=0; } redraw=1; a=0; in=IN_NONE; dx=dy=0; }
                   else if((a=='+'||a=='-') && !g_talking){ int d=a=='+'?1:-1;
-                      if(g_show_status||g_show_inv){ int i=member_index(g_status_actor)+d; if(i>=0&&i<g_nparty) g_status_actor=g_party[i].actor; } else if(!IS_SE) g_roster_first+=d;
+                      if(g_show_status||g_show_inv) status_step(d); else if(!IS_SE) g_roster_first+=d;
                       redraw=1; a=0; in=IN_NONE; dx=dy=0; }
                   else if(a==0x09 && !g_talking){ if(!g_show_status&&!g_show_inv){ if(g_status_actor<1||!is_party_member(g_status_actor)) g_status_actor=g_nparty?g_party[0].actor:1; g_inv_open=1; g_show_inv=1; }
                       g_pan_focus=!g_pan_focus; g_pan_x=IVG_X; g_pan_y=g_show_status?IVB_Y:IVG_Y; redraw=1; a=0; in=IN_NONE; dx=dy=0; }

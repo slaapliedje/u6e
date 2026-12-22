@@ -16,7 +16,7 @@ Tracked in: docs/INDEX.md · Milestone: M6 (combat).
 > - Tools        : curl of the public Nuvie scripts; our OBJLIST stat decode (statprobe).
 > - Validated by  : NOT YET (engine attack vs an NPC; later vs ScummVM behaviour).
 > - Confidence   : formulas confirmed (transcribed-as-spec from Nuvie's data scripts).
-> - Last updated : 2026-10-31
+> - Last updated : 2026-12-21 (§8: the display's +/- and F1-F8 in Solo); 2026-10-31
 
 ## 1. Model
 U6 combat is TURN-BASED and happens ON THE MAP (no separate combat screen). Each turn every
@@ -535,7 +535,9 @@ mode.` at mounting; `You must be in party mode to enter.` at a moongate. A save,
 (Engine: whoever is played takes actor slot 1 and the Avatar its slot, since everything reads slot 1 as "the one at
 (px,py)"; they swap back before a save. The list keeps its order, as DOS's does (it has no swap): the keys 1-8 and a
 click name the list's rows, so 1 is the Avatar even while a companion is played (until 2026-12-14 the keys read the
-swapped slots and 1 played the companion again: found by the bot at MD's sprayer). MD's per-person states (the berries'
+swapped slots and 1 played the companion again: found by the bot at MD's sprayer). The display's +/- and F1-F8 step
+the list's rows too (until 2026-12-21 they read the swapped slots: from 9 the display went to 1 and 4 and never to the
+one playing; found by the bot on the A1200 at SE's blue boulders). MD's per-person states (the berries'
 powers, gasping, freezing) travel with the swap.)
 
 ## 8b. The turn order and every worktype, as DOS has them (read 2026-11-05)

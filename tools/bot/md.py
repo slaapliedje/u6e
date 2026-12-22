@@ -143,7 +143,12 @@ def take(p, x, y, obj_n, tries=10):
         p.idle()
     p.issue('get', 'no obj %d from (%d,%d): %r' % (obj_n, x, y, p.g.state['msg'][-120:])); return False
 
-GUNS = ((44, 1), (42, 2), (45, 3), (42, 4), (21, 1), (36, 1))    # rifle on the Avatar, revolver on Spector, the Belgian combine on Nellie (roster order);
+GUNS = ((44, 1), (42, 2), (41, 3), (42, 4), (21, 1), (36, 1))    # rifle on the Avatar, revolver on Spector, the derringer on Nellie (roster order);
+                                                        # not the Belgian combine: set to both (quality 0) it fires a rifle round and a
+                                                        # shell's spread, whose 12-tile cone strikes the party too (md_combat.md §3c; the
+                                                        # A1200 run, 2026-12-21: the Avatar killed by it beside a bushrat, and the
+                                                        # rifle's rounds spent twice as fast); the derringer fires pistol rounds, of
+                                                        # which there are plenty
                                                         # the wool overcoat and work gloves worn against the cold (md_rest.md: freezing)
 
 def arm(p):
@@ -156,6 +161,7 @@ def arm(p):
         if obj in AMMO:
             if not any(r['obj'] in AMMO[obj] for r in p.g.objects()[1]): continue   # no rounds for it anywhere: the blade stays
             unready(p, party[member - 1], MELEE, 'the blade off for the gun')  # (a sledge hammer fills both hands)
+            if obj == 41: unready(p, party[member - 1], (45,), 'the combine off for the derringer')
         ready(p, obj, member)
     p.g.objects(); p.log('  readied: %s' % sorted((r['id'], r['obj']) for r in p.g.ready))
     supply(p)
@@ -572,6 +578,8 @@ def md_heal(p, frac=0.6, tries=8):
     return 1 if out and all(m['hp'] >= m['max'] * frac for m in p.g.state['party'] if m['max']) else 0
 
 KILLER, SPRAYER, ELEPHANT_GUN, DIBBS = 128, 129, 46, 4
+SITE_AMMO = ((587, 638, TRUNK, 57, None),)          # (x, y, box, rounds, to whom): 50 pistol rounds kept by the Avatar, the store supply()
+                                                    # shares out (the derringer's, the revolvers')
 
 def seg_site1893(p, kw):
     """the first expedition's capsule (md_walkthrough.md §1 site1893): the weed killer, the weed sprayer from its
@@ -595,6 +603,18 @@ def seg_site1893(p, kw):
             if lh != 1: give_to(p, LAMP_OIL, lh)        # came there with none); to the lantern's holder (it burns from its pack), the Avatar's room kept for the gun
         p.log('  lamp oil: %d (%s)' % (count(p, LAMP_OIL), [(r.get('own', 1), r['qty']) for r in p.g.objects()[1] if r['obj'] == LAMP_OIL]))
     if not count(p, ELEPHANT_GUN) and take(p, 604, 634, ELEPHANT_GUN): give_to(p, ELEPHANT_GUN, porter_)
+    for x, y, holder, a, who in SITE_AMMO:              # the expedition's pistol rounds, for the derringer and the revolvers, so the
+        try:                                            # rifle's last (2026-12-21, the A1200: the party
+            box = on_tile(p, x, y, holder)              # had fired all 100 rifle rounds before Syrtis and the Avatar died there
+            if box and box[0].get('fr') == 2 and count(p, PRYBAR): tool_on(p, PRYBAR, x, y, 'pry the box at (%d,%d)' % (x, y))   # three times)
+            box = on_tile(p, x, y, holder)
+            if box and box[0].get('fr') == 1: open_at(p, x, y, holder)
+            elif box and not any(o['obj'] == a and (o['x'], o['y']) == (x, y) for o in p.g.objects()[0]): search_at(p, x, y)
+            while any(o['obj'] == a and (o['x'], o['y']) == (x, y) for o in p.g.objects()[0]):
+                if not take(p, x, y, a): break
+            if who and in_party(p, who) and count(p, a, 1): give_to(p, a, who)
+        except NavError as e: p.log('  site1893 rounds at (%d,%d): %s' % (x, y, e))
+    p.log('  rounds: %s' % [(r.get('own', 1), r['obj'], r['qty']) for r in p.g.objects()[1] if r['obj'] in (57, 58, 59, 60)])
     for on, what in ((KILLER, 'weed killer'), (SPRAYER, 'weed sprayer'), (ELEPHANT_GUN, 'elephant gun')):
         if not count(p, on): p.issue('route', 'site1893: no %s' % what)
     if not in_party(p, DIBBS): p.issue('route', 'site1893: Dibbs did not join')
@@ -4863,8 +4883,13 @@ def main():
             was[0] = on; return st
         p.key = key_f; p.nav.keyfn = lambda k: p.key(k, 'walk')
     def protect():                                                  # Nathaniel (54) or Legrande (59) killed by anyone turns Olympus on the
-        x, y = p.nav.pos()                                          # party (md_combat.md §3j): foes within reach of them are fought, tough or not
-        return any(a['id'] in (54, 59) and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 12 for a in p.g.actors())
+        x, y = p.nav.pos(); acts = p.g.actors()                     # party (md_combat.md §3j): foes within reach of them are fought, tough or not
+        if any(a['id'] in (54, 59) and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 12 for a in acts): return True
+        if getattr(p, 'healing', False) and not p.tough:            # the walk back to Dr. Blood: a foe at a weak member's heels is fought, not
+            weak = {m['id'] for m in p.g.state['party'] if m['id'] != 1 and m['max'] and m['hp'] < m['max'] * 0.5}   # walked from (2026-12-21,
+            ms = [a for a in acts if a['id'] in weak]                # the A1200: one wore Spector's 80 hit points down in 15 steps)
+            return any(a.get('hostile') and a['hp'] > 0 and any(max(abs(a['x'] - m['x']), abs(a['y'] - m['y'])) <= 2 for m in ms) for a in acts)
+        return False
     p.protect_fn = protect
     p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: (md_hazards(p) if p.g.state.get('foes') else set()) | cactus_dear(p)
     p.shun = lambda a: a.get('on') == CACTUS or a.get('on') in MAWS   # (maws: walked around too) the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door);
