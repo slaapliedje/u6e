@@ -83,7 +83,7 @@
 4. Paula sound and serial MIDI.
 5. ECS backend at 32 colours; RTG. (Done: 5a, 5b, 5c.)
 6. The Amiga converter, the release packaging (zip / ADF), bot runs. (Done: the converter, first start, icons, zip;
-   no ADF. The bots remain.)
+   no ADF; Martian Dreams bot-played to the end on the A1200, 2026-12-22. Savage Empire's run remains.)
 
 ## Status
 
@@ -205,7 +205,8 @@
   - Not made: an ADF (MD's program and CONVERT pass a DD floppy's 880 KB) or an LHA (no LHA writer on the
     host; Lhasa only extracts). The player unpacks the zip on a PC (or with an Amiga unzip) and copies
     the game's folder over, beside their DOS files.
-  - Not yet: the bots on the Amiga build; a real A1200.
+  - Not yet: a real A1200. The bots: Martian Dreams won on the A1200 (Amiberry) on 2026-12-22, every bug
+    found being the bot's own (docs/design/bot_harness.md §5); Savage Empire's run still to finish.
 - 2026-12-18, a 68000 Amiga: nothing in the engine needs a 68020 (the same code is GAMEST.PRG on the
   ST); `-m68020` was the A1200's flag. `make AMIGA_CPU=-m68000 game-amiga` builds one (573 KB for U6), and on
   `AMIGA_MACHINE=a500` (68000 at 7 MHz cycle-exact, ECS, 1 MB chip + 8 MB fast, Kickstart 3.2) it loads

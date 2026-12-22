@@ -105,6 +105,18 @@ display (`tools/amiga/run.sh start` / `stop`, `$BOT_AMIGA_DISPLAY`, default `:15
 segment took 24 minutes (2026-12-19, 0 issues, the same end state as the ST's), 13 of them two
 pass dumps of the surface at 6.5 minutes each, which is why F4's wait is 20 minutes there.
 
+Martian Dreams was won on the A1200 on 2026-12-22 (`BOT_MACHINE=a1200 AMIGA_CPU_SPEED=max
+BOT_AMIGA_DISPLAY=:159 BOT_MD_HD=... python3 tools/bot/md.py OUT ...`), chapter by chapter from a new
+game, with one exception: the Hellas machine chapter failed about 16 times and was taken from the ST
+run's save (its SAVES.DAT copied into the A1200 run's checkpoints). Everything else ran on the
+A1200: the Hellas dreams, the pod, Elysium and its dreams, the towers, the metal woman, the canals,
+iron, the theft, Argyre and its dream, Raxachk and the ending. What the run found was all in the
+bot, none in the engine or the port: a give aimed by the report's cursor (0,0 during M)ove), so no
+clothes ever reached the Avatar; the 16-thing limit counting readied things too; a bag dropped to
+make room swallowing what was dropped after it; Sherman leaving with the wrench and the shovel; the
+barge to Syrtis sailing into the night. Savage Empire's A1200 run was stopped at `refit` for want of
+host memory and is still to finish.
+
 ## 5b. The smoke check, and Savage Empire
 
 `make bot-smoke` (tools/bot/smoke.sh) is the quick check after a change, about 4 minutes:

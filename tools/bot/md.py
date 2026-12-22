@@ -16,6 +16,7 @@ from run import ckpt_dir, CKPT_FILES
 import se
 from se import restore, checkpoint, smoke, talk, keep_party, far_members, hazards, asks_on, peace, take_out, rows_of
 from run import get_at, count, use_at, give_to, ready
+import run
 from nav import VDIR, NavError
 from u6bot import AMIGA
 
@@ -151,6 +152,23 @@ GUNS = ((44, 1), (42, 2), (45, 3), (42, 4), (21, 1), (36, 1))    # rifle on the 
                                                         # 2026-12-21): a death reloads the chapter. Every rifle round goes to the Avatar
                                                         # (rounds_home), so the combine fires shells only
                                                         # the wool overcoat and work gloves worn against the cold (md_rest.md: freezing)
+
+def ready(p, obj_n, member=1):
+    """run.ready, room made first on a member who could not take the thing: 16 things counting what it has readied
+    (`carrying too much already`, se_things), or the weight (the A1200 2026-12-22: the Avatar, full, took no rifle back
+    and fought the sextellegers with a machete; Spector died twice)"""
+    party = p.g.state['party']
+    if 1 <= member <= len(party):
+        who = party[member - 1]['id']; inv = p.g.objects()[1]
+        if any(r['obj'] == obj_n and r.get('own', 1) != who and not r.get('in', 0) for r in inv) and \
+           not any(r['obj'] == obj_n and r.get('own', 1) == who and not r.get('in', 0) for r in inv):
+            nr = sum(1 for r in p.g.ready if r['id'] == who)
+            m = next((m for m in party if m['id'] == who), {})
+            if loose(p, who) + nr >= 15 or (m.get('lim') or 0) - (m.get('wt') or 0) < obj_wt(obj_n):
+                p.log('  ready %d on %d: room first (%d loose, %d readied, load %s/%s)' % (obj_n, who, loose(p, who), nr, m.get('wt'), m.get('lim')))
+                together(p); make_room(p, who, keep=max(4, 13 - nr), spare=SHED_KEEP + QUEST_TOOLS + tuple(AMMO) + (57, 58, 59, 60, obj_n))
+                shed(p, obj_wt(obj_n) + 5, who=who)
+    return run.ready(p, obj_n, member)
 
 def arm(p):
     """ready each member's gun, its rounds in the same pack (md_combat.md §3: a gun fires only with its rounds; a
