@@ -9,7 +9,7 @@ needs onto a mounted card, so nobody has to pick files by hand or wait for the c
 > - References   : first_boot_convert.md, distribution.md (the floppy sets' `INSTALL.TOS`).
 > - Confidence   : built and tested on Linux and on Windows 11 in a virtual machine (section 4). Not yet tried on
 >   a Mac, or with a real card in a real Atari.
-> - Last updated : 2026-12-22
+> - Last updated : 2026-12-23
 
 Source: [`installer/pcinstall.c`](../../installer/pcinstall.c). `make pc-installer` builds
 `build/u6e-install` (this PC) and `build/u6e-install.exe` (MinGW, 32-bit, one file).
@@ -21,7 +21,8 @@ Source: [`installer/pcinstall.c`](../../installer/pcinstall.c). `make pc-install
 2. Asks which games, which Atari, and which card. It offers removable drives (Windows) or mounted FAT and
    exFAT volumes (Linux, macOS), with their free space; any folder can be typed instead.
 3. Warns when the card is FAT32 or exFAT: TOS reads only FAT12 and FAT16 partitions (FAT32 needs MagiC
-   or MiNT). It can go on, for a player who copies the folders into a disk image afterwards.
+   or MiNT). It can go on.
+   Hard disk images on the card (or named by the player) can be chosen instead: see section 2a.
 4. Per game: copies the DOS files into a temporary folder under their DOS names, converts there, and copies
    the result into `ULTIMA6`, `SAVAGE` or `MARTIAN` on the card. Every copy is read back and compared, and
    gets its name only then; `U6.PAK` comes last, since the game starts by it.
@@ -43,6 +44,23 @@ It never writes to the DOS folder, and on the card it writes only the files belo
 The rest of the DOS files are read by the conversion only, or never (CGA, EGA and Tandy art, sound drivers).
 `CONVERT.TOS` is left out, since it could do nothing without them. After an update that needs a new
 conversion the player runs the installer again.
+
+## 2a. Into a hard disk image
+
+ZuluSCSI and similar adapters, MiSTer and the emulators keep the Atari's disk as one file on the card. The
+installer lists the images in the card's top folder (or takes a path), shows their partitions with size, free
+space and name, and says why one cannot be used. It writes into the FAT16 partition the player picks. First it
+offers to copy the whole image to the PC (`before-u6e-NAME`, beside the installer).
+
+[`installer/fatimg.c`](../../installer/fatimg.c) does the writing (layout: [../formats/atari_hd_image.md](../formats/atari_hd_image.md)).
+It is careful in this order: a file's contents go into free clusters and are read back; then both FATs are
+written; then the folder entry; and only then are the old file's clusters freed. Stopped at any moment, every
+file that was there is still whole. The worst left behind is unused space marked as taken, or two FATs that
+differ, which it then refuses to write to until a disk tool has repaired them. It also refuses a partition whose
+files are already damaged, and it never touches anything outside the partition.
+
+Not supported: FAT12 and FAT32 partitions, GPT tables, growing or compressed images (VHD dynamic, QCOW2, CHD), and
+byte-swapped IDE images.
 
 ## 3. How it converts
 
@@ -68,10 +86,18 @@ call `exit()` on an error. If one fails, its `CONVERT.LOG` is left beside the in
 - Each game booted from its card folder alone on an emulated 4 MB ST and TT, with every file it opens
   logged: nothing it asks for is missing except optional files (`*.PCM`, `U.PRG`, settings).
 
+- Disk images (2026-12-23): `make pc-installer-test`, under the address and undefined-behaviour checkers: every kind of
+  table, 2160 random writes against a model at three sector sizes, a stop at 80 moments of a write, full and
+  damaged partitions, 550 scrambled images. The judge, `installer/test/fatcheck.py`, is a separate reader.
+- All three games, twice each, into copies of real disks: a TT's (8 KB sectors, 2309 files), a Falcon's (16 KB and 8 KB
+  sectors) and a MiSTer Falcon's (PC table). Old files unchanged, nothing outside the partition changed, no space lost.
+- Ultima VI played from such images: EmuTOS on an ST (ACSI), a TT (SCSI) and a Falcon (IDE); real TOS 3.06 (TT) and 2.06
+  (Mega STe) with HDDRIVER, all emulated.
+- Windows 11: an exFAT stick laid out like a ZuluSCSI card; the image found, a partition picked, the backup identical.
+
 ## 5. Not yet
 
-- **Disk images** (ZuluSCSI, SCSI2SD, MiSTer): the installer would write into the FAT16 partition inside
-  the image. Until then the folders can be copied in with other tools.
-- **Atari-partitioned (AHDI) cards**, which Windows does not mount.
+- A real card in a real Atari.
+- **Atari-partitioned (AHDI) cards**, where the card itself, not a file on it, holds the partitions.
 - A Mac build: the source has the macOS parts, but it has never been compiled there.
 - The Atari ST floppies as the source (CONVERT.TOS does that on the Atari), and the Amiga's programs.

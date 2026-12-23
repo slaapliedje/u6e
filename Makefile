@@ -965,11 +965,11 @@ convert: $(BUILD)/CONVERT.TOS
 # The PC installer (docs/design/pc_installer.md): the converter's tools linked into a program for the player's PC,
 # which finds the DOS games, converts them there and copies what the Atari needs onto a card. u6e-install for
 # this PC, u6e-install.exe with MinGW (32-bit: it runs on every Windows).
-PCI_SRC := installer/pcinstall.c dataformats/u6lzw.c dataformats/u6lzc.c dataformats/u6lib.c dataformats/u6pal.c dataformats/u6tile.c \
+PCI_SRC := installer/pcinstall.c installer/fatimg.c dataformats/u6lzw.c dataformats/u6lzc.c dataformats/u6lib.c dataformats/u6pal.c dataformats/u6tile.c \
            dataformats/u6obj.c dataformats/u6shape.c dataformats/u6map.c engine/combat.c engine/rng.c
 PCI_TOOLS := mksave nuviesave mkworld
 comma := ,
-PCI_CFLAGS := -std=gnu11 -O2 -Wall $(WSTYLE) -Wno-unused-result -DU6E_CV_REAL -Iplatform -Idataformats -Itools -Iengine
+PCI_CFLAGS := -std=gnu11 -O2 -Wall $(WSTYLE) -Wno-unused-result -DU6E_CV_REAL -D_FILE_OFFSET_BITS=64 -Iinstaller -Iplatform -Idataformats -Itools -Iengine
 MINGW_CC ?= i686-w64-mingw32-gcc
 PCI_LDFLAGS ?=                          # (the release: -static -s, so it needs no particular glibc)
 # $(call PCI_BUILD,compiler,output,object folder,link flags)
@@ -978,7 +978,7 @@ define PCI_BUILD
 	@for t in $(PCI_TOOLS); do $(1) $(PCI_CFLAGS) -Dmain=$${t}_main -c tools/$$t.c -o $(BUILD)/$(3)/$$t.o || exit 1; done
 	$(1) $(PCI_CFLAGS) -o $(2) $(foreach t,$(PCI_TOOLS),$(BUILD)/$(3)/$(t).o) $(PCI_SRC) $(4) -lm
 endef
-PCI_DEPS := $(PCI_SRC) $(foreach t,$(PCI_TOOLS),tools/$(t).c) tools/cvhook.h
+PCI_DEPS := $(PCI_SRC) installer/fatimg.h $(foreach t,$(PCI_TOOLS),tools/$(t).c) tools/cvhook.h
 $(BUILD)/u6e-install: $(PCI_DEPS)
 	$(call PCI_BUILD,$(HOSTCC),$@,obj_pci,$(PCI_LDFLAGS))
 $(BUILD)/u6e-install.exe: $(PCI_DEPS) installer/pcinstall.rc installer/pcinstall.manifest
@@ -986,7 +986,12 @@ $(BUILD)/u6e-install.exe: $(PCI_DEPS) installer/pcinstall.rc installer/pcinstall
 	$(MINGW_CC:gcc=windres) -Iinstaller installer/pcinstall.rc -o $(BUILD)/obj_pciw/pcinstall_rc.o
 	$(call PCI_BUILD,$(MINGW_CC) -D__USE_MINGW_ANSI_STDIO=1,$@,obj_pciw,$(BUILD)/obj_pciw/pcinstall_rc.o -static -s -Wl$(comma)--stack$(comma)8388608)
 pc-installer: $(BUILD)/u6e-install $(BUILD)/u6e-install.exe
-.PHONY: pc-installer
+# the disk-image writer (installer/fatimg.c) under the address and undefined-behaviour checkers
+pc-installer-test: installer/fatimg.c installer/fatimg.h installer/test/fatimg_drv.c
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -std=gnu11 -g -Wall -fsanitize=address,undefined -Wl$(comma)--wrap=fwrite -Iinstaller -o $(BUILD)/fatimg_drv installer/test/fatimg_drv.c installer/fatimg.c
+	python3 installer/test/fatimg_test.py $(BUILD)/fatimg_drv
+.PHONY: pc-installer pc-installer-test
 
 # The Amiga's converter (CONVERT, docs/design/amiga_port.md step 6): the same tools and convert.c with
 # U6E_AMIGA; tools/cv_amiga.h is forced into every file so the tools' "./NAME" paths reach AmigaDOS as

@@ -5,6 +5,10 @@
  *
  *   u6e-install                       asks everything
  *   u6e-install --game u6|se|md --from DIR --to DIR --machine st|tt|card|all [--programs DIR] [--yes]
+ *   u6e-install ... --to IMAGE --partition N [--backup DIR]
+ *
+ * The target is a folder (a mounted card) or a FAT16 partition inside a hard disk image (fatimg.c), as ZuluSCSI,
+ * SCSI2SD-like adapters, MiSTer and the emulators use.
  *
  * It holds no game data and none of the Atari programs: those lie beside it, in the release zip's folders
  * ULTIMA6, SAVAGE and MARTIAN. The DOS files are only read. On the card it writes only the files it lists
@@ -41,6 +45,8 @@
 #define MKDIR(p) mkdir(p, 0755)
 #define CHDIR(p) chdir(p)
 #endif
+
+#include "fatimg.h"
 
 int mksave_main(int, char **);
 int nuviesave_main(int, char **);
@@ -324,16 +330,38 @@ static int run_convert(const char *dir, int g)
 #endif
 }
 
-/* ---- one game ----------------------------------------------------------------------------------- */
-static int install(int g, const char *from, const char *to, int mach)
+/* ---- where to: a folder, or a partition of an image ---------------------------------------------- */
+static struct { int img; char path[PATHMAX]; fi_part_t part; fi_vol_t vol; } g_to;
+static int put_file(const char *folder, const char *name, const char *from)
 {
-    char tmp[PATHMAX], dst[PATHMAX], a[PATHMAX], b[PATHMAX]; int ok = 1, nfiles = 0;
+    char d[PATHMAX], p[PATHMAX], why[96];
+    if (!g_to.img) { join(d, g_to.path, folder); join(p, d, name); return copy_file(from, p); }
+    if (fi_put(&g_to.vol, folder, name, from, why, sizeof why)) return 1;
+    printf("\n  %s\\%s was not written: %s.\n", folder, name, why); return 0;
+}
+static long file_size_of(const char *p) { struct stat s; return stat(p, &s) == 0 ? (long)s.st_size : 0; }
+
+typedef struct { char from[PATHMAX], name[16]; } item_t;
+static item_t g_item[64]; static int g_nitem;
+static void item(const char *dir, const char *name)
+{
+    if (g_nitem < 64) { join(g_item[g_nitem].from, dir, name); snprintf(g_item[g_nitem].name, sizeof g_item[0].name, "%s", name);
+                        if (is_file(g_item[g_nitem].from)) g_nitem++; }
+}
+
+/* ---- one game ----------------------------------------------------------------------------------- */
+static int install(int g, const char *from, int mach)
+{
+    char tmp[PATHMAX], dst[PATHMAX], a[PATHMAX], b[PATHMAX]; int ok = 1;
     printf("\n%s\n  from %s\n", GAME[g].name, from);
     if (missing_core(g, from, 0)) { printf("  These files are missing there:\n"); missing_core(g, from, 1); return 0; }
-    join(dst, to, GAME[g].folder); printf("  to   %s\n", dst);
-    if (game_in(dst) >= 0) printf("  (your DOS files are in that folder already: they stay as they are)\n");
-    int fs; long kb = card_info(to, &fs); join(a, dst, "U6.PAK");
-    if (kb >= 0 && kb < GAME[g].out_kb && !is_file(a)) { printf("  Not enough room: it needs %ld KB, %ld KB are free.\n", GAME[g].out_kb, kb); return 0; }
+    join(dst, g_to.path, GAME[g].folder);
+    if (g_to.img) printf("  to   %s, partition %d, folder %s\n", g_to.path, g_to.part.num, GAME[g].folder);
+    else {
+        printf("  to   %s\n", dst);
+        if (game_in(dst) >= 0) printf("  (your DOS files are in that folder already: they stay as they are)\n");
+        int fs; long kb = card_info(g_to.path, &fs); join(a, dst, "U6.PAK");
+        if (kb >= 0 && kb < GAME[g].out_kb && !is_file(a)) { printf("  Not enough room: it needs %ld KB, %ld KB are free.\n", GAME[g].out_kb, kb); return 0; } }
 
     if (!make_temp(tmp)) { printf("  Cannot make a temporary folder.\n"); return 0; }
     printf("  Converting..."); fflush(stdout);
@@ -356,23 +384,91 @@ static int install(int g, const char *from, const char *to, int mach)
         printf("\n"); empty_dir(tmp); return 0; }
     printf(" done.\n  Copying..."); fflush(stdout);
 
-    if (!is_dir(dst) && MKDIR(dst) != 0) { printf("\n  Cannot make %s: %s\n", dst, strerror(errno)); empty_dir(tmp); return 0; }
-    for (int m = 0; ok && m < NMACH; m++) if (MACHINE[m].prg && (mach == m || mach == NMACH - 1)) {
-        join(a, g_pkg, GAME[g].folder); join(b, a, MACHINE[m].prg); join(a, dst, MACHINE[m].prg); ok = copy_file(b, a); nfiles++; }
+    /* what goes over, in this order */
+    g_nitem = 0; join(b, g_pkg, GAME[g].folder);
+    for (int m = 0; m < NMACH; m++) if (MACHINE[m].prg && (mach == m || mach == NMACH - 1)) item(b, MACHINE[m].prg);
     if (g == U6) {
-        for (int i = 0; ok && U6_KEEP[i]; i++) { join(a, tmp, U6_KEEP[i]); if (!is_file(a)) continue; join(b, dst, U6_KEEP[i]); ok = copy_file(a, b); nfiles++; }
+        for (int i = 0; U6_KEEP[i]; i++) item(tmp, U6_KEEP[i]);
         d = opendir(tmp);
-        while (d && ok && (e = readdir(d))) { const char *x = strrchr(e->d_name, '.');       /* the songs */
-            if (x && !strcmp(x, ".M")) { join(a, tmp, e->d_name); join(b, dst, e->d_name); ok = copy_file(a, b); nfiles++; } }
+        while (d && (e = readdir(d))) { const char *x = strrchr(e->d_name, '.'); if (x && !strcmp(x, ".M")) item(tmp, e->d_name); }   /* the songs */
         if (d) closedir(d);
-        if (ok) { join(a, tmp, "U6FE.PAK"); join(b, dst, "U6FE.PAK"); ok = copy_file(a, b); nfiles++; } }
-    if (ok) { join(a, tmp, "SAVE.000"); join(b, dst, "SAVE.000"); ok = copy_file(a, b); nfiles++; }
-    if (ok) { join(a, tmp, "MENU.REQ"); FILE *f = fopen(a, "wb"); if (f) { fputc('1', f); fclose(f); }     /* the intro and the title menu */
-              join(b, dst, "MENU.REQ"); ok = copy_file(a, b); nfiles++; }
-    if (ok) { join(a, tmp, "U6.PAK"); join(b, dst, "U6.PAK"); ok = copy_file(a, b); nfiles++; }            /* last: the game starts by it */
+        item(tmp, "U6FE.PAK"); }
+    item(tmp, "SAVE.000");
+    join(a, tmp, "MENU.REQ"); { FILE *f = fopen(a, "wb"); if (f) { fputc('1', f); fclose(f); } } item(tmp, "MENU.REQ");    /* the intro and the title menu */
+    item(tmp, "U6.PAK");                                                                              /* last: the game starts by it */
+
+    if (g_to.img) {                             /* exactly: big clusters make small files take more. A file already there is
+                                                 * replaced by writing the new one first, so it needs its room once more */
+        long need = fi_need_kb(&g_to.vol, 1), extra = 0, kb = fi_free_kb(&g_to.vol);
+        for (int i = 0; i < g_nitem; i++) { long k = fi_need_kb(&g_to.vol, file_size_of(g_item[i].from));
+            if (!fi_exists(&g_to.vol, GAME[g].folder, g_item[i].name)) need += k; else if (k > extra) extra = k; }
+        if (kb < need + extra) { printf("\n  Not enough room in the partition: it needs %ld KB, %ld KB are free.\n", need + extra, kb); ok = 0; }
+    } else if (!is_dir(dst) && MKDIR(dst) != 0) { printf("\n  Cannot make %s: %s\n", dst, strerror(errno)); ok = 0; }
+    for (int i = 0; ok && i < g_nitem; i++) ok = put_file(GAME[g].folder, g_item[i].name, g_item[i].from);
     empty_dir(tmp);
-    if (ok) printf(" %d files, checked.\n", nfiles);
+    if (ok) printf(" %d files, checked.\n", g_nitem);
     return ok;
+}
+
+/* ---- a hard disk image as the target ------------------------------------------------------------- */
+static int looks_like_image(const char *n)
+{
+    static const char *const X[] = { ".img", ".bin", ".hda", ".vhd", ".ahd", ".hd", ".ide", ".raw", ".dsk", ".ima", 0 }; const char *x = strrchr(n, '.');
+    for (int i = 0; x && X[i]; i++) if (same_name(x, X[i])) return 1;
+    return 0;
+}
+static int list_images(const char *dir, char out[][PATHMAX], int n, int cap)
+{
+    DIR *d = opendir(dir); struct dirent *e;
+    while (d && n < cap && (e = readdir(d))) if (e->d_name[0] != '.' && looks_like_image(e->d_name) && strlen(dir) + strlen(e->d_name) + 2 < PATHMAX) {
+        join(out[n], dir, e->d_name); if (is_file(out[n]) && fi_is_image(out[n])) n++; }
+    if (d) closedir(d);
+    return n;
+}
+static int backup(const char *image, const char *dir)
+{
+    char name[PATHMAX], to[PATHMAX]; static char b[1 << 20]; const char *n = strrchr(image, SEP); n = n ? n + 1 : image;
+    long long all = 0, done = 0; int shown = -1, ok = 1; size_t k;
+    snprintf(name, sizeof name, "before-u6e-%s", n); join(to, dir, name);
+    if (is_file(to)) { printf("  A backup is there already: %s (kept as it is)\n", to); return 1; }
+#ifdef _WIN32
+    { WIN32_FILE_ATTRIBUTE_DATA w; if (GetFileAttributesExA(image, GetFileExInfoStandard, &w)) all = (long long)w.nFileSizeHigh << 32 | w.nFileSizeLow; }
+#else
+    { struct stat s; if (stat(image, &s) == 0) all = (long long)s.st_size; }
+#endif
+    int fs; long kb = card_info(dir, &fs);
+    if (kb >= 0 && kb < all / 1024) { printf("  Not enough room for a copy in %s: it needs %lld MB, %ld MB are free.\n", dir, all >> 20, kb / 1024); return 0; }
+    FILE *i = fopen(image, "rb"), *o = i ? fopen(to, "wb") : NULL;
+    if (!i || !o) { printf("  Cannot write %s: %s\n", to, strerror(errno)); if (i) fclose(i); return 0; }
+    while (ok && (k = fread(b, 1, sizeof b, i)) > 0) { ok = fwrite(b, 1, k, o) == k; done += (long long)k;
+        int pc = all ? (int)(done * 100 / all) : 0; if (pc != shown) { printf("\r  Copying the image to %s: %d%%", to, shown = pc); fflush(stdout); } }
+    if (ferror(i)) ok = 0;
+    fclose(i); if (fclose(o)) ok = 0;
+    printf("\n"); if (!ok) { printf("  The copy failed.\n"); remove(to); }
+    return ok;
+}
+/* the partition to use: the one asked for, the only one that can be used, or the player's choice; 0 = none */
+static int choose_partition(const char *image, int want, const char *bak)
+{
+    fi_part_t p[FI_MAXPART]; char why[96], a[PATHMAX]; int n = fi_scan(image, p, FI_MAXPART, why, sizeof why), usable = 0, one = -1;
+    if (n < 0) { printf("  %s cannot be used: %s.\n", image, why); return 0; }
+    printf("\n%s\n", image);
+    for (int i = 0; i < n; i++) {
+        printf("  partition %d  %-3s %6ld MB", p[i].num, p[i].type, p[i].total_kb / 1024);
+        if (p[i].why[0]) printf("  not usable: %s\n", p[i].why); else { printf("  %ld MB free%s%s\n", p[i].free_kb / 1024, p[i].label[0] ? "  " : "", p[i].label); usable++; one = i; } }
+    if (!usable) { printf("  None of them can be used.\n"); return 0; }
+    if (want) { one = -1; for (int i = 0; i < n; i++) if (p[i].num == want && !p[i].why[0]) one = i; if (one < 0) { printf("  Partition %d cannot be used.\n", want); return 0; } }
+    else if (g_yes && usable > 1) { printf("  Say which with --partition.\n"); return 0; }
+    else if (usable > 1) for (one = -1; one < 0;) { ask("Which partition? Number (Enter: another card or image): ", a, sizeof a); if (!a[0]) return 0;
+        for (int i = 0; i < n; i++) if (p[i].num == atoi(a) && !p[i].why[0]) one = i; }
+    if (!g_yes) {
+        printf("\nThe games go into this image itself. Nothing else in it is changed, but if it holds\nanything you would miss, let me copy it to this PC first. Close any emulator that uses it.\n");
+        snprintf(a, sizeof a, "Copy the image to %s first? [Y/n] ", bak);
+        if (yes(a)) { if (!backup(image, bak)) { ask("Go on without a copy? Type yes: ", a, sizeof a); if (!same_name(a, "yes")) return 0; } } }
+    else if (bak != g_pkg && !backup(image, bak)) return 0;
+    g_to.part = p[one]; g_to.img = 1; snprintf(g_to.path, PATHMAX, "%s", image);
+    if (!fi_open(&g_to.vol, image, &p[one])) { printf("  %s cannot be opened for writing (is it in use, or write-protected?)\n", image); g_to.img = 0; return 0; }
+    return 1;
 }
 
 /* ---- main --------------------------------------------------------------------------------------- */
@@ -404,7 +500,7 @@ static int finish(int rc)                        /* a double-clicked window clos
 
 int main(int argc, char **argv)
 {
-    char from[NGAMES][PATHMAX] = { "", "", "" }, to[PATHMAX] = "", a[PATHMAX]; int mach = -1, only = -1;
+    char from[NGAMES][PATHMAX] = { "", "", "" }, to[PATHMAX] = "", a[PATHMAX]; int mach = -1, only = -1, part = 0; const char *bak = NULL;
     find_self(argv[0]);
 #ifdef _WIN32
     SetConsoleOutputCP(GetACP());               /* names print as they are */
@@ -421,6 +517,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--from"))     f = v;
         else if (!strcmp(argv[i], "--to"))       snprintf(to, sizeof to, "%s", v);
         else if (!strcmp(argv[i], "--programs")) snprintf(g_pkg, sizeof g_pkg, "%s", v);
+        else if (!strcmp(argv[i], "--partition")) part = atoi(v);
+        else if (!strcmp(argv[i], "--backup"))   bak = v;
         else goto usage;
         if (!*v) goto usage;
         i++; }
@@ -455,26 +553,35 @@ int main(int argc, char **argv)
         while (mach < 0) { ask("Number: ", a, sizeof a); int v = atoi(a); if (v >= 1 && v <= NMACH) mach = v - 1; } }
     for (int g = 0; g < NGAMES; g++) if (from[g][0] && !has_programs(g, mach)) { printf("The Atari program for %s is not in %s. Unpack the whole zip first.\n", GAME[g].name, g_pkg); return finish(1); }
 
-    /* 3. the card */
-    if (!to[0]) {
-        static char card[16][PATHMAX]; int nc = list_cards(card, 16);
+    /* 3. the card, or an image */
+    static char card[32][PATHMAX]; int nc = 0, nt = 0;
+    if (!bak) bak = g_pkg;
+    if (to[0] && is_file(to)) { if (!choose_partition(to, part, bak)) return finish(1); }
+    else if (!to[0]) {
         if (g_yes) goto usage;
+        nt = nc = list_cards(card, 16);
+        for (int i = 0; i < nc; i++) nt = list_images(card[i], card, nt, 32);
+again:
+        to[0] = 0;
         printf("\nWhere to? Each game gets a folder of its own there.\n");
         for (int i = 0; i < nc; i++) { int fs; long kb = card_info(card[i], &fs); printf("  %d  %s%s  (%s, %ld MB free)\n", i + 1, card[i], card_label(card[i]), fs_name(fs), kb / 1024); }
+        for (int i = nc; i < nt; i++) printf("  %d  %s  (hard disk image)\n", i + 1, card[i]);
         while (!to[0]) {
-            ask(nc ? "Number, or a folder: " : "No card found. The card's drive or folder: ", a, sizeof a);
+            ask(nt ? "Number, or a folder or a disk image: " : "No card found. A drive, a folder or a hard disk image: ", a, sizeof a);
             char *end; long v = strtol(a, &end, 10);
-            if (a[0] && !*end && v >= 1 && v <= nc) strcpy(to, card[v - 1]); else if (a[0] && is_dir(a)) strcpy(to, a); else if (a[0]) printf("  There is no folder %s\n", a); } }
-    if (!is_dir(to)) { printf("There is no folder %s\n", to); return finish(1); }
-    int fs; card_info(to, &fs);
+            if (a[0] && !*end && v >= 1 && v <= nt) strcpy(to, card[v - 1]); else if (a[0] && (is_dir(a) || is_file(a))) strcpy(to, a); else if (a[0]) printf("  There is no folder or image %s\n", a); }
+        if (is_file(to) && !choose_partition(to, 0, bak)) goto again; }
+    if (!g_to.img && !is_dir(to)) { printf("There is no folder or image %s\n", to); return finish(1); }
+    int fs = FS_UNKNOWN; if (!g_to.img) { snprintf(g_to.path, PATHMAX, "%s", to); card_info(to, &fs); }
     if (fs == FS_FAT32 || fs == FS_EXFAT) {
         printf("\nThis card is %s. TOS itself reads only FAT16 partitions: %s\n", fs_name(fs),
-               fs == FS_FAT32 ? "with a FAT32 card\nthe Atari needs MagiC or MiNT. (Copying the folders on from here to a FAT16\npartition or into a disk image is fine.)"
-                              : "the Atari cannot\nread this card. (Copying the folders on from here to a FAT16 partition or into\na disk image is fine.)");
+               fs == FS_FAT32 ? "with a FAT32 card\nthe Atari needs MagiC or MiNT. (For a hard disk image on the card, choose the\nimage instead.)"
+                              : "the Atari cannot\nread this card. (For a hard disk image on the card, choose the image instead.)");
         if (!yes("Go on? [Y/n] ")) return finish(1); }
 
     int bad = 0;
-    for (int g = 0; g < NGAMES; g++) if (from[g][0] && !install(g, from[g], to, mach)) bad++;
+    for (int g = 0; g < NGAMES; g++) if (from[g][0] && !install(g, from[g], mach)) bad++;
+    if (g_to.img) fi_close(&g_to.vol);
 #ifndef _WIN32
     sync();
 #endif
@@ -483,6 +590,7 @@ int main(int argc, char **argv)
     return finish(bad ? 1 : 0);
 usage:
     printf("usage: u6e-install [--game u6|se|md] [--from DIR] [--to DIR] [--machine st|tt|card|all] [--programs DIR] [--yes]\n"
+           "       --to can be a hard disk image: [--partition N] [--backup DIR]\n"
            "With --yes, --to and --machine must be given; nothing is asked.\n");
     return 2;
 }
