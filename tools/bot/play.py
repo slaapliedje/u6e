@@ -158,8 +158,10 @@ class Player:
         return None
 
     def approach(self, aid, r=3, tries=6):
-        """walk until actor aid stands within r tiles (they may walk away meanwhile); returns its offset"""
-        for _ in range(tries):
+        """walk until actor aid stands within r tiles (they may walk away meanwhile); returns its offset. A try counts
+        when the walk went nowhere, or by the time they are near (12 tiles): on a long way each fight or fetch ends a
+        walk, and six of them used the tries up in sight of SE's Inara (2026-12-22 and -23)"""
+        for _ in range(tries * 6):
             a = self.actor(aid)
             if not a: return None
             x, y = self.nav.pos(); d = (a['x'] - x, a['y'] - y)
@@ -177,6 +179,8 @@ class Player:
                         for ddx in (-1, 0, 1) for ddy in (-1, 0, 1) if ddx or ddy}
                 self.log('  approach %d: %s; %d tiles reachable; around us (open, moving) %s; they at %s' % (aid, e, len(seen), ring, (a['x'], a['y'])))
                 return None
+            if self.nav.pos() == (x, y) or max(abs(d[0]), abs(d[1])) <= 12: tries -= 1
+            if tries <= 0: break
         a = self.actor(aid)
         x, y = self.nav.pos()
         hs = [(h['id'], h['x'], h['y'], h['hp'], self.g.state['k'] - getattr(self, 'unhurt', {}).get(h['id'], -999), self.approach_path(h) is not None)
