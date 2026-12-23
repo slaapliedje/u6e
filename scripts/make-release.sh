@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Build the player's release zip: the programs and CONVERT.TOS, no game data. The player copies their
 # DOS files next to them and the game converts them at first start (docs/design/first_boot_convert.md).
+# The PC installer (docs/design/pc_installer.md) goes at the top: U6E-INSTALL.EXE for Windows, u6e-install-linux for Linux.
 # With RELEASE_AMIGA=1 each game folder also holds the Amiga's program (U6E) and converter (CONVERT), with
 # Workbench icons made by tools/amiga/mkicon.py, and each folder has a drawer icon (docs/design/amiga_port.md,
 # step 6); the README keeps its "#A " lines (the Amiga's) instead of its "#N " lines.
@@ -31,6 +32,8 @@ for g in u6:ULTIMA6 se:SAVAGE md:MARTIAN; do
     python3 tools/amiga/mkicon.py convert "$D/CONVERT.info"
     python3 tools/amiga/mkicon.py drawer "$OUT/${g#*:}.info"
 done
+cp "$PRG_BUILD/u6e-install.exe" "$OUT/U6E-INSTALL.EXE"
+cp "$PRG_BUILD/u6e-install" "$OUT/u6e-install-linux"; chmod 755 "$OUT/u6e-install-linux"
 sed 's/$/\r/' LICENSE > "$OUT/LICENSE.TXT"
 if [ "$AMIGA" = 1 ]; then keep=A drop=N; else keep=N drop=A; fi
 sed -e "/^#$drop\( \|\$\)/d" -e "s/^#$keep //" -e "s/^#$keep\$//" -e "s/@VER@/$VER/" -e 's/$/\r/' \
@@ -38,7 +41,7 @@ sed -e "/^#$drop\( \|\$\)/d" -e "s/^#$keep //" -e "s/^#$keep\$//" -e "s/@VER@/$V
 
 # only what is listed here may go out: the zip is public, the player's data is not
 for f in "$OUT"/* "$OUT"/*/*; do
-    case "${f#"$OUT"/}" in ULTIMA6|SAVAGE|MARTIAN|ULTIMA6.info|SAVAGE.info|MARTIAN.info|LICENSE.TXT|README.TXT) ;;
+    case "${f#"$OUT"/}" in ULTIMA6|SAVAGE|MARTIAN|ULTIMA6.info|SAVAGE.info|MARTIAN.info|LICENSE.TXT|README.TXT|U6E-INSTALL.EXE|u6e-install-linux) ;;
     ULTIMA6/*|SAVAGE/*|MARTIAN/*) case "${f##*/}" in GAME.PRG|GAMEST.PRG|GAMEVC.PRG|CONVERT.TOS) ;;
         U6E|U6E.info|CONVERT|CONVERT.info) [ "$AMIGA" = 1 ] || { echo "Amiga file in an Atari release: $f" >&2; exit 1; } ;;
         *) echo "unexpected file in release: $f" >&2; exit 1 ;; esac ;;

@@ -971,6 +971,7 @@ PCI_TOOLS := mksave nuviesave mkworld
 comma := ,
 PCI_CFLAGS := -std=gnu11 -O2 -Wall $(WSTYLE) -Wno-unused-result -DU6E_CV_REAL -Iplatform -Idataformats -Itools -Iengine
 MINGW_CC ?= i686-w64-mingw32-gcc
+PCI_LDFLAGS ?=                          # (the release: -static -s, so it needs no particular glibc)
 # $(call PCI_BUILD,compiler,output,object folder,link flags)
 define PCI_BUILD
 	@mkdir -p $(BUILD)/$(3)
@@ -979,9 +980,11 @@ define PCI_BUILD
 endef
 PCI_DEPS := $(PCI_SRC) $(foreach t,$(PCI_TOOLS),tools/$(t).c) tools/cvhook.h
 $(BUILD)/u6e-install: $(PCI_DEPS)
-	$(call PCI_BUILD,$(HOSTCC),$@,obj_pci,)
-$(BUILD)/u6e-install.exe: $(PCI_DEPS)
-	$(call PCI_BUILD,$(MINGW_CC) -D__USE_MINGW_ANSI_STDIO=1,$@,obj_pciw,-static -s -Wl$(comma)--stack$(comma)8388608)
+	$(call PCI_BUILD,$(HOSTCC),$@,obj_pci,$(PCI_LDFLAGS))
+$(BUILD)/u6e-install.exe: $(PCI_DEPS) installer/pcinstall.rc installer/pcinstall.manifest
+	@mkdir -p $(BUILD)/obj_pciw
+	$(MINGW_CC:gcc=windres) -Iinstaller installer/pcinstall.rc -o $(BUILD)/obj_pciw/pcinstall_rc.o
+	$(call PCI_BUILD,$(MINGW_CC) -D__USE_MINGW_ANSI_STDIO=1,$@,obj_pciw,$(BUILD)/obj_pciw/pcinstall_rc.o -static -s -Wl$(comma)--stack$(comma)8388608)
 pc-installer: $(BUILD)/u6e-install $(BUILD)/u6e-install.exe
 .PHONY: pc-installer
 
@@ -1590,6 +1593,7 @@ release:
 	$(MAKE) BUILD=$(BUILD)/rel/u6 U6E_RELEASE=1 U6E_GAME=U6 game game-st game-vcard $(RELEASE_AMIGA_T)
 	$(MAKE) BUILD=$(BUILD)/rel/se U6E_RELEASE=1 U6E_GAME=SE game game-st game-vcard $(RELEASE_AMIGA_T)
 	$(MAKE) BUILD=$(BUILD)/rel/md U6E_RELEASE=1 U6E_GAME=MD game game-st game-vcard $(RELEASE_AMIGA_T)
+	$(MAKE) BUILD=$(BUILD)/rel PCI_LDFLAGS='-static -s' pc-installer
 	RELEASE_AMIGA=$(RELEASE_AMIGA) PRG_BUILD=$(BUILD)/rel BUILD=$(BUILD) scripts/make-release.sh $(RELEASE_VERSION)
 
 # The bot's program (tools/bot: smoke.sh, se.py), $(BUILD)/bot/gamef.prg: the release Falcon build plus the

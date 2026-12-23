@@ -7,8 +7,8 @@ needs onto a mounted card, so nobody has to pick files by hand or wait for the c
 > - Derived from : tools/convert.c and platform/firstrun.h (the same steps and the same lists of files a
 >   conversion cannot do without); a log of every file the converter and the games open (2026-12-22).
 > - References   : first_boot_convert.md, distribution.md (the floppy sets' `INSTALL.TOS`).
-> - Confidence   : built and tested on Linux, and on Windows through Wine only (section 4). Not yet tried on a
->   real Windows PC, on a Mac, or with a real card in a real Atari.
+> - Confidence   : built and tested on Linux and on Windows 11 in a virtual machine (section 4). Not yet tried on
+>   a Mac, or with a real card in a real Atari.
 > - Last updated : 2026-12-22
 
 Source: [`installer/pcinstall.c`](../../installer/pcinstall.c). `make pc-installer` builds
@@ -26,7 +26,8 @@ Source: [`installer/pcinstall.c`](../../installer/pcinstall.c). `make pc-install
    the result into `ULTIMA6`, `SAVAGE` or `MARTIAN` on the card. Every copy is read back and compared, and
    gets its name only then; `U6.PAK` comes last, since the game starts by it.
 
-The programs are not inside it: it takes them from the release zip's folders beside it.
+It is in the release zip (`make release`): `U6E-INSTALL.EXE` and `u6e-install-linux` (static). The Atari programs are
+not inside it: it takes them from the zip's folders beside it.
 
 It never writes to the DOS folder, and on the card it writes only the files below, so saves
 (`SAVED.*`, `SAVES.DAT`) and settings survive a reinstall.
@@ -53,7 +54,14 @@ call `exit()` on an error. If one fails, its `CONVERT.LOG` is left beside the in
 
 - The packs are byte-identical to those CONVERT.TOS makes on an emulated 4 MB TT, for all three games.
   `SAVE.000` differs in one byte, the minute it was made.
-- The Windows program under Wine writes the same 36 files as the Linux one.
+- Windows 11 Pro 25H2 (a virtual machine, Defender and SmartScreen on), as a player gets it: the zip marked as
+  downloaded, unpacked with Explorer, double-clicked. SmartScreen's warning comes up and "More info", "Run
+  anyway" goes past it. It found the games in `C:\GOG Games`, took a folder with accents in its name, listed the
+  removable drives with their names and formats, warned about FAT32, and filled a FAT16 stick with the same
+  files as the Linux one makes. Found there and fixed: Windows asked for an administrator because of "install"
+  in the name (the manifest now says `asInvoker`), and typed accents came in the console's own code page.
+- The Windows program under Wine writes the same files as the Linux one, also from the release zip with the
+  questions answered through a pipe.
 - On a FAT16 and a FAT32 card image mounted by the desktop: both listed and told apart.
 - Reinstalling over saves, DOS files with small letters, a missing file, a damaged file, installing into the
   DOS folder itself, a full card (the old install stays usable).

@@ -178,6 +178,15 @@ static long card_info(const char *dir, int *fs)
 }
 static const char *fs_name(int fs) { return fs == FS_FAT16 ? "FAT16" : fs == FS_FAT32 ? "FAT32" : fs == FS_EXFAT ? "exFAT" : fs == FS_OTHER ? "not FAT" : "?"; }
 
+/* a card's name, to tell it by: Windows lists only drive letters (elsewhere the name is in the folder's) */
+static const char *card_label(const char *dir)
+{
+#ifdef _WIN32
+    static char l[80]; l[0] = ' '; l[1] = 0;
+    if (GetVolumeInformationA(dir, l + 1, sizeof l - 1, NULL, NULL, NULL, NULL, 0) && l[1]) return l;
+#endif
+    (void)dir; return "";
+}
 /* mounted cards to offer: Windows' removable drives, what Linux and macOS mount for the user */
 static int list_cards(char out[][PATHMAX], int cap)
 {
@@ -261,6 +270,15 @@ static void search_usual(char found[NGAMES][PATHMAX])   /* where GOG, Galaxy and
 static void ask(const char *what, char *out, int cap)
 {
     printf("%s", what); fflush(stdout);
+#ifdef _WIN32
+    /* typed at a console: as Unicode, then into the code page the file calls use (fgets gives the console's own
+     * older one, and a folder with an accent in its name is not found) */
+    HANDLE in = GetStdHandle(STD_INPUT_HANDLE); DWORD mode, n = 0; WCHAR w[1024];
+    if (GetConsoleMode(in, &mode)) {
+        if (!ReadConsoleW(in, w, 1023, &n, NULL) || !n) { printf("\n"); exit(1); }
+        out[WideCharToMultiByte(CP_ACP, 0, w, (int)n, out, cap - 1, NULL, NULL)] = 0;
+    } else
+#endif
     if (!fgets(out, cap, stdin)) { printf("\n"); exit(1); }
     char *s = out, *e = out + strlen(out);
     while (e > s && isspace((unsigned char)e[-1])) *--e = 0;
@@ -388,6 +406,9 @@ int main(int argc, char **argv)
 {
     char from[NGAMES][PATHMAX] = { "", "", "" }, to[PATHMAX] = "", a[PATHMAX]; int mach = -1, only = -1;
     find_self(argv[0]);
+#ifdef _WIN32
+    SetConsoleOutputCP(GetACP());               /* names print as they are */
+#endif
     if (argc == 4 && !strcmp(argv[1], "--convert")) {
         for (int g = 0; g < NGAMES; g++) if (!strcmp(argv[3], GAME[g].key)) return convert_here(argv[2], g);
         return 3; }
@@ -439,7 +460,7 @@ int main(int argc, char **argv)
         static char card[16][PATHMAX]; int nc = list_cards(card, 16);
         if (g_yes) goto usage;
         printf("\nWhere to? Each game gets a folder of its own there.\n");
-        for (int i = 0; i < nc; i++) { int fs; long kb = card_info(card[i], &fs); printf("  %d  %s  (%s, %ld MB free)\n", i + 1, card[i], fs_name(fs), kb / 1024); }
+        for (int i = 0; i < nc; i++) { int fs; long kb = card_info(card[i], &fs); printf("  %d  %s%s  (%s, %ld MB free)\n", i + 1, card[i], card_label(card[i]), fs_name(fs), kb / 1024); }
         while (!to[0]) {
             ask(nc ? "Number, or a folder: " : "No card found. The card's drive or folder: ", a, sizeof a);
             char *end; long v = strtol(a, &end, 10);
