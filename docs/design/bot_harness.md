@@ -98,12 +98,19 @@ build (`U6E_BOT`) turns TOS's key repeat off, conterm ($484) bit 1, with the key
 (platinput.c; players keep the repeat), and each key is held 3 ms, `BOT_KEYHOLD`. The Amiga ones, `a1200`, `ecs`, `a500`,
 `rtg`: the drive folder holds the Amiga bot build as `U6E`
 (`make BUILD=build/bot-amiga U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=U6 game-amiga`, with
-`AMIGA_CPU=-m68000` for an A500) and the same data. The game runs in Amiberry on its own hidden X
+`AMIGA_CPU=-m68000` for an A500, or `make bot-prg-amiga` and `bot-prg-amiga-68k`) and the same data. The game runs in Amiberry on its own hidden X
 display (`tools/amiga/run.sh start` / `stop`, `$BOT_AMIGA_DISPLAY`, default `:158`); BOT.REQ holds
 `c`, so the reports go to CONSOLE.TXT, which the bot reads as it grows; keys go in by xdotool
 (`BOT_XDO_LOG=FILE` logs each call). Amiberry has no fast-forward: on the A1200, U6's castle
 segment took 24 minutes (2026-12-19, 0 issues, the same end state as the ST's), 13 of them two
 pass dumps of the surface at 6.5 minutes each, which is why F4's wait is 20 minutes there.
+
+A plain 68000 Amiga (`BOT_MACHINE=a500`, programs from `make bot-prg-amiga-68k`) runs best with
+`AMIGA_CPU_SPEED=max`: run.sh then turns cycle-exactness off and `cpu_compatible` on. That CPU is about 130 times an
+A500's and still faults on a word read at an odd address, as the 7 MHz one does (tried with a small
+program, 2026-12-23; the 68020 machines read it without complaint). So the run finds alignment bugs
+that the A1200 hides. Ultima VI's castle and bridge took 2 minutes there on 2026-12-23: 0 issues, the log and
+every conversation the same as the baseline's.
 
 Martian Dreams was won on the A1200 on 2026-12-22 (`BOT_MACHINE=a1200 AMIGA_CPU_SPEED=max
 BOT_AMIGA_DISPLAY=:159 BOT_MD_HD=... python3 tools/bot/md.py OUT ...`), chapter by chapter from a new

@@ -32,7 +32,7 @@ def prepare(hd, tough, start=None):
     os.makedirs(hd)
     b = os.path.join(ROOT, 'build')
     prg = ('bot-md-st/gamest.prg', 'GAMEST.PRG') if MACHINE == 'st' else ('bot-md/gamef.prg', 'GAMEF.PRG')   # make bot-prg (bot-prg-st)
-    if MACHINE in AMIGA: prg = ('bot-md-amiga/amiga/U6E', 'U6E')                                   # make bot-prg-amiga
+    if MACHINE in AMIGA: prg = ('bot-md-%s/amiga/U6E' % ('a68k' if MACHINE == 'a500' else 'amiga'), 'U6E')   # make bot-prg-amiga (-68k)
     for src, dst in (('MD.PAK', 'U6.PAK'), ('SAVE.MD', 'SAVE.000'), prg) + ((('NEWDESK.INF', 'NEWDESK.INF'),) if MACHINE not in AMIGA else ()):
         shutil.copyfile(os.path.join(b, src), os.path.join(hd, dst))
     if MACHINE in AMIGA: os.chmod(os.path.join(hd, 'U6E'), 0o755)        # (a host folder mounted on an Amiga: the x bit is its 'e')

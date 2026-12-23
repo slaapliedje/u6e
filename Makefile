@@ -1605,7 +1605,7 @@ release:
 # three files the bot stages (BOT.REQ, MAGIC.REQ, BOTTOUGH.TXT). The bot plays what a player runs, in a
 # player's memory: the dev build's test scenarios (~280 KB) had left a 4 MB Falcon 16 KB in play
 # (memory_streaming.md, 2026-12-08).
-.PHONY: bot-prg bot-prg-st bot-prg-amiga
+.PHONY: bot-prg bot-prg-st bot-prg-amiga bot-prg-amiga-68k
 # Like the player's, one program per game: $(BUILD)/bot/gamef.prg plays U6, $(BUILD)/bot-se/gamef.prg SE,
 # $(BUILD)/bot-md/gamef.prg MD.
 bot-prg:
@@ -1626,6 +1626,12 @@ bot-prg-amiga:
 	$(MAKE) BUILD=$(BUILD)/bot-amiga U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=U6 game-amiga
 	$(MAKE) BUILD=$(BUILD)/bot-se-amiga U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=SE game-amiga
 	$(MAKE) BUILD=$(BUILD)/bot-md-amiga U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=MD game-amiga
+# the same for a plain 68000 Amiga (BOT_MACHINE=a500), in folders of their own
+bot-prg-amiga-68k:
+	rm -f $(BUILD)/bot-a68k/amiga/U6E $(BUILD)/bot-se-a68k/amiga/U6E $(BUILD)/bot-md-a68k/amiga/U6E
+	$(MAKE) BUILD=$(BUILD)/bot-a68k AMIGA_CPU=-m68000 U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=U6 game-amiga
+	$(MAKE) BUILD=$(BUILD)/bot-se-a68k AMIGA_CPU=-m68000 U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=SE game-amiga
+	$(MAKE) BUILD=$(BUILD)/bot-md-a68k AMIGA_CPU=-m68000 U6E_RELEASE=1 U6E_BOT=1 U6E_GAME=MD game-amiga
 
 clean:
 	rm -rf $(BUILD)
