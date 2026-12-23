@@ -112,6 +112,18 @@ program, 2026-12-23; the 68020 machines read it without complaint). So the run f
 that the A1200 hides. Ultima VI's castle and bridge took 2 minutes there on 2026-12-23: 0 issues, the log and
 every conversation the same as the baseline's.
 
+Savage Empire and Martian Dreams are being played there from new games (from 2026-12-23). Found in the game: poison
+wounded in silence (se_combat.md §3c). Found in the bot, most of it also behind the A1200's trouble:
+- approach() gave up after six walks, whatever ended them (SE's Inara, MD's Jean). A try counts only when stuck.
+- retried() saved again before each try, so a bad start replaced a good one, and the Avatar's death was not a lost
+  try until the step was over. One save now, and the death ends the try.
+- MD's Olympus mine: a fight at foes behind rock emptied the rifle; the tent is refused there, and the retreat led round
+  the mine into worse. Now: rounds kept, the ammonoids' cave left alone, a badly hurt party climbs out to sleep, the
+  Avatar goes to Jean and the radium alone with a torch (the rockworms strike whoever follows him) once no foe is near
+  those who wait, and the way out is a run, with only one or two pursuers turned on.
+- SE's Sharptooth fills four rows, two of them above him when he faces north: the way beside him is planned round that,
+  or the spear of Shamap is thrown (it reaches 5). He can wake at once (1 turn in 21): then the save again.
+
 Martian Dreams was won on the A1200 on 2026-12-22 (`BOT_MACHINE=a1200 AMIGA_CPU_SPEED=max
 BOT_AMIGA_DISPLAY=:159 BOT_MD_HD=... python3 tools/bot/md.py OUT ...`), chapter by chapter from a new
 game, with one exception: the Hellas machine chapter failed about 16 times and was taken from the ST

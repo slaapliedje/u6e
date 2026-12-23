@@ -429,6 +429,8 @@ def gather(p, r=3, turns=12):
         x, y = p.nav.pos(); ids = {m['id'] for m in p.g.state['party']} - {1}
         far = [a['id'] for a in p.g.actors() if a['id'] in ids and max(abs(a['x'] - x), abs(a['y'] - y)) > r]
         if not far: return True
+        if getattr(p, 'in_mine', False) and any(a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 2
+                                                for a in p.g.actors()): break   # (MD's mine: no standing still with a worm beside him)
         p.key('space', 'wait for %s' % far)
     p.log('  gather: still out of reach %s' % far); return False
 
@@ -657,11 +659,17 @@ def wait_turns(p, n):
 
 def retried(p, name, fn, tries=4, expect=()):
     """run fn again from a save (checkpoint name) while a member dies on the way, as a player would reload. Issues
-    of a try that is retried are only logged"""
+    of a try that is retried are only logged. One save for every try: saved again before each, a try that began beside
+    foes left the next ones a worse start. And the Avatar's death ends the try at once: he wakes in Intanya's hut, and
+    the others were fetched to him from across the valley for twenty minutes (Disquiqui, 2026-12-23)"""
     ids = {m['id'] for m in p.g.state['party']}
     for t in range(tries):
-        checkpoint(p, p.g.hd, p.g.out, name)
-        held = []; real = p.issue; p.issue = lambda kind, detail, shot=True: held.append((kind, detail))
+        if not t: checkpoint(p, p.g.hd, p.g.out, name)
+        held = []; real = p.issue
+        def hold(kind, detail, shot=True, t=t, held=held):
+            held.append((kind, detail))
+            if kind == 'death' and t < tries - 1: raise Danger('the Avatar died')
+        p.issue = hold
         danger = None
         try: fn()
         except Danger as e:                                                # a member near death with no heal: the walk gives up; a reload
@@ -678,7 +686,7 @@ def retried(p, name, fn, tries=4, expect=()):
         if (not lost and not danger) or t == tries - 1: break
         p.log('  %s try %d lost %s (%s): back to the save' % (name, t + 1, sorted(lost) or 'none (in danger)', '; '.join(d for _, d in held)[-200:]))
         restore(p, name)
-        wait_turns(p, 5 * (t + 1))     # the save replays the same dice: a few turns' wait so the next try differs
+        if not p.g.state['foes']: wait_turns(p, 5 * (t + 1))   # the save replays the same dice: a few turns' wait so the next try differs
     for kind, detail in held: p.issue(kind, detail)
     if lost: p.issue('party', '%s: the last try lost %s' % (name, sorted(lost)))
 
@@ -1396,6 +1404,7 @@ def seg_disquiqui(p, kw):
             swap_weapon(p, SHAMAP_SPEAR)                                 # only now: its one blow is spent on whatever it lands on (a lesser foe on the way dies of it)
             peace(p); st = p.key('1', 'solo'); p.solo = True; p.nav.refresh(); p.log('  solo: %r' % st['msg'][-40:])
             if not p.g.state['combat']: p.key('b', 'combat on')
+            stuck = 0
             for _ in range(250):                                         # the spear of Shamap becomes a plain spear when its blow lands
                                                                          # (250 keys: from the wrong side of the rocks west of it the way
                                                                          # round is 83 steps, and an awake one moves: the ST run, 2026-12-19)
@@ -1406,19 +1415,36 @@ def seg_disquiqui(p, kw):
                 if max(abs(a['x'] - x), abs(a['y'] - y)) <= 1:              # a blow finds it at its own tile (its other cells are only drawn)
                     p.key('a', 'attack'); st = p.aim_fire(a['x'] - x, a['y'] - y, 'Sharptooth')
                     a = p.actor(SHARPTOOTH); p.log('  blow: %r; Sharptooth %s' % (st['msg'][-60:], a and {k: a.get(k) for k in ('x', 'y', 'hp', 'sl', 'on')}))
+                elif stuck >= 3 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 5:   # no way beside it: thrown (it reaches 5, se_combat.md
+                    stuck = 0; p.key('a', 'attack'); st = p.aim_fire(a['x'] - x, a['y'] - y, 'the spear thrown'); p.idle()   # §2); a miss
+                    a = p.actor(SHARPTOOTH); p.log('  thrown from %s: %r; Sharptooth %s' % ((x, y), st['msg'][-60:], a and {k: a.get(k) for k in ('x', 'y', 'sl')}))
+                    lie = [o for o in p.g.objects()[0] if o['obj'] == SHAMAP_SPEAR]   # lies where it ended (§3b): fetched
+                    if lie and not shamap():
+                        get_at(p, lie[0]['x'], lie[0]['y'], SHAMAP_SPEAR, tries=3); p.idle()
+                        if count(p, SHAMAP_SPEAR): swap_weapon(p, SHAMAP_SPEAR)
                 else:
-                    body = {(a['x'] + dx, a['y'] + dy) for dx in (-1, 0) for dy in (-1, 0, 1, 2)}   # it fills (x-1,y-1)..(x,y+2): no way through
+                    # it fills two columns and four rows: (x-1,y-2)..(x,y+1) facing north, one lower facing south: no way through
+                    body = {(a['x'] + dx, a['y'] + dy) for dx in (-1, 0) for dy in (-2, -1, 0, 1, 2)}   # (2026-12-23: walked against its
                     keep = p.nav.temp; p.nav.temp = {**keep, **{t: 1 for t in body}}
                     try: path = p.nav.route(x, y, {(a['x'] + dx, a['y'] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)} - body, limit=20000)
                     finally: p.nav.temp = keep
                     if not path and not getattr(p, '_st_noway', 0):
                         p._st_noway = 1; p.log('  no way to Sharptooth\'s side from %s: it at (%d,%d) %s' % ((x, y), a['x'], a['y'], {k: a.get(k) for k in ('sl', 'on', 'wt')}))
-                    st = p.key(VDIR[(path[0][0] - x, path[0][1] - y)] if path else 'space', 'close in')
+                    st = p.key(VDIR[(path[0][0] - x, path[0][1] - y)] if path else 'space', 'close in')   # head for 180 turns)
+                    stuck = stuck + 1 if p.nav.pos() == (x, y) else 0
                     if os.environ.get('SE_SHARP_LOG'): p.log('  close in: at %s, it (%d,%d); path %d to %s -> %s' % ((x, y), a['x'], a['y'], len(path or []), path and path[-1], p.nav.pos()))
             if p.g.state['combat']: p.key('b', 'combat off')
             a = p.actor(SHARPTOOTH); p.log('  Sharptooth after the spear: %s; spear of Shamap %d' % (a and {k: a.get(k) for k in ('x', 'y', 'sl', 'on')}, shamap()))
-            if shamap(): p.issue('route', 'the spear of Shamap never landed'); return
+            if shamap(): raise NavError('the spear of Shamap never landed')
+            if not (a and a.get('sl')): raise NavError('struck, and Sharptooth woke at once')   # (a sleeper wakes 1 turn in 21, se_combat.md
+                                                                         # §3i, and the spear is a plain one now: the save again)
             x, y = p.nav.pos()
+            if max(abs(a['x'] - x), abs(a['y'] - y)) > 1:                  # struck by a throw: up to it, round the sleeper as the game has it
+                p.idle(); p.nav.refresh(); sn = getattr(p, 'sneak', False); p.sneak = True
+                try: p.walk(a['x'], a['y'], near=1); p.idle()
+                except NavError as e: p.log('  to the sleeping Sharptooth: %s' % e)
+                finally: p.sneak = sn
+                x, y = p.nav.pos()
             if a and max(abs(a['x'] - x), abs(a['y'] - y)) <= 1:            # the bell on its own tile, from the tile beside it
                 st = p.use_pack(BELL)
                 if st and asks_on(st):
@@ -1460,7 +1486,13 @@ def invoke_heal(p, frac=0.6, tries=8):
         snap = tuple((m['id'], m['hp']) for m in party)
         if getattr(p, 'aphazz_idle', None) == (snap, (x, y)): break     # it did nothing here a moment ago
         if not any(near(m) for m in hurt):
-            gather(p)
+            if p.g.state.get('combat'):                               # in a fight the others chase their foe and do not come: the Avatar
+                w = min(hurt, key=lambda m: m['hp'] / m['max']); a = p.actor(w['id'])   # goes to the worst hurt (2026-12-23: Triolo died of
+                if a and max(abs(a['x'] - x), abs(a['y'] - y)) <= 20:                  # a serpent woman's poison while he was waited for)
+                    try: p.nav.goto(a['x'], a['y'], near=3)
+                    except NavError as e: p.log('  to the hurt %d: %s' % (w['id'], e))
+                    p.idle(); x, y = p.nav.pos()
+            if not any(near(m) for m in hurt): gather(p); x, y = p.nav.pos()
             if not any(near(m) for m in hurt): p.log('  the hurt %s are out of Aphazz\'s reach' % [m['id'] for m in hurt]); break
         pin = rows_of(p, PINDE, inside=0)
         if not pin and rows_of(p, PINDE): take_out(p, PINDE, 'pinde out of the pouch'); pin = rows_of(p, PINDE, inside=0)

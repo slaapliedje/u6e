@@ -159,8 +159,8 @@ class Player:
 
     def approach(self, aid, r=3, tries=6):
         """walk until actor aid stands within r tiles (they may walk away meanwhile); returns its offset. A try counts
-        when the walk went nowhere, or by the time they are near (12 tiles): on a long way each fight or fetch ends a
-        walk, and six of them used the tries up in sight of SE's Inara (2026-12-22 and -23)"""
+        when the walk went nowhere (then a turn passes): each fight or fetch ends a walk, and foes walked past end one
+        at every step; six of them used the tries up in sight of SE's Inara and MD's Jean (2026-12-22 and -23)"""
         for _ in range(tries * 6):
             a = self.actor(aid)
             if not a: return None
@@ -179,8 +179,10 @@ class Player:
                         for ddx in (-1, 0, 1) for ddy in (-1, 0, 1) if ddx or ddy}
                 self.log('  approach %d: %s; %d tiles reachable; around us (open, moving) %s; they at %s' % (aid, e, len(seen), ring, (a['x'], a['y'])))
                 return None
-            if self.nav.pos() == (x, y) or max(abs(d[0]), abs(d[1])) <= 12: tries -= 1
+            if self.nav.pos() != (x, y): continue
+            tries -= 1
             if tries <= 0: break
+            self.key('space', 'wait for a way to %d' % aid)
         a = self.actor(aid)
         x, y = self.nav.pos()
         hs = [(h['id'], h['x'], h['y'], h['hp'], self.g.state['k'] - getattr(self, 'unhurt', {}).get(h['id'], -999), self.approach_path(h) is not None)
@@ -307,6 +309,10 @@ class Player:
         return done
 
     # ---- combat ------------------------------------------------------------------------------
+    def long_way(self, f):
+        """a foe no walk reaches, or only one of over 12 steps ([] = beside it)"""
+        q = self.approach_path(f); return q is None or len(q) > 12
+
     def foes_why(self):
         """(dev) every hostile within 8 tiles: id, x, y, hp, keys since marked unhurt, shunned, path to it"""
         x, y = self.nav.pos(); shun = getattr(self, 'shun', None)
@@ -365,8 +371,9 @@ class Player:
             gone0 = gone
             for a in fs: seen[a['id']] = a['hp']
             ssl = getattr(self, 'stale_shot_limit', None)                 # (MD) foes the party can only shoot at, none on foot (behind
-            if stale >= getattr(self, 'stale_limit', 40) or ssl and stale >= ssl and all(self.approach_path(a) is None for a in fs):   # rock:
-                                                                           # the rounds strike the rock; the A1200's mine, 2026-12-22)
+            if stale >= getattr(self, 'stale_limit', 40) or ssl and stale >= ssl and all(self.long_way(a) for a in fs):   # rock,
+                                                                           # or a long way round it: the rounds strike the rock; the
+                                                                           # Amiga runs' mine, 2026-12-22 and -23)
                 who = ', '.join('%d@%d,%d hp%d' % (a['id'], a['x'], a['y'], a['hp']) for a in fs[:4])
                 if misses >= 20: self.log('  the Avatar missed %d times running (%s): too nimble for him (combat.md §2), moving on' % (misses, who))
                 elif all(a['max'] and a['hp'] * 3 <= a['max'] for a in fs): self.log('  the foes left are badly hurt and keep away (%s): fleeing, moving on' % who)
@@ -376,7 +383,15 @@ class Player:
                     self.unhurt.update({a['id']: self.g.state['k'] for a in fs})
                 else: self.issue('combat', 'no foe hurt in %d turns (%s)' % (stale, who))
                 break
-            f = fs[0]; x, y = self.nav.pos(); dx, dy = f['x'] - x, f['y'] - y
+            f = fs[0]
+            if getattr(self, 'guard_weak', False):                         # (MD) the foe at a failing companion's heels first: Sherman
+                hs = {m['id']: m['hp'] / m['max'] for m in st['party'] if m['id'] != 1 and m['max'] and 0 < m['hp'] < m['max'] * 0.7}   # fought
+                for i in sorted(hs, key=hs.get):                           # five cave worms alone, 130 hit points down to none, the
+                    w = self.actor(i)                                      # others unhurt beside him (2026-12-23)
+                    near = w and [a for a in fs if max(abs(a['x'] - w['x']), abs(a['y'] - w['y'])) <= 2
+                                  and max(abs(a['x'] - st['X']), abs(a['y'] - st['Y'])) <= 5]   # (not chased into a nest)
+                    if near: f = min(near, key=lambda a: a['hp']); break
+            x, y = self.nav.pos(); dx, dy = f['x'] - x, f['y'] - y
             if not getattr(self, 'tough', False) and any(m['max'] and 0 < m['hp'] < m['max'] * 0.4 for m in st['party']) and self.heal_up(0.4, tries=2):   # mend mid-fight (tough: no one is hurt, and heal_up is a stub)
                 turns += 1; continue
             if max(abs(dx), abs(dy)) <= 5 and self.attack_cast(f):          # a spell first while the mana and reagents last

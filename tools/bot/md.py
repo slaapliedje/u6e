@@ -541,6 +541,14 @@ def md_rest(p, frac=0.5, why='hurt', force=False):
     try: return _md_rest(p, frac, why, force)
     finally: p.resting = False
 
+def mine_refused(p):
+    """in the Olympus mine the tent is refused for good (foes shut in the rock count too, within 39 tiles), and a retreat
+    only led a hurt party round it into the cave worms' nest (2026-12-23): someone badly hurt = Danger, and mine_try goes
+    up to sleep on the island; else no rest, and on"""
+    bad = [m['id'] for m in p.g.state['party'] if m['max'] and 0 < m['hp'] < m['max'] * 0.45]
+    if bad and not getattr(p, 'flee', False): raise Danger('the tent refused in the mine, %s badly hurt' % bad)
+    return False
+
 def _md_rest(p, frac, why, force):
     st = p.g.state
     hurt = [m for m in st['party'] if m['max'] and m['hp'] < m['max'] * frac]
@@ -549,6 +557,7 @@ def _md_rest(p, frac, why, force):
     if st['foes']:                                                     # a flight with foes in view loses the trailing members (the
         if getattr(p, 'fighting', False): return False                 # sextellegers, faster than the party: four killed so, 2026-12-14):
         p.fight(); st = p.g.state                                      # mid-fight the fight goes on; outside one they are fought first
+    if st['foes'] and getattr(p, 'in_mine', False): return mine_refused(p)
     if st['foes'] and not retreat(p): return False                     # (every retreat re-arms the eggs it leaves, md_eggs.md §2); those
                                                                        # left (walked past, out of reach) are walked away from
     if not rows_of(p, TENT): p.log('  rest: no tent'); return False
@@ -588,6 +597,7 @@ def _md_rest(p, frac, why, force):
             st = p.key('y', 'sleep anyway'); tail = st['msg'][-60:]
         if 'foes are near' in tail:                                   # within 39 tiles, if not in view
             p.idle()
+            if getattr(p, 'in_mine', False): return mine_refused(p)
             if retreat(p, 60): continue
             return False
         if 'solo mode' in tail:                                       # (a fetch or a fight left one member solo)
@@ -620,7 +630,8 @@ def md_heal(p, frac=0.6, tries=8):
                 x, y = p.nav.pos(); f = min(cf, key=lambda a: max(abs(a['x'] - x), abs(a['y'] - y)))
                 try: p.nav.goto(f['x'], f['y'], near=1, max_steps=16, on_step=lambda s: bool(p.foes()))
                 except NavError as e: p.log('  to the foe on the rear (%d,%d): %s' % (f['x'], f['y'], e))
-            p.fight()
+            for a in cf: p.unhurt.pop(a['id'], None)    # (at the heels: fought, `walked past` before or not; the Avatar stood
+            p.fight()                                   # among three such cave worms till he fell, 2026-12-23)
         if close_foes(p, 2): return 0
     b = next((a for a in p.g.actors() if a['id'] == BLOOD), None); x, y = p.nav.pos()
     if p.g.state['L'] != 0 or not b or max(abs(b['x'] - x), abs(b['y'] - y)) > 120:
@@ -914,8 +925,8 @@ def cooter_way(p):
         if s_[0] == 'k': st = p.key(s_[1], 'step')
         else: p.act('m', s_[1], 'move'); st = p.key(s_[2], 'to')
         p.log('  %s: at %s %r' % ('/'.join(s_), p.nav.pos(), st['msg'][-40:])); p.idle()
-    st = p.key('0', 'party mode'); p.log('  party: %r' % st['msg'][-30:]); p.nav.refresh()
-    ok = not at(86, (91, 207)) and not at(83, (91, 206))
+    rejoin(p, 'the crate and chest moved')                          # (2026-12-23: refused, the others being too far back, and the way out
+    ok = not at(86, (91, 207)) and not at(83, (91, 206))             # of the mine takes a whole party only)
     if not ok: p.issue('route', "cooter: the crate and chest still fill the way")
     return ok
 
@@ -1388,7 +1399,7 @@ def surface(p, up=PLANT_UP):
     if not ok: p.issue('route', 'power: not up out of the plant at %s' % (up,))
     return ok
 
-def pile_to_furnace(p, tries=8):
+def pile_to_furnace(p, tries=24):                                      # (8 ran out two hops short with the fourth pile, 13 tiles off, 2026-12-23)
     """a pile of coal shovelled into a furnace (rule 16, md_use.md §3ab): U)se's targets must be beside the shoveller
     (md_use.md §2a), so the pile is first moved up beside a furnace, a hop at a time (rule 12: the pile to a free tile
     beside the shoveller, up to two tiles on); True when the furnace took it"""
@@ -1571,7 +1582,7 @@ def towers(p):
 
 LEAD_BOX, TONGS, PANEL, RADIUM, HEADGEAR, POWER_UNIT, CABINET, DREAM_SEAT, LEVER = 139, 136, 458, 448, 296, 290, 457, 289, 196
 EDISON, LEGRANDE, JEAN, SPECTOR = 57, 59, 60, 2
-MINE_RIFLE = 120                                    # rifle rounds into the mine: its cave worms and rockworms took 94 in some
+MINE_RIFLE = 80                                     # rifle rounds into the mine: its cave worms and rockworms took 94 in some
                                                     # 200 turns on the A1200 (2026-12-22); below it, Olympus' houses and the east cache
 COLONY_STAIRS, TUNNEL_EAST = (691, 460), (155, 65)  # the canal service tunnel: the colony's stairs (to (154,64) L4) and its
 TUNNEL_WEST, ISLAND_STAIRS = (116, 65), (670, 462)  # east stairs back up; its west stairs up onto Olympus Mons' island
@@ -1654,6 +1665,40 @@ def hm_tunnel_panel(p):
     if not count(p, PANEL): p.issue('item', 'hellas: no panel from the tunnel'); return False
     hm_ck(p, 'hm_panel'); return True
 
+AMMO_NEST = (120, 143, 152, 159)                        # the ammonoids' cave north of the mine's tunnel (y 162-164): those inside are left be,
+                                                        # those that come out fought (the party went in after them and Dibbs died, 2026-12-23)
+JEAN_PARK = (131, 216)                                  # north of the corridor to Jean, (139-141,220-228), where the rockworms sit
+
+def jean_alone(p, fns):
+    """the way to Jean and the radium by the Avatar alone, the others waiting at JEAN_PARK: in the corridor the rockworms
+    struck whoever came behind him and hardly him (Spector's 92 hit points gone in 25 turns, his own untouched: the A1200's
+    tries of 2026-12-22 and the A500's of -23). The tongs and a torch in his hands, no stop to strike; then back to the
+    others. False when he could not go alone (no torch): the whole party goes, as before"""
+    if p.nav.pos()[1] < 150 or not count(p, TORCH): return False
+    p.walk(*JEAN_PARK, near=1); p.idle()
+    def about():
+        x, y = p.nav.pos()
+        return [a for a in p.g.actors() if a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 9]
+    for _ in range(6):                                  # those who wait in solo mode strike no blow: no foe may be left near them, nor one
+        if not about(): se.gather(p); p.idle()          # `walked past` before (two cave worms ate Spector so, 2026-12-23)
+        if not about(): break
+        p.unhurt.clear(); p.fight(); p.idle()
+    if about(): raise Danger('cave worms about the waiting place: %s' % [(a['id'], a['x'], a['y'], a['hp']) for a in about()][:4])
+    if not tongs_on(p): return False
+    if not any(r['id'] == 1 and r['obj'] in (LIT_TORCH, LIT_LANTERN) for r in p.g.ready) and not md_torch(p, first=1): tongs_on(p, False); return False
+    alone(p, True, 'to Jean alone')
+    if not p.solo: return False
+    sn = getattr(p, 'sneak', False); p.sneak = True
+    try:
+        for f in fns: f()
+    finally:
+        try: p.walk(*JEAN_PARK, near=2); p.idle()
+        except NavError as e: p.log('  back from Jean: %s' % e)
+        p.sneak = sn; rejoin(p, 'back from Jean'); p.nav.refresh()
+        if any(r['obj'] == RADIUM and not r.get('in', 0) for r in p.g.objects()[1]): se.put_in(p, RADIUM, LEAD_BOX, 'the radium into the lead box')
+        tongs_on(p, False)                              # his weapons back, whatever became of the errand
+    return True
+
 def hm_mine(p):
     """through the tunnel onto Olympus Mons' island, into the mine: Jean (event 2) and a block of radium into the lead box"""
     def boxed(): return any(r['obj'] == RADIUM and r.get('in', 0) for r in p.g.objects()[1])
@@ -1674,29 +1719,41 @@ def hm_mine(p):
         if any(r['obj'] == TONGS and r.get('in', 0) for r in p.g.objects()[1]): take_out(p, TONGS, 'the tongs out of the bag')
         give_to(p, TONGS, 1)                                          # in the lit day: below, in the dark, no one is `here` to pass to
         if not change_level(p, MINE_IN, 4, 'into the Olympus mine'): return False
+    def grab():
+        for t in RADIUM_AT:
+            if count(p, RADIUM): break
+            if any(o['obj'] == RADIUM and (o['x'], o['y']) == t for o in p.g.objects()[0]): take(p, *t, RADIUM)
+        return count(p, RADIUM)
+    met = []
     def jean():
-        morning(p, 'Jean'); md_light(p)
-        return p.talk_to(JEAN, ['name', 'job', 'bye'], 'Jean')
+        if met: return met
+        md_light(p)
+        def talk():
+            met.extend(p.talk_to(JEAN, ['name', 'job', 'bye'], 'Jean') or [])
+            if met: get_symbol(p)
+        if jean_alone(p, (talk, grab)): return met
+        talk(); return met
+    morning(p, 'Jean')
     out = mine_try(p, jean); p.log('  Jean: %s' % [(k, t[-100:]) for k, t in (out or [])])
     get_symbol(p)
     hm_ck(p, 'hm_jean')
+    if boxed(): hm_ck(p, 'hm_radium'); return True      # (fetched on the same errand)
     if not tongs_on(p): p.issue('item', 'hellas: the tongs not readied: %s' % [(r['obj'], r.get('own', 1), r.get('in', 0)) for r in p.g.objects()[1] if r['obj'] == TONGS]); return False
-    for t in RADIUM_AT:
-        if count(p, RADIUM): break
-        if any(o['obj'] == RADIUM and (o['x'], o['y']) == t for o in p.g.objects()[0]): take(p, *t, RADIUM)
-    if not count(p, RADIUM): p.issue('item', 'hellas: no radium'); return False
+    if not mine_try(p, grab): p.issue('item', 'hellas: no radium'); return False
     se.put_in(p, RADIUM, LEAD_BOX, 'the radium into the lead box')
     tongs_on(p, False)
     if not boxed(): p.issue('item', 'hellas: the radium is not in the lead box'); return False
     hm_ck(p, 'hm_radium'); return True
 
-def mine_try(p, fn, tries=3):
+def mine_try(p, fn, tries=6):
     """fn in the Olympus mine; a member near death there with the tent refused (rockworms in the rock, never in reach,
     keep every spot within 39 tiles of a foe, md_rest.md §2; Spector at 24/106 after the cave worms, 2026-12-15): up out
     of the mine to sleep on the island, then back in and again"""
     for k in range(tries):
+        p.in_mine = True
         try: return fn()
         except Danger as e:
+            p.in_mine = False
             if k == tries - 1: raise
             p.log('  the mine: %s: out to sleep on the island' % e)
             fl = getattr(p, 'flee', False); p.flee = True                 # (wounds don't stop the walk out)
@@ -1705,6 +1762,7 @@ def mine_try(p, fn, tries=3):
             if not ok: raise
             md_rest(p, 0.9, 'out of the mine', force=True)
             if not change_level(p, MINE_IN, 4, 'back into the mine'): raise
+        finally: p.in_mine = False
 
 SYMBOL = 92                                             # the Masonic symbol: Jean presses it into a hand, or drops it at the feet
 
@@ -1723,9 +1781,10 @@ def hm_back(p):
     """out of the mine, back through the tunnel to the colony"""
     if p.g.state['L'] == 4 and p.nav.pos()[1] > 150: get_symbol(p)
     if p.g.state['L'] == 4 and p.nav.pos()[1] > 150:
-        fl = getattr(p, 'flee', False); p.flee = True                   # on the way out wounds don't stop the walk: the tent is refused
+        fl, sn = getattr(p, 'flee', False), getattr(p, 'sneak', False)
+        p.flee = p.in_mine = p.sneak = True                             # on the way out nothing stops the walk, no foe either: the tent is refused
         try: ok = change_level(p, MINE_OUT, 0, 'out of the mine')       # in the mine (its rockworms), outside it is not (2026-12-15)
-        finally: p.flee = fl
+        finally: p.flee, p.sneak = fl, sn; p.in_mine = False                         # (in_mine: the ammonoids' cave left alone on the way out too)
         if not ok: return False
         p.rest_if_hurt()
     x, y = p.nav.pos()
@@ -3103,8 +3162,10 @@ def rejoin(p, why, tries=3):
     for _ in range(tries):
         st = p.key('0', 'party mode'); p.nav.refresh()
         if not p.solo: return True
-        av = p.g.where(1)
-        p.log('  %s: party mode refused (%r); back to the Avatar at %s' % (why, st['msg'][-40:], av))
+        av, fm = p.g.where(1), se.far_members(p, 6)
+        if p.g.state.get('solo') == 1 and fm:                        # (the Avatar is the one alone: back to the farthest of the others)
+            x, y = p.nav.pos(); f = max(fm, key=lambda m: max(abs(m[1] - x), abs(m[2] - y))); av = (f[1], f[2], p.g.state['L'])
+        p.log('  %s: party mode refused (%r); back to the others at %s' % (why, st['msg'][-40:], av))
         if av and av[2] == p.g.state['L']:
             try: p.walk(av[0], av[1], near=2)
             except NavError as e: p.log('  %s: back to the Avatar: %s' % (why, e))
@@ -5050,14 +5111,18 @@ def main():
     def protect():                                                  # Nathaniel (54) or Legrande (59) killed by anyone turns Olympus on the
         x, y = p.nav.pos(); acts = p.g.actors()                     # party (md_combat.md §3j): foes within reach of them are fought, tough or not
         if any(a['id'] in (54, 59) and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 12 for a in acts): return True
-        if getattr(p, 'healing', False) and not p.tough:            # the walk back to Dr. Blood: a foe at a weak member's heels is fought, not
+        few = getattr(p, 'in_mine', False) and 0 < sum(1 for a in acts if a.get('hostile') and a['hp'] > 0 and max(abs(a['x'] - x), abs(a['y'] - y)) <= 9) <= 2
+                                                                    # (out of the mine at a run: one ammonoid at Sherman's heels for fifty
+                                                                    # steps took his last 28 hit points, 2026-12-23: one or two are turned on)
+        if (few or getattr(p, 'healing', False)) and not p.tough:   # the walk back to Dr. Blood: a foe at a weak member's heels is fought, not
             weak = {m['id'] for m in p.g.state['party'] if m['id'] != 1 and m['max'] and m['hp'] < m['max'] * 0.5}   # walked from (2026-12-21,
             ms = [a for a in acts if a['id'] in weak]                # the A1200: one wore Spector's 80 hit points down in 15 steps)
             return any(a.get('hostile') and a['hp'] > 0 and any(max(abs(a['x'] - m['x']), abs(a['y'] - m['y'])) <= 2 for m in ms) for a in acts)
         return False
     p.protect_fn = protect
     p.pass_unhurt = True; p.unhurt = {}; p.nav.hazard_fn = lambda: (md_hazards(p) if p.g.state.get('foes') else set()) | cactus_dear(p)
-    p.shun = lambda a: a.get('on') == CACTUS or a.get('on') in MAWS   # (maws: walked around too) the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door);
+    in_nest = lambda a: getattr(p, 'in_mine', False) and p.g.state['L'] == 4 and AMMO_NEST[0] <= a['x'] <= AMMO_NEST[2] and AMMO_NEST[1] <= a['y'] <= AMMO_NEST[3]
+    p.shun = lambda a: a.get('on') == CACTUS or a.get('on') in MAWS or in_nest(a)   # (maws: walked around too) the sextellegers are fought: walked around, they still attack (Nellie at the trading post's door);
                                                         # a cactus, slow and 25 a blow: walked around (the way to the pumping station)
     p.loot_ok = False                                   # MD's beasts carry nothing worth having, and the loot walk has no eye for foes (the summit)
     p.nav.moving_fn = lambda: walking_trees(p) | cactus_ring(p)
@@ -5070,6 +5135,7 @@ def main():
                                                         # until Spector fell (the A1200, 2026-12-22)
     p.stale_shot_limit = 10                             # foes only shot at, behind rock (the mine's ammonoids in their pocket): walked
                                                         # past after 10 unhurt turns, not 40 (40 rifle rounds a fight, the A1200 2026-12-22)
+    p.guard_weak = True                                 # the foe at a failing companion's heels first (play.fight)
     p.heal_up = lambda frac=0.6, tries=8: md_heal(p, frac, tries)
     fight0 = p.fight
     def fighting(*a, **k):
@@ -5082,8 +5148,12 @@ def main():
             if not loaded(p, 1): blade(p, 1)
         if not f0: p.shoot_range = 5 if loaded(p, 1) else 1          # bare hands or a blade strike beside him only (the Avatar 'shot'
                                                                        # the ground at the sextellegers with his rifle packed, 2026-12-15)
-        try: return fight0(*a, **k)
+        try: r = fight0(*a, **k)
         finally: p.fighting = f0
+        if not f0 and getattr(p, 'in_mine', False) and not p.g.state['foes'] and count(p, 59, 1) < 20 and count(p, 59) > count(p, 59, 1):
+            if se.gather(p): arm(p)                                    # the mine: the others' rifle rounds now, not when the rifle is dry
+                                                                       # and they are out of reach (44 left so, 2026-12-23)
+        return r
     p.fight = fighting
     def out_of_ammo():
         p.log('  the Avatar is out of rounds mid-fight'); supply(p)
