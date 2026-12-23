@@ -310,7 +310,7 @@ a cure clears it, or the actor dies. Each game turn, for every living actor:
 | charmed | 1-in-8, then only if int ≥ d30 | the actor fights FOR the party (ally AI); its hostility is restored when the charm ends |
 | paralyzed | 1-in-4, then only if str ≥ d30 | skips its turns |
 | asleep | 1-in-16 (not a scheduled sleeper) | skips its turns |
-| poisoned | never by itself (cured by the red potion, a healer, Dispel Magic / Mass Dispel) | 1-in-8 per turn: loses 1 HP (none while protected) |
+| poisoned | never by itself (cured by the red potion, a healer, Dispel Magic / Mass Dispel) | 1-in-8 per turn: a wound of 1 (none while protected): the damage routine itself (0x3716 calls 0x1c2e5), so the victim flashes and a sleeper wakes, with none of a blow's words, not even at death |
 | invisible | 1-in-64, then only if int ≤ d30 (never while an invisibility ring is worn) | not drawn, not targeted |
 
 `d30` = a roll of 1..30. Strength/intelligence are the cursed-adjusted values (min 1).

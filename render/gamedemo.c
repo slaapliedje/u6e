@@ -12239,6 +12239,16 @@ static void charm_end(int id)                                   /* the charm lif
     g_charm[id]=0; g_ally[id]=0;
     if(!is_party_member(id)) g_wt_force[id]=g_wt_keep[id];
     g_hostile[id]=(uint8_t)(g_charm_sv[id]&1); g_align_hostile[id]=(uint8_t)((g_charm_sv[id]>>1)&1); g_alert[id]=(uint8_t)((g_charm_sv[id]>>2)&1); }
+/* poison's point: the wound routine itself, as DOS (U6 0x3716 -> 0x1c2e5, SE 0x4baf -> 0x1a99b; magic_skills.md §5b): the victim
+ * flashes and a sleeper wakes, without a blow's words; at 0 SE names the dead, U6 is silent */
+static void poison_wound(int a)
+{   if(IS_SE && a!=1 && (int)g_actz[a]!=g_cur_level) return;     /* SE: no wound off the party's level */
+    int d=g_gl->wound_to?g_gl->wound_to(a):a; if(d<0||!g_ahp[d]) return;
+    wake_struck(d); hit_flash(d);
+    if(g_on.immortal && actor_objn(d)==g_on.immortal){ g_ahp[d]=255; return; }
+    if(g_ahp[d]>1){ g_ahp[d]--; slime_divides(d); return; }
+    if(g_gl->death_words) g_gl->death_words(d);
+    g_ahp[d]=0; if(!member(d)) actor_die(d); }                    /* the Avatar and the party die their own way (combat.md §3d) */
 static void status_tick(void){
     for(int a=1;a<U6_MAX_ACTORS;a++){
         if(a!=1 && g_atile[a]==0xffff) continue;
@@ -12249,8 +12259,7 @@ static void status_tick(void){
         if(g_paralyze[a] && rng_range(&g_crng,4)==0  && str_adj(a)>=d30()) g_paralyze[a]=0;
         if(g_asleep[a]   && rng_range(&g_crng,g_gl->wake_odds?g_gl->wake_odds:16)==0 && (a==1||npc_worktype(a)!=0x91)) g_asleep[a]=0;
         if(g_ainvis[a]   && !IS_MD && !(g_on.invis_ring&&has_readied(a,g_on.invis_ring)) && rng_range(&g_crng,64)==0 && int_adj(a)<=d30()) g_ainvis[a]=0;   /* MD's unseen stays (md_rest.md §11) */
-        if(g_poison[a] && !g_protect[a] && !IS_MD && rng_range(&g_crng,8)==0){ int hp=g_ahp[a];   /* poison: 1 HP now and then, never lifts by itself */
-            if(hp>0){ g_ahp[a]=(uint8_t)(hp-1); if(g_ahp[a]==0 && !member(a)) actor_die(a); } }   /* the Avatar and the party die their own way (combat.md §3d) */
+        if(g_poison[a] && !g_protect[a] && !IS_MD && !(IS_SE&&a==25) && rng_range(&g_crng,8)==0) poison_wound(a);   /* now and then, never lifts by itself (SE spares actor 25) */
     }
     if(g_gl->status_tick) g_gl->status_tick();
     sync_party_hp();                                  /* poison may have changed party HP */
@@ -28962,6 +28971,16 @@ int main(int argc, char **argv)
                         if(body>=0) obj_destroy(body); if(b2>=0) obj_destroy(b2);
                         for(int i=-1;i<=1;i++){ int bl=obj_idx_at((x3+i)&M,y3,248); if(bl>=0) obj_destroy(bl); } }
                     g_msg[0]=0; se_death_words(5); dbg_num("SE death named falls=", strstr(g_msg,"falls!")!=0);
+                    /* poison (0x4baf): a point now and then as a wound: a sleeper wakes, no blow's words; the last one names the dead */
+                    { int v=g_nparty>1?g_party[g_nparty-1].actor:1, h=g_ahp[v], k; uint8_t pr=g_protect[v], q25=g_ahp[25];
+                      g_protect[v]=0; g_poison[v]=255; g_ahp[v]=2; g_asleep[v]=255; g_msg[0]=0;
+                      for(k=0;k<400 && g_ahp[v]==2;k++) status_tick();
+                      dbg_num("SE poison wound wakes, no words=", g_ahp[v]==1 && !g_asleep[v] && !strstr(g_msg,"wounded") && !strstr(g_msg,"falls"));
+                      for(k=0;k<400 && g_ahp[v];k++) status_tick();
+                      dbg_num("SE poison death falls=", !g_ahp[v] && strstr(g_msg,"falls!")!=0);
+                      g_ahp[v]=(uint8_t)h; g_poison[v]=0; g_protect[v]=pr; g_asleep[v]=0;
+                      g_poison[25]=255; g_ahp[25]=9; for(k=0;k<200;k++) status_tick(); dbg_num("SE poison spares actor 25=", g_ahp[25]==9);
+                      g_poison[25]=0; g_ahp[25]=q25; sync_party_hp(); g_msg[0]=0; }
                     { uint8_t f53=g_cg.talk_flags[53]; g_cg.talk_flags[53]=0; (void)se_dying(23,0);
                       dbg_num("SE death actor 23 story flag=", g_cg.talk_flags[53]==0x20); g_cg.talk_flags[53]=f53;
                       int bl=obj_idx_at(g_actx[23],g_acty[23],248); if(bl>=0) obj_destroy(bl); }

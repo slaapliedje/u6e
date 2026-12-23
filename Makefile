@@ -1217,7 +1217,7 @@ check-se-use: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 SEUSE_LOG ?= $(BUILD)/se-use/console.txt
 se-use-verify:
 	@grep -a "SE " $(SEUSE_LOG)
-	@for want in 'game==savage=1' 'fallen log both ways=1' 'search keeps on the map=1' 'combat forced=1' 'combat forced song 7=1' 'combat over fades to the place=1' 'combat over place playing=1' 'food qty after 1st eat=1' 'food alive after 2nd eat=0' 'food msg=1' 'cont child spilled=1' \
+	@for want in 'game==savage=1' 'fallen log both ways=1' 'poison wound wakes, no words=1' 'poison death falls=1' 'poison spares actor 25=1' 'search keeps on the map=1' 'combat forced=1' 'combat forced song 7=1' 'combat over fades to the place=1' 'combat over place playing=1' 'food qty after 1st eat=1' 'food alive after 2nd eat=0' 'food msg=1' 'cont child spilled=1' \
 	             'tree found=1' 'tree branch gained=1' 'tree msg=1' 'fire asks On=1' 'fire pot fired=1' 'fire pot msg=1' \
 	             'fire charcoal=10' 'fire basket burnt=1' 'fire burnt msg=1' 'fire nothing msg=1' \
 	             'usable crate=1' 'usable basket=0' 'hut door found=1' 'hut door shut blocks=1' 'hut door use msg ok=1' \

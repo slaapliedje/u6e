@@ -157,6 +157,12 @@ one, else the leader. A blow that wakes (0x1a181): the struck one flashes (tile 
 party member) and a sleeper stands up, unless its own kind is the tyrannosaurus (294), which sleeps on.
 The wound comes off the hit points; at 0 or below the actor dies (§3d).
 
+**Poison** (0x4baf, each turn): a poisoned actor (status 0x08) not protected (0x01), and not actor 25, rolls 0-7; at 0 it
+takes a wound of 1 by this same routine. So it flashes with its sound, a sleeper wakes, nothing happens off the party's
+level, and the last point gives the death's words (`Triolo falls!`). No `wounded` line: those belong to a blow. (Until
+2026-12-23 the engine took the point off in silence, and a companion died of it without a word. Found by the bot on
+the 68000 Amiga.)
+
 ### 3d. A death (0x1a6ad, 0x18764)
 
 - **The words**: `<Name> killed!`, or `<Name> falls!` for actors 0-15 (the named people), whatever killed
