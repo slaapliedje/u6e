@@ -56,10 +56,18 @@ when RAM is short.
 
 ## Playing it
 
-### From a release (no PC needed)
+### From a release, with the PC installer
 
-The release zip holds the programs and `CONVERT.TOS`, and no game data, in one folder per game:
-`ULTIMA6`, `SAVAGE` and `MARTIAN`.
+The release zip holds the programs, `CONVERT.TOS` and an installer for Windows and Linux, and no game
+data. Unpack all of it on your PC, put the Atari's card in, and start `U6E-INSTALL.EXE` (Windows) or
+`./u6e-install-linux` in a terminal (Linux). It finds your DOS games, asks which Atari and which card, converts
+the games on the PC and copies what the Atari needs, one folder per game. Your DOS files and any saved
+games on the card stay as they are. The card needs a FAT16 partition for TOS to read it. The installer is
+new and can't write into hard disk images yet ([docs/design/pc_installer.md](docs/design/pc_installer.md)).
+
+### From a release, by hand (no PC needed)
+
+The zip's programs and `CONVERT.TOS` are in one folder per game: `ULTIMA6`, `SAVAGE` and `MARTIAN`.
 
 1. Make a folder on your hard drive or CF card, with about 14 MB free.
 2. Copy every file from your DOS `ULTIMA6` folder into it, then the program for your machine (see
@@ -134,7 +142,7 @@ cancels; with nothing to cancel, it asks whether to quit. The mouse works on the
 - Where u6e knowingly behaves differently from the original (for example, a summoned creature
   does not stay once the party leaves), the difference is listed in [docs/rules/deviations.md](docs/rules/deviations.md).
 - Savage Empire and Martian Dreams have each been played from start to finish by our test bot
-  (on the TT/Falcon program), but by few people yet: expect bugs there, and please report them.
+  (on both the ST and the TT/Falcon programs), but by few people yet: expect bugs there, and please report them.
 - Transfer a Character has been tried with real ST and DOS saves from Ultima IV and V, made by
   the games themselves, but only with new characters: a veteran's high level, or the all-zero
   karma of a real Avatar, has only been tried with test files.

@@ -7,7 +7,25 @@ to the ending. It also runs Savage Empire and Martian Dreams. You need
 your own copy of the DOS games (GOG sells them). This package contains
 no game data.
 
-INSTALL
+INSTALL WITH THE PC INSTALLER (new)
+  1. Unpack this whole package on your PC and put the Atari's card in it.
+  2. Windows: start U6E-INSTALL.EXE. Windows may warn that the publisher
+     is unknown: choose "More info", then "Run anyway".
+     Linux: run ./u6e-install-linux in a terminal.
+  3. It looks for your DOS games (GOG's usual folders, or tell it where),
+     asks which Atari you have and which card, converts the games on the
+     PC and copies what the Atari needs, one folder per game. Your DOS
+     files stay as they are, and so do saved games already on the card.
+  4. Eject the card. On the Atari, open the game's folder and start the
+     program.
+
+  The card needs a partition your PC can open and your Atari can read:
+  FAT16 for TOS. The installer says so if it is FAT32 or exFAT. It can't
+  write into hard disk images yet (ZuluSCSI and the like): give it a
+  folder on the PC and copy the game's folder from there. There is no
+  Mac version yet. From the ST floppies, install by hand.
+
+INSTALL BY HAND
   1. Make a folder on your hard drive or CF card, with about 14 MB free:
      10 MB for the DOS files and 4 MB for the conversion.
   2. Copy every file from your DOS ULTIMA6 folder into it.
@@ -118,8 +136,8 @@ KNOWN LIMITS
   - MagiC on a 4 MB ST leaves too little memory for the game: start
     the ST without MagiC.
   - Savage Empire and Martian Dreams have each been played from start
-    to finish by our test bot, on the TT/Falcon program, but by few
-    people yet. Expect bugs there, and please report them.
+    to finish by our test bot, on the ST and on the TT/Falcon program,
+    but by few people yet. Expect bugs there, and please report them.
 
 BUGS
   Please say which machine or emulator, which program, what you did and
