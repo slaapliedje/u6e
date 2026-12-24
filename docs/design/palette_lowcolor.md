@@ -16,7 +16,7 @@
 >                  BAND raster proven with an R↔B-swap band 1 (`make shot-st-raster`, crisp seam).
 > - Confidence   : confirmed — quantiser core + U6WW pack + rdr_st shifter backend + U6WX band
 >                  rasters all validated on the ST. Remaining work is footprint + per-scene palettes.
-> - Last updated : 2026-11-21
+> - Last updated : 2026-12-24
 
 ## Goal
 Base ST/STE looks BETTER than the original "lazy" ST port, which reused a fixed EGA-ish
@@ -287,12 +287,8 @@ so it does not matter where along the row the reload lands.
   Hatari's frames showed no wrong rows with either build, though, so this is not proven to be his glitch. Now the tick only starts the ACIA's
   transmit interrupt and the bytes go out from TOS's keyboard/MIDI interrupt through the `midisys` hook
   (docs/design/midi_out.md). That hook also drops the CPU to IPL 5 for the rest of the keyboard/MIDI
-  interrupt, so a mouse packet or a key no longer holds off a Timer-B row for its whole handler. Still
-  at IPL 6 for its whole length: TOS's 200 Hz Timer-C handler, which every fourth tick runs the sound
-  table, key repeat and the etv_timer chain (BIOS source, timercint). Desk accessories that hook
-  etv_timer lengthen it. The MiSTer's AtariST core (Mega STe, TOS 2.06 US, 60 Hz, Blitter option off)
-  showed no wrong rows with either build in 60 frames sampled a second apart: not a reproduction.
-  Open: the Blitter (the ST present runs it in HOG mode, bands of under a row) on a real Mega STe.
+  interrupt, so a mouse packet or a key no longer holds off a Timer-B row for its whole handler. What was
+  still at IPL 6 for its whole length, TOS's 200 Hz Timer-C handler, turned out to be the glitch: next section.
 - **The game's colours below the face (2026-11-20).** The 12 are a compromise and flatten the map
   (the castle's brick floor, the carpet's stripes) and the command bar's icons; an outside tester on a
   Mega STe took it for a glitch. So the portrait's 16 hold only down to its last row. From the next
@@ -310,6 +306,39 @@ so it does not matter where along the row the reload lands.
   PAPER.BMP's commonest panel colour takes the game's colour for it, and portrait pixels of exactly
   that colour are written as the panel's index (the row's line colours had been nearer on some rows).
   The map's two LUTs turn the native planar path off during a conversation; the map is frozen then.
+- **Every frame looked at (2026-12-24).** On the MiSTer's Mega STe the same glitches showed at last, and Hatari shows
+  them too when every frame is recorded instead of one now and then. v0.9.8 had six faults (v0.9.4 shows the first and the
+  fifth too; the others were not looked for there):
+  1. *The system tick.* TOS's Timer-C handler runs at IPL 6 and does long work on every fourth tick, 50 times a
+     second. The Timer-B interrupt of the row it falls on was lost, and as the handler counts interrupts, the rest of
+     the face showed its colours a row late and the split below it came a row late. The tick drifts against the frame (a
+     period of about 19 s), so it went on for seconds at a time: 834 of 3684 recorded frames of a standing talk. In play the
+     command bar's switch came late the same way. `tc_shim` now stands before TOS's handler (vector $114): it
+     masks the MFP's other channels above Timer C, drops to IPL 5 and lets Timer-B alone cut in. Alone, because the
+     AES runs its part of the tick on a stack of 23 longs (Atari's AES source, RATRBP.S): a first version also let the
+     music's interrupt in, which ran over that stack and crashed. The Timer-B handlers put their work on a stack of their own
+     for the same reason.
+  2. *The music tick.* It ran its callback, up to 8 ms on an 8 MHz 68000, at IPL 5, and so held off the VBL
+     (IPL 4). A VBL held into the picture armed the bands late: the top rows showed the command bar's
+     colours and the bar's came late by as much. Now the callback runs at IPL 3, or at the interrupted code's level when that is higher.
+  3. *The VBL queue.* The bands were armed from the queue, after TOS's own part of the VBL, and a music tick could fall in
+     between. `vbl_shim` (vector $70) arms them first, with the MFP held off.
+  4. *Arming the next band.* After the face's last row the handler has less than a row to arm the timer for the command bar. Its count is
+     now worked out beforehand (`rs_list`), and the timer is stopped before its pending bit is cleared. Before, the row
+     sometimes ended in between, and the bar's colours came 30 rows early for a frame.
+  5. *The order of drawing.* When a talk opened, the map was composed before the face's first drawing had split the
+     screen's colours, so all of it went through the face's table and stood green and brown below the face for the whole talk. Now it is
+     composed after.
+  6. *The picture and its colours.* The palette changed at once and the picture followed when it was ready: on an 8 MHz
+     machine a talk opened with about 5 s of wrong colours. Now `rdr_pal_hold` keeps what is on show (the interrupts read `g_live`, the calls
+     write `g_rs`), a copy of the old screen is shown while the new picture is drawn, and `rdr_pal_commit` changes the screen's
+     address and the colours in the same frame. The talk only asks for the change; the main loop makes it with its redraw
+     (`conv_palette_apply`), and a talk's closing key first puts the game's screen back, then acts.
+  The hooks on $70 and $114 go in with the raster and come out with it. They are not used under MagiC or MiNT, whose kernels own
+  those vectors; there the old limits stand. `make check-st-frames` records every frame of still play, of a standing talk and of a talk
+  opening and closing, and fails on any that is not a whole picture (it lets a few late pixels in one row pass: an interrupt held up within
+  the row, about one drawn frame in 300). Before: 1035 of 9973 still frames, and a dozen changes of picture as a talk opens. After the fixes: none in 28,600 frames (Mega STe at 50 and 60 Hz,
+  ST with TOS 1.04), and on the MiSTer 52 shots of a talk show only the cursor's three shapes.
 - **Costs and limits.** The map and parchment share 12 colours instead of 16 beside and above the face.
   The darkest is kept in slot 0, which the screen border shows. The mouse pointer gets no colours of
   its own: with its own (nearest-slot) colours its white and light grey came out lavender or blue and

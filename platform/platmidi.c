@@ -93,7 +93,7 @@ __asm__(
 
 /* Under MagiC or MiNT the ACIA interrupt is theirs; whether it calls midisys is not ours to know,
  * and a transmit interrupt nobody answers would hold the machine. There: no hook, the old way. */
-static int plain_tos(void)
+int plat_tos_kernel(void)
 {
     long v;
     if (Getcookie(C_MagX, &v) == C_FOUND) return 0;
@@ -124,7 +124,7 @@ void plat_acia_hook_init(void)
     static int s_tried;
     if (s_hooked || s_tried) return;
     s_tried = 1;
-    if (!plain_tos()) return;
+    if (!plat_tos_kernel()) return;
     s_kv = Kbdvbase(); if (!s_kv) return;
     (void)Supexec(hook_set); s_hooked = 1;
     atexit(plat_acia_hook_shutdown);                      /* never leave our vector behind */

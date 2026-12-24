@@ -28,7 +28,11 @@ void (* volatile g_timer_cb)(void);
  * run at IPL 6 with Timer A in service, which holds off every other MFP interrupt: Timer B's per-row palette
  * writes under a conversation portrait were lost for several rows, so the colours below the portrait jumped
  * about from frame to frame. Now Timer B (and the keyboard ACIA) cut in. A tick that overruns the next one is
- * skipped (g_timer_busy), never nested. The callback is C: d0-d1/a0-a1 are its scratch registers. */
+ * skipped (g_timer_busy), never nested. The callback is C: d0-d1/a0-a1 are its scratch registers.
+ * 2026-12-24: it drops to IPL 3, or to the interrupted code's level when that is higher (never below it), so the VBL
+ * (IPL 4) cuts in too. At IPL 5 a tick of 8 ms that began near the end of a frame held the VBL off until the 13th
+ * row of the next (Hatari's trace, Mega STe): the ST's colour bands are armed there, so for that frame the
+ * top rows had the command bar's colours and the bar's own came 13 rows late. */
 volatile char g_timer_busy;
 extern void tima_isr(void);
 __asm__(
@@ -40,7 +44,13 @@ __asm__(
 "	bne.s	9f\n"
 "	st	_g_timer_busy\n"
 "	movem.l	%d0-%d1/%a0-%a1,-(%sp)\n"
-"	move.w	#0x2500,%sr\n"               /* supervisor, IPL 5: the MFP (level 6) may interrupt the tick */
+"	move.w	16(%sp),%d0\n"               /* the interrupted code's level (its SR, above the four registers) */
+"	and.w	#0x0700,%d0\n"
+"	cmp.w	#0x0300,%d0\n"
+"	bcc.s	2f\n"
+"	move.w	#0x0300,%d0\n"
+"2:	or.w	#0x2000,%d0\n"
+"	move.w	%d0,%sr\n"                   /* supervisor, at that level, at least 3: the VBL and the MFP may interrupt the tick */
 "	move.l	_g_timer_cb,%a0\n"
 "	cmpa.w	#0,%a0\n"
 "	beq.s	1f\n"

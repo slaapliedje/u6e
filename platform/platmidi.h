@@ -33,5 +33,6 @@ void plat_midi_flush(void);                          /* send the whole ring now 
  * rdr_shutdown, and atexit). Not installed under MagiC or MiNT. */
 void plat_acia_hook_init(void);
 void plat_acia_hook_shutdown(void);
+int  plat_tos_kernel(void);          /* 1 = TOS or EmuTOS alone (no MagiC, no MiNT): the interrupts are ours to hook */
 
 #endif /* U6E_PLATMIDI_H */

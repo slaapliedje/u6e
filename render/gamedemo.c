@@ -802,6 +802,9 @@ static const uint8_t *g_convpal4;           /* nconvpal x 48, STE 4-bit (into th
 #endif
 /* the planar map (native-planar-st.md): the ST's shifter, or a 68000 Amiga's OCS/ECS display (in 16 colours there; a
  * faster Amiga keeps the chunky path and the converter's 32 colours) */
+#ifdef HAVE_RDR_ST
+#define ST_COLOURS() (rdr_active_backend()==0)   /* the ST renderer: 16 colours, its palette calls hold and commit */
+#endif
 #if defined(HAVE_RDR_ST) || defined(HAVE_RDR_ECS)
 #define HAVE_RDR_PLANAR 1
 #endif
@@ -5615,7 +5618,8 @@ static int g_fxs_vx=-1, g_fxs_vy=-1, g_fxs_ok;
 static int xhair_cell(void)
 {   if(!VERB_CURSOR(g_pending_verb) || VERB_PACK()) return -1;
     { int cvx=VT/2+g_tcur_dx, cvy=VT/2+g_tcur_dy; return (cvx>=0&&cvx<VT&&cvy>=0&&cvy<VT) ? cvy*VT+cvx : -1; } }
-static void compose_map(const world_t*w)
+static void compose_map(const world_t*w);         /* (compose_map_i, and the date line kept) */
+static void compose_map_i(const world_t*w)
 {
     KP(1);
     static uint8_t tmp[TMP_T*TMP_T];               /* 176x176 working buffer (static layer + dynamic) */
@@ -6975,18 +6979,14 @@ static void sync_inv_out(void)
  * old LUT, so the main loop recomposes it before its next present (else the first frame after a
  * conversation showed the map in the conversation's colours until the next turn) */
 static int g_pal_recompose;
-static void conv_palette_enter(int pidx)
-{
-    g_pal_recompose=1;
-    if(pl_enter(pidx)) return;                     /* line colours: the record carries its own 12 + LUT */
-    if(g_nconvpal>0 && pidx>=0 && pidx<g_nconvpal){
-        const uint8_t *base=g_convpal+(int32_t)pidx*(48+256);   /* 3-bit pal + shared 256->16 LUT */
-        const uint8_t *pal = (g_is_ste && g_convpal4) ? g_convpal4+(int32_t)pidx*48 : base;   /* STE 4-bit */
-        rdr_set_lowcolor(pal, base+48);
-        g_pd_cpal=pal; g_pd_clut=base+48;            /* the portrait dithers against this 16 */
-    }
-}
-static void conv_palette_leave(void)
+/* U6's talks only ask for the change (2026-12-24): the main loop makes it (conv_palette_apply) just before it recomposes and
+ * redraws, and the ST shows the old picture in its old colours until the new one is ready (rdr_pal_hold). Changed at once, a
+ * talk opened with three seconds of the whole screen in the wrong colours on an 8 MHz ST, and the foes' turn
+ * after a "bye" was drawn in the game's colours under the portrait's. */
+static int g_pal_want;                            /* 0 nothing, n > 0: portrait n-1's palette, -1: the game's */
+static int g_conv_up;                             /* a portrait's palette is up */
+static void conv_palette_enter(int pidx){ g_pal_want=pidx+1; }
+static void conv_palette_game(void)
 {
     g_pal_recompose=1;
     pl_leave();
@@ -6994,6 +6994,41 @@ static void conv_palette_leave(void)
     if(!g_have_lowcolor) return;
     rdr_set_lowcolor(LCPAL(g_lc_pal, g_lc_pal4), g_lc_lut);
     if(g_lcx_nb>=2) rdr_set_lowcolor_bands(g_lcx_nb, g_lcx_y0, LCPAL(g_lcx_pal, g_lcx_pal4), g_lcx_lut);
+}
+static void conv_palette_leave(void)
+{
+    if(IS_U6) g_pal_want = g_conv_up ? -1 : 0;
+    else conv_palette_game();
+}
+static void conv_palette_apply(void)
+{
+    int pidx=g_pal_want-1;
+    if(!g_pal_want) return;
+    g_pal_want=0; g_pal_recompose=1;
+#ifdef HAVE_RDR_ST
+    if(ST_COLOURS()) rdr_pal_hold();              /* until present_frame, or conv_palette_settle */
+#endif
+    if(pidx<0){ g_conv_up=0; conv_palette_game(); return; }
+    if(g_conv_up){ pl_leave(); g_pd_cpal=g_pd_clut=0; }   /* (one talk straight after another) */
+    g_conv_up=1;
+    if(pl_enter(pidx)) return;                     /* line colours: the record carries its own 12 + LUT */
+    if(g_nconvpal>0 && pidx<g_nconvpal){
+        const uint8_t *base=g_convpal+(int32_t)pidx*(48+256);   /* 3-bit pal + shared 256->16 LUT */
+        const uint8_t *pal = (g_is_ste && g_convpal4) ? g_convpal4+(int32_t)pidx*48 : base;   /* STE 4-bit */
+        rdr_set_lowcolor(pal, base+48);
+        g_pd_cpal=pal; g_pd_clut=base+48;            /* the portrait dithers against this 16 */
+    }
+}
+/* the main loop, where a key closed a talk and then acts: 16 colours put the game's screen back first. The key's turn would else be
+ * drawn under the portrait's colours, which the fast (planar) map cannot do: a fight's turn took three times as long. */
+#define TALK_CLOSED() do{ if(g_pal_want<0 && g_have_lowcolor && conv_16()){ conv_palette_apply(); g_pal_recompose=0; \
+    compose_map(&w); draw_border_tiles(); draw_conversation(ink); draw_status(&w,ink); draw_command_bar(15); present_frame(); } }while(0)
+static int conv_16(void){ rdr_caps c; rdr_get_caps(&c); return c.colors==16; }
+static void conv_palette_settle(void)             /* a scene takes the screen before the next full present: its colours must show */
+{
+#ifdef HAVE_RDR_ST
+    if(ST_COLOURS()) rdr_pal_commit();
+#endif
 }
 
 /* SE/MD conversation identity without a script (CTLK only): the name and look line, as before. */
@@ -10646,7 +10681,15 @@ static void se_strip_present(void)
 #define PLANAR_LIVE (g_native_planar && !se_window_taken())   /* SE's talk, dream and scenes are drawn in g_back's map window */
 #endif
 
+static void present_frame_i(void);
 static void present_frame(void)
+{
+#ifdef HAVE_RDR_ST
+    if(ST_COLOURS()){ int held=rdr_pal_begin(); present_frame_i(); if(held) rdr_pal_commit(); return; }
+#endif
+    present_frame_i();
+}
+static void present_frame_i(void)
 {
     KP(2);
 #ifdef HAVE_RDR_PLANAR
@@ -10663,6 +10706,15 @@ static void present_frame(void)
   if(g_cw){ cursor_draw(g_mx,g_my); g_cur_onx=g_csx; g_cur_ony=g_csy; rdr_present_doubled(LH); cursor_erase(); }
   else rdr_present_doubled(LH); }
 
+/* U6: the map's last two rows are the date line's first two: it stands over them (the ST's planar map leaves them alone too) */
+static void compose_map(const world_t*w)
+{
+    enum{ Y_=MAPY+VT*16-10 }; static uint32_t keep[2][VT*4];
+    if(!IS_U6){ compose_map_i(w); return; }
+    memcpy(keep[0],ROW(Y_)+MAPX,VT*16); memcpy(keep[1],ROW(Y_+1)+MAPX,VT*16);
+    compose_map_i(w);
+    memcpy(ROW(Y_)+MAPX,keep[0],VT*16); memcpy(ROW(Y_+1)+MAPX,keep[1],VT*16);
+}
 /* a recompose for the crosshair alone (it moved, or a verb brought it up): nothing in the world changed, so
  * the cached light and static layer stand, as on an animation tick (an ST combat key paid ~285 ms for them) */
 static void compose_cursor(const world_t*w){ g_idle_allow=1; compose_map(w); g_idle_allow=0; }
@@ -10681,6 +10733,11 @@ static void present_map(void)
                 g_cur_onx=ox; g_cur_ony=oy; }
       return; }
 #endif
+  if(IS_U6){                                              /* a turn's steps and effects compose over the frayed edge's inner half: put it back, but under the date line */
+      enum{ Y_=MAPY+VT*16-10 }; static uint32_t keep[10][VT*4];
+      for(int r=0;r<10;r++) memcpy(keep[r],ROW(Y_+r)+MAPX,VT*16);
+      draw_border_tiles();                                /* (only the sides that changed) */
+      for(int r=0;r<10;r++) memcpy(ROW(Y_+r)+MAPX,keep[r],VT*16); }
   if(g_cw){ cursor_draw(g_mx,g_my); g_cur_onx=g_csx; g_cur_ony=g_csy; rdr_present_rect_doubled(MAPX,MAPY,MAPSZ,MAPSZ,LH); cursor_erase(); }
   else rdr_present_rect_doubled(MAPX,MAPY,MAPSZ,MAPSZ,LH); }
 
@@ -30655,7 +30712,7 @@ int main(int argc, char **argv)
                       else if(grid && dy<0 && g_pan_y==IVG_Y && g_inv_first>0) g_inv_first-=IVG_COLS;
                       else { if(nx>=0xb0&&nx<=0x128) g_pan_x=nx; if(ny>=0x10&&ny<IVB_Y+16) g_pan_y=ny; } redraw=1; a=0; in=IN_NONE; dx=dy=0; }
                   else if(g_pan_focus && a==0x0d){ if(panel_action(&w,g_pan_x+4,g_pan_y+4)){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } redraw=1; a=0; in=IN_NONE; dx=dy=0; } }
-                if (talk0 && g_talking && !g_await_input) { end_talk(); redraw=1; }   /* a finished conversation stays up until the next key, which then still acts */
+                if (talk0 && g_talking && !g_await_input) { end_talk(); redraw=1; TALK_CLOSED(); }   /* a finished conversation stays up until the next key, which then still acts */
                 if (g_pending_verb) {                /* armed verb awaiting a direction */
                     if (g_pending_verb=='V'){ g_pending_verb=0;                /* "Direction-": a direction key, else nowhere */
                         if(dx||dy) (void)dir_verb(&w,dx,dy); else msgcat(0,"nowhere.");
@@ -30907,15 +30964,20 @@ int main(int argc, char **argv)
         if (g_verb_pts && !g_pending_verb && !g_talking){ verb_spend(&w); compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }   /* the command's time (movement_turns.md §3b) */
         if (g_inv_open && !g_show_inv && !g_show_status && !g_talking && !g_casting && !g_save_menu){ g_show_inv=1; redraw=1; }   /* the display stays up through a verb */
         if ((g_solo_m && (g_ahp[1]==0 || g_ahp[g_solo_m]==0)) || (g_solo_on && !g_solo_m && g_ahp[1]==0)){ solo_end(&w); compose_map(&w); draw_border_tiles(); redraw=1; }   /* one of them fell */
-        if (g_pal_recompose){ g_pal_recompose=0; if(g_have_lowcolor){ compose_map(&w); draw_border_tiles(); redraw=1; } }   /* the LUT changed (conversation) */
+        conv_palette_apply();                            /* a conversation opened or closed: its colours now, with the redraw */
+        if (g_pal_recompose){ redraw|=g_have_lowcolor;    /* the LUT changed (conversation) */
+            if(!(g_pl_ok && g_pl_x<0)){ g_pal_recompose=0; if(g_have_lowcolor){ compose_map(&w); draw_border_tiles(); } } }
         if (redraw){ draw_conversation(ink); draw_status(&w,ink); draw_command_bar(15); }
+        /* a portrait with line colours: its first drawing splits the screen's colours at its last row, through the map, so the
+         * map is composed after it (before it, the planar map went out through the portrait's LUT alone: green below the face) */
+        if (g_pal_recompose){ g_pal_recompose=0; if(g_have_lowcolor){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } }
         /* Exactly ONE Vsync per loop iteration paces the frame. present_frame() (full
          * doubled present) Vsyncs internally, so don't Vsync again after it — the old code
          * did both, halving the rate to 30Hz whenever the mouse moved. The cheaper paths
          * (map-only present, or idle) rely on the explicit Vsync here. */
         if (g_bot){ int b=bot_is_busy();                 /* report once the keys are handled and nothing runs on its own */
             if(!b && (g_bot_keys!=g_bot_rep || g_bot_busy)){ bot_report(&w); g_bot_rep=g_bot_keys; } g_bot_busy=b; }
-        if (g_game_over && !g_scene){ if(g_gl->ending){ if(!IS_U6) rdr_set_ste_mode(0); g_gl->ending(&w); } break; }   /* (SE's and MD's 16s are 3-bit: the STE's 4-bit mode off) */   /* (SE's moonstone: after its scene) */   /* the Codex has vanished: the ending (docs/design/ending.md) */
+        if (g_game_over && !g_scene){ conv_palette_settle(); if(g_gl->ending){ if(!IS_U6) rdr_set_ste_mode(0); g_gl->ending(&w); } break; }   /* (SE's and MD's 16s are 3-bit: the STE's 4-bit mode off) */   /* (SE's moonstone: after its scene) */   /* the Codex has vanished: the ending (docs/design/ending.md) */
 
         if (redraw){ if(g_peer_on) draw_peer(&w); present_frame(); }   /* full present (Vsyncs internally); the gem's view over the map */
         else { if (moved||anim_redraw) present_map();           /* map window (walk / tile anim) */

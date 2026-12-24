@@ -14,7 +14,7 @@
 >                  4 MB, 60 Hz, Blitter option off, MIDI out unconnected): old and new builds, MT-32 and PSG
 >                  music: keys work, no hang, no wrong rows in 60 sampled frames each. Not yet on a real Mega STe.
 > - Confidence   : probable
-> - Last updated : 2026-12-10
+> - Last updated : 2026-12-24
 
 Implemented in platform/platmidi.c (+ platmidi.h); started from the music ticks in render/gamedemo.c
 (music_isr_tick, se_isr_tick) and installed by render/rdr_st.c and plat_midi_init.
@@ -68,7 +68,8 @@ interrupt"). Sending from the ACIA's own interrupt takes the same line time but 
 
 - The MiSTer run (2026-12-10) showed no glitch in either build, sampled at one frame a second with the
   Blitter option off and at 60 Hz only, so it neither confirms nor rules out the waiting send as the
-  tester's glitch. Still to try: the Blitter on, 50 Hz, someone watching live.
+  tester's glitch. Still to try: the Blitter on, 50 Hz, someone watching live. (2026-12-24: the glitches were found,
+  six of them, none of them this send: palette_lowcolor.md, "Every frame looked at".)
 - If a desk accessory replaces `midisys` after we start, our hook is bypassed, and with the transmit
   interrupt on that would hold the machine. We know of no accessory that does that while a full-screen
   program runs.

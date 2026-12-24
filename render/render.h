@@ -154,6 +154,9 @@ void     rdr_planar_geom(int ox, int x0, int x1, int y0, int y1);       /* where
 void     rdr_present_diff(void);                                        /* c2p only the groups changed since the last present (ST) */
 void     rdr_present_diff_pmap(void);                                   /* the same, leaving the planar map window alone (ST) */
 void     rdr_portrait_lines(int x, int y0, int w, int n, const uint8_t *lutp, const uint8_t *lv); /* ST: 4 colours per portrait row (palette_lowcolor.md) */
+void     rdr_pal_hold(void);            /* ST: the colours set from here on are shown at rdr_pal_commit, with the new picture */
+int      rdr_pal_begin(void);           /* ST: before that picture's present: 1 = held (rdr_pal_commit ends it) */
+void     rdr_pal_commit(void);
 void     rdr_portrait_tail(int nb, const uint8_t *y0, const uint8_t *pal, const uint8_t *lut);    /* ST: the game's bands below the portrait */
 void     rdr_pcell_save(int vx, int vy, uint16_t *buf);           /* ST: one 16x16 cell of the planar map (64 words) */
 void     rdr_pcell_restore(int vx, int vy, const uint16_t *buf);

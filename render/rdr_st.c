@@ -84,7 +84,6 @@ static int       g_blit_compose;      /* use the Blitter in the live compose? de
 static int       g_blit_present;      /* use the Blitter for the present? default ON where present (the
                                        * present is a big shifted block-copy the Blitter is built for) */
 
-static uint16_t  g_stpal[16];         /* ST/STE hardware palette words (packed by st_reg)      */
 static uint8_t   g_lut[256];          /* active 256->16 remap (from U6WW)      */
 
 /* STE 4096-colour mode (M7): a plain ST has 3 bits/channel (0..7), an STE 4 (0..15). When the engine
@@ -110,12 +109,35 @@ static inline uint16_t st_reg(unsigned r, unsigned g, unsigned b)
  * Timer-B handler reloads the shifter registers at each band boundary; present() picks each
  * row's LUT from g_row_lut. nb<=1 => single palette, no raster (g_row_lut all -> g_lut). */
 #define MAXBANDS 8
-int                     g_nb;                        /* active band count (0/1 = no raster)  */
-static uint8_t          g_band_y0[MAXBANDS];         /* first display row of each band       */
-static uint16_t         g_band_reg[MAXBANDS][16];    /* per-band ST palette (0x0RGB) words   */
+#define PL_MAXROWS 64
+/* What the interrupts show: the resting palette, the bands and the portrait's line colours. Two of them: g_live is on
+ * show, g_rs is the one the calls below write. They are the same one, and a change shows at once, except between
+ * rdr_pal_hold and rdr_pal_commit (a conversation opens or closes): then the old picture keeps its old colours
+ * while the new one is made, and both change in one frame (palette_lowcolor.md, "The picture and its colours"). */
+typedef struct { uint16_t *regs; uint8_t arm; } isr_ent_t;   /* a band's 16 words; Timer-B's count from the band before (0: the next row) */
+typedef struct {
+    uint16_t pal[16];                                /* ST/STE hardware palette words (packed by st_reg) */
+    int      nb;                                     /* active band count (0/1 = no raster)  */
+    uint8_t  y0[MAXBANDS];                           /* first display row of each band       */
+    uint16_t reg[MAXBANDS][16];                      /* per-band ST palette (0x0RGB) words   */
+    int      pln, ply0;                              /* the portrait's rows (0 = off), the first */
+    int      tail;                                   /* the game's bands come back below it  */
+    uint16_t plreg[PL_MAXROWS][4];                   /* each portrait row's 4 colour words   */
+    isr_ent_t ent[MAXBANDS+1];                       /* the bands as the handlers want them (rs_list); regs 0 ends */
+} raster_t;
+static raster_t             g_rsv[2];
+static raster_t            *g_rs = &g_rsv[0];
+static raster_t * volatile  g_live = &g_rsv[0];
+static volatile int         g_commit;                /* the next VBL shows g_rs              */
+#define HELD (g_rs != g_live)
+#define g_stpal    (g_rs->pal)
+#define g_nb       (g_rs->nb)
+#define g_band_y0  (g_rs->y0)
+#define g_band_reg (g_rs->reg)
+int                     g_isr_nb;                    /* this frame's band count (tb_handler) */
+uint16_t * volatile     g_isr_tail;                  /* this frame's 16 words below the portrait, 0 = none (pl_tb_line) */
 static uint8_t          g_band_lut[MAXBANDS][256];   /* per-band 256->16 remap               */
 static const uint8_t   *g_row_lut[STH];              /* row -> that row's band LUT (present)  */
-static volatile int     g_bidx;                      /* next band to load (Timer-B handler)  */
 static int              g_raster_on;                 /* raster interrupts installed          */
 static long raster_remove(void);                     /* defined below; used by rdr_shutdown  */
 
@@ -123,19 +145,18 @@ static long raster_remove(void);                     /* defined below; used by r
  * g_pl_y0 .. +g_pl_n of the 16-pixel groups g_pl_g0 .. g_pl_g1-1 present through g_pl_lut instead of the
  * row's LUT (it sends four reserved source colours to slots 12..15), and the Timer-B handler reloads
  * slots 12..15 on every one of those rows from g_pl_reg. Nothing else uses slots 12..15 then. */
-#define PL_MAXROWS 64
-static volatile int     g_pl_n;                      /* rows (0 = off)                       */
-static int              g_pl_y0, g_pl_g0, g_pl_g1;
+#define g_pl_n   (g_rs->pln)
+#define g_pl_y0  (g_rs->ply0)
+#define g_pl_reg (g_rs->plreg)
+static int              g_pl_g0, g_pl_g1;
 static uint8_t          g_pl_lut[256];
-extern uint16_t         g_pl_reg[PL_MAXROWS][4];    /* (defined with the Timer-B handler) */
 /* Below the portrait the game's own palette comes back (rdr_portrait_tail): band 0 is then the
  * portrait's 16, band 1 starts on the row after the portrait with the game band found there, and the
- * game's later bands (the command bar) follow. g_pl_tailreg -> band 1's 16 words while that is on. */
+ * game's later bands (the command bar) follow. g_isr_tail -> band 1's 16 words while that is on. */
 static int              g_tl_nb;                     /* the game's bands (0 = none given)    */
 static uint8_t          g_tl_y0[MAXBANDS];
 static uint16_t         g_tl_reg[MAXBANDS][16];
 static uint8_t          g_tl_lut[MAXBANDS][256];
-uint16_t * volatile     g_pl_tailreg;                /* read by pl_tb_line                   */
 
 static short     g_old_rez;
 static void     *g_old_phys, *g_old_log;
@@ -257,16 +278,17 @@ void rdr_set_palette(const uint8_t *rgb6, int n) { (void)rgb6; (void)n; }
 /* Load the pack's host-quantised low-colour data: pal16 = 16 x {r,g,b} levels (3-bit on ST, 4-bit
  * on STE per g_is_ste; st_reg packs the right register format), lut256 = the 256->16 remap. */
 static void planar_mark_dirty(void);   /* defined with the planar block; LUT change -> planar caches stale */
+static void rs_list(raster_t *r);
 void rdr_set_lowcolor(const uint8_t *pal16, const uint8_t *lut256)
 {
     if (lut256){ memcpy(g_lut, lut256, 256); planar_mark_dirty(); g_comb_ok = 0; }  /* new 256->16 LUT invalidates planar */
     if (pal16) {
         for (int i = 0; i < 16; i++)
             g_stpal[i] = st_reg(pal16[i*3+0], pal16[i*3+1], pal16[i*3+2]);
-        Setpalette(g_stpal);
+        if (!HELD) Setpalette(g_stpal);
     }
     if (g_nb) g_shadow_ok = 0;                       /* the rows' LUTs change */
-    g_nb = 0;                                        /* single band: every row uses g_lut */
+    g_nb = 0; rs_list(g_rs);                         /* single band: every row uses g_lut */
     for (int i = 0; i < STH; i++) g_row_lut[i] = g_lut;
 }
 
@@ -310,14 +332,14 @@ static inline void load_regs(const uint16_t *p)
  * as it returned and the ACIA, below it in the MFP's priorities, was starved for the whole portrait —
  * lost key releases, so TOS repeated the key.) A held-up interrupt is served late, within its row; one
  * held up by more than a row shifts the rest of the portrait down a row until the next frame.
- * With the game's palette below the portrait (g_pl_tailreg), the last row's interrupt goes on: it loads
+ * With the game's palette below the portrait (g_isr_tail), the last row's interrupt goes on: it loads
  * the 16 words into d0-d7, waits for the end of the portrait's last row (Timer-B pending, IPRA bit 0;
  * at most 512 polls: the loop leaves at the row's end; 64 was under a row on a fast 68030, 2026-11-25) and writes all 16 registers in that row's blank (movem, ~76 cycles of the ~190 the
  * blank leaves), clears the pending bit and lets pl_tail_next arm the next band. It holds the CPU about
  * one row a frame; the map has no quiet row there, so the switch cannot wait for the next interrupt. */
-uint16_t          g_pl_reg[PL_MAXROWS][4];           /* each row's 4 colour words (read by the handler) */
 uint16_t * volatile g_pl_ptr;                        /* the next row's colours (the handler advances it) */
 uint16_t *        g_pl_end;                          /* past the last row's                              */
+uint32_t          g_tb_stack[64], g_tb_sp;           /* the Timer-B handlers' own stack, and the one they found */
 extern void pl_tb_line(void);
 __asm__(
 "	.text\n"
@@ -330,14 +352,16 @@ __asm__(
 "	move.l	%a0,_g_pl_ptr\n"
 "	cmp.l	_g_pl_end,%a0\n"
 "	bcs.s	1f\n"
-"	tst.l	_g_pl_tailreg\n"
+"	tst.l	_g_isr_tail\n"
 "	bne.s	2f\n"
 "	bclr	#0,0xfffffa13\n"
 "1:	move.l	(%sp)+,%a0\n"
 "	move.b	#0xfe,0xfffffa0f\n"
 "	rte\n"
-"2:	movem.l	%d0-%d7/%a1,-(%sp)\n"
-"	move.l	_g_pl_tailreg,%a0\n"
+"2:	move.l	%sp,_g_tb_sp\n"               /* (from here on our own stack: tc_shim) */
+"	lea	_g_tb_stack+256,%sp\n"
+"	movem.l	%d0-%d7/%a1,-(%sp)\n"
+"	move.l	_g_isr_tail,%a0\n"
 "	movem.l	(%a0),%d0-%d7\n"
 "	move.w	#512,%a0\n"                /* a bound only: on an 8 MHz 68000 ~7 us a pass, on a fast 68030 under 1 us (the MFP read) */
 "3:	btst	#0,0xfffffa0b\n"
@@ -349,6 +373,7 @@ __asm__(
 "	move.b	#0xfe,0xfffffa0b\n"
 "	jsr	_pl_tail_next\n"
 "	movem.l	(%sp)+,%d0-%d7/%a1\n"
+"	move.l	_g_tb_sp,%sp\n"
 "	bra.s	1b\n");
 
 /* Band switches (game bands). Timer-B fires one row early: at the end of the row two before the band
@@ -371,40 +396,63 @@ static void tb_arm(int gap)                         /* gap rows to the next band
     MFP_TBCR = 0x08;                                /* event count */
     MFP_TBDR = 1;                                   /* running: the reload, one row from then on */
 }
+/* The next band is armed before the row now running ends (Timer B counts row ends), so the handlers have about 400 cycles for
+ * it after the colours: the count is worked out beforehand (rs_list), and the timer is stopped before its pending bit is
+ * cleared. (Until 2026-12-24 the count was worked out here and the bit cleared first: now and then the row ended
+ * in between, the timer fired at once for the next band, found no row end within the handler's bound, and the command bar's
+ * colours came 30 rows early for a frame.) */
+static isr_ent_t * volatile g_isr_p;                /* the band whose colours the handler writes next */
+static inline void tb_arm_ent(uint8_t n)
+{
+    MFP_TBCR = 0;
+    MFP_IPRA = (uint8_t)~TB_BIT;
+    MFP_TBDR = n;                                   /* stopped: loads the counter */
+    MFP_TBCR = 0x08;                                /* event count */
+    MFP_TBDR = 1;                                   /* running: the reload, one row from then on */
+}
 int tb_next(void);
 int tb_next(void)                                   /* (called from the handler, registers saved) */
 {
-    int i = g_bidx + 1;
-    if (i >= g_nb) {                                /* done this frame */
+    isr_ent_t *e = g_isr_p + 1;
+    if (!e->regs) {                                 /* done this frame */
         MFP_IMRA = (uint8_t)(MFP_IMRA & ~TB_BIT);
         MFP_TBCR = 0;
         return 0;
     }
-    g_bidx = i;
-    g_tb_regs = g_band_reg[i];
-    int gap = g_band_y0[i] - g_band_y0[i-1];
-    if (gap <= 1) return 1;                         /* the next row's end: go round again */
-    tb_arm(gap);
-    return 0;
+    if (e->arm) tb_arm_ent(e->arm);
+    g_isr_p = e; g_tb_regs = e->regs;
+    return !e->arm;                                 /* 1: the next row's end, go round again */
 }
 void pl_tail_next(void);
 void pl_tail_next(void)                             /* (called from pl_tb_line, registers saved) */
 {
-    if (g_nb > 2) {
+    isr_ent_t *e = g_isr_p;                         /* the band after the one that came back below the portrait */
+    if (e->regs) {
+        tb_arm_ent(e->arm ? e->arm : 1);
         *(volatile uint32_t *)0x120UL = (uint32_t)(uintptr_t)&tb_handler;
-        g_bidx = 2;
-        g_tb_regs = g_band_reg[2];
-        tb_arm(g_band_y0[2] - g_band_y0[1]);
+        g_tb_regs = e->regs;
     } else MFP_IMRA = (uint8_t)(MFP_IMRA & ~TB_BIT);
+}
+static void rs_list(raster_t *r)                    /* r's bands changed: the handlers' list of them */
+{
+    int n = r->nb < 1 ? 1 : r->nb;
+    r->ent[n].regs = 0;
+    r->ent[0].regs = r->reg[0]; r->ent[0].arm = 0;
+    for (int b = 1; b < n; b++) {
+        int gap = r->y0[b] - r->y0[b-1];
+        r->ent[b].regs = r->reg[b]; r->ent[b].arm = (uint8_t)(gap > 1 ? gap - 1 : 0);
+    }
 }
 __asm__(
 "	.text\n"
 "	.even\n"
 "	.globl	_tb_handler\n"
 "_tb_handler:\n"
+"	move.l	%sp,_g_tb_sp\n"               /* (our own stack: tc_shim) */
+"	lea	_g_tb_stack+256,%sp\n"
 "	movem.l	%d0-%d7/%a0-%a1,-(%sp)\n"
 "	moveq	#1,%d0\n"
-"	cmp.l	_g_nb,%d0\n"
+"	cmp.l	_g_isr_nb,%d0\n"
 "	blt.s	1f\n"
 "	bclr	#0,0xfffffa13\n"            /* nothing to raster: mask it */
 "	bra.s	5f\n"
@@ -422,20 +470,25 @@ __asm__(
 "	tst.l	%d0\n"
 "	bne.s	1b\n"
 "5:	movem.l	(%sp)+,%d0-%d7/%a0-%a1\n"
+"	move.l	_g_tb_sp,%sp\n"
 "	move.b	#0xfe,0xfffffa0f\n"
 "	rte\n");
 
 /* VBL queue routine (runs each frame during vblank): reload band 0 + arm the Timer-B chain. */
 static void pcur_vbl(void);                         /* (below) the pointer follows the mouse */
-static void vbl_bands(void)
+void vbl_bands(void);
+void vbl_bands(void)                                /* (called from vbl_shim, or from the queue routine) */
 {
-    if (g_pl_n && g_pl_y0 > 0) {                    /* portrait line colours: first interrupt at row y0-1, then every row */
-        if (g_pl_tailreg) load_regs(g_band_reg[0]);  /* the portrait's 16 (the game's came back below it last frame) */
+    if (g_commit) { g_live = g_rs; g_commit = 0; load_regs(g_live->pal); }   /* the new picture's colours (rdr_pal_commit) */
+    raster_t *r = g_live;
+    g_isr_nb = r->nb; g_isr_tail = 0;
+    if (r->pln && r->ply0 > 0) {                    /* portrait line colours: first interrupt at row y0-1, then every row */
+        if (r->tail) { load_regs(r->reg[0]); g_isr_tail = r->reg[1]; g_isr_p = &r->ent[2]; }   /* the portrait's 16 (the game's came back below it last frame) */
         {
-            g_pl_ptr = &g_pl_reg[0][0]; g_pl_end = &g_pl_reg[g_pl_n][0];
+            g_pl_ptr = &r->plreg[0][0]; g_pl_end = &r->plreg[r->pln][0];
             *(volatile uint32_t *)0x120UL = (uint32_t)(uintptr_t)&pl_tb_line;
             MFP_TBCR = 0;
-            MFP_TBDR = (uint8_t)g_pl_y0;            /* stopped: loads the counter */
+            MFP_TBDR = (uint8_t)r->ply0;            /* stopped: loads the counter */
             MFP_TBCR = 0x08;
             MFP_TBDR = 1;                           /* running: the reload value from the first timeout on */
             MFP_IPRA = (uint8_t)~TB_BIT;
@@ -444,24 +497,89 @@ static void vbl_bands(void)
         }
         return;
     }
-    if (g_nb <= 1) return;
+    if (r->nb <= 1) return;
     *(volatile uint32_t *)0x120UL = (uint32_t)(uintptr_t)&tb_handler;   /* (the portrait mode swaps it) */
-    load_regs(g_band_reg[0]);
-    g_bidx = 1;
-    g_tb_regs = g_band_reg[1];
-    tb_arm(g_band_y0[1]);                           /* fire a row before band 1 starts */
+    load_regs(r->reg[0]);
+    g_isr_p = &r->ent[1];
+    g_tb_regs = r->reg[1];
+    tb_arm(r->y0[1]);                               /* fire a row before band 1 starts */
     MFP_IPRA = (uint8_t)~TB_BIT;                    /* clear any pending */
     MFP_IERA = (uint8_t)(MFP_IERA | TB_BIT);
     MFP_IMRA = (uint8_t)(MFP_IMRA | TB_BIT);
 }
+uint32_t g_old_vblvec;                              /* TOS's VBL handler while vbl_shim is in front of it (0 = it is not) */
 static void vbl_routine(void)
 {
-    vbl_bands();          /* first: the band colours must be armed before the first band starts */
+    if (!g_old_vblvec) vbl_bands();   /* first: the band colours must be armed before the first band starts */
     pcur_vbl();           /* then the pointer (the Timer-B band interrupts, MFP level 6, still cut in) */
 }
 
+/* TOS's 200 Hz system tick (Timer C, vector $114) stays at IPL 6 for its whole length, and every fourth one
+ * runs the sound table, the key repeat and the etv_timer chain: longer than a row on an 8 MHz 68000. The Timer-B
+ * interrupt of the row it falls on was lost, so for as long as the two stayed in step (seconds: 200 Hz against a
+ * 50 Hz frame) every frame showed the rest of the portrait's colours, or the command bar's switch, a row late
+ * (seen on the MiSTer's Mega STe and counted in Hatari, 2026-12-24). This goes in front of it: it masks every MFP
+ * channel above Timer C but Timer B (IMRA bits 1-7, IMRB bits 6-7), drops to IPL 5 and runs TOS's own handler, which
+ * returns here through an exception frame of ours (a format word first where _longframe, $59E, says the CPU has
+ * one), and puts the masks back. Nothing else may cut in: the AES runs its part of the tick on a stack of 92 bytes
+ * (a first version let the music's interrupt in, and it ran over that stack). For the same reason the Timer-B
+ * handlers put only their exception frame, and pl_tb_line one register, on the stack they find: the rest of their work has
+ * its own (g_tb_stack; they never nest, they run at IPL 6). Timer B masks itself in IMRA bit 0 meanwhile, so that bit
+ * is not put back. Not under MagiC or MiNT, where the tick is the kernel's. */
+uint32_t g_old_tcvec;
+extern void tc_shim(void);
+__asm__(
+"	.text\n"
+"	.even\n"
+"	.globl	_tc_shim\n"
+"_tc_shim:\n"
+"	move.b	0xfffffa13,-(%sp)\n"
+"	move.b	0xfffffa15,-(%sp)\n"
+"	and.b	#0x01,0xfffffa13\n"
+"	and.b	#0x3f,0xfffffa15\n"
+"	tst.w	0x59e\n"
+"	beq.s	1f\n"
+"	clr.w	-(%sp)\n"
+"1:	pea	2f\n"
+"	move.w	#0x2600,-(%sp)\n"
+"	move.w	#0x2500,%sr\n"
+"	move.l	_g_old_tcvec,-(%sp)\n"
+"	rts\n"
+"2:	move.l	%d0,-(%sp)\n"                /* (IPL 6 again) */
+"	move.b	4(%sp),%d0\n"
+"	and.b	#0xc0,%d0\n"
+"	or.b	%d0,0xfffffa15\n"
+"	move.b	6(%sp),%d0\n"
+"	and.b	#0xfe,%d0\n"
+"	or.b	%d0,0xfffffa13\n"
+"	move.l	(%sp)+,%d0\n"
+"	addq.l	#4,%sp\n"
+"	rte\n");
+
+/* In front of TOS's VBL handler ($70): the bands are armed at once, with the MFP held off, then TOS's handler runs. From
+ * the VBL queue alone they waited for TOS's own part, and a music tick (up to 8 ms) that struck in it made them late for
+ * that frame (2026-12-24). TOS then loads a palette set with Setpalette over band 0's: the same 16 colours. */
+extern void vbl_shim(void);
+__asm__(
+"	.text\n"
+"	.even\n"
+"	.globl	_vbl_shim\n"
+"_vbl_shim:\n"
+"	move.w	#0x2600,%sr\n"
+"	movem.l	%d0-%d1/%a0-%a1,-(%sp)\n"
+"	jsr	_vbl_bands\n"
+"	movem.l	(%sp)+,%d0-%d1/%a0-%a1\n"
+"	move.l	_g_old_vblvec,-(%sp)\n"
+"	move.w	#0x2400,%sr\n"
+"	rts\n");
+
+static int g_tc_ours;                              /* (asked before Supexec: a cookie call) */
 static long raster_install(void)                   /* supervisor (Supexec) */
 {
+    g_old_tcvec = g_tc_ours ? *(volatile uint32_t *)0x114UL : 0;
+    if (g_old_tcvec) *(volatile uint32_t *)0x114UL = (uint32_t)(uintptr_t)&tc_shim;
+    g_old_vblvec = g_tc_ours ? *(volatile uint32_t *)0x70UL : 0;
+    if (g_old_vblvec) *(volatile uint32_t *)0x70UL = (uint32_t)(uintptr_t)&vbl_shim;
     g_old_tbvec = *(volatile uint32_t *)0x120UL;
     *(volatile uint32_t *)0x120UL = (uint32_t)(uintptr_t)&tb_handler;
     int nvbls = *(volatile int16_t *)0x454UL;       /* _nvbls */
@@ -470,12 +588,15 @@ static long raster_install(void)                   /* supervisor (Supexec) */
     for (int i = 0; i < nvbls; i++) if (!g_vblq[i]) { g_vblq[i] = &vbl_routine; g_vblslot = i; break; }
     return 0;
 }
+static void raster_up(void){ g_tc_ours = plat_tos_kernel(); (void)Supexec(raster_install); g_raster_on = 1; }
 static long raster_remove(void)                    /* supervisor (Supexec) */
 {
     MFP_IMRA = (uint8_t)(MFP_IMRA & ~TB_BIT);
     MFP_IERA = (uint8_t)(MFP_IERA & ~TB_BIT);
     if (g_vblslot >= 0) { g_vblq[g_vblslot] = 0; g_vblslot = -1; }
     if (g_old_tbvec) *(volatile uint32_t *)0x120UL = g_old_tbvec;
+    if (g_old_tcvec) *(volatile uint32_t *)0x114UL = g_old_tcvec;
+    if (g_old_vblvec) { *(volatile uint32_t *)0x70UL = g_old_vblvec; g_old_vblvec = 0; }
     return 0;
 }
 
@@ -496,12 +617,12 @@ void rdr_set_lowcolor_bands(int nb, const uint8_t *y0, const uint8_t *pal, const
         for (int y = r0; y < r1; y++) g_row_lut[y] = g_band_lut[b];
     }
     planar_mark_dirty();                             /* the map's row-LUT (g_row_lut[PMAP_TOP]) changed */
-    g_nb = nb;
+    g_nb = nb; rs_list(g_rs);
     for (int i = 0; i < 16; i++) g_stpal[i] = g_band_reg[0][i];
-    Setpalette(g_stpal);                            /* band 0 = resting palette (XBIOS: supervisor-safe;
+    if (!HELD) Setpalette(g_stpal);                            /* band 0 = resting palette (XBIOS: supervisor-safe;
                                                      * a direct $FF8240 write here would bus-error in user mode) */
 
-    if (!g_raster_on) { (void)Supexec(raster_install); g_raster_on = 1; }
+    if (!g_raster_on) { raster_up(); }
     if (g_vblslot < 0) {                            /* no free vbl slot -> fall back to single band */
         g_nb = 0;
         for (int i = 0; i < STH; i++) g_row_lut[i] = g_lut;
@@ -545,14 +666,15 @@ static void pl_tail_build(void)
         int r0 = g_band_y0[k], r1 = (k+1 < nb) ? g_band_y0[k+1] : STH;
         for (int y = r0; y < r1; y++) g_row_lut[y] = g_band_lut[k];
     }
-    g_nb = nb;
+    g_nb = nb; rs_list(g_rs);
     planar_mark_dirty();                             /* the map now spans two LUTs (native planar is off) */
-    g_pl_tailreg = &g_band_reg[1][0];
+    g_rs->tail = 1;
 }
 void rdr_portrait_lines(int x, int y0, int w, int n, const uint8_t *lutp, const uint8_t *lv)
 {
     g_pl_n = 0;                                      /* the handler leaves the registers alone meanwhile */
-    g_pl_tailreg = 0;
+    g_rs->tail = 0;
+    if (!HELD) g_isr_tail = 0;
     if (n > PL_MAXROWS) n = PL_MAXROWS;
     if (n > 0 && y0 > 0 && y0 + n <= STH && lutp && lv && w > 0) {
         g_pl_y0 = y0; g_pl_g0 = x / 16; g_pl_g1 = (x + w - 1) / 16 + 1;
@@ -560,10 +682,39 @@ void rdr_portrait_lines(int x, int y0, int w, int n, const uint8_t *lutp, const 
         for (int r = 0; r < n; r++) for (int k = 0; k < 4; k++) {
             const uint8_t *c = lv + (r*4 + k)*3;
             g_pl_reg[r][k] = st_reg(c[0], c[1], c[2]); }
-        if (!g_raster_on) { (void)Supexec(raster_install); g_raster_on = 1; }
+        if (!g_raster_on) { raster_up(); }
         if (g_vblslot >= 0) { g_pl_n = n; if (g_tl_nb && y0 + n < STH) pl_tail_build(); }
-    } else { g_tl_nb = 0; if (g_raster_on) (void)Supexec(pl_mask_tb); }
+    } else { g_tl_nb = 0; if (g_raster_on && !HELD) (void)Supexec(pl_mask_tb); }
     g_shadow_ok = 0;                                 /* the portrait groups present differently now */
+}
+
+/* The picture and its colours change together (a conversation opens or closes). rdr_pal_hold: the palette, band and
+ * portrait calls from here on prepare the next colours; the ones on show stay. The caller composes with the new
+ * LUTs and presents between rdr_pal_begin (shows a copy of the old screen meanwhile, if there is a second one) and
+ * rdr_pal_commit. The video base is written right after a VBL and counts from the next frame; the VBL that starts that
+ * frame loads the colours (vbl_bands). */
+void rdr_pal_hold(void)
+{
+    if (HELD) return;
+    raster_t *o = (g_rs == &g_rsv[0]) ? &g_rsv[1] : &g_rsv[0];
+    *o = *g_rs; rs_list(o); g_rs = o;                /* (its list points into itself) */
+}
+static int g_pal_copy;
+int rdr_pal_begin(void)
+{
+    if (!HELD) return 0;
+    g_pal_copy = 0;
+    if (g_screen2 && !g_flip) { memcpy(g_screen2, g_screen, ST_SCREEN_BYTES); Setscreen(g_screen2, g_screen2, -1); Vsync(); g_pal_copy = 1; }
+    return 1;
+}
+void rdr_pal_commit(void)
+{
+    if (!HELD) return;
+    Vsync();
+    if (g_pal_copy) { Setscreen(g_screen, g_screen, -1); g_pal_copy = 0; }
+    Setpalette(g_stpal);                             /* (TOS's VBL loads it: the same as vbl_bands does before it) */
+    if (g_raster_on) g_commit = 1; else g_live = g_rs;
+    Vsync();
 }
 
 /* Colour cycling (M7): re-push the 16 shifter registers from pal16 — NO LUT change, NO c2p. The
@@ -574,7 +725,7 @@ void rdr_portrait_lines(int x, int y0, int w, int n, const uint8_t *lutp, const 
  * supervisor-safe from user mode (a direct $FF8240 write would bus-error). */
 void rdr_lowcolor_cycle(const uint8_t *pal16)
 {
-    if (!pal16) return;
+    if (!pal16 || HELD) return;                      /* (held: the next frame that shows this palette rotates it on) */
     for (int i = 0; i < 16; i++) {
         uint16_t v = st_reg(pal16[i*3+0], pal16[i*3+1], pal16[i*3+2]);
         g_stpal[i] = v;
@@ -1094,7 +1245,7 @@ static void pcur_auto_pos(int w, int h, int *ox, int *oy){
 }
 void rdr_pcursor_auto(int on, int hx, int hy){
     g_phx = (int16_t)hx; g_phy = (int16_t)hy;
-    if (on && !g_raster_on) { (void)Supexec(raster_install); g_raster_on = 1; }   /* the VBL routine (XBIOS 38 for the queue) */
+    if (on && !g_raster_on) { raster_up(); }   /* the VBL routine (XBIOS 38 for the queue) */
     g_pauto = on ? 1 : 0;
 }
 static void pcur_vbl(void){

@@ -1182,6 +1182,18 @@ check-u6-body: world $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	             'two on a level: rope and sword=1' 'bags=1' 'none left=1'; do \
 	    grep -a -F -q "$$want" $(BUILD)/u6-body/console.txt || { echo "FAILED: $$want"; exit 1; }; done; echo "U6 body: ALL PASS"
 .PHONY: check-u6-body
+
+# The ST's picture (tools/stframes/run.sh): the player's program on a 4 MB Mega STe, every frame of still play, of a standing
+# talk and of a talk opening and closing looked at (docs/design/palette_lowcolor.md, "Every frame looked at"). About 4 minutes.
+# Needs python3 with numpy and Pillow, and ffmpeg.
+check-st-frames: world
+	$(MAKE) BUILD=$(BUILD)/rel/u6 U6E_RELEASE=1 U6E_GAME=U6 game-st
+	rm -rf $(BUILD)/stframes && mkdir -p $(BUILD)/stframes/hd
+	cp $(BUILD)/U6.PAK $(BUILD)/U6FE.PAK refdata/dos/u6/CONVERSE.? refdata/dos/u6/PORTRAIT.? refdata/dos/u6/*.M refdata/dos/u6/MIDI.DAT $(BUILD)/stframes/hd/
+	cp $(BUILD)/rel/u6/gamest.prg $(BUILD)/stframes/hd/GAMEST.PRG
+	$(BUILD)/mksave refdata/dos/u6 $(BUILD)/stframes/hd/SAVE.000 >/dev/null
+	tools/stframes/run.sh $(BUILD)/stframes/hd $(BUILD)/stframes/out
+.PHONY: check-st-frames
 check-md-use: world-md $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	rm -rf $(BUILD)/md-use && mkdir -p $(BUILD)/md-use
 	cp $(BUILD)/MD.PAK $(BUILD)/md-use/U6.PAK && cp $(BUILD)/SAVE.MD $(BUILD)/md-use/SAVE.000
