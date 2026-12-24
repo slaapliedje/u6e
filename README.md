@@ -64,7 +64,8 @@ data. Unpack all of it on your PC, put the Atari's card in, and start `U6E-INSTA
 the games on the PC and copies what the Atari needs, one folder per game. Your DOS files and any saved
 games on the card stay as they are. The card needs a FAT16 partition for TOS to read it. If it holds hard
 disk images instead (ZuluSCSI, MiSTer and the like), the installer can write into a FAT16 partition of one
-of those; that part is new and has not been tried with a real card yet, so let it back up the image first
+of those. Such images work on a MiSTer's Atari ST core and in emulators, but nobody has tried one with a real card
+in a real Atari yet, so let it back up the image first
 ([docs/design/pc_installer.md](docs/design/pc_installer.md)).
 
 ### From a release, by hand (no PC needed)
@@ -144,11 +145,12 @@ cancels; with nothing to cancel, it asks whether to quit. The mouse works on the
 - Where u6e knowingly behaves differently from the original (for example, a summoned creature
   does not stay once the party leaves), the difference is listed in [docs/rules/deviations.md](docs/rules/deviations.md).
 - Savage Empire and Martian Dreams have each been played from start to finish by our test bot
-  (on both the ST and the TT/Falcon programs), but by few people yet: expect bugs there, and please report them.
+  (on both the ST and the TT/Falcon programs), but hardly by people: in releases before 0.9.9 the converters made
+  faulty data for these two and a new game did not start properly. Expect bugs there, and please report them.
 - Transfer a Character has been tried with real ST and DOS saves from Ultima IV and V, made by
   the games themselves, but only with new characters: a veteran's high level, or the all-zero
   karma of a real Avatar, has only been tried with test files.
-- Everything so far has been tested in Hatari on stock configurations. MagiC on a 4 MB ST leaves too
+- Everything so far has been tested in Hatari on stock configurations, and partly on a MiSTer (Mega STe). MagiC on a 4 MB ST leaves too
   little memory for the game.
 - Only the GOG/DOS release's `U.EXE` has been tested for the intro data. With another version,
   the TV and the gypsy's pour animation are left out rather than drawn wrong (`make world` says

@@ -1030,3 +1030,19 @@ profiler (`profile addresses` between two VBL breakpoints, summed per function).
 The ending's scenes, black to black with the next scene's first frame (s): before 16.3, 10.6, 15.8, 8.6, 10.2 + 8.3,
 13.3; after 14.4, 8.9, 15.8, 8.7, 9.1 + 7.9, 13.0 (DOS about 12.4, 7.5, 13.5, 7.6, 6.5 + 6.2, 11.5). The same on a
 4 MB plain ST with the player's build (1,087 KB free at the save template; every picture kept).
+
+## 2026-12-24: talks in the Savage Empire and Martian Dreams on an 8 MHz ST
+
+Every key typed in a talk redrew the whole screen, the speaker's frame, backdrop and face with it. On a 4 MB machine the frame and backdrop come
+from the disk each time, and all three go pixel by pixel. Measured in Hatari (Mega STe at 8 MHz) by recording every frame:
+
+| | before | now |
+|---|--:|--:|
+| a letter typed, or rubbed out | 3.8 s | under 0.1 s |
+| Enter until the reply shows | 4.2 s | 0.3 s |
+
+- `talk_type` draws a typed letter's own cell and the cursor's, and shows those 16 pixels alone. It hands back to the full redraw when the row
+  is full. A line longer than the window now goes on in the next row, as DOS types it (it ran over the frame).
+- `talk_panel_key` names the panel that is up (speaker, backdrop, name). While it stays the same the panel (rows 0-119) stands, and only the
+  text window is drawn. Same picture to the pixel as before, in both games.
+- The bots never showed it: they wait for the game after each key. `make check-st-frames` looks at Ultima VI only.

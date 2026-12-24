@@ -22,10 +22,19 @@ INSTALL WITH THE PC INSTALLER (new)
   The card needs a partition your PC can open and your Atari can read:
   FAT16 for TOS. The installer says so if it is FAT32 or exFAT.
   If your card holds hard disk images (ZuluSCSI, MiSTer and the like),
-  choose the image instead of the card, then a partition in it. This is
-  new and has not been tried with a real card yet, so say yes when it
-  offers to copy the image to your PC first.
+  choose the image instead of the card, then a partition in it. Such
+  images work on a MiSTer's Atari ST core and in emulators; nobody has
+  tried one with a real card in a real Atari yet, so say yes when the
+  installer offers to copy the image to your PC first.
   There is no Mac version yet. From the ST floppies, install by hand.
+
+UPGRADING FROM 0.9.8 OR OLDER
+  Replace the programs and CONVERT.TOS in each game's folder, or run
+  the PC installer again. Savage Empire and Martian Dreams must be
+  converted once more: older versions made faulty data for them, and a
+  new game did not start properly. The program notices and offers to do
+  it. Games saved from such a start can't be repaired: begin again.
+  Ultima VI needs no conversion, and its saved games carry on.
 
 INSTALL BY HAND
   1. Make a folder on your hard drive or CF card, with about 14 MB free:
@@ -139,7 +148,8 @@ KNOWN LIMITS
     the ST without MagiC.
   - Savage Empire and Martian Dreams have each been played from start
     to finish by our test bot, on the ST and on the TT/Falcon program,
-    but by few people yet. Expect bugs there, and please report them.
+    but hardly by people: new games of theirs work since 0.9.9 only.
+    Expect bugs there, and please report them.
 
 BUGS
   Please say which machine or emulator, which program, what you did and

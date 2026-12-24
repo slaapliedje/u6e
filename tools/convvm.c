@@ -63,7 +63,7 @@ int main(int argc,char**argv)
     int32_t len; uint8_t*d=se?load_talk(f,flen,npc,&len):load_conv(f,flen,npc,&len);
     if(!d){ printf("NPC %d: no conversation\n",npc); return 2; }
 
-    cvm_game_t g; cvm_game_init(&g,0xC0FFEE);
+    cvm_game_t g; cvm_game_init(&g,(uint32_t)strtoul(getenv("CVM_SEED")?getenv("CVM_SEED"):"12648430",0,0));
     if(se){ g.dialect=CVM_DIALECT_SE; g.event=on_event; }
     if(se && (getenv("CVM_MD") || strstr(path,"MARTIAN") || strstr(path,"martian"))) g.new_md=1;   /* MD's NEW (converse.md §6c) */
     { const char*e=getenv("CVM_GOLD"); if(e) g.gold=atoi(e); }

@@ -6201,9 +6201,16 @@ static int talk_page_key(int a)                /* a key during a wait: 1 = it wa
     talk_advance(); return 1;
 }
 static int tvis(int at,int n){ int v=0; for(int k=0;k<n;k++) if((unsigned char)g_tdisp[at+k]>=3) v++; return v; }   /* columns, less the colour marks */
+/* the typing row's words: "you say:typed" (U6), "You say:typed" in blue (SE, MD), "Your choice:" (SE's dream); its length, past the colour mark */
+static int talk_typed(char*line,int cap)
+{   int t=0; const char*pf=g_se_dream_a>0?"Your choice:":TALK_SCROLL?"you say:":!IS_U6?"You say:":"> ";   /* (SE's dream asks on its own line) */
+    while(*pf) line[t++]=*pf++;
+    for(int k=0;k<g_inlen && t<cap-1;k++) line[t++]=g_inbuf[k];
+    line[t]=0; return t; }
+static int g_type_x0=-1;                         /* the typing row's left edge while it is up (talk_type) */
 static void talk_draw(int x,int y,uint8_t col)
 {
-    talk_page_sync();
+    talk_page_sync(); g_type_x0=-1;
     int cols=TCOLS, last=g_trow-1, cx=-1, cy=-1;            /* rows out: 0..last, row g_trow up to g_tpos once counted */
     int part=(g_trow<g_tnr && g_tcounted)?g_tpos-g_trs[g_trow]:-1;
     if(part>=0) last=g_trow;
@@ -6213,18 +6220,21 @@ static void talk_draw(int x,int y,uint8_t col)
     else if(g_twait==2){ if(part>=0){ cx=tvis(g_trs[g_trow],part); cy=g_trow; } else { cx=g_tnr?tvis(g_trs[g_tnr-1],g_tre[g_tnr-1]-g_trs[g_tnr-1]):0; cy=g_tnr-1; }
         if(TALK_SCROLL && part==0 && g_trow>0){ cy=g_trow-1; cx=tvis(g_trs[cy],g_tre[cy]-g_trs[cy]); }   /* a `*` just after a line break: DOS has not moved down yet */
         if(cy<0){ cy=0; cx=0; } if(cx>=cols){ cx=0; cy++; } }
-    int occ=(cy>last?cy:last)+1, first=occ>TVIS?occ-TVIS:0;
+    char tl[CVM_INPUT+16]; int tn=0, more=0;                      /* the typed line, and the rows it takes beyond its first (DOS types on on the next) */
+    if(inrow>=0){ tn=talk_typed(tl,(int)sizeof tl); more=tn/cols; }
+    int occ=(cy>last?cy:last)+1+more, first=occ>TVIS?occ-TVIS:0;
     if(TALK_SCROLL && occ<TVIS && g_mhist_n){                     /* U6: the scroll's older rows above the talk */
         enum { MR=16 }; const char*hs[MR]; int hl[MR]; int hr=msg_rows(g_mhist,TCOLS,hs,hl,MR), room=TVIS-occ;
         for(int k=(hr>room?hr-room:0);k<hr;k++){ ui_text_row(x,y,hs[k%MR],hl[k%MR],col); y+=TPITCH; } }
     for(int r=first;r<=last;r++){
         int yy=y+(r-first)*TPITCH;
         if(r==inrow){                                              /* the input row: "you say:typed" (U6; SE "You say:typed" in blue) and the cursor */
-            char line[40]; int t=0, se=!IS_U6; const char*pf=g_se_dream_a>0?"Your choice:":TALK_SCROLL?"you say:":se?"You say:":"> ";   /* (SE's dream asks on its own line) */
-            if(se) line[t++]=2;
-            while(*pf) line[t++]=*pf++;
-            for(int k=0;k<g_inlen && t<37;k++) line[t++]=g_inbuf[k];
-            line[t]=0; ui_text_row(x,yy,line,t,col); tcur_set(x+(t-se)*8,yy,5,se?1:col); continue; }
+            int se=!IS_U6;
+            for(int q=0;q<=more;q++){ char line[48]; int t=0, n=tn-q*cols; if(n>cols) n=cols;
+                if(se) line[t++]=2;
+                for(int k=0;k<n;k++) line[t++]=tl[q*cols+k];
+                line[t]=0; ui_text_row(x,yy+q*TPITCH,line,t,col); }
+            g_type_x0=x; tcur_set(x+(tn-more*cols)*8,yy+more*TPITCH,5,se?1:col); continue; }
         int n=(r==g_trow)?part:g_tre[r]-g_trs[r];
         char line[48]; int t=n<47?n:47; for(int k=0;k<t;k++) line[k]=g_tdisp[g_trs[r]+k];
         ui_text_row(x,yy,line,t,col);
@@ -6567,11 +6577,24 @@ static void msg_box(uint8_t col)
     for(int k=first;k<rc;k++){ ui_text_row(MSG_X,y,st[k%MR],ln[k%MR],col); y+=MB_PITCH; }
     int cx=ln[(rc-1)%MR], cy=y-MB_PITCH; if(cx>=cols){ cx=0; cy+=MB_PITCH; }
     if(!busy && cy<MSG_Y+rows*MB_PITCH){ g_tcur_idle=1; tcur_set(MSG_X+cx*8,cy,5,col); } else g_tcur_idle=0; }
+/* SE's and MD's talk: the speaker's panel (rows 0-119: backdrop, face, name) stays from one draw to the next while it is the same
+ * one. It comes from the disk on a 4 MB machine and goes pixel by pixel: about two of the four seconds a reply took to show on an 8 MHz ST. */
+static uint32_t g_tpan_key;                       /* the panel that is up (0 = none) */
+static int md_talk_face(int a); static void md_rect(int x0,int y0,int x1,int y1,uint8_t c);
+static uint32_t talk_panel_key(void)
+{   if(IS_U6 || g_save_menu || g_casting || g_scene) return 0;
+    int dr=IS_SE?g_se_dream_a:g_md_dream_a; if(!g_talking && dr<=0) return 0;
+    const char*nm=dr>0?g_party[member_index(dr)].name:g_talk_name; int fa=dr>0?dr:g_talk_face;
+    uint32_t k=2166136261u; for(const char*c=nm;*c;c++) k=(k^(uint8_t)*c)*16777619u;
+    k=(k^(uint32_t)(fa+1))*16777619u; k=(k^(uint32_t)(IS_SE?se_backdrop(fa):(md_in_dream()*2+md_talk_face(fa)*4+1)))*16777619u;
+    return k?k:1; }
 static void draw_conversation(uint8_t col)
 {
     KP(13);
     int pxx=PANX+(PANW-PW)/2;
-    restore_panel();                               /* clean papyrus before text */
+    uint32_t tpk=talk_panel_key(); int same=tpk && tpk==g_tpan_key; g_tpan_key=tpk;
+    if(same) for(int y=120;y<196;y++) memcpy(ROW(y)+PANX, g_paper+(int32_t)y*LW+PANX, LW-PANX);
+    else restore_panel();                          /* clean papyrus before text */
     if(IS_MD) md_scroll_box();         /* MD fills its scroll each time (md_screen.md §4) */
     g_tcur_x=-1; g_tcur_idle=0;                    /* a wait's cursor is drawn again below if one is up */
     if(g_save_menu){                               /* the slot page (save_load.md §2b) */
@@ -6597,17 +6620,19 @@ static void draw_conversation(uint8_t col)
                                                      * the dream the same way, the dreamer's face (GAME.EXE 0x29f78 opens the talk window 0xb656) */
         int fa=g_se_dream_a>0?g_se_dream_a:g_talk_face;
         const char*nm=g_se_dream_a>0?g_party[member_index(g_se_dream_a)].name:g_talk_name;
-        se_bkg_draw(0,183,6);
-        se_bkg_draw(se_backdrop(fa),211,8);
-        { const uint8_t *fc=se_face(fa-1);
-          if(fc) for(int yy=0;yy<g_sefh;yy++) for(int xx=0;xx<g_sefw;xx++){ uint8_t c=fc[yy*g_sefw+xx]; if(c!=255) ui_px(210+xx,7+yy,c); } }
-        ui_text(se_plate_x(nm), 104, nm, col);
+        if(!same){
+            se_bkg_draw(0,183,6);
+            se_bkg_draw(se_backdrop(fa),211,8);
+            { const uint8_t *fc=se_face(fa-1);
+              if(fc) for(int yy=0;yy<g_sefh;yy++) for(int xx=0;xx<g_sefw;xx++){ uint8_t c=fc[yy*g_sefw+xx]; if(c!=255) ui_px(210+xx,7+yy,c); } }
+            ui_text(se_plate_x(nm), 104, nm, col); }
         for(int y=SE_MAPY0;y<=SE_MAPY1;y++) memcpy(ROW(y)+SE_MAPX0, g_paper+(int32_t)y*LW+SE_MAPX0, SE_MAPX1+1-SE_MAPX0);
         talk_draw(16, 24, col);
     } else if((g_talking||g_md_dream_a>0) && IS_MD){   /* MD: the face in its frame, the talk in the map window (md_screen.md §5);
                                                      * the obelisks' dream the same way, the dreamer's face (md_rest.md §8) */
         int fa=g_md_dream_a>0?g_md_dream_a:g_talk_face;
-        md_talk_panel(fa,g_md_dream_a>0?g_party[member_index(g_md_dream_a)].name:g_talk_name);
+        if(same) md_rect(SE_MAPX0,SE_MAPY0,SE_MAPX1,SE_MAPY1,md_pan());
+        else md_talk_panel(fa,g_md_dream_a>0?g_party[member_index(g_md_dream_a)].name:g_talk_name);
         talk_draw(16, 24, col);
     } else if(g_talking||g_md_dream_a>0){          /* NPC portrait replaces the roster */
         if(g_gamename){                            /* SE/MD core: draw the actor's own CFAC portrait (slot actor-1) */
@@ -6952,6 +6977,21 @@ static int unready_taken(int on, int n)
 
 /* AFTER a conversation turn: pull the VM's per-obj_n changes (GIVE/NEW/DELETE) back into the
  * engine inventory. delta = the VM count - the engine's current count; add or remove that many. */
+static void present_panel_rect(int x,int y,int w,int h);
+/* A letter typed or rubbed out in a talk: its cell and the cursor's alone are drawn and shown. 0 = it does not fit so (the row is
+ * full, or nothing typed is up): the caller redraws. (A redraw for each letter, the face and its frame
+ * with it, took the Savage Empire three to five seconds a letter on an 8 MHz ST.) */
+static int talk_type(int ch)
+{
+    if(g_type_x0<0 || g_tcur_x<0 || g_tcur_base!=5) return 0;
+    int x=g_tcur_x, y=g_tcur_y, right=g_type_x0+TCOLS*8; uint8_t col=(uint8_t)g_tcur_col;
+    if(ch){ if(x+16>right) return 0;
+        for(int r=0;r<8;r++) memcpy(ROW(y+r)+x, g_tcur_bg+r*8, 8);
+        char c[2]={(char)ch,0}; ui_text(x,y,c,col); tcur_set(x+8,y,5,col); present_panel_rect(x,y,16,8); return 1; }
+    if(x-8<g_type_x0) return 0;
+    for(int r=0;r<8;r++){ if(IS_MD) memset(ROW(y+r)+x-8, md_pan(), 16); else memcpy(ROW(y+r)+x-8, g_paper+(int32_t)(y+r)*LW+x-8, 16); }
+    tcur_set(x-8,y,5,col); present_panel_rect(x-8,y,16,8); return 1;
+}
 static void sync_inv_out(void)
 {
     for(int on=1;on<1024;on++){
@@ -30658,10 +30698,10 @@ int main(int argc, char **argv)
                     if (ok) { g_inbuf[0]=c; g_inbuf[1]=0; g_inlen=1; submit_input(); redraw=1; } }   /* any other key is ignored */
             } else if (g_await_input) {              /* typing a conversation reply */
                 if      (a==0x0d) { submit_input(); redraw=1; }              /* Enter  */
-                else if (a==0x08) { if(g_inlen){ g_inbuf[--g_inlen]=0; } redraw=1; } /* Bksp */
+                else if (a==0x08) { if(g_inlen){ g_inbuf[--g_inlen]=0; if(redraw || !talk_type(0)) redraw=1; } } /* Bksp */
                 else if (a==0x1b) { g_inlen=0; g_inbuf[0]=0; submit_input(); redraw=1; }   /* Esc: the line empty and sent, which says "bye" (usecode_vm.md §6h) */
                 else if (a>=0x20 && a<0x7f && g_inlen<CVM_INPUT-1 && (!g_cv.input_num || (a>='0'&&a<='9'))) {   /* a char (a number prompt: digits) */
-                    g_inbuf[g_inlen++]=(char)a; g_inbuf[g_inlen]=0; redraw=1;
+                    g_inbuf[g_inlen++]=(char)a; g_inbuf[g_inlen]=0; if(redraw || !talk_type(a)) redraw=1;
                 }
             } else if (g_mantra) {                   /* typing an answer: a rune's mantra, a wish, the crystal ball (usecode_use.md) */
                 if      (g_mantra==8){ if(talk_waiting()) (void)talk_page_key(a); else md_dream_key(&w,a); compose_map(&w); draw_border_tiles(); redraw=1; }   /* MD's dream: a page, then B, H or S (md_rest.md §8) */
