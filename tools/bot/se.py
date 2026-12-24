@@ -2632,6 +2632,9 @@ def seg_drum(p, kw):
     if not count(p, SKIN): return
     def ask():
         gather(p); p.rest_if_hurt(0.6)
+        w = p.g.where(TUOMAXX)
+        if w: p.walk(w[0], w[1], near=3)
+        wait_for_day(p, TUOMAXX)                                       # (he sleeps from 02:00 to 04:00: the A500 came at 02:05, 2026-12-23)
         r = say(p, TUOMAXX, ['drum', 'y', 'larg', 'real', 'bigg'], yes=True); p.log('  Tuomaxx: %r' % r[-200:])
         r = say(p, TUOMAXX, ['y'], yes=True); p.log('  Tuomaxx again: %r' % r[-240:])
         p.idle()

@@ -203,11 +203,14 @@ def arm(p):
     p.g.objects(); have = {(r['id'], r['obj']) for r in p.g.ready}
     party = [m['id'] for m in p.g.state['party']]
     for obj, member in GUNS:
+        if obj == 46:                                      # (the elephant gun: whoever carries one, Sherman or Dibbs)
+            own = next((r.get('own', 1) for r in p.g.objects()[1] if r['obj'] == 46 and not r.get('in', 0) and r.get('own', 1) in party), None)
+            member = party.index(own) + 1 if own else member
         if member > len(party) or (party[member - 1], obj) in have or not count(p, obj): continue
         if obj in AMMO:
             if not any(r['obj'] in AMMO[obj] for r in p.g.objects()[1]): continue   # no rounds for it anywhere: the blade stays
             if obj == 46:                                  # (45 a shot, reach 9: the best gun, for who has it and its rounds)
-                if not all(any(r['obj'] == o and r.get('own', 1) == party[member - 1] and not r.get('in', 0) for r in p.g.objects()[1]) for o in (46, 60)): continue
+                if not own or sum(r['qty'] or 1 for r in p.g.objects()[1] if r['obj'] == 60 and not r.get('in', 0)) < 12: continue
                 unready(p, party[member - 1], (41, 42), 'the small gun off for the elephant gun')
             unready(p, party[member - 1], MELEE, 'the blade off for the gun')  # (a sledge hammer fills both hands)
             if obj == 45: unready(p, party[member - 1], (41,), 'the derringer off for the combine')
@@ -297,6 +300,18 @@ def rounds_home(p):
         p.log('  %d of %d rifle rounds from %d to the Avatar: %r' % (n, q, r['own'], st['msg'][-40:]))
     p.log('  the Avatar\'s rifle rounds: %d' % count(p, 59, 1))
 
+def apart(p, who):
+    """the leader a step off a tile that member who shares with him (after one has walked alone): M)ove's `Where?` picks
+    the Avatar there (Dibbs's elephant rounds: `Avatar is carrying too much already.`, the A500 2026-12-23)"""
+    for _ in range(4):
+        a = p.actor(who) if who != 1 else None; x, y = p.nav.pos()
+        if not a or (a['x'], a['y']) != (x, y) or p.solo: return
+        taken = {(q['x'], q['y']) for q in (p.actor(m['id']) for m in p.g.state['party'] if m['id'] != 1) if q}
+        to = next(((x + dx, y + dy) for dx, dy in VDIR if (x + dx, y + dy) not in taken and p.nav.cost(x + dx, y + dy) is not None), None)
+        if not to: p.key('space', 'apart'); continue
+        try: p.walk(*to)
+        except NavError: p.key('space', 'apart')
+
 def supply(p, keep=10):
     """each member with a readied gun and no rounds for it gets half of the most anyone else carries (M)ove asks how
     many of a counted kind, md_move.md §3b): a companion in RANGE without rounds only says it has no ranged weapon"""
@@ -310,7 +325,7 @@ def supply(p, keep=10):
                                and (r['qty'] or 1) > keep), key=lambda r: -(r['qty'] or 1))
                 if not rows: continue
                 n = (rows[0]['qty'] or 1) // 2
-                p.idle(); p.key('m', 'move'); st = p.display_pick(rows[0])
+                apart(p, who); p.idle(); p.key('m', 'move'); st = p.display_pick(rows[0])
                 if st is None: p.idle(); continue
                 if 'How many' in st['msg']: p.g.type(str(n))
                 st = p.aim_at(who, 'to %d' % who); p.idle()
@@ -3111,7 +3126,7 @@ def keep_tools(p, aid, why):
     taken out of its bag, then M)oved to whoever has room for it, the next tried when one is `carrying too much`"""
     if not in_party(p, aid): return
     together(p); p.idle()
-    for on in QUEST_TOOLS:
+    for on in QUEST_TOOLS + (23,):                                     # (and the parkas, for the voyages' cold)
         full = set()
         for _ in range(6):
             rows = [r for r in p.g.objects()[1] if r['obj'] == on and r.get('own', 1) == aid]
@@ -3823,7 +3838,9 @@ WARMTH = {1: 1, 6: 1, 7: 1, 9: 1, 10: 1, 31: 1, 33: 1, 34: 1, 35: 1, 38: 1,     
           2: 2, 5: 2, 8: 2, 11: 2, 17: 2, 25: 2, 26: 2, 27: 2, 36: 2,
           3: 3, 4: 3, 13: 3, 18: 3, 19: 3, 22: 3, 28: 3, 29: 3, 30: 3, 37: 3, 39: 3,
           14: 4, 20: 4, 21: 4, 23: 5, 90: 12}
-WARM = ((1, 23, 21), (1, 14, None), (3, 23, None))      # (member id, what it readies, what comes off first): the parka and
+WARM = ((1, 23, 21), (1, 14, None), (3, 23, None),      # (member id, what it readies, what comes off first): the parka and
+        (1, 36, 38), (3, 21, None), (3, 36, 35))        # (no parka: Sherman left with both, and Nellie froze off Olympus with a
+                                                        # wool overcoat loose in her pack, the A500 2026-12-23)
                                                         # member 4's hip boots on the Avatar, a parka on Nellie
 
 def warmth(p):
@@ -3837,6 +3854,7 @@ def give_one(p, obj_n, who):
     the parka or the hip boots, on the ST and the A1200 alike, 2026-12-22)"""
     rows = [r for r in p.g.objects()[1] if r['obj'] == obj_n and r.get('own', 1) != who and not r.get('in', 0)]
     if not rows: return False
+    apart(p, who)
     return se.give_one(p, obj_n, rows[0].get('own', 1), who)
 
 def dress_warm(p, why):
@@ -3848,10 +3866,12 @@ def dress_warm(p, why):
         if warmth(p).get(who, 0) >= 10: continue
         holder = next((r.get('own', 1) for r in p.g.objects()[1] if r['obj'] == on), None)
         if holder is None:
-            src = next((r['id'] for r in p.g.ready if r['obj'] == on and r['id'] != who), None)
+            wm = warmth(p)                                             # (not off someone who would then be cold)
+            src = next((r['id'] for r in p.g.ready if r['obj'] == on and r['id'] != who and (r['id'] == 6 or wm.get(r['id'], 0) - WARMTH.get(on, 0) >= 10)), None)
             if src is None: p.log('  %s: no %d to wear' % (why, on)); continue
             unready(p, src, (on,), '%d off %d for %d' % (on, src, who))
         has = lambda: any(r['obj'] == on and r.get('own', 1) == who and not r.get('in', 0) for r in p.g.objects()[1])
+        if not any(r['obj'] == on and not r.get('in', 0) for r in p.g.objects()[1]): take_out(p, on, '%s: %d out of its bag' % (why, on))
         if not has():
             give_one(p, on, who)
             if not has():                                              # 16 things or the weight (`carrying too much`): room made
@@ -4218,6 +4238,21 @@ def th_balls(p):
     p.log('  the cannonballs carried by %s' % [r.get('own', 1) for r in pack_rows(p, BALLS)])
     hm_ck(p, 'th_balls'); return True
 
+def elephant(p, want=40):
+    """the elephant gun's rounds left at the east cache (its crate's 25, the 45 lift_off put down, 25 more pushed aside), and
+    the pistol rounds with them, when someone carries such a gun and the party is short of rounds: Sherman left with his
+    gun and every spare round, and the Avatar boxed the sextellegers by the 1893 capsule (the A500, 2026-12-23)"""
+    if p.g.state['L'] != 0 or not count(p, 46) or count(p, 59) + count(p, 60) >= want: return
+    via_chamber(p, EAST_AMMO[0][:2], 'the elephant rounds')
+    if cheb(p.nav.pos(), EAST_AMMO[0][:2]) >= 60: p.log('  the elephant rounds: the east cache is too far from %s' % (p.nav.pos(),)); return
+    try:
+        walk_to(p, EAST_AMMO[0][0], EAST_AMMO[0][1], 'to the east cache', adj=True)
+        for a in (60, 57):
+            for x, y in sorted({(o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] == a and cheb((o['x'], o['y']), (893, 636)) <= 8}):
+                take(p, x, y, a, tries=4)
+    except NavError as e: p.log('  the elephant rounds: %s' % e)
+    p.log('  the elephant rounds: %d, pistol rounds %d; loads %s' % (count(p, 60), count(p, 57), {m['id']: (m.get('wt'), m.get('lim')) for m in p.g.state['party']}))
+
 def seg_theft(p, kw):
     """the phlogistonite stolen (md_walkthrough.md theft): the microscope from the Hellas lab, the strap by the 1893
     capsule (looked at: Spector), Roosevelt names Rasputin, Peary asks for steel balls, Carnegie makes them; then the
@@ -4225,7 +4260,7 @@ def seg_theft(p, kw):
     if flag(p, 65, 0x04): p.log('  the gate is down already'); return
     armed = False
     for step in (th_microscope, th_strap, th_colony, th_balls):
-        if not armed and p.g.state['L'] == 0: arm(p); armed = True   # the guns loaded (room for the rounds made) on the surface,
+        if not armed and p.g.state['L'] == 0: elephant(p); arm(p); armed = True   # the guns loaded (room for the rounds made) on the surface,
         if not step(p): return                                        # before the sextellegers' land by the 1893 capsule: three
                                                                       # members died there with a saber (2026-12-19)
     th_gate(p)
