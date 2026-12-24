@@ -1417,14 +1417,18 @@ def seg_balloon(p, kw):
     if carried(p, 241) and not carried(p, 421):                          # the bag: Marissa, 75 gold from the Avatar's purse
         equip_party(p)                                                   # (a wipe left the Avatar's gear in the pack)
         give_to(p, 88, 1)
+        if count(p, 88, 1) < 75 and not REAL_MAGIC: earn(p, 200)         # and the rope, and reagents for the statues
         for _ in range(4):                                               # short of gold: Max buys a weapon
             if count(p, 88, 1) >= 75: break
             if not orb_go(p, 3) or not wait_for_work(p, 18, 'Max'): break
             out = p.talk_to(18, ['sell', '1', '1', 'y', 'bye'], 'Max'); p.log('  Max: %r, gold %d' % (out and out[-2:], count(p, 88, 1)))
-        if not orb_go(p, 3): return
-        h = p.g.state['min'] // 60
-        wait_until(p, 15, 19, 'Marissa sews 15-20') if h >= 13 else wait_until(p, 6, 12, 'Marissa sews 6-13')
-        if not go_to_actor(p, 102, 'Marissa'): return
+        for _ in range(3):
+            if not orb_go(p, 3): return
+            h = p.g.state['min'] // 60
+            wait_until(p, 15, 17, 'Marissa sews 15-20') if 13 <= h < 17 else wait_until(p, 6, 10, 'Marissa sews 6-13')
+            if not go_to_actor(p, 102, 'Marissa'): return
+            if 6 <= p.g.state['min'] // 60 < 13 or 15 <= p.g.state['min'] // 60 < 20: break   # (vines on the way: tomorrow)
+            p.log('  too late for Marissa: %02d:%02d' % divmod(p.g.state['min'], 60))
         out = p.talk_to(102, ['ball', 'y', '1', 'y', 'bye'], 'Marissa', yes=True)
         p.log('  bag: %s (%r)' % (carried(p, 421), out and out[-3:]))
         if not carried(p, 421): p.issue('balloon', 'Marissa sewed no bag'); return
@@ -1480,7 +1484,10 @@ def wind_to(p, d):
     """C)ast Wind Change (Rel Hur): the wind goes the way asked (magic_skills.md)"""
     st = p.cast_open()
     if not st['cast']: p.idle(); return False
-    p.g.type('rh'); st = p.key(d, 'the wind'); p.idle(); p.log('  wind %s: %r' % (d, st['msg'][-40:]))
+    st = p.g.type('rh')
+    if 'No Reagents' in st['msg'] or 'Not enough' in st['msg']:             # (the arrow would only drift the balloon a turn, 2026-12-24)
+        p.idle(); p.issue('fly', 'Wind Change: %r' % st['msg'][-40:]); return False
+    st = p.key(d, 'the wind'); p.idle(); p.log('  wind %s: %r' % (d, st['msg'][-40:]))
     return True
 
 def fly_to(p, tx, ty, near=2):
@@ -1516,7 +1523,7 @@ def fly_to(p, tx, ty, near=2):
             px, py = nx, ny
         p.log('  flight plan: %s' % runs)
         d, n = runs[0]
-        wind_to(p, {'up': 'down', 'down': 'up', 'left': 'right', 'right': 'left'}[d])   # the wind blows FROM the way asked (magic_skills.md)
+        if not wind_to(p, {'up': 'down', 'down': 'up', 'left': 'right', 'right': 'left'}[d]): break   # the wind blows FROM the way asked (magic_skills.md)
         for _ in range(n): p.key(d, 'fly')
     p.key('u'); st = p.key('ret', 'land'); p.nav.refresh(); p.log('  landed: %r at (%d,%d)' % (st['msg'][-40:], *p.nav.pos()))
     return not p.g.state.get('veh')
@@ -1531,6 +1538,13 @@ def seg_singularity(p, kw):
     if not carried(p, 420) and near: pick_heavy(p, near[0]['x'], near[0]['y'], 420)
     if not (p.g.state['L'] == 5 and abs(p.nav.pos()[1] - 48) < 6):
         if not carried(p, 420): p.issue('singularity', 'no balloon'); return
+        if not REAL_MAGIC and min(count(p, 72, 1), count(p, 66, 1)) < 12:   # a Wind Change a leg: ash and blood moss; the statues' caves need Light
+            if p.g.state.get('gold', 0) < 150: earn(p, 250)
+            restock(p, 25, top=True, items=((6, 72), (1, 66), (3, 68), (5, 71)))
+        if p.g.state['party'][0].get('mp', 0) < 25 and orb_go(p, 4):        # seven Wind Changes at 3 each; the gate's gargoyles allow no camp there
+            for _ in range(2):
+                if p.g.state['party'][0].get('mp', 0) < 25: p.rest_if_hurt(1.01)
+            p.log('  magic points for the flight: %s' % p.g.state['party'][0].get('mp'))
         if not orb_go(p, 17): return
         for _ in range(3):                                                  # each Wind Change costs mana: a camp first (no camp with foes in view)
             if p.g.state['party'][0].get('mp', 0) >= 40: break
@@ -1588,16 +1602,21 @@ def seg_statues(p, kw):
         equip_party(p)
         if count(p, 43, 1): ready(p, 43)
     lb_heal(p); ready_up()
+    if not REAL_MAGIC and count(p, 69, 1) < 6:                           # unseen to all three (drakes by Mondain killed the Avatar in five tries,
+        if p.g.state.get('gold', 0) < 300: earn(p, 350)                  # 2026-12-24): Xiao sells the mandrake and pearl of Mass Invisibility
+        if orb_go(p, 1): wait_until(p, 9, 16, 'Xiao keeps shop')
+        stock_reagents(p, aid=36, want={69: 12, 65: 12, 70: 16, 68: 40, 71: 40, 72: 20})
+        lb_heal(p); ready_up()
     if min(count(p, 68), count(p, 71)) < 25 and p.g.state.get('gold', 0) >= 40: restock(p, 25)   # Heal's ginseng and silk
     skip = set(os.environ.get('SKIP_STATUES', '').split(','))             # those already taught (a rerun)
-    for pos, cave, obj, (sx, sy, sz), tid, topic, mantra, name in STATUES:
-        if name in skip: continue
+    def visit(pos, cave, obj, sx, sy, sz, tid, topic, mantra, name):
         if any(m['hp'] < m['max'] * 0.8 or m.get('psn') for m in p.g.state['party'] if m['id'] != 9) or (p.g.state['L'] == 0 and abs(p.g.state['X'] - 307) < 20):
             lb_heal(p); ready_up()                                       # no reagents for Heal: Lord British, before each catacomb
-        if not orb_go(p, pos): return
+        if not orb_go(p, pos): return False
         if p.g.state['party'][0].get('mp', 0) < 20: p.rest_if_hurt(1.01)    # Light and Mass Invisibility need mana: a camp restores it (Lord British doesn't)
         p.walk(*cave); p.nav.refresh(); cast_light(p)
         st = p.g.state; p.log('  %s cave (%d,%d): L%d (%d,%d)' % (name, cave[0], cave[1], st['L'], st['X'], st['Y']))
+        if mass_invis(p): p.sneak = True; p.veil = lambda: mass_invis(p)
         if p.g.state['L'] == sz and not beside(reach_set(p), sx, sy): open_barriers(p, sx, sy)   # the catacomb's lever room
         if name == 'Exodus' and p.g.state['L'] == 4:                     # a maze of locked doors to a hidden ladder (103,239) up
             p.nav.unlock = lambda x, y, magic: unlock_any(p, x, y, magic)
@@ -1606,23 +1625,35 @@ def seg_statues(p, kw):
             p.key('l', 'look'); st = p.at('down', 'search'); p.idle(); p.nav.refresh(); p.log('  hidden door (103,237): %r' % st['msg'][-40:])
             p.walk(103, 238); st = p.act('u', 'down', 'ladder'); p.nav.refresh(); p.log('  ladder (103,239): L%d' % p.g.state['L'])
         if name == 'Exodus' and p.g.state['L'] == 3:                     # daemons on his level: unseen (Mass Invisibility), straight to him
-            mass_invis(p); p.sneak = True
+            mass_invis(p); p.sneak = True; p.veil = lambda: mass_invis(p)
         if name == 'Exodus' and p.g.state['L'] == 3 and not beside(reach_set(p), sx, sy): dispel_at(p, 83, 216, 'down')   # fields ring him
-        if p.g.state['L'] != sz and not ascend_to(p, sx, sy, sz): p.issue('statues', 'no way up to %s (%d,%d) L%d' % (name, sx, sy, sz)); continue
+        if p.g.state['L'] != sz and not ascend_to(p, sx, sy, sz): p.log('  no way up to %s (%d,%d) L%d' % (name, sx, sy, sz)); return False
         cast_light(p)
         if not beside(reach_set(p), sx, sy): open_barriers(p, sx, sy)
-        if not beside(reach_set(p), sx, sy): p.issue('statues', 'no way to %s (%d,%d) L%d' % (name, sx, sy, sz)); continue
-        p.sneak = name in ('Minax', 'Exodus')                            # daemons guard them: straight there, a few words, away
+        if not beside(reach_set(p), sx, sy): p.log('  no way to %s (%d,%d) L%d' % (name, sx, sy, sz)); return False
+        p.sneak = getattr(p, "sneak", False) or name in ('Minax', 'Exodus')                 # daemons guard them: straight there, a few words, away
+        if p.g.state['L'] != sz: return False                            # (killed on the way and recalled)
         try: out = p.talk_at(sx, sy, tid, ['task', topic, mantra, 'bye'], name, yes=True)   # the topic ends "Repeat after me the Mantra": the mantra
         finally: p.sneak = False
         p.log('  %s: %r' % (name, out and out[-2:]))
+        return bool(out)
+    for pos, cave, obj, (sx, sy, sz), tid, topic, mantra, name in STATUES:
+        if name in skip: continue
+        for attempt in range(4):                                         # the daemons may win a try: Lord British recalls the party, whole again
+            try: ok = visit(pos, cave, obj, sx, sy, sz, tid, topic, mantra, name)
+            except (Danger, NavError) as e: p.log('  %s, try %d: %s' % (name, attempt + 1, e)); ok = False
+            finally: p.sneak = False; p.veil = None
+            if ok: break
+        else: p.issue('statues', '%s not reached in 4 tries' % name); return
+        checkpoint(p, p.g.hd, p.out, 'statue-%s' % name)                 # (a rerun from here: SKIP_STATUES=Mondain,...)
     p.statues_done = True                                                 # the next visit to the Singularity is with the mantra
 
 def count(p, obj_n, own=None):
     """how many of obj_n the party carries (own: only that member's own; a spell takes the caster's reagents)"""
     return sum(r['qty'] or 1 for r in p.g.objects()[1] if r['obj'] == obj_n and (own is None or r.get('own', 1) == own))
 
-def restock(p, n=6, top=False):
+RUDYOM = ((3, 68), (5, 71), (2, 67))                                     # his list: ginseng, spider silk, garlic (1 blood moss, 6 sulfurous ash)
+def restock(p, n=6, top=False, items=RUDYOM):
     """Rudyom in Cove (by the Compassion shrine) sells reagents in shop hours: ginseng, spider silk and garlic
     for Heal and Dispel Magic. Each member pays from their own purse, so each is asked in turn. top: buy only up to n,
     fewer when the gold is short"""
@@ -1631,7 +1662,7 @@ def restock(p, n=6, top=False):
     wait_until(p, 9, 16, 'shop hours')
     if not go_to_actor(p, 128, 'Rudyom'): return
     before = (count(p, 68), count(p, 71), count(p, 67))
-    for item, obj in ((3, 68), (5, 71), (2, 67)):                          # ginseng, spider silk, garlic (his list)
+    for item, obj in items:
         want = n - count(p, obj) if top else n
         for q in ((want, want // 2, want // 4) if top else (want,)):
             c0 = count(p, obj)
@@ -1640,10 +1671,11 @@ def restock(p, n=6, top=False):
                 p.talk_to(128, ['buy', str(m), str(item), str(q)], 'Rudyom')
                 if count(p, obj) > c0: break
             if count(p, obj) > c0: break
-    for obj in (68, 71, 67):                                              # the caster's own: they go to the Avatar
+    for obj in [o for _, o in items]:                                     # the caster's own: they go to the Avatar
         for _ in range(4):
             if count(p, obj) == count(p, obj, 1) or not give_to_avatar(p, obj, others=True): break
     p.log('  restock: ginseng/silk/garlic %s -> %s, gold %s' % (before, (count(p, 68), count(p, 71), count(p, 67)), p.g.state.get('gold')))
+    if items is not RUDYOM: p.log('  carried now: %s' % {o: count(p, o, 1) for _, o in items})
 
 KEEP = {57, 60, 62, 63, 64, 73, 87, 88, 90, 128, 129, 130, 131, 132, 133, 209, 210, 258, 265, 275, 394, 395, 396} | set(range(65, 73)) | set(range(242, 250))
 def drop_junk(p):
@@ -2393,7 +2425,7 @@ def main():
             try: SEGS[s](p, kw)
             except Danger as e: p.issue('danger', '%s: %s' % (s, e))
             except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
-            failed = ', '.join('%s: %s' % (i['kind'], str(i.get('detail', ''))[:80]) for i in p.issues[n0:] if i['kind'] in ('route', 'crash', 'rune', 'actor', 'orb', s) or (i['kind'] == 'danger' and not s.startswith('train')))
+            failed = ', '.join('%s: %s' % (i['kind'], str(i.get('detail', ''))[:80]) for i in p.issues[n0:] if i['kind'] in ('route', 'crash', 'rune', 'actor', 'orb', 'fly', s) or (i['kind'] == 'danger' and not s.startswith('train')))
             st = g.state
             log('== %s done in %.0fs: L%d (%d,%d) %02d:%02d day %d keys %d issues %d' % (s, time.time() - ts, st['L'], st['X'],
                 st['Y'], st['min'] // 60, st['min'] % 60, st['day'], st['k'], len(p.issues)))

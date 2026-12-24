@@ -687,6 +687,7 @@ class Player:
             shun = getattr(self, 'shun', None)                           # only shunned foes about (MD's slow cacti): walk on, away
             only_shunned = shun and not any(a['id'] != 1 and a.get('hostile') and a['hp'] > 0 and not shun(a) for a in self.g.actors())
             if hit(self.g.state) and near() and not only_shunned and not getattr(self, 'fall_free', False):   # under fire: heal and go on, or give up the walk
+                if sneak and getattr(self, 'veil', None): self.veil()          # (U6: unseen no more, so Mass Invisibility again first)
                 if not self.heal_up(): raise Danger('members %s near death, foes %d in view, no heal' % (near(), self.g.state['foes']))
                 continue
             g = guard(self.g.state)                                      # (the people to keep alive outrank sneaking)
