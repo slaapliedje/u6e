@@ -2421,9 +2421,14 @@ def seg_pod(p, kw):
 def pod_cut(p, x, y):
     """the ripe pod cut (rule 20): the party led a few tiles off, then the Avatar alone beside it (no follower on the pod)"""
     p.walk(x, y + 5, near=2); p.idle()
+    loose = lambda b: any(r['obj'] == b and not r.get('in', 0) for r in p.g.objects()[1])   # (use_pack works from a pack: one machete was in
+    if not any(loose(b) for b in POD_BLADES):                          # Nellie's bag, the other in the Avatar's hand, 2026-12-23)
+        bag = next((b for b in POD_BLADES if count(p, b)), None)
+        if bag: take_out(p, bag, 'the blade for the pod out of its bag'); p.idle()
+        if not any(loose(b) for b in POD_BLADES): unready(p, 1, POD_BLADES, 'the blade for the pod'); p.idle()
     st = p.key('1', 'the Avatar alone'); p.solo = 'Solo' in st['msg']
     try:
-        blade = next(b for b in POD_BLADES if count(p, b))
+        blade = next((b for b in POD_BLADES if loose(b)), None) or next(b for b in POD_BLADES if count(p, b))
         st = tool_on(p, blade, x, y, 'the blade on the pod')
     finally:
         st2 = p.key('0', 'party mode'); p.solo = 'Party' not in st2['msg']; p.nav.refresh()
@@ -2453,11 +2458,23 @@ def pod_unload(p, aid, need, bx, by):
              if (dx, dy) != (0, 0) and p.nav.cost(bx + dx, by + dy) is not None and not any((o['x'], o['y']) == (bx + dx, by + dy) for o in p.g.objects()[0])]
     for r in rows:
         if room >= need or not spots: break
-        if r['obj'] in (UNCON,) + HOLDERS: continue
-        n = r.get('qty') or 1; x, y = spots[0]
+        if r['obj'] in (UNCON, LEAD_BOX) + HOLDERS: continue           # (what is put down on a box goes inside it: the rifle, the tongs and
+        n = r.get('qty') or 1; x, y = spots[0]                         # the gloves did, and were left there, the A500 2026-12-23)
         if drop_at(p, r['obj'], x, y, 'set down %s' % r.get('name'), n, own=aid): out.append(((x, y), r['obj'])); room += obj_wt(r['obj']) * n
     p.log('  member %d set down %s, room now %d' % (aid, out, room))
     return out
+
+def pod_box(p):
+    """the lead box lying near, with what went into it when it was set down with the rest: taken, and its things out"""
+    x, y = p.nav.pos()
+    lie = [o for o in p.g.objects()[0] if o['obj'] == LEAD_BOX and max(abs(o['x'] - x), abs(o['y'] - y)) <= 8]
+    if count(p, LEAD_BOX) or not lie: return
+    try: got_it = take(p, lie[0]['x'], lie[0]['y'], LEAD_BOX, tries=4)
+    except NavError as e: p.log('  the lead box: %s' % e); return
+    p.log('  the lead box back: %s' % got_it)
+    for o, what in ((44, 'the rifle'), (TONGS, 'the tongs'), (38, 'the work gloves'), (TORCH, 'the torches')):
+        if any(r['obj'] == o and r.get('in') for r in p.g.objects()[1]): take_out(p, o, '%s out of the lead box' % what)
+    arm(p)
 
 def pod_body(p):
     """Prektesh told in the dream (`bodi`: his flag 0x10, md_use.md §3ak case 4), the party woken; the body onto the
@@ -2510,6 +2527,7 @@ def pod_body(p):
     p.nav.refresh()
     for (x, y), on in stash:                                           # the spare things back
         take(p, x, y, on)
+    pod_box(p)
     p33 = p.g.where(33)
     p.log('  after the panel: actor 33 at %s; Prektesh at %s; party %s' % (p33, p.g.where(PREKTESH), [m['id'] for m in p.g.state['party']]))
     if not p33 or p33[2] != 0: p.issue('route', 'pod: Prektesh\'s body (actor 33) not on the surface'); return False
@@ -2572,6 +2590,7 @@ def seg_elysium(p, kw):
     """Tekapesh's leave for the Elysium machine: the alien chamber by Hellas (q 3; the surface power on) to Elysium, then
     `bett` and Y to Tekapesh (32), who asks only Prektesh's flag 0x04 (the panel set it; Prektesh stays at Hellas): his
     flag 0x04 and the door to the machine (319,404) open (event 11, converse.md)"""
+    pod_box(p)                                                         # (left behind by the pod: a run saved before 2026-12-23)
     if flag(p, TEKAPESH, 0x04): p.log('  Tekapesh has agreed already'); return
     if not flag(p, 115, POWER_UP): p.issue('route', 'elysium: the surface power is off'); return
     if not flag(p, 33, 0x04): p.issue('route', 'elysium: Prektesh has no body yet'); return
@@ -2722,6 +2741,9 @@ def seg_towers(p, kw):
     """the three polar lens towers mended (Peary, Lowell): the broken motor from (286,277) to Edison, the broken lens
     from (669,278) to Tiffany, each installed on its holder; the vines killed; the lenses' panel set to the time of day"""
     if flag(p, CANALS_HOLDER, 0x20): p.log('  the lenses are aligned already'); return
+    if p.g.state['L'] == 0 and (count(p, 59) < 30 or not any(r['id'] == 1 and (r['obj'] in AMMO or r['obj'] in MELEE) for r in p.g.ready)):
+        restock(p)                                                      # (the mine took the last rounds and the dreams the gun out of his hand:
+        if not flag(p, EDISON, 0x80) and not pack_rows(p, MOTOR): via_chamber(p, ELYSIUM_PLACE, 'back to Elysium for the motor')   # he boxed the
     if not flag(p, EDISON, 0x80) and not tw_fetch(p, MOTOR, BROKEN_MOTOR_AT, 'the broken motor'): return
     if not flag(p, TIFFANY_P, 0x80) and not pack_rows(p, TIFF_LENS) and not tw_fetch(p, BROKEN_LENS, BROKEN_LENS_AT, 'the broken lens'): return
     hm_ck(p, 'tw_parts')
@@ -3253,20 +3275,21 @@ def melies_plan(p, door):
             prev[(to, h)] = (st, n); q.append((to, h))
     return None
 
+# (oil: the dream self's own only. Spector's, left from the pod's feeding, made the bot skip imagining it: the A500, 2026-12-23)
 def melies_oil(p):
     """U)se the dreamstuff beside (`You imagine` the oil: md_use.md §3an) and take the oil"""
     px, py = p.nav.pos(); tx, ty = melies_target(px, py, False); d = VDIR[(tx - px, ty - py)]
     st = p.act('u', d, 'the dreamstuff'); p.log('  the dreamstuff: %r' % st['msg'][-60:]); p.idle()
-    st = p.act('g', d, 'the oil'); p.log('  the oil: %r; carried %d' % (st['msg'][-60:], count(p, POTASH))); p.idle()
-    if not count(p, POTASH): p.issue('item', 'melies: no oil (%s)' % [(o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (DSTUFF, POTASH)])
-    return count(p, POTASH) > 0
+    st = p.act('g', d, 'the oil'); p.log('  the oil: %r; carried %d' % (st['msg'][-60:], count(p, POTASH, 1))); p.idle()
+    if not count(p, POTASH, 1): p.issue('item', 'melies: no oil (%s)' % [(o['obj'], o['fr'], o['x'], o['y']) for o in p.g.objects()[0] if o['obj'] in (DSTUFF, POTASH)])
+    return count(p, POTASH, 1) > 0
 
 def melies_go(p):
     """walk the plan key by key, the oil taken on the way, planning again whenever the party is not where the plan
     says: True beside the door with the oil"""
     for _ in range(4):
-        path = melies_plan(p, count(p, POTASH) > 0)
-        if path is None: p.issue('route', 'melies: no way to the door from %s (oil %d)' % (p.nav.pos(), count(p, POTASH))); return False
+        path = melies_plan(p, count(p, POTASH, 1) > 0)
+        if path is None: p.issue('route', 'melies: no way to the door from %s (oil %d)' % (p.nav.pos(), count(p, POTASH, 1))); return False
         p.log('  melies: %s' % [n if n == to else (n, to) for n, to in path])
         for n, to in path:
             if n is None:
@@ -3285,7 +3308,7 @@ def ed_melies(p):
     if not in_box(p.nav.pos(), MELIES_BOX) and not ely_dream(p, 'melies'): return False
     if not melies_go(p): return False
     px, py = p.nav.pos(); tx, ty = melies_target(px, py, True)
-    row = next(r for r in p.g.objects()[1] if r['obj'] == POTASH)
+    row = next(r for r in p.g.objects()[1] if r['obj'] == POTASH and r.get('own', 1) == 1)
     st = use_on(p, row, tx, ty, 'the oil on the door')
     if st and st.get('talk'): p._converse(st['talk'], st, [], 'Melies', True)
     wake_out(p)

@@ -686,6 +686,8 @@ def retried(p, name, fn, tries=4, expect=()):
         if (not lost and not danger) or t == tries - 1: break
         p.log('  %s try %d lost %s (%s): back to the save' % (name, t + 1, sorted(lost) or 'none (in danger)', '; '.join(d for _, d in held)[-200:]))
         restore(p, name)
+        gone = ids - set(expect) - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0}
+        if gone: raise NavError('%s: the save itself lacks %s' % (name, sorted(gone)))   # (Aiela fell just before it: eight tries for nothing)
         if not p.g.state['foes']: wait_turns(p, 5 * (t + 1))   # the save replays the same dice: a few turns' wait so the next try differs
     for kind, detail in held: p.issue(kind, detail)
     if lost: p.issue('party', '%s: the last try lost %s' % (name, sorted(lost)))
@@ -2111,6 +2113,16 @@ def outfit(p):
         p.log('  ready %d on %d: %s' % (obj, aid, on() > n0))
     p.g.objects(); p.log('  readied: %s' % sorted((r['id'], r['obj']) for r in p.g.ready))
 
+def close_walk(p, x, y, near=2, hop=5):
+    """walk to (x,y) in hops of a few steps, the party closing up after each: no one is left behind out of the Avatar's
+    sight, where a drone's blows start no fight"""
+    for _ in range(200):
+        px, py = p.nav.pos()
+        if max(abs(px - x), abs(py - y)) <= near: return
+        p.nav.ensure(); path = p.nav.route(px, py, {(x, y)})
+        if not path or len(path) <= hop: p.walk(x, y, near=near); gather(p, r=3, turns=6); return
+        p.walk(*path[hop - 1]); gather(p, r=3, turns=6)
+
 def seg_sakkhra(p, kw):
     """Sysskarr (48), chief of the Sakkhra, in the caves on level 2: `unit` sets the task, the Thunderer (actor 180)
     in the canyon north of the hub; a boulder blasted onto him (se_use.md §5c); his death sets Sysskarr's talk flag 7
@@ -2136,8 +2148,11 @@ def seg_sakkhra(p, kw):
     if SYSSKARR not in chiefs(p) and not p.g.flags().get(SYSSKARR, (0, 0))[0] & 0x40: retried(p, 'sysskarr', to_sysskarr)   # (0x40: the task given, by the look of it)
     p.log('  Sysskarr: %r' % out.get('unit', '')[-300:])
     if probe_box(p): return
+    way = [0]
     def drone_walk(fn):                                                # the drones' country: the unarmed and the weak flee (se_ai.md §5), the rest fight
-        try: p.nav.avoid |= THUNDER_SHUN; set_modes(p, {a: FLEE for a in THUNDER_FLEE}); fn()
+        way[0] = 1                                                     # (fleeing, they fell one by one behind the Avatar, seven tries on the
+        p.log('  the drones\' country: all fight, in short hops')       # A500, 2026-12-23; fighting, all but one came through at the first)
+        try: p.nav.avoid |= THUNDER_SHUN; set_modes(p, {a: CLOSE if way[0] else FLEE for a in THUNDER_FLEE}); fn()
         finally: p.nav.avoid -= THUNDER_SHUN; set_modes(p, {a: CLOSE for a in THUNDER_FLEE})
     def thunderer(): drone_walk(_thunderer)
     def _thunderer():
@@ -2145,7 +2160,7 @@ def seg_sakkhra(p, kw):
         gather(p); p.rest_if_hurt(0.7)
         if p.g.state['L'] == 2:
             if not down_or_up(p, SAKKHRA_UP, 0): return
-            gather(p)
+            gather(p); p.rest_if_hurt(0.9)                             # (below it is too noisy to sleep)
         near_ledge = lambda: max(abs(p.nav.pos()[0] - THUNDER_LEDGE[0]), abs(p.nav.pos()[1] - THUNDER_LEDGE[1])) <= 1
         if not near_ledge():
             if p.nav.pos()[1] > 560:
@@ -2155,10 +2170,11 @@ def seg_sakkhra(p, kw):
                     if not p.g.state.get('foes'): break                # re-armed once the party is far, se_eggs.md §2) and in again
                     p.log('  drones at the hub: back out to plate 12 and in again')
                     ride(p, 5, True)
-                set_modes(p, {a: FLEE for a in THUNDER_FLEE})
+                if not way[0]: set_modes(p, {a: FLEE for a in THUNDER_FLEE})
                 lost = ids - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0}
                 if lost: raise NavError('lost %s at the hub' % sorted(lost))
-            for t in THUNDER_VIA: p.walk(*t, near=2); gather(p)
+            for t in THUNDER_VIA: close_walk(p, *t) if way[0] else p.walk(*t, near=2); gather(p)
+            if way[0]: close_walk(p, *THUNDER_LEDGE, near=0)
             p.walk(*THUNDER_LEDGE); p.idle(); gather(p, r=3)
             if not near_ledge(): raise NavError('not on the ledge: at %s' % (p.nav.pos(),))
             lost = ids - {m['id'] for m in p.g.state['party'] if m.get('hp', 1) > 0}
@@ -2814,6 +2830,7 @@ def main():
     kw = keywords(REF)
     g = Game(hd, out, machine=MACHINE, timeout=900 if MACHINE == 'st' else 120); p = Player(g, out, REF, log)
     p.heal_up = lambda frac=0.6, tries=8: se_heal(p, frac, tries)
+    p.heal_gap = 3                                     # in a fight: three blows between two heals (play.fight)
     p.spare_ids = ()                                     # (play.near_death's 9 is U6's Sherry; here 9 is Triolo, who fell unheeded)
     import run; run.lighten = lambda p_: se_lighten(p_)               # get_at's 'too heavy': SE's own unloading
     if os.environ.get('SE_WATCH'):                                  # dev: the first key after which the roster no longer leads with the Avatar

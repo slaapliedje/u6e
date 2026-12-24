@@ -348,6 +348,7 @@ class Player:
         before = {o['i'] for o in self.g.objects()[0]} if loot else None
         if not self.g.state['combat']: self.key('b', 'combat on')
         stale = turns = misses = gone0 = 0; seen = {}; msgs = []; hp0 = {p['id']: p['hp'] for p in self.g.state['party']}
+        self._heal_next = 0
         L0 = self.g.state['L']
         self.log('  fight at (%d,%d) L%d: %s' % (self.g.state['X'], self.g.state['Y'], self.g.state['L'],
                  ', '.join('#%d tile %d hp %d/%d' % (a['id'], a['tile'], a['hp'], a['max']) for a in self.foes())))
@@ -392,8 +393,9 @@ class Player:
                                   and max(abs(a['x'] - st['X']), abs(a['y'] - st['Y'])) <= 5]   # (not chased into a nest)
                     if near: f = min(near, key=lambda a: a['hp']); break
             x, y = self.nav.pos(); dx, dy = f['x'] - x, f['y'] - y
-            if not getattr(self, 'tough', False) and any(m['max'] and 0 < m['hp'] < m['max'] * 0.4 for m in st['party']) and self.heal_up(0.4, tries=2):   # mend mid-fight (tough: no one is hurt, and heal_up is a stub)
-                turns += 1; continue
+            if not getattr(self, 'tough', False) and turns >= getattr(self, '_heal_next', 0) and any(m['max'] and 0 < m['hp'] < m['max'] * 0.4 for m in st['party']) and self.heal_up(0.4, tries=2):   # mend mid-fight (tough: no one is hurt, and heal_up is a stub)
+                self._heal_next = turns + 1 + getattr(self, 'heal_gap', 0)   # (SE: blows between two heals: 22 turns of them lost to four
+                turns += 1; continue                                    # drones with the Avatar whole and his axe idle, 2026-12-23)
             if max(abs(dx), abs(dy)) <= 5 and self.attack_cast(f):          # a spell first while the mana and reagents last
                 turns += 1; continue
             if max(abs(dx), abs(dy)) <= getattr(self, 'shoot_range', 1):   # (a bot with guns, MD's, shoots from where it stands)
