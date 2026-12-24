@@ -571,3 +571,22 @@ CONVERT.TOS writes on an ST is byte-identical to the host's (SE compared). The c
 check now counts the tail; its SE and MD figures were already short (1.5 and 1.7 MB against 3.6 and 4.1 MB
 written since their front-end art went into the pack), as were its time estimates and progress weights
 for them (first_boot_convert.md §2a): all measured again the same day.
+
+## 2026-12-24: no disk transfer at an odd address
+
+GEMDOS copies the part of a read or write before a sector boundary itself and hands the whole sectors straight to the
+disk driver, with the caller's buffer. Their address is then (buffer - file position) mod 2, and the ST's DMA address
+register has no bit 0. The packs' sections start anywhere, so about half of the big reads were odd.
+
+HDDRIVER and EmuTOS cope. P. Putnik's ACSI driver (V1.05 demo, 2020, on a hard disk image made for a MiSTer) does not: the
+first such read (the opening's art) went over low memory and the driver itself, and all three games bombed at the
+start, in every release from v0.9.5-beta to v0.9.8-beta (tried with v0.9.5 to v0.9.8, emulated Mega STe, TOS 2.06).
+
+`plat_fread` and `plat_fwrite` (platform/platfile.c) now send such a transfer through the 16 KB bounce buffer, started
+at its odd byte so the sectors land even. Transfers under 512 bytes never reach the driver directly. Everything else is
+read in one piece as before.
+
+Checked on that image: the three games start; Ultima VI and Savage Empire walk, save, load and stand where they saved; the image's file
+system is sound afterwards. `CONVERT.TOS` was never affected (its packs are the same as the PC's through this driver too).
+**Test releases on a hard disk image with a real driver, not only from an emulated folder:** Hatari's GEMDOS folder
+has no driver, no sectors and no DMA, so no earlier test could show this.

@@ -4,11 +4,14 @@
  * TOS calls used (named for verification):
  *   Fopen 0x3D, Fcreate 0x3C, Fclose 0x3E, Fread 0x3F, Fwrite 0x40, Fseek 0x42; BIOS Drvmap 0x0A.
  *
- * Alt-RAM read policy (decided here): GEMDOS disk transfers DMA into chip
- * (ST) RAM, so reading directly into an Alt/TT-RAM destination is unsafe on
- * older TOS. We therefore bounce Alt-RAM reads through a fixed ST-RAM buffer.
- * The buffer is `static` (program BSS, which loads in ST-RAM by default), so it
- * needs no pool and no init ordering.
+ * Two transfers go through a fixed ST-RAM buffer (g_bounce; `static`, so program BSS in ST-RAM, no pool, no init order):
+ *
+ * - to or from Alt/TT-RAM: GEMDOS disk transfers DMA into chip (ST) RAM, so a direct one is unsafe on older TOS;
+ * - any whose whole sectors would fall on an ODD address. GEMDOS copies the part before a sector boundary and passes
+ *   the whole sectors straight to the disk driver, at (buffer - file position) mod 2; the ST's DMA address has no bit 0.
+ *   HDDRIVER copes. P. Putnik's driver (V1.05 demo, 2020) does not: the data went over low memory and the driver
+ *   itself, and all three games bombed as the opening loaded (2026-12-24, on an emulated Mega STe). Here such a
+ *   transfer starts at the buffer's odd byte, so the sectors land even.
  */
 #include "platfile.h"
 #include "platmem.h"   /* plat_addr_is_fastram, plat_alloc_* */
@@ -17,7 +20,19 @@
 #include <string.h>
 
 #define BOUNCE_SIZE  (16u * 1024u)
-static uint8_t g_bounce[BOUNCE_SIZE];   /* ST-RAM (BSS) DMA bounce buffer */
+static uint16_t g_bounce_w[BOUNCE_SIZE / 2 + 1];   /* ST-RAM (BSS) DMA bounce buffer; words, so it is even */
+#define g_bounce ((uint8_t *)g_bounce_w)
+
+/* where a transfer of len bytes at the file's position must go through the bounce buffer: 0 or 1, its first byte there
+ * (so whole sectors land even); -1: straight to p. Below a sector nothing goes straight to the driver. */
+static int bounce_at(plat_file f, const void *p, int32_t len)
+{
+    int fast = plat_addr_is_fastram(p);
+    if (!fast && len < 512) return -1;
+    long pos = Fseek(0L, (short)f, PLAT_SEEK_CUR);
+    if (pos < 0) pos = 0;
+    return fast || ((pos ^ (long)p) & 1) ? (int)(pos & 1) : -1;
+}
 
 plat_file plat_fopen(const char *path, int mode)
 {
@@ -35,19 +50,17 @@ int plat_fclose(plat_file f) { return (int)Fclose((short)f); }
 
 int32_t plat_fread(plat_file f, void *dst, int32_t len)
 {
-    /* Direct read when the destination is chip RAM. */
-    if (!plat_addr_is_fastram(dst))
-        return (int32_t)Fread((short)f, (long)len, dst);
+    int odd = bounce_at(f, dst, len);
+    if (odd < 0) return (int32_t)Fread((short)f, (long)len, dst);
 
-    /* Alt-RAM destination: read in chunks via the ST-RAM bounce buffer. */
     uint8_t *out = (uint8_t *)dst;
     int32_t total = 0;
     while (len > 0) {
         int32_t chunk = (len < (int32_t)BOUNCE_SIZE) ? len : (int32_t)BOUNCE_SIZE;
-        long got = Fread((short)f, (long)chunk, g_bounce);
+        long got = Fread((short)f, (long)chunk, g_bounce + odd);
         if (got < 0) return (int32_t)got;      /* GEMDOS error */
         if (got == 0) break;                    /* EOF */
-        memcpy(out, g_bounce, (size_t)got);     /* (was a byte loop: a 1.8 MB read into TT-RAM took seconds) */
+        memcpy(out, g_bounce + odd, (size_t)got);     /* (was a byte loop: a 1.8 MB read into TT-RAM took seconds) */
         out   += got;
         total += (int32_t)got;
         len   -= (int32_t)got;
@@ -58,15 +71,15 @@ int32_t plat_fread(plat_file f, void *dst, int32_t len)
 
 int32_t plat_fwrite(plat_file f, const void *src, int32_t len)
 {
-    if (!plat_addr_is_fastram(src))
-        return (int32_t)Fwrite((short)f, (long)len, src);
+    int odd = bounce_at(f, src, len);
+    if (odd < 0) return (int32_t)Fwrite((short)f, (long)len, src);
 
     const uint8_t *in = (const uint8_t *)src;
     int32_t total = 0;
     while (len > 0) {
         int32_t chunk = (len < (int32_t)BOUNCE_SIZE) ? len : (int32_t)BOUNCE_SIZE;
-        for (int32_t i = 0; i < chunk; i++) g_bounce[i] = in[i];
-        long put = Fwrite((short)f, (long)chunk, g_bounce);
+        memcpy(g_bounce + odd, in, (size_t)chunk);
+        long put = Fwrite((short)f, (long)chunk, g_bounce + odd);
         if (put < 0) return (int32_t)put;
         in    += put;
         total += (int32_t)put;
