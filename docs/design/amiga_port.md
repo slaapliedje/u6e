@@ -205,8 +205,9 @@
   - Not made: an ADF (MD's program and CONVERT pass a DD floppy's 880 KB) or an LHA (no LHA writer on the
     host; Lhasa only extracts). The player unpacks the zip on a PC (or with an Amiga unzip) and copies
     the game's folder over, beside their DOS files.
-  - Not yet: a real A1200, and bot runs on a 68000 Amiga. The bots: Martian Dreams and Savage Empire won
-    on the A1200 (Amiberry) on 2026-12-22, every bug found being the bot's own (docs/design/bot_harness.md §5).
+  - Not yet: a real Amiga. The bots: Martian Dreams and Savage Empire won on the A1200 (Amiberry) on
+    2026-12-22, every bug found being the bot's own, and on a plain 68000 (the A500 machine with fast RAM, its
+    CPU unthrottled) on 2026-12-23, which found three bugs all machines had (docs/design/bot_harness.md §5).
 - 2026-12-18, a 68000 Amiga: nothing in the engine needs a 68020 (the same code is GAMEST.PRG on the
   ST); `-m68020` was the A1200's flag. `make AMIGA_CPU=-m68000 game-amiga` builds one (573 KB for U6), and on
   `AMIGA_MACHINE=a500` (68000 at 7 MHz cycle-exact, ECS, 1 MB chip + 8 MB fast, Kickstart 3.2) it loads

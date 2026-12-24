@@ -112,8 +112,15 @@ program, 2026-12-23; the 68020 machines read it without complaint). So the run f
 that the A1200 hides. Ultima VI's castle and bridge took 2 minutes there on 2026-12-23: 0 issues, the log and
 every conversation the same as the baseline's.
 
-Savage Empire and Martian Dreams are being played there from new games (from 2026-12-23). Found in the game: poison
-wounded in silence (se_combat.md §3c). Found in the bot, most of it also behind the A1200's trouble:
+Savage Empire (31 chapters) and Martian Dreams (22) were both won there on 2026-12-23, each from a new game, resumed
+from its own checkpoints after each fix. One save was repaired by hand: Martian Dreams' before the towers, where the
+rounds lay under the trunk (the second bug below). No crash and nothing that only a 68000 does. Three bugs in the game,
+on every machine:
+- poison wounded in silence, and woke no sleeper (se_combat.md §3c);
+- what a search brought out lay under its holder after a load (formats/objblk.md "Stacks");
+- one walking alone shared a companion's tile, where DOS has the two change places (rules/movement_turns.md §2).
+
+Found in the bot, most of it also behind the A1200's trouble:
 - approach() gave up after six walks, whatever ended them (SE's Inara, MD's Jean). A try counts only when stuck.
 - retried() saved again before each try, so a bad start replaced a good one, and the Avatar's death was not a lost
   try until the step was over. One save now, and the death ends the try.
@@ -123,6 +130,13 @@ wounded in silence (se_combat.md §3c). Found in the bot, most of it also behind
   those who wait, and the way out is a run, with only one or two pursuers turned on.
 - SE's Sharptooth fills four rows, two of them above him when he faces north: the way beside him is planned round that,
   or the spear of Shamap is thrown (it reaches 5). He can wake at once (1 turn in 21): then the save again.
+- SE's drones on the way to the Thunderer: the weak who flee fall one by one behind the Avatar. Everyone fights, the
+  party closes up every few steps, and a few blows go between two healings.
+- MD's lost fights were empty guns each time: the rifle inside the lead box left at the pod, every spare round gone with
+  Sherman, rounds dealt to the wrong member. Count what each one holds before changing the tactics.
+- MD's voyages by barge end after dark: everyone needs warmth 10 (md_rest.md §10a), from what the party carries.
+- SE's Tuomaxx sleeps from 02:00 to 04:00. A fall in MD's second dream only leads back to Raxachk's hall, so no try is
+  given up there for being near death.
 
 Martian Dreams was won on the A1200 on 2026-12-22 (`BOT_MACHINE=a1200 AMIGA_CPU_SPEED=max
 BOT_AMIGA_DISPLAY=:159 BOT_MD_HD=... python3 tools/bot/md.py OUT ...`), chapter by chapter from a new
