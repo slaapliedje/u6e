@@ -1052,8 +1052,11 @@ def seg_lenses(p, kw):
                 else: st = p.key(s_[1])
                 p.log('  %s: (%d,%d) %r' % ('/'.join(s_), st['X'], st['Y'], st['msg'][-40:]))
             p.idle(); p.nav.refresh()
-    wait_until(p, 15, 20, 'Ephemerides is up 15-20')                     # SCHEDULE: asleep 5-15, at his telescope by night
-    if not go_to_actor(p, 35, 'Ephemerides'): return
+    for _ in range(3):                                                   # SCHEDULE: asleep 5-15, at his telescope by night
+        wait_until(p, 15, 18, 'Ephemerides is up 15-20')
+        if not go_to_actor(p, 35, 'Ephemerides'): return
+        if 15 <= p.g.state['min'] // 60 < 20: break                      # (tangle vines on the way took the last hour, 2026-12-24: tomorrow)
+        p.log('  too late for Ephemerides: %02d:%02d' % divmod(p.g.state['min'], 60))
     p.talk_to(35, ['lens', 'bye'], 'Ephemerides', yes=True)
     p.log('  lens kept: %s' % (not carried(p, 396)))
     out = p.talk_to(35, ['swor', 'bye'], 'Ephemerides', yes=True)
@@ -1127,7 +1130,9 @@ def get_key_from_papa(p, valley):
     wait_until(p, 7, 19, 'Papa is up')
     if not go_to_actor(p, 143, 'Papa'): return
     nkeys = count(p, 64)
-    out = p.talk_to(143, ['key', 'y', 'bye'], 'Papa', yes=True)                # "Got key. Want key?" - yes, for the fish
+    out = p.talk_to(143, ['key', 'y', 'bye'], 'Papa', yes=True)                # "Got key. Want key?" - yes: a fish for it
+    for _ in range(2):                                                    # he takes it on the next visit: "You bring fish?" - yes
+        if count(p, 64) <= nkeys: out = p.talk_to(143, ['bye'], 'Papa', yes=True)
     p.log('  keys %d -> %d: %r' % (nkeys, count(p, 64), out and out[-2:]))
     if count(p, 64) <= nkeys: p.issue('cube', 'Papa gave no key for the fish'); return
 
@@ -2318,6 +2323,11 @@ def main():
     signal.signal(signal.SIGTERM, stop); signal.signal(signal.SIGHUP, stop)
     mach = os.environ.get('BOT_MACHINE', 'falcon')
     g = Game(hd, out, machine=mach, timeout=900 if mach == 'st' else 120); p = Player(g, out, REF, log)   # (an ST boots slowly, as in se.py/md.py)
+    everyones = g.objects
+    def ours():                                                         # the report lists people's things too once they are in memory (one
+        objs, inv = everyones(); ids = {m['id'] for m in g.state['party']}   # talked to): Papa's own key passed for the party's (2026-12-24)
+        return objs, [r for r in inv if r.get('own', 1) in ids]
+    g.objects = ours
     if REAL_MAGIC: p.SELLS = ()                                         # nothing is sold in this run: no spoils to carry
     p.on_no_book = lambda: ready(p, 57, 1) if carried(p, 57) else None
     t0 = time.time()
