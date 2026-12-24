@@ -864,14 +864,16 @@ def wait_until(p, h0, h1, what):
         p.key('space', what)
     return False
 
-def go_to_actor(p, aid, name):
-    """down (or across) to actor aid's level and beside them; True if near"""
+def go_to_actor(p, aid, name, must=False):
+    """down (or across) to actor aid's level and beside them; True if near. must: the chapter fails without them"""
     w = p.g.where(aid)
     if not w: p.issue('actor', '%s (%d) is nowhere' % (name, aid)); return False
     x, y, z = w; p.log('  %s at (%d,%d) L%d' % (name, x, y, z))
     if z != p.g.state['L'] and not descend_to(p, x, y, z):
         p.issue('actor', 'no way to %s at (%d,%d) L%d from L%d (%d,%d)' % (name, x, y, z, p.g.state['L'], p.g.state['X'], p.g.state['Y'])); return False
-    return p.approach(aid) is not None
+    ok = p.approach(aid) is not None
+    if not ok and must: p.issue('actor', '%s not reached from L%d (%d,%d)' % (name, p.g.state['L'], p.g.state['X'], p.g.state['Y']))   # (killed on the way
+    return ok                                                            # to Ephemerides, and the chapter was saved as done, 2026-12-24)
 
 def mass_invis(p):
     """C)ast Mass Invisibility (Vas Sanct Lor: mandrake, nightshade, blood moss, black pearl) on the party: True if it took"""
@@ -914,7 +916,7 @@ def seg_gargish(p, kw):
     if not down: p.sneak = False; p.issue('gargish', 'no way down to the Gargoyle lands (220,219) L5'); return
     p.walk(220, 219, near=2)
     wait_until(p, 12, 14, 'wait for noon')
-    if not go_to_actor(p, 164, 'Beh Lem'): return
+    if not go_to_actor(p, 164, 'Beh Lem', must=True): return
     p.talk_to(164, ['join', 'y'], 'Beh Lem', yes=True)
     p.sneak = False
     if 164 not in [m['id'] for m in p.g.state['party']]: p.issue('gargish', 'Beh Lem did not join')
@@ -987,13 +989,13 @@ def seg_gargoyles(p, kw):
     the four books in the Librum chamber), the lensmaker Lor-wis-lem to the north-east (he mends it), and
     Naxatilor again: a second, human-made concave lens is needed (Ephemerides)"""
     p.loot_ok = False
-    if not go_to_actor(p, 167, 'Draxinusom'): return
+    if not go_to_actor(p, 167, 'Draxinusom', must=True): return
     p.talk_to(167, ['surr', 'y', 'y', 'y', 'sacr', 'y'], 'Draxinusom', yes=True)
     eq = readied(p)
     p.log('  amulet: readied %s, carried %s' % (any(v == 76 for v in eq.values()), carried(p, 76)))
     if not carried(p, 76) and not any(v == 76 for v in eq.values()): p.issue('gargoyles', 'no Amulet of Submission from Draxinusom'); return
     if carried(p, 76): ready(p, 76)                                     # worn, the gargoyles talk
-    if not go_to_actor(p, 168, 'Naxatilor'): return
+    if not go_to_actor(p, 168, 'Naxatilor', must=True): return
     p.talk_to(168, ['vort', 'lens', 'bye'], 'Naxatilor', yes=True)
     dispel_at(p, 127, 183, 'down')                                       # the Hall's door holds a protection field (319)
     drop_junk(p)                                                         # room for the lens: the Avatar carries at most twice his strength
@@ -1007,12 +1009,12 @@ def seg_gargoyles(p, kw):
         for _ in range(12):                                              # a long text pages on with a key
             if not p.g.state.get('more'): break
             p.key('space', 'page')
-    if not go_to_actor(p, 170, 'the lensmaker'): return
+    if not go_to_actor(p, 170, 'the lensmaker', must=True): return
     p.talk_to(170, ['lens', 'bye'], 'the lensmaker', yes=True)
     lens = [o for o in (394, 396) if carried(p, o)]
     p.log('  lenses: %s, broken %s' % (lens, carried(p, 395)))
     if not lens: p.issue('gargoyles', 'the lensmaker did not mend the lens'); return
-    if not go_to_actor(p, 168, 'Naxatilor'): return
+    if not go_to_actor(p, 168, 'Naxatilor', must=True): return
     out = p.talk_to(168, ['y', 'lens', 'bye'], 'Naxatilor', yes=True)
     if out and not any('second lens' in r for _, r in out): p.issue('gargoyles', 'Naxatilor never asked for the second lens: %r' % out[-2:])
 
@@ -1033,6 +1035,9 @@ def seg_lenses(p, kw):
     a concave copy; the glass sword lies in remains at (201,135) on the Moonglow catacombs' first level (the Blue
     Bottle's back room, opened in the honesty chapter); he returns both lenses (394 concave, 396 convex)"""
     p.loot_ok = False
+    if not carried(p, 48) and os.environ.get('GLASS_SWORD'):             # dropped with the junk in an earlier part of this game: x,y on the surface by gate 4
+        x, y = (int(v) for v in os.environ['GLASS_SWORD'].split(','))
+        if orb_go(p, 4): get_at(p, x, y, 48, tries=14); drop_junk(p)       # (under the rest of the pile)
     if not carried(p, 48):
         if not orb_go(p, 1): return
         p.walk(941, 522)                                                 # the back room is as the honesty chapter left it
@@ -1055,8 +1060,10 @@ def seg_lenses(p, kw):
                 p.log('  %s: (%d,%d) %r' % ('/'.join(s_), st['X'], st['Y'], st['msg'][-40:]))
             p.idle(); p.nav.refresh()
     for _ in range(3):                                                   # SCHEDULE: asleep 5-15, at his telescope by night
-        wait_until(p, 15, 18, 'Ephemerides is up 15-20')
-        if not go_to_actor(p, 35, 'Ephemerides'): return
+        if abs(p.g.state['X'] - 930) > 80 or abs(p.g.state['Y'] - 460) > 110 or p.g.state['L'] != 0:
+            if not orb_go(p, 1): return                                  # (recalled to the castle on the way)
+        wait_until(p, 15, 17, 'Ephemerides is up 15-20')
+        if not go_to_actor(p, 35, 'Ephemerides', must=True): return
         if 15 <= p.g.state['min'] // 60 < 20: break                      # (tangle vines on the way took the last hour, 2026-12-24: tomorrow)
         p.log('  too late for Ephemerides: %02d:%02d' % divmod(p.g.state['min'], 60))
     p.talk_to(35, ['lens', 'bye'], 'Ephemerides', yes=True)
@@ -1130,7 +1137,7 @@ def get_key_from_papa(p, valley):
             if carried(p, 265) or (st and 'water' in st['msg']): break
     if not carried(p, 265): p.issue('cube', 'caught no fish'); return
     wait_until(p, 7, 19, 'Papa is up')
-    if not go_to_actor(p, 143, 'Papa'): return
+    if not go_to_actor(p, 143, 'Papa', must=True): return
     nkeys = count(p, 64)
     out = p.talk_to(143, ['key', 'y', 'bye'], 'Papa', yes=True)                # "Got key. Want key?" - yes: a fish for it
     for _ in range(2):                                                    # he takes it on the next visit: "You bring fish?" - yes
@@ -1147,7 +1154,7 @@ def seg_cube(p, kw):
     if not there and not carried(p, 149) and not p.g.state.get('veh'):
         if not orb_go(p, 25): return
         wait_until(p, 8, 13, 'Trebor sells by day')
-        if not go_to_actor(p, 72, 'Trebor'): return
+        if not go_to_actor(p, 72, 'Trebor', must=True): return
         ids = [m['id'] for m in p.g.state['party']]
         out = p.talk_to(72, ['skif', payer(p), 'y', 'bye'], 'Trebor', yes=True)
         p.log('  deed: %s (%r)' % (carried(p, 149), out and out[-2:]))
@@ -1209,7 +1216,7 @@ def seg_keg(p, kw):
             p.skiff_at = p.nav.pos()
         if not orb_go(p, 3): return                                       # east of Britain: the castle's gate (a portcullis, its lever behind a locked door) shuts the throne room in
         wait_until(p, 6, 19, 'Efram keeps shop 6-20')
-        if not go_to_actor(p, 22, 'Efram'): return
+        if not go_to_actor(p, 22, 'Efram', must=True): return
         lighten(p)                                                        # the gold is the Avatar's purse: he buys, so room for three stones
         out = p.talk_to(22, ['buy', 'powd', payer(p), '1', 'bye'], 'Efram')
         p.log('  keg: %s (%r)' % (carried(p, 223), out and out[-2:]))
@@ -1389,7 +1396,7 @@ def seg_balloon(p, kw):
         if count(p, 88, 1) < 310: earn(p, 310)                           # 300 in advance, from one purse
         if not orb_go(p, 25): return
         wait_until(p, 7, 16, 'Michelle weaves 7-17')
-        if not go_to_actor(p, 68, 'Michelle'): return
+        if not go_to_actor(p, 68, 'Michelle', must=True): return
         lighten(p)
         out = p.talk_to(68, ['job', 'fath', 'plan', 'buy', 'y', '1', '3', 'y', 'y', 'to fly', 'bye'], 'Michelle', yes=True)
         p.log('  basket: %s (%r)' % (carried(p, 422), out and out[-3:]))
@@ -1401,7 +1408,7 @@ def seg_balloon(p, kw):
         wait_until(p, 7, 14, 'Paws by day')
         if go_to_actor(p, 102, 'Marissa'): p.talk_to(102, ['arbe', 'bolt', 'ball', 'bye'], 'Marissa', yes=True)
         if go_to_actor(p, 100, 'Thindle'): p.talk_to(100, ['silk', 'ball', 'bye'], 'Thindle', yes=True)
-        if not go_to_actor(p, 103, 'Arbeth'): return
+        if not go_to_actor(p, 103, 'Arbeth', must=True): return
         out = p.talk_to(103, ['timo', 'silk', 'y', '1', 'y', 'bye'], 'Arbeth', yes=True)
         p.log('  spool: %s (%r)' % (carried(p, 226), out and out[-3:]))
         if not carried(p, 226): p.issue('balloon', 'Arbeth spun no silk'); return
@@ -1409,7 +1416,7 @@ def seg_balloon(p, kw):
     if carried(p, 226) and not carried(p, 241):                          # the cloth: New Magincia
         if not orb_go(p, 11): return
         wait_until(p, 11, 14, 'Charlotte weaves 11-14')
-        if not go_to_actor(p, 95, 'Charlotte'): return
+        if not go_to_actor(p, 95, 'Charlotte', must=True): return
         out = p.talk_to(95, ['silk', '1', 'y', 'buy', '1', 'y', 'bye'], 'Charlotte', yes=True)
         p.log('  cloth: %s (%r)' % (carried(p, 241), out and out[-3:]))
         if not carried(p, 241): p.issue('balloon', 'Charlotte wove no cloth'); return
@@ -1426,7 +1433,7 @@ def seg_balloon(p, kw):
             if not orb_go(p, 3): return
             h = p.g.state['min'] // 60
             wait_until(p, 15, 17, 'Marissa sews 15-20') if 13 <= h < 17 else wait_until(p, 6, 10, 'Marissa sews 6-13')
-            if not go_to_actor(p, 102, 'Marissa'): return
+            if not go_to_actor(p, 102, 'Marissa', must=True): return
             if 6 <= p.g.state['min'] // 60 < 13 or 15 <= p.g.state['min'] // 60 < 20: break   # (vines on the way: tomorrow)
             p.log('  too late for Marissa: %02d:%02d' % divmod(p.g.state['min'], 60))
         out = p.talk_to(102, ['ball', 'y', '1', 'y', 'bye'], 'Marissa', yes=True)
@@ -1660,7 +1667,7 @@ def restock(p, n=6, top=False, items=RUDYOM):
     if not orb_go(p, 4): return
     p.rest_if_hurt(0.8)
     wait_until(p, 9, 16, 'shop hours')
-    if not go_to_actor(p, 128, 'Rudyom'): return
+    if not go_to_actor(p, 128, 'Rudyom', must=True): return
     before = (count(p, 68), count(p, 71), count(p, 67))
     for item, obj in items:
         want = n - count(p, obj) if top else n
@@ -1677,7 +1684,7 @@ def restock(p, n=6, top=False, items=RUDYOM):
     p.log('  restock: ginseng/silk/garlic %s -> %s, gold %s' % (before, (count(p, 68), count(p, 71), count(p, 67)), p.g.state.get('gold')))
     if items is not RUDYOM: p.log('  carried now: %s' % {o: count(p, o, 1) for _, o in items})
 
-KEEP = {57, 60, 62, 63, 64, 73, 87, 88, 90, 128, 129, 130, 131, 132, 133, 209, 210, 258, 265, 275, 394, 395, 396} | set(range(65, 73)) | set(range(242, 250))
+KEEP = {48, 57, 60, 62, 63, 64, 73, 87, 88, 90, 128, 129, 130, 131, 132, 133, 209, 210, 258, 265, 275, 394, 395, 396} | set(range(65, 73)) | set(range(242, 250))
 def drop_junk(p):
     """leave behind what the fights brought (spare weapons and armour, mugs, lutes): the party's load has a
     limit and a moonstone must still fit. D)rop: D, the display's crosshair to it, Enter, Enter (at the feet)"""
@@ -1711,7 +1718,7 @@ def equip_party(p):
     n = len(p.g.state['party'])
     for _ in range(30):
         inv = p.g.objects()[1]
-        gear = [r for r in inv if (r['obj'] < 57 and r['obj'] not in (33, 56, 55)) or r['obj'] == 258]   # not slings and ammunition
+        gear = [r for r in inv if (r['obj'] < 57 and r['obj'] not in (33, 48, 56, 55)) or r['obj'] == 258]   # not slings and ammunition
         gear = [r for r in gear if (r['obj'], r.get('name')) not in getattr(p, 'unfit', set())]
         if not gear: return
         r = gear[0]; got = False
@@ -1798,9 +1805,8 @@ def norm(name):
 
 def fill_cube(p, who=3):
     """The moonstones go INTO the vortex cube (usecode_use.md cube; equipment.md, containers in the pack: M)ove a
-    moonstone, "To ", the cube). All eight and then the cube go to one lightly laden member, so the cube is the
-    newest thing, the first cell of his pack, and the moonstones sit on the same page; then per moonstone:
-    M, the display's crosshair to it, Enter, Tab (the crosshair on the first cell), Enter"""
+    moonstone, "To ", the cube). All eight and the cube go to one lightly laden member; then per moonstone:
+    M, the display's crosshair to it, Enter, the crosshair to the cube, Enter"""
     for _ in range(4):
         give_to(p, 73, who)
         if all(r.get('own') == who for r in p.g.objects()[1] if r['obj'] == 73): break
@@ -1813,7 +1819,8 @@ def fill_cube(p, who=3):
         if not loose: return True
         p.idle(); p.key('m', 'move'); st = p.display_pick(loose[0])
         if st is None: p.issue('ending', 'the display never picked the moonstone'); p.idle(); return False
-        p.key('tab', 'the panel'); st = p.key('ret', 'the first cell')
+        cube = [r for r in p.g.objects()[1] if r['obj'] == 62]            # (its row, fresh; Tab stopped landing on the first cell)
+        st = p.display_pick(cube[0]) or p.g.state
         p.log('  moonstone %d: %r' % (loose[0]['fr'], st['msg'][-40:])); p.idle()
     return False
 
@@ -1839,6 +1846,9 @@ def seg_ending(p, kw):
         st = p.key('space', 'the cube')
     msg = (st or p.g.state)['msg']; p.log('  the cube: %r' % msg[-120:]); p.g.shot('ending')
     if 'vanished' not in msg.lower(): p.issue('ending', 'the cube did not take the Codex: %r' % msg[-80:])
+    elif p.g.amiga:                                                      # the ending page by page, a shot each (it runs in real time there)
+        for k in range(24): time.sleep(6); p.g.shot('u6_ending%02d.png' % k); p.g.cmd('hatari-event keypress 0x39')
+        p.log('  ending: shots u6_ending*.png')
 
 def seg_trade(p, kw):
     """sell Max (18) the loot the fights brought (eggs.md §3c), never what the party has readied: one

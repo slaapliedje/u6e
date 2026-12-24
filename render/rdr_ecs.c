@@ -673,6 +673,7 @@ static void present_rows(int lh)
 {
     if (lh < 1) lh = 1;
     if (lh > AH) lh = AH;
+    if (g_spr_on) rdr_pcursor_hide();       /* a whole screen takes the pointer off, as on the ST (it stayed over the endings) */
     int t = target_set();
     if (t == g_vis && lh == AH && g_shadow && g_shadow_ok) { present_diff(); return; }
     for (int y = 0; y < lh; y++) c2p_row(g_set[t], y, 0, AW / 16);

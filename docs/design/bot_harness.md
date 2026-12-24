@@ -112,6 +112,23 @@ program, 2026-12-23; the 68020 machines read it without complaint). So the run f
 that the A1200 hides. Ultima VI's castle and bridge took 2 minutes there on 2026-12-23: 0 issues, the log and
 every conversation the same as the baseline's.
 
+Ultima VI was won there on 2026-12-24, from a new game to the last page of the ending (22 chapters, with the test stock of
+spells), resumed only from its own checkpoints after each fix. Three bugs in the game:
+- the program could not load a save on an Amiga with 1 MB of Chip RAM (working buffers now overflow into Fast RAM);
+- a risen companion's body stayed in the save, and the next fall on that level could cost him what he carried
+  (combat.md §3d; every machine, all three games' saves; `make check-u6-body`);
+- the original chipset's sprite pointer stayed over the ending (Amiga only).
+
+Found in the bot:
+- Hunting: eggs are looked at when the party enters a new 8x8 block. Stopping 13-15 tiles off can miss every block line within
+  the egg's 20 tiles, and nothing hatches for hours. 9-12 always crosses one.
+- The invisibility ring vanishes one day (1 turn in 1001). Hythloth's drakes and the three statues' guards are then passed
+  with Mass Invisibility, cast again on each level: mandrake and black pearl from Xiao.
+- Supplies: ash and blood moss for Wind Change, 40 silk for Arbeth, 300 gold for the basket (earned from the trolls).
+- A chapter that could not reach its person returned without an issue and was saved as done (the lens, missed for a day).
+  `go_to_actor(..., must=True)` fails it. The object report also lists what people met carry: only the party's own counts.
+- Papa takes the fish on the second visit. A red gate can open under a shopkeeper who then stands on it: another gate.
+
 Savage Empire (31 chapters) and Martian Dreams (22) were both won there on 2026-12-23, each from a new game, resumed
 from its own checkpoints after each fix. One save was repaired by hand: Martian Dreams' before the towers, where the
 rounds lay under the trunk (the second bug below). No crash and nothing that only a 68000 does. Three bugs in the game,
