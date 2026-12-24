@@ -1168,6 +1168,20 @@ check-se-talk: world-se $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 # SE U)se (docs/rules/se_use.md): stage SEUSE.BIN; the engine eats, searches a crate, works a sliding door
 # (open, shut, blocked), checks the usable list, and gets an item and gold.
 # Martian Dreams: the game layer's self-tests on MD.PAK (md_look.md, md_combat.md)
+# Ultima VI: a fallen companion's body and the save (DEATH.REQ '2', docs/rules/combat.md section 3d)
+check-u6-body: world $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
+	rm -rf $(BUILD)/u6-body && mkdir -p $(BUILD)/u6-body
+	cp $(BUILD)/U6.PAK $(BUILD)/U6FE.PAK $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF $(BUILD)/u6-body/
+	$(BUILD)/mksave refdata/dos/u6 $(BUILD)/u6-body/SAVE.000 >/dev/null; printf '2' > $(BUILD)/u6-body/DEATH.REQ
+	-$(HL) $(HATARI) --machine falcon --fast-boot on --conout 2 \
+	          --tos '$(TOS_FALC)' --harddrive $(BUILD)/u6-body --auto 'C:\GAMEF.PRG' \
+	          --fast-forward on --run-vbls 14000 </dev/null 2>/dev/null | tr -d '\r' > $(BUILD)/u6-body/console.txt
+	@grep -a "DE2 " $(BUILD)/u6-body/console.txt
+	@for want in 'body in the save (2 = holds something)=2' 'bag as before=1' 'rope from the bag=1' 'sword=1' 'no body left in the save=1' \
+	             'again: rope and sword=1' 'what the old body held=1' 'both bodies gone=1' 'at the throne room=1' \
+	             'two on a level: rope and sword=1' 'bags=1' 'none left=1'; do \
+	    grep -a -F -q "$$want" $(BUILD)/u6-body/console.txt || { echo "FAILED: $$want"; exit 1; }; done; echo "U6 body: ALL PASS"
+.PHONY: check-u6-body
 check-md-use: world-md $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	rm -rf $(BUILD)/md-use && mkdir -p $(BUILD)/md-use
 	cp $(BUILD)/MD.PAK $(BUILD)/md-use/U6.PAK && cp $(BUILD)/SAVE.MD $(BUILD)/md-use/SAVE.000

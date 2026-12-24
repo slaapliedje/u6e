@@ -168,6 +168,13 @@ in this order (each later step looks for what an earlier one produced):
    its rounds). Each record goes before the tile's first one, on top of its holder as in play
    (2026-12-23; objblk.md "Stacks"). Self-tests `search keeps on the map` (MDUSE, SEUSE, PUSH.REQ;
    2 = the record lies under its holder's).
+   **Destroyed things** (`WOBJ_DIRTY_DESTROYED`; before the taken items): the record is deleted. A record
+   that holds something can't be (its contents would be orphaned: `sav_delete_at` refuses), so what lies
+   inside goes first, the deepest first, each found through its holders' records (`rec_locate`). A holder
+   still refused, because something taken out of it is written only by the next step, is tried again after
+   that step. Until 2026-12-24 they went in list order, a holder mostly before its contents: refused once,
+   it was forgotten, and stayed in the save, empty or with a bag inside (combat.md §3d: what a fallen
+   companion lost by it). Self-test `make check-u6-body`.
 1. **Taken items** (world object dead + dirty): the on-map / in-container record becomes
    carried by the Avatar (loc 0x10, x = owner 1).
 2. **Changed map objects** (dirty, alive): frame, position and — for boats — quality are

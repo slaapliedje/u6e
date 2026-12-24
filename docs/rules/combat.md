@@ -154,6 +154,11 @@ first, since saves made before the fix of the recall order may still keep an emp
 first (map_levels.md §4b), then moves the party. The member's own position cannot say where: a save parks the slain at
 (0,0,0), as the reference does. Until 2026-11-07 a companion who fell in the Ant Mound rose empty-handed when Help was cast on the
 surface. Found by the bot.)
+(Until 2026-12-24 the body of a risen member stayed in the save, with any bag it had held: the record of a holder was
+deleted before what it held, which is refused (save_load.md §5, "Destroyed things"). When he fell again on that level the
+older body was found first, he rose from that one, and what he had carried stayed in the new body. Found by the bot: Dupre
+rose without the balloon. Now every body of his on the level gives back what it holds, and the recall also visits one that an
+earlier version's save left on another level, if something is in it. Self-test `make check-u6-body`.)
 
 ## 3e. What some creatures' blows do (DOS GAME.EXE 4.5, read 2026-11-05)
 After a blow lands on an actor that lives through it:

@@ -75,7 +75,7 @@ int sav_find_onmap(const uint8_t *d, int32_t n, int quality, int (*ok)(int obj_n
                 full = (q[0] & 0x18) == 0x08 && (q[1] | ((q[2] & 3) << 8) | ((q[2] >> 2 & 0x3f) << 10)) == i; }
             if (found && !full) continue;
             *x = r[1] | ((r[2] & 3) << 8); *y = (r[2] >> 2) | ((r[3] & 0xf) << 6); *level = lv; found = 1;
-            if (full) return 1; }
+            if (full) return 2; }
         pos = next; }
     return found;
 }

@@ -10164,7 +10164,8 @@ static void pack_takes_children(int idx,int id,int depth)
         if(is_holder(c->obj_n)) it.id=(uint16_t)++g_inv_next;
         g_ow.inv[g_ow.ninv++]=it;
         if(it.id) pack_takes_children(j,it.id,depth+1);
-        c->dirty=WOBJ_DIRTY_DESTROYED; } }
+        if(is_temp_obj(j) || c->dirty==WOBJ_DIRTY_NEW){ c->parent=WOBJ_PARENT_NONE; c->dirty=0; g_wtemp[j>>3]&=(uint8_t)~(1u<<(j&7)); }   /* no record (yet) */
+        else c->dirty=WOBJ_DIRTY_DESTROYED; } }
 /* what one row weighs with all it holds */
 static int32_t row_weight(int r)
 {   const invitem_t*it=&g_ow.inv[r]; int32_t w=obj_weight10(it->obj_n,look_counted(it->obj_n)?it->qty:1);
@@ -14616,6 +14617,29 @@ static int se_rest_key(world_t*w,int a)
     if(a>='1'&&a<='9'){ char e[2]={(char)a,0}; se_rest_msg(e); se_rest_start(w,a-'0'); return 1; }
     se_rest_msg("0"); g_pending_verb=0; g_rest_stage=0; return 1;
 }
+/* Delete the records of this level's destroyed objects (save_load.md §5 step 0): what a holder holds before the holder,
+ * the deepest first, for a record that holds something is refused (its contents would be orphaned). A holder still
+ * refused (something taken out of it is not written yet) waits for the last call. Returns the number deleted */
+static int reconcile_gone(int last)
+{   int patched=0, deep=-1;
+    #define GONE(o) ((o)->dirty==WOBJ_DIRTY_DESTROYED && !(o)->alive)
+    #define GONE_DEPTH(i) ({ int d_=0, p_=g_wobj[i].parent; while(p_!=WOBJ_PARENT_NONE && p_<(int)g_ow.nobjs && d_<8){ d_++; p_=g_wobj[p_].parent; } d_; })
+    for(int i=0;i<g_ow.nobjs;i++) if(GONE(&g_wobj[i])){ int k=GONE_DEPTH(i); if(k>deep) deep=k; }
+    for(;deep>=0;deep--) for(int i=0;i<g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i]; int32_t cpos=0, nn=-1; int k=-1, have=0;
+        if(!GONE(o) || GONE_DEPTH(i)!=deep) continue;
+        if(!is_temp_obj(i)){                                              /* (a runtime object has no record) */
+            if(deep>0){ int32_t hc; int hk;                               /* a contained one: under its holder, by type and quality, else by type */
+                if(rec_locate(o->parent,&hc,&hk,1)){ k=sav_find_child(g_savetmpl,g_savetmpl_len,hc,hk,o->obj_n,is_stackable(o->obj_n)?-1:o->quality);
+                    if(k<0) k=sav_find_child(g_savetmpl,g_savetmpl_len,hc,hk,o->obj_n,-1);
+                    cpos=hc; have=k>=0; } }
+            else have=rec_locate(i,&cpos,&k,0);
+            if(have) nn=sav_delete_at(g_savetmpl,g_savetmpl_len,cpos,k); }
+        if(nn>0){ g_savetmpl_len=nn; g_objlist_off=sav_objlist_off(g_savetmpl,nn); patched++; }
+        else if(have && !last) continue;
+        moved_forget(i); o->dirty=0; o->parent=WOBJ_PARENT_NONE; }
+    #undef GONE
+    #undef GONE_DEPTH
+    return patched; }
 /* Reconcile the CURRENT level's object changes + the party's readied gear into the save template
  * in place (docs/rules/save_load.md §5; map_levels.md §4b). U6's object DB is a flat record set that
  * loads by STATUS, so counts + following offsets are preserved (save.c). Records are addressed by
@@ -14647,34 +14671,22 @@ static int objects_reconcile(const world_t *w)
     eggs_sync_template(d, n);                                      /* which eggs have hatched (eggs.md §2) */
     uint8_t in_party[U6_MAX_ACTORS]; for(int i=0;i<U6_MAX_ACTORS;i++) in_party[i]=0;
     for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a>=1 && a<U6_MAX_ACTORS) in_party[a]=1; }
-    /* 0) destroyed objects (cannons.md §4): the record is deleted in place (moved-aware); the template
-     *    shrinks by 8 bytes per record, so the cached length + objlist offset are re-derived */
-    for(int i=0;i<g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i];
-        if(o->dirty!=WOBJ_DIRTY_DESTROYED || o->alive) continue;
-        if(g_wtemp[i>>3]&(1u<<(i&7))){ o->dirty=0; continue; }           /* a runtime object: it has no record */
-        if(o->parent!=WOBJ_PARENT_NONE && o->parent<g_ow.nobjs){           /* a destroyed CONTAINED record (a trap, §5f): delete it under its holder */
-            const wobj_t*c=&g_wobj[o->parent];
-            int32_t nn=sav_delete_contained(d, n, surf, lv, c->x, c->y, c->obj_n, o->obj_n);
-            if(nn>0){ n=nn; g_savetmpl_len=nn; g_objlist_off=sav_objlist_off(d, nn); patched++; }
-            o->dirty=0; o->parent=WOBJ_PARENT_NONE; continue; }
-        int tx=o->x, ty=o->y, ton=o->obj_n, mk=-1;
-        for(int k=0;k<g_nmoved;k++) if(g_moved[k].idx==(uint16_t)i){ tx=g_moved[k].ox; ty=g_moved[k].oy; ton=g_moved[k].oon; mk=k; break; }
-        int32_t nn=sav_delete_record(d, n, surf, lv, tx, ty, ton);
-        if(nn>0){ n=nn; g_savetmpl_len=nn; g_objlist_off=sav_objlist_off(d, nn); patched++; }
-        if(mk>=0){ g_moved[mk]=g_moved[g_nmoved-1]; g_nmoved--; }   /* its moved entry is gone with it */
-        o->dirty=0; }
+    /* 0) destroyed objects (cannons.md §4): the record is deleted in place; the template shrinks by 8 bytes per record.
+     *    A record that still holds something can't go, so what lies inside goes first, the deepest first */
+    patched+=reconcile_gone(0); n=g_savetmpl_len;
     /* 0b) NEW objects (save_load.md §5): a kept creation gets its record appended — on the map in the chunk of
      *     this level and its tile; a contained one (a spell's trap) under its holder's record */
     patched+=reconcile_new(d,&n,surf,lv,1);
     /* 1) taken items (!alive): flip the on-map / in-container record to in-inventory, owner = the Avatar */
     for(int i=0;i<g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i];
-        if(!o->dirty || o->alive) continue;
+        if(!o->dirty || o->alive || o->dirty==WOBJ_DIRTY_DESTROYED) continue;
         if(o->origin!=WOBJ_PARENT_NONE && !(o->origin&0x8000)){   /* taken from a container: patch its in-container record */
             wobj_t*c=&g_wobj[o->origin];
             patched += sav_patch_contained_taken(d, n, surf, lv, c->x, c->y, c->obj_n, o->obj_n, o->quality, 1);
         } else { int tx=o->x, ty=o->y, ton=o->obj_n;         /* a moved/retyped object: its record is where it was */
             for(int k=0;k<g_nmoved;k++) if(g_moved[k].idx==(uint16_t)i){ tx=g_moved[k].ox; ty=g_moved[k].oy; ton=g_moved[k].oon; break; }
             patched += sav_patch_obj_taken(d, n, surf, lv, tx, ty, ton, 1); } }
+    patched+=reconcile_gone(1); n=g_savetmpl_len;                  /* 1b) a destroyed holder that waited for what was taken out of it */
     /* 2) changed map objects (doors, levers, boats): frame / position / price tag, at the record's
      *    ORIGINAL position (a sailed boat's record is re-anchored to where it is now) */
     for(int i=0;i<g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i];
@@ -15219,7 +15231,8 @@ static void companion_die(const world_t*w,int id){
         for(int m=k;m<g_nparty-1;m++) g_party[m]=g_party[m+1]; g_nparty--; } }
     if(g_status_actor==id) g_status_actor=1;
     sync_party_hp(); build_blocked(); }
-/* its body gives back what it holds and is gone: the one carried first, else one on this level. The amulet of submission is put on */
+/* its body gives back what it holds and is gone: the one carried, else every one on this level (until 2026-12-24 a risen
+ * member's body stayed in the save, so a later fall could leave two: combat.md §3d). The amulet of submission is put on */
 static void body_returns(int id)
 {   int a0=g_ow.add_owner;
     for(int k=0;k<g_ow.ninv;k++) if(g_ow.inv[k].obj_n&&(g_ow.inv[k].obj_n==g_on.body||g_ow.inv[k].obj_n==g_on.mouse)&&g_ow.inv[k].quality==(uint8_t)id){ int bid=g_ow.inv[k].id;
@@ -15227,11 +15240,9 @@ static void body_returns(int id)
         for(int m=k;m<g_ow.ninv-1;m++) g_ow.inv[m]=g_ow.inv[m+1]; g_ow.ninv--;
         if(g_inv_sel>=g_ow.ninv) g_inv_sel=g_ow.ninv?g_ow.ninv-1:0;
         return; }
-    for(int pass=0;pass<2;pass++) for(int j=0;j<g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; int full=0;   /* one that holds something first */
+    for(int j=0;j<g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j];
         if(!o->alive || o->quality!=(uint8_t)id || !(on_body(o->obj_n)||(g_on.mouse&&o->obj_n==g_on.mouse))) continue;
-        for(int k=0;k<g_ow.nobjs&&!full;k++) if(g_wobj[k].parent==(uint16_t)j) full=1;
-        if(!pass && !full) continue;
-        g_ow.add_owner=(uint8_t)id; pack_takes_children(j,0,0); g_ow.add_owner=(uint8_t)a0; obj_destroy(j); return; } }
+        g_ow.add_owner=(uint8_t)id; pack_takes_children(j,0,0); g_ow.add_owner=(uint8_t)a0; obj_destroy(j); } }
 /* a dead companion stands up; what it had comes back */
 static void companion_revive(world_t*w,int id){
     int x=(int)w->px, y=(int)w->py; { const wobj_t*b=0; for(int j=0;j<g_ow.nobjs;j++){ const wobj_t*o=&g_wobj[j]; if(o->alive&&o->quality==(uint8_t)id&&on_body(o->obj_n)){ b=o; break; } } if(b&&(int)g_actz[id]==w->level){ x=b->x; y=b->y; } }
@@ -15326,7 +15337,9 @@ static void party_recall(world_t*w,int forget,int tx,int ty,int se){
             for(int k=0;k<g_ow.nobjs&&!here;k++) if(g_wobj[k].parent==(uint16_t)j) here=1; }   /* one that holds something (an older empty one may linger) */
         if(!here && g_savetmpl && (objects_reconcile(w),1) && sav_find_onmap(g_savetmpl,g_savetmpl_len,i,remains_of_member,w->level,&bx,&by,&bz)){
             (void)travel_to(w,bx,by,bz); here=1; }                /* its body on another level: DOS holds every level at once */
-        if(here||!se) companion_revive(w,i); }
+        if(here||!se) companion_revive(w,i);
+        for(int t=0;!se&&t<8&&g_savetmpl&&sav_find_onmap(g_savetmpl,g_savetmpl_len,i,remains_of_member,w->level,&bx,&by,&bz)==2;t++){   /* an older body left in an */
+            (void)travel_to(w,bx,by,bz); body_returns(i); } }     /* earlier version's save on another level still holds something: that too */
     (void)travel_to(w,tx,ty,0);                                   /* the throne room (Intanya's hut), on the surface */
     for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor; if(a<1||a>=U6_MAX_ACTORS) continue;
         g_ahp[a]=g_amaxhp[a]?g_amaxhp[a]:30; g_asleep[a]=g_paralyze[a]=g_poison[a]=0; g_charm[a]=g_ally[a]=0; g_protect[a]=g_curse[a]=0; g_ainvis[a]=0;
@@ -25026,6 +25039,30 @@ int main(int argc, char **argv)
             for(int p_=0;p_<g_nparty;p_++){ int a_=g_party[p_].actor; dbg_num("DE member=", a_); dbg_num("DE  hp=", g_ahp[a_]); dbg_num("DE  max=", g_amaxhp[a_]); dbg_num("DE  on map=", g_atile[a_]!=0xffff); dbg_num("DE  poison=", g_poison[a_]); }
             dbg_num("DE avatar exp (1000 at karma 50)=", g_aexp[1]); dbg_num("DE combat mode=", g_combat_mode); DE_READY();
             dbg_num("DE lord british x=", g_actx[5]); dbg_num("DE lord british y=", g_acty[5]);
+        }
+        if(dq && dl_>0 && dq[0]=='2'){                         /* a body saved, its owner risen: it leaves the save, and the next fall loses nothing (combat.md §3d) */
+            #define DE_REC(q_) ({ int x_,y_,z_; g_savetmpl?sav_find_onmap(g_savetmpl,g_savetmpl_len,(q_),remains_of_member,-1,&x_,&y_,&z_):-1; })
+            #define DE_HAS(on_) ({ int n_=0; for(int k_=0;k_<g_ow.ninv;k_++) if(g_ow.inv[k_].obj_n==(on_)&&g_ow.inv[k_].owner==2) n_+=g_ow.inv[k_].qty?g_ow.inv[k_].qty:1; n_; })
+            #define DE_GIVE(on_,q_,in_) do { invitem_t*t_=&g_ow.inv[g_ow.ninv++]; memset(t_,0,sizeof *t_); t_->obj_n=(on_); t_->tile=basetile(on_); t_->qty=1; t_->quality=(q_); t_->owner=2; t_->in=(uint16_t)(in_); } while(0)
+            int len0=(objects_reconcile(&w),(int)g_savetmpl_len); dbg_num("DE2 to level 1=", travel_to(&w,41,108,1)); dbg_num("DE2 records of him before=", DE_REC(2));
+            DE_GIVE(188,0,0); int bag_=++g_inv_next; g_ow.inv[g_ow.ninv-1].id=(uint16_t)bag_; DE_GIVE(284,0,bag_); DE_GIVE(43,0,0);
+            int bags_=DE_HAS(188), rope_=DE_HAS(284), sw_=DE_HAS(43), rows_=0; for(int k_=0;k_<g_ow.ninv;k_++) rows_+=g_ow.inv[k_].owner==2;
+            g_ahp[2]=0; (void)party_deaths(&w); dbg_num("DE2 fallen, things left=", DE_HAS(284)+DE_HAS(43));
+            (void)objects_reconcile(&w); dbg_num("DE2 body in the save (2 = holds something)=", DE_REC(2));
+            lb_recall(&w,1); (void)objects_reconcile(&w);
+            dbg_num("DE2 risen, bag as before=", DE_HAS(188)==bags_); dbg_num("DE2 rope from the bag=", DE_HAS(284)==rope_); dbg_num("DE2 sword=", DE_HAS(43)>=sw_); sw_=DE_HAS(43);   /* (what he had readied is in the pack now) */
+            dbg_num("DE2 no body left in the save=", DE_REC(2)==0);
+            /* an earlier version's save: an old body with a thing in it lies on another level, and he falls again elsewhere */
+            (void)travel_to(&w,41,108,1); { int o_=persist_obj_new(339,0,43,110,2), c_=persist_obj_new(132,0,43,110,0); if(c_>=0){ g_wobj[c_].alive=0; g_wobj[c_].parent=(uint16_t)o_; } }
+            (void)travel_to(&w,307,360,0); dbg_num("DE2 old body in the save=", DE_REC(2));
+            int cake_=DE_HAS(132); g_ahp[2]=0; (void)party_deaths(&w); (void)objects_reconcile(&w); lb_recall(&w,1); (void)objects_reconcile(&w);
+            dbg_num("DE2 again: rope and sword=", DE_HAS(284)==rope_ && DE_HAS(43)==sw_); dbg_num("DE2 what the old body held=", DE_HAS(132)-cake_);
+            dbg_num("DE2 both bodies gone=", DE_REC(2)==0); dbg_num("DE2 at the throne room=", w.level==0 && (int)w.px==307);
+            /* the same level: the old one must not hide the new */
+            (void)travel_to(&w,41,108,1); { int o_=persist_obj_new(339,0,45,110,2), c_=persist_obj_new(188,0,45,110,0); if(c_>=0){ g_wobj[c_].alive=0; g_wobj[c_].parent=(uint16_t)o_; } }
+            (void)objects_reconcile(&w); g_ahp[2]=0; (void)party_deaths(&w); (void)objects_reconcile(&w); lb_recall(&w,1); (void)objects_reconcile(&w);
+            dbg_num("DE2 two on a level: rope and sword=", DE_HAS(284)==rope_ && DE_HAS(43)==sw_); dbg_num("DE2 bags=", DE_HAS(188)-bags_); dbg_num("DE2 none left=", DE_REC(2)==0);
+            (void)rows_; (void)len0;
         } }
     /* SEDREAM.REQ (SE, test builds): the Avatar dreams at once, to see the dream's screen (rules/se_rest.md §6) */
     {   int32_t el_=0; const uint8_t*eq_=(const uint8_t*)TEST_REQ("SEEND.REQ",&el_);   /* test: SE's ending at boot; 'A' Aiela, 'T' Tristia */
