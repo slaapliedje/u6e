@@ -777,9 +777,11 @@ def blue_bottle(p):
 def seg_honesty(p, kw):
     """Moonglow: Manrel's crypt key; the catacombs (the Blue Bottle's back room) down to Beyvin's body on
     level 2 at (219,147), which holds the rune of Honesty"""
-    if not orb_go(p, 1): return
-    p.talk_to(40, ['beyv', 'y', 'y'], 'Manrel', yes=True)
-    if not carried(p, 64): p.issue('honesty', 'Manrel gave no key')
+    wait_until(p, 9, 16, 'wait for day')                             # indoors, before the Orb: by night Manrel sleeps (21-9), what comes
+    if not orb_go(p, 1): return                                      # to his gate poisons Sherry, and the back room is black: M)ove
+    n0 = count(p, 64)                                                # finds nothing (2026-12-24)
+    go_to_actor(p, 40, 'Manrel'); p.talk_to(40, ['beyv', 'y', 'y'], 'Manrel', yes=True)
+    if count(p, 64) <= n0: p.issue('honesty', 'Manrel gave no key'); return   # (another key may be carried already)
     if not blue_bottle(p): return
     if not descend_to(p, 219, 151, 2): p.issue('honesty', 'no way down to the crypt door (219,150) level 2 from L%d (%d,%d)' % (p.g.state['L'], p.g.state['X'], p.g.state['Y'])); return
     p.walk(219, 151)
@@ -2306,10 +2308,15 @@ def main():
     p.on_no_book = lambda: ready(p, 57, 1) if carried(p, 57) else None
     t0 = time.time()
     try:
-        if start: restore(p, start)
+        if start:
+            restore(p, start)
+            if 'estored' not in g.state['msg']: raise RuntimeError('%s did not load: %r' % (start, g.state['msg']))   # (the run would go on in the new game)
+        failed = ''
         for s in segs:
-            if s.startswith('save:'): checkpoint(p, hd, out, s[5:]); continue
-            log('== segment %s' % s); ts = time.time()
+            if s.startswith('save:'):
+                if failed and os.environ.get('BOT_STOP'): log('== stopped: the chapter before %s failed (%s)' % (s[5:], failed)); break   # (as se.py: a
+                checkpoint(p, hd, out, s[5:]); continue                  # full run is resumed from its last good save)
+            log('== segment %s' % s); ts = time.time(); n0 = len(p.issues)
             if REAL_MAGIC:                                             # a death puts what was readied in the pack (combat.md §3d)
                 equip_party(p)
                 if carried(p, 57) and not p.g.state.get('book'):
@@ -2329,6 +2336,7 @@ def main():
             try: SEGS[s](p, kw)
             except Danger as e: p.issue('danger', '%s: %s' % (s, e))
             except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
+            failed = ', '.join('%s: %s' % (i['kind'], str(i.get('detail', ''))[:80]) for i in p.issues[n0:] if i['kind'] in ('route', 'crash', 'rune', 'actor', s))
             st = g.state
             log('== %s done in %.0fs: L%d (%d,%d) %02d:%02d day %d keys %d issues %d' % (s, time.time() - ts, st['L'], st['X'],
                 st['Y'], st['min'] // 60, st['min'] % 60, st['day'], st['k'], len(p.issues)))
