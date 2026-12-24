@@ -62,8 +62,10 @@ The release zip holds the programs, `CONVERT.TOS` and an installer for Windows a
 data. Unpack all of it on your PC, put the Atari's card in, and start `U6E-INSTALL.EXE` (Windows) or
 `./u6e-install-linux` in a terminal (Linux). It finds your DOS games, asks which Atari and which card, converts
 the games on the PC and copies what the Atari needs, one folder per game. Your DOS files and any saved
-games on the card stay as they are. The card needs a FAT16 partition for TOS to read it. The installer is
-new and can't write into hard disk images yet ([docs/design/pc_installer.md](docs/design/pc_installer.md)).
+games on the card stay as they are. The card needs a FAT16 partition for TOS to read it. If it holds hard
+disk images instead (ZuluSCSI, MiSTer and the like), the installer can write into a FAT16 partition of one
+of those; that part is new and has not been tried with a real card yet, so let it back up the image first
+([docs/design/pc_installer.md](docs/design/pc_installer.md)).
 
 ### From a release, by hand (no PC needed)
 

@@ -22,8 +22,9 @@ INSTALL WITH THE PC INSTALLER (new)
   The card needs a partition your PC can open and your Atari can read:
   FAT16 for TOS. The installer says so if it is FAT32 or exFAT.
   If your card holds hard disk images (ZuluSCSI, MiSTer and the like),
-  choose the image instead of the card, then a partition in it. Say yes
-  when it offers to copy the image to your PC first.
+  choose the image instead of the card, then a partition in it. This is
+  new and has not been tried with a real card yet, so say yes when it
+  offers to copy the image to your PC first.
   There is no Mac version yet. From the ST floppies, install by hand.
 
 INSTALL BY HAND
