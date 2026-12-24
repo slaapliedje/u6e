@@ -200,7 +200,9 @@ int32_t sav_locate_onmap(const uint8_t *d, int32_t n, int32_t surf_off, int leve
 int sav_find_child(const uint8_t *d, int32_t n, int32_t cpos, int parent_k, int obj_n, int quality);
 /* Delete record k of chunk cpos (childless only; links re-indexed). Returns the new length or -1. */
 int32_t sav_delete_at(uint8_t *d, int32_t n, int32_t cpos, int k);
-void    sav_spill_k(uint8_t *d, int32_t cpos, int k, int x, int y, int z);   /* a contained record goes on the map (combat.md §3b) */
+/* A contained record goes on the map (combat.md §3b), on top of its tile: the records from the tile's first one on move
+ * up by one, links included; *holder (its holder's index, or null) follows. */
+void    sav_spill_k(uint8_t *d, int32_t cpos, int k, int x, int y, int z, int *holder);
 /* Set record k's 16-bit count (bytes 6-7, a stackable's qty16) in chunk cpos. */
 void sav_set_rec_qty(uint8_t *d, int32_t n, int32_t cpos, int k, int qty);
 /* Move record src_k of chunk src_cpos, together with every record contained in it (at any depth),

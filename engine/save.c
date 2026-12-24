@@ -279,13 +279,16 @@ int32_t sav_delete_contained(uint8_t *d, int32_t n, int32_t surf_off, int level,
 }
 /* record k of chunk cpos goes ON THE MAP at (x,y,z): its location bits clear and the link bytes
  * become coordinates (a broken container's contents spill; rules/combat.md §3b). */
-void sav_spill_k(uint8_t *d, int32_t cpos, int k, int x, int y, int z)
+static int raise_k(uint8_t *d, int32_t cpos, int k, int level, int x, int y);
+void sav_spill_k(uint8_t *d, int32_t cpos, int k, int x, int y, int z, int *holder)
 {
     uint8_t *r = d + cpos + 2 + k * 8;
     r[0] = (uint8_t)(r[0] & ~0x18);
     r[1] = (uint8_t)(x & 0xff);
     r[2] = (uint8_t)(((x >> 8) & 3) | ((y & 0x3f) << 2));
     r[3] = (uint8_t)(((y >> 6) & 0x0f) | ((z & 0x0f) << 4));
+    int j = raise_k(d, cpos, k, z, x, y);               /* on top of its holder and of all that lies there (objblk.md "Stacks") */
+    if (j >= 0 && holder){ if (*holder == k) *holder = j; else if (*holder >= j && *holder < k) (*holder)++; }
 }
 int32_t sav_delete_inv_record(uint8_t *d, int32_t n, int owner, int obj_n)
 {
@@ -915,17 +918,23 @@ int sav_raise_onmap(uint8_t *d, int32_t n, int32_t surf_off, int level, int x, i
 {
     int k = -1; int32_t cpos = sav_locate_onmap(d, n, surf_off, level, x, y, obj_n, &k);
     if (cpos < 0 || k < 0) return 0;
+    return raise_k(d, cpos, k, level, x, y) >= 0;
+}
+/* record k of the chunk at cpos, on the map at (x,y,level), before that tile's first record: its new index, or -1
+ * when it is the first already */
+static int raise_k(uint8_t *d, int32_t cpos, int k, int level, int x, int y)
+{
     int cnt = le16(d + cpos), j = -1; uint8_t *base = d + cpos + 2;
     for (int q = 0; q < k; q++){ const uint8_t *r = base + q * 8;
         if ((r[0] & 0x18) == 0 && (r[1] | ((r[2] & 3) << 8)) == x && ((r[2] >> 2) | ((r[3] & 0x0f) << 6)) == y && (r[3] >> 4) == (level & 0x0f)){ j = q; break; } }
-    if (j < 0) return 0;
+    if (j < 0) return -1;
     uint8_t rec[8]; memcpy(rec, base + k * 8, 8);
     memmove(base + (j + 1) * 8, base + j * 8, (size_t)(k - j) * 8);
     memcpy(base + j * 8, rec, 8);
     for (int q = 0; q < cnt; q++){ uint8_t *r = base + q * 8; if ((r[0] & 0x18) != 0x08) continue;
         int link = rec_link(r);
         if (link == k) rec_set_link(r, j); else if (link >= j && link < k) rec_set_link(r, link + 1); }
-    return 1;
+    return j;
 }
 int32_t sav_insert_child(uint8_t *d, int32_t n, int32_t cap, int32_t cpos, int parent_k, int obj_n, int frame, int qty, int quality)
 {

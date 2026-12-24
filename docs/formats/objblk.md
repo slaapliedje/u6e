@@ -15,7 +15,7 @@ Tracked in: /docs/INDEX.md  ·  Milestone: M6
 >                  region produces a correctly furnished U6 building.
 > - Confidence   : confirmed (record layout + placement); probable (status bits
 >                  beyond "contained").
-> - Last updated : 2026-11-03
+> - Last updated : 2026-12-23 (searched-out and spilled things go on top)
 
 ## 1. Container
 Objects are grouped by SUPERCHUNK (128×128 tiles = 16×16 chunks). There are 69
@@ -119,6 +119,13 @@ its chunk, the chunk's container links following the shifted records (`sav_raise
 2026-12-14 it kept its place in the chunk: Martian Dreams' planted seed (the pile, written beside the
 hole when the seed went into the hole, then moved onto it) came back under the hole after a load, and
 the knife found the hole, not the pod (found by the bot).
+What a search brings out of a holder, and what spills from a broken one, goes on top of the tile the
+same way (`sav_spill_k`): the originals put each thing there with the mover that drops and pushes
+(MD's search 0x4d04 calls 0x1cfe2 for each, in the order named, so the last one named is on top).
+Until 2026-12-23 the record only changed from inside to on the map and kept its place, after its
+holder's: in play the things lay on the holder, after a load under it. A holder that cannot be taken
+or pushed then kept them (Martian Dreams' steamer trunk at (897,635) with 58 rifle rounds, found by
+the bot on the 68000 Amiga). A save made before that keeps the old order for things already out.
 
 ## 3. From object to graphic
 `tile = BASETILE[obj_n] + frame`, then draw tile from the combined tile set

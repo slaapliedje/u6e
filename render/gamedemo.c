@@ -7380,7 +7380,7 @@ static int spill_keep(int ci,int*np){
         if(c->origin!=(uint16_t)ci || !c->alive || c->parent!=WOBJ_PARENT_NONE || is_temp_obj(j)) continue;
         int ck=sav_find_child(g_savetmpl,g_savetmpl_len,cpos,k,c->obj_n,is_stackable(c->obj_n)?-1:c->quality);
         if(ck<0) continue;                                    /* (no record of its own: the save's old way, by its holder) */
-        sav_spill_k(g_savetmpl,cpos,ck,c->x,c->y,w->level);
+        sav_spill_k(g_savetmpl,cpos,ck,c->x,c->y,w->level,&k);   /* (k, the holder's, moves up as its things go above it) */
         c->origin=WOBJ_PARENT_NONE; c->dirty=WOBJ_DIRTY_STATE; }
     return found; }
 
@@ -7393,6 +7393,7 @@ static int dbg_search_keeps(void){
             if(rec_locate(j,&cp,&kk,0) && (g_savetmpl[cp+2+kk*8]&0x18)==0x08){ ci=i; kid=j; } break; } }
     if(ci<0) return -1;
     int n_=0; (void)spill_keep(ci,&n_);
+    { int32_t hp; int hk; if(!rec_locate(ci,&hp,&hk,0) || !rec_locate(kid,&cp,&kk,0) || hp!=cp || kk>=hk) return 2; }   /* above its holder, as in play (first record = top) */
     return g_wobj[kid].alive && g_wobj[kid].origin==WOBJ_PARENT_NONE && g_wobj[kid].x==g_wobj[ci].x && g_wobj[kid].y==g_wobj[ci].y
            && rec_locate(kid,&cp,&kk,0) && (g_savetmpl[cp+2+kk*8]&0x18)==0; }
 
@@ -11387,7 +11388,7 @@ static void obj_break_persist(const world_t*w,int oi){
         if(c->origin!=(uint16_t)oi || !c->alive) continue;                       /* spilled from this holder */
         c->origin=WOBJ_PARENT_NONE; if(is_temp_obj(j)) continue;
         if(have){ int ck=sav_find_child(g_savetmpl,g_savetmpl_len,cpos,k,c->obj_n,is_stackable(c->obj_n)?-1:c->quality);
-            if(ck>=0) sav_spill_k(g_savetmpl,cpos,ck,hx,hy,lv); }
+            if(ck>=0) sav_spill_k(g_savetmpl,cpos,ck,hx,hy,lv,&k); }
         c->dirty=WOBJ_DIRTY_STATE; }
     for(int j=0;j<g_ow.nobjs;j++){ wobj_t*c=&g_wobj[j]; if(c->alive || c->parent!=(uint16_t)oi) continue;   /* a fired trap */
         if(have && !is_temp_obj(j)){ int ck=sav_find_child(g_savetmpl,g_savetmpl_len,cpos,k,c->obj_n,-1);
