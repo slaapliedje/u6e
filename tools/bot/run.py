@@ -379,8 +379,10 @@ def orb_go(p, pos):
     tx, ty = ORB[pos]; st = p.g.state
     if st['L'] == ORB_LEVEL.get(pos, 0) and abs(st['X'] - tx) <= 12 and abs(st['Y'] - ty) <= 12: return True   # already there
     for attempt in range(5):
+        at0 = p.g.state['L'], p.nav.pos()
         if orb_trip(p, pos, quiet=attempt < 4): p.nav.refresh(); return True   # a new place: its doors weren't in the old map
-        if 'Failed' not in p.g.state['msg']: break
+        near = p.g.state['L'] == at0[0] and max(abs(a - b) for a, b in zip(p.nav.pos(), at0[1])) <= 8
+        if 'Failed' not in p.g.state['msg'] and not near: break           # (still here: someone stands on the gate, Efram at his counter, 2026-12-24)
         p.idle(); p.nav.refresh()
         spot = p.open_spot(6 + 4 * attempt)                               # somewhere roomier, farther each time (out of a shop)
         if spot:
@@ -1212,6 +1214,7 @@ def seg_keg(p, kw):
         out = p.talk_to(22, ['buy', 'powd', payer(p), '1', 'bye'], 'Efram')
         p.log('  keg: %s (%r)' % (carried(p, 223), out and out[-2:]))
         if not carried(p, 223): p.issue('keg', 'Efram sold no powder keg'); return
+        if min(count(p, 68), count(p, 71)) < 45: restock(p, 45, top=True)     # the alligators at Sutek's gate took 30 heals (2026-12-24)
         if not orb_go(p, 25): return
     if not board_skiff(p, getattr(p, 'skiff_at', (605, 119))): return
     sail_to(p, {t for t in region(p, 787, 970) if abs(t[0] - 787) + abs(t[1] - 970) <= 20})   # the beach below the gate
@@ -1266,13 +1269,19 @@ def seg_sutek(p, kw):
     raised drawbridge, its cranks (785,959)/(789,959) on the far side: Telekinesis (Ort Por Ylem) works a crank
     from afar (magic_skills.md)"""
     p.loot_ok = False
-    p.walk(789, 962); cast_light(p); p.nav.refresh()
-    st = p.cast_open() if p.nav.route(*p.nav.pos(), {(787, 958)}) is None else p.g.state   # down already: a second turn raises it
-    if st['cast']:
-        p.g.type('opy'); st = p.g.state
-        for _ in range(3): st = p.key('up', 'aim')
-        st = p.key('ret', 'telekinesis'); p.idle(); p.log('  telekinesis on the crank: %r' % st['msg'][-60:])
-    p.nav.refresh()
+    for _ in range(4):
+        for _ in range(4):                                               # fights by the gate pull the party off the spot (2026-12-24)
+            p.walk(789, 962); cast_light(p)
+            if p.foes(): p.fight(); p.heal_up()
+            if p.nav.pos() == (789, 962): break
+        p.nav.refresh()
+        if p.nav.route(*p.nav.pos(), {(787, 958)}) is not None: break     # down already: a second turn raises it
+        avatar_leads(p); st = p.cast_open()
+        if st['cast']:
+            p.g.type('opy'); st = p.g.state
+            for _ in range(p.nav.pos()[1] - 959): st = p.key('up', 'aim')
+            st = p.key('ret', 'telekinesis'); p.idle(); p.log('  telekinesis on the crank from %s: %r' % (p.nav.pos(), st['msg'][-60:]))
+    p.nav.refresh(); st = p.g.state
     if p.nav.route(*p.nav.pos(), {(787, 958)}) is None: p.issue('sutek', 'the drawbridge is still up: %r' % st['msg'][-60:]); return
     # the castle (Fox Fire FAQ's order, our objects): the entry's north secret door; one of the two fields; the
     # west hall's inner (east) wall hides a door; the fields before the levers; the left (q10) and middle (q9)
@@ -1344,6 +1353,19 @@ def seg_catacombs(p, kw):
     p.key('l', 'look'); st = p.at(VDIR[(179 - px, 221 - py)], 'search the body'); p.idle(); p.log('  body: %r' % st['msg'][-140:])
     if not get_at(p, 179, 221, 270, tries=6): p.issue('catacombs', 'no balloon plans at (179,221) L4'); return
 
+def earn(p, need, minutes=60):
+    """hunt the trolls by gate 15 for their purses until the party holds need gold; then all of it to the Avatar"""
+    ROSTER.update(m['id'] for m in p.g.state['party']); t_end = time.time() + 60 * minutes; keep = p.loot_ok
+    while p.g.state.get('gold', 0) < need and time.time() < t_end:
+        p.log('  earning: %d gold of %d' % (p.g.state.get('gold', 0), need))
+        if p.g.state['L'] == 0: drop_junk(p); drop_surplus(p); lighten(p)   # a purse weighs too: ten coins a stone
+        p.loot_ok = True
+        try: grind(p, 283, 115)
+        finally: p.loot_ok = keep
+        raise_dead(p); keep_up(p)
+    give_to(p, 88, 1); p.log('  earned: %d gold, %d with the Avatar' % (p.g.state.get('gold', 0), count(p, 88, 1)))
+    return count(p, 88, 1) >= need
+
 def seg_balloon(p, kw):
     """the balloon from its plans (270): out of the catacombs by Help; Michelle in Minoc weaves the basket (422,
     300 gold, she needs the plans); Arbeth in Paws spins 40 spider silk into a spool (226) once the town has
@@ -1364,6 +1386,7 @@ def seg_balloon(p, kw):
         restock(p, 20)
         p.log('  spider silk: %d' % count(p, 71))
     if not carried(p, 422):                                              # the basket
+        if count(p, 88, 1) < 310: earn(p, 310)                           # 300 in advance, from one purse
         if not orb_go(p, 25): return
         wait_until(p, 7, 16, 'Michelle weaves 7-17')
         if not go_to_actor(p, 68, 'Michelle'): return
@@ -1371,7 +1394,9 @@ def seg_balloon(p, kw):
         out = p.talk_to(68, ['job', 'fath', 'plan', 'buy', 'y', '1', '3', 'y', 'y', 'to fly', 'bye'], 'Michelle', yes=True)
         p.log('  basket: %s (%r)' % (carried(p, 422), out and out[-3:]))
         if not carried(p, 422): p.issue('balloon', 'Michelle wove no basket'); return
+        checkpoint(p, p.g.hd, p.out, 'balloon-part')
     if not carried(p, 226) and not carried(p, 241) and not carried(p, 421):   # the silk: Paws
+        if count(p, 71, 1) < 40: restock(p, 60, top=True)                # (the heals of a hunt for gold ate it, 2026-12-24)
         if not orb_go(p, 3): return
         wait_until(p, 7, 14, 'Paws by day')
         if go_to_actor(p, 102, 'Marissa'): p.talk_to(102, ['arbe', 'bolt', 'ball', 'bye'], 'Marissa', yes=True)
@@ -1380,6 +1405,7 @@ def seg_balloon(p, kw):
         out = p.talk_to(103, ['timo', 'silk', 'y', '1', 'y', 'bye'], 'Arbeth', yes=True)
         p.log('  spool: %s (%r)' % (carried(p, 226), out and out[-3:]))
         if not carried(p, 226): p.issue('balloon', 'Arbeth spun no silk'); return
+        checkpoint(p, p.g.hd, p.out, 'balloon-part')
     if carried(p, 226) and not carried(p, 241):                          # the cloth: New Magincia
         if not orb_go(p, 11): return
         wait_until(p, 11, 14, 'Charlotte weaves 11-14')
@@ -1387,6 +1413,7 @@ def seg_balloon(p, kw):
         out = p.talk_to(95, ['silk', '1', 'y', 'buy', '1', 'y', 'bye'], 'Charlotte', yes=True)
         p.log('  cloth: %s (%r)' % (carried(p, 241), out and out[-3:]))
         if not carried(p, 241): p.issue('balloon', 'Charlotte wove no cloth'); return
+        checkpoint(p, p.g.hd, p.out, 'balloon-part')
     if carried(p, 241) and not carried(p, 421):                          # the bag: Marissa, 75 gold from the Avatar's purse
         equip_party(p)                                                   # (a wipe left the Avatar's gear in the pack)
         give_to(p, 88, 1)
@@ -1401,6 +1428,7 @@ def seg_balloon(p, kw):
         out = p.talk_to(102, ['ball', 'y', '1', 'y', 'bye'], 'Marissa', yes=True)
         p.log('  bag: %s (%r)' % (carried(p, 421), out and out[-3:]))
         if not carried(p, 421): p.issue('balloon', 'Marissa sewed no bag'); return
+        checkpoint(p, p.g.hd, p.out, 'balloon-part')
     if not carried(p, 284):                                              # the rope: Mortude
         if not orb_go(p, 3): return
         wait_until(p, 8, 17, 'Mortude by day')
@@ -1594,18 +1622,23 @@ def count(p, obj_n, own=None):
     """how many of obj_n the party carries (own: only that member's own; a spell takes the caster's reagents)"""
     return sum(r['qty'] or 1 for r in p.g.objects()[1] if r['obj'] == obj_n and (own is None or r.get('own', 1) == own))
 
-def restock(p, n=6):
+def restock(p, n=6, top=False):
     """Rudyom in Cove (by the Compassion shrine) sells reagents in shop hours: ginseng, spider silk and garlic
-    for Heal and Dispel Magic. Each member pays from their own purse, so each is asked in turn"""
+    for Heal and Dispel Magic. Each member pays from their own purse, so each is asked in turn. top: buy only up to n,
+    fewer when the gold is short"""
     if not orb_go(p, 4): return
     p.rest_if_hurt(0.8)
     wait_until(p, 9, 16, 'shop hours')
     if not go_to_actor(p, 128, 'Rudyom'): return
     before = (count(p, 68), count(p, 71), count(p, 67))
     for item, obj in ((3, 68), (5, 71), (2, 67)):                          # ginseng, spider silk, garlic (his list)
-        for m in range(1, len(p.g.state['party']) + 1):                    # whoever can pay
+        want = n - count(p, obj) if top else n
+        for q in ((want, want // 2, want // 4) if top else (want,)):
             c0 = count(p, obj)
-            p.talk_to(128, ['buy', str(m), str(item), str(n)], 'Rudyom')
+            if q <= 0: break
+            for m in range(1, len(p.g.state['party']) + 1):                # whoever can pay
+                p.talk_to(128, ['buy', str(m), str(item), str(q)], 'Rudyom')
+                if count(p, obj) > c0: break
             if count(p, obj) > c0: break
     for obj in (68, 71, 67):                                              # the caster's own: they go to the Avatar
         for _ in range(4):
@@ -2360,7 +2393,7 @@ def main():
             try: SEGS[s](p, kw)
             except Danger as e: p.issue('danger', '%s: %s' % (s, e))
             except Exception as e: p.issue('crash', '%s: %s: %s' % (s, type(e).__name__, e)); raise
-            failed = ', '.join('%s: %s' % (i['kind'], str(i.get('detail', ''))[:80]) for i in p.issues[n0:] if i['kind'] in ('route', 'crash', 'rune', 'actor', s))
+            failed = ', '.join('%s: %s' % (i['kind'], str(i.get('detail', ''))[:80]) for i in p.issues[n0:] if i['kind'] in ('route', 'crash', 'rune', 'actor', 'orb', s) or (i['kind'] == 'danger' and not s.startswith('train')))
             st = g.state
             log('== %s done in %.0fs: L%d (%d,%d) %02d:%02d day %d keys %d issues %d' % (s, time.time() - ts, st['L'], st['X'],
                 st['Y'], st['min'] // 60, st['min'] % 60, st['day'], st['k'], len(p.issues)))
