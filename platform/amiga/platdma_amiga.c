@@ -89,7 +89,7 @@ void plat_dma_init(const platform_caps_t *caps)
 {
     (void)caps;
     if (g_ring || !TimerBase) return;
-    g_ring = (uint8_t *)plat_alloc_chip(RING_SIZE);   /* Paula reads chip RAM only */
+    g_ring = (uint8_t *)plat_alloc_dma(RING_SIZE);   /* Paula reads chip RAM only */
     if (!g_ring) return;
     memset(g_ring, 0, RING_SIZE);
     g_paula_hz = amiga_paula_hz();

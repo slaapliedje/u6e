@@ -131,10 +131,10 @@ bool rdr_init(const platform_caps_t *caps)
         || !(GfxBase->ChipRevBits0 & (GFXF_AA_ALICE | GFXF_AA_LISA | GFXF_AA_MLISA))) return false;
     g_back = (uint8_t *)plat_alloc_fast(AW * AH);
     if (!g_back) g_back = (uint8_t *)plat_alloc_chip(AW * AH);
-    g_set[0] = (uint8_t *)plat_alloc_chip(SET_BYTES);
-    g_set[1] = rdr_low_mem ? NULL : (uint8_t *)plat_alloc_chip(SET_BYTES);
-    g_cop = (UWORD *)plat_alloc_chip(COP_WORDS * sizeof(UWORD));
-    g_nullspr = (UWORD *)plat_alloc_chip(16);
+    g_set[0] = (uint8_t *)plat_alloc_dma(SET_BYTES);
+    g_set[1] = rdr_low_mem ? NULL : (uint8_t *)plat_alloc_dma(SET_BYTES);
+    g_cop = (UWORD *)plat_alloc_dma(COP_WORDS * sizeof(UWORD));
+    g_nullspr = (UWORD *)plat_alloc_dma(16);
     if (!g_back || !g_set[0] || !g_cop || !g_nullspr) return false;
     memset(g_back, 0, AW * AH);
     memset(g_set[0], 0, SET_BYTES);

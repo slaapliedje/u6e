@@ -67,7 +67,7 @@ bool rdr_init(const platform_caps_t *caps)
     }
     g_back = (uint8_t *)plat_alloc_fast(AW * AH);
     if (!g_back) g_back = (uint8_t *)plat_alloc_chip(AW * AH);
-    g_nullptr = (UWORD *)plat_alloc_chip(6 * sizeof(UWORD));
+    g_nullptr = (UWORD *)plat_alloc_dma(6 * sizeof(UWORD));
     if (!g_back || !g_nullptr) return false;
     memset(g_back, 0, AW * AH);
     memset(g_nullptr, 0, 6 * sizeof(UWORD));

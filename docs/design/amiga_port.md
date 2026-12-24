@@ -237,6 +237,11 @@
   - The 68020 ECS machine with `ECSPLANAR.REQ`: compose 169 -> 38 ms a step, present 78 -> 22; the map's
     pixels and the pointer's match the chunky path's (AUTOWALK skips draw_border_tiles, so its chunky
     shots lack the map's frayed edge; the game loop draws it).
+- 2026-12-24, Chip RAM on a 1 MB machine: Ultima VI in play left 31 KB of the 886 KB chip pool, and a load answered
+  "Not enough memory to restore." with 4 MB of Fast RAM free: the engine takes its working buffers with
+  `plat_alloc_chip`, which on an Atari is just main memory. Now only the display and Paula's ring ask for real Chip RAM
+  (`plat_alloc_dma`); what `plat_alloc_chip` cannot fit goes to the end of the fast pool, in 4 KB steps, and a mark holds
+  both positions (platmem_amiga.c). Savage Empire and Martian Dreams had room (694 and 662 KB), so their runs never saw it.
 - Testing sound and MIDI:
   - `AMIGA_SOUND=FILE` records Paula (SDL3's disk driver; the flatpak reads `SDL_AUDIO_DRIVER`, not
     SDL2's `SDL_AUDIODRIVER`). Under host load the recorder drops blocks of samples: allow a lag search.

@@ -41,6 +41,9 @@ void  plat_mem_shutdown(void);
 
 void *plat_alloc_chip(uint32_t n);   /* ST-RAM (chip/DMA-safe), 256-byte aligned */
 void *plat_alloc_fast(uint32_t n);   /* Alt-RAM preferred, ST-RAM fallback        */
+#ifdef U6E_AMIGA
+void *plat_alloc_dma(uint32_t n);    /* Chip RAM only, for the custom chips: there plat_alloc_chip may overflow to Fast RAM */
+#endif
 
 plat_mark plat_scratch_mark(void);
 void     *plat_scratch_alloc(uint32_t n);

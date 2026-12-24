@@ -218,18 +218,18 @@ bool rdr_init(const platform_caps_t *caps)
     g_shadow = rdr_low_mem ? NULL : (uint8_t *)any_alloc(AW * AH);
     g_comb = (uint32_t *)any_alloc(MAXB * 256 * sizeof(uint32_t));
     g_hi = (uint8_t *)any_alloc(MAXB * 1024);
-    g_set[0] = (uint8_t *)plat_alloc_chip(SET_BYTES);
-    g_set[1] = rdr_low_mem ? NULL : (uint8_t *)plat_alloc_chip(SET_BYTES);
-    g_cop[0] = (UWORD *)plat_alloc_chip(COP_WORDS * sizeof(UWORD));
-    g_cop[1] = (UWORD *)plat_alloc_chip(COP_WORDS * sizeof(UWORD));
-    g_nullspr = (UWORD *)plat_alloc_chip(16);
+    g_set[0] = (uint8_t *)plat_alloc_dma(SET_BYTES);
+    g_set[1] = rdr_low_mem ? NULL : (uint8_t *)plat_alloc_dma(SET_BYTES);
+    g_cop[0] = (UWORD *)plat_alloc_dma(COP_WORDS * sizeof(UWORD));
+    g_cop[1] = (UWORD *)plat_alloc_dma(COP_WORDS * sizeof(UWORD));
+    g_nullspr = (UWORD *)plat_alloc_dma(16);
     if (!g_back || !g_comb || !g_hi || !g_set[0] || !g_cop[0] || !g_cop[1] || !g_nullspr) return false;
     g_planar_cap = !(SysBase->AttnFlags & AFF_68020);
 #ifndef U6E_RELEASE
     if (plat_fsize_path("ECSPLANAR.REQ") > 0) g_planar_cap = 1;   /* test: the 68000's path on a faster CPU */
 #endif
     if (g_planar_cap) {
-        g_spr = (UWORD *)plat_alloc_chip(4 * SPR_W * sizeof(UWORD));
+        g_spr = (UWORD *)plat_alloc_dma(4 * SPR_W * sizeof(UWORD));
         if (!g_spr || !planar_alloc()) { g_planar_cap = 0; g_spr = NULL; }
         else memset(g_spr, 0, 4 * SPR_W * sizeof(UWORD));
     }
