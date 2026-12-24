@@ -668,6 +668,7 @@ def descend_to(p, tx, ty, tz, tried=None):
         try:
             if not use_way(p, {'obj': o, 'x': x, 'y': y}) or p.g.state['L'] != L + 1: continue
         except NavError: continue
+        if getattr(p, 'veil', None): p.veil()                          # (Hythloth: unseen again on each level)
         if descend_to(p, tx, ty, tz, tried): return True
         if p.g.state['L'] == L + 1:                                   # back up the way we came: the up ladder we can reach, nearest us
             here = reach_set(p); cx, cy = p.nav.pos()
@@ -870,6 +871,16 @@ def go_to_actor(p, aid, name):
         p.issue('actor', 'no way to %s at (%d,%d) L%d from L%d (%d,%d)' % (name, x, y, z, p.g.state['L'], p.g.state['X'], p.g.state['Y'])); return False
     return p.approach(aid) is not None
 
+def mass_invis(p):
+    """C)ast Mass Invisibility (Vas Sanct Lor: mandrake, nightshade, blood moss, black pearl) on the party: True if it took"""
+    if any(not count(p, o, 1) for o in (65, 66, 69, 70)): return False
+    avatar_leads(p); st = p.cast_open()
+    if not st['cast']: p.idle(); return False
+    p.g.type('vsl'); st = p.g.state
+    if st.get('verb') == 'C': st = p.key('ret', 'on the party')           # an area spell: its centre is the Avatar's own tile
+    p.idle(); p.log('  mass invisibility: %r (magic points left %s)' % (st['msg'][-50:], p.g.state['party'][0].get('mp')))
+    return 'success' in st['msg'].lower()
+
 def seg_gargish(p, kw):
     """Hythloth (the cave at (948,930) by the Shrine of Humility) down to Captain John on level 4: his scroll
     teaches Gargish; on to the way out into the Gargoyle lands (220,219) level 5, where Beh Lem waits at noon"""
@@ -882,16 +893,23 @@ def seg_gargish(p, kw):
     if not orb_go(p, 6): return
     if carried(p, 258): ready(p, 258)                                    # unseen, the Avatar walks past what lives in Hythloth
     p.sneak = carried(p, 258)                                            # seen: fight the drakes, walking on under their fireballs kills the party
-    p.walk(948, 930)
+    def veil(): p.sneak = mass_invis(p) or bool(carried(p, 258))         # the ring vanishes some day (1 turn in 1001, equipment.md): one drake
+    p.walk(948, 930)                                                     # beat five at level 4 to 6 (2026-12-24), so the spell instead
     if p.g.state['L'] != 1: p.issue('gargish', 'the Hythloth cave did not lead down: L%d (%d,%d)' % (p.g.state['L'], p.g.state['X'], p.g.state['Y'])); return
     cast_light(p) or light_torch(p)                                      # the dungeon is dark: spells find 'nothing' on whom they can't see
-    if not go_to_actor(p, 183, 'Captain John'): return
+    veil(); p.veil = veil
+    try: john = go_to_actor(p, 183, 'Captain John')
+    finally: p.veil = None
+    if not john: p.sneak = False; return
     _, inv0 = p.g.objects(); before = {r['obj'] for r in inv0}
     p.talk_to(183, ['lang', 'y', 'y'], 'Captain John', yes=True)
     _, inv1 = p.g.objects(); new = [r for r in inv1 if r['obj'] not in before]
     p.log('  from John: %s' % [(r['obj'], r.get('name')) for r in new])
     for r in new: st = p.use_pack(r['obj']); p.log('  use %s: %r' % (r.get('name'), st and st['msg'][-120:]))
-    if not descend_to(p, 220, 219, 5): p.issue('gargish', 'no way down to the Gargoyle lands (220,219) L5'); return
+    veil(); p.veil = veil
+    try: down = descend_to(p, 220, 219, 5)
+    finally: p.veil = None
+    if not down: p.sneak = False; p.issue('gargish', 'no way down to the Gargoyle lands (220,219) L5'); return
     p.walk(220, 219, near=2)
     wait_until(p, 12, 14, 'wait for noon')
     if not go_to_actor(p, 164, 'Beh Lem'): return
@@ -1555,12 +1573,7 @@ def seg_statues(p, kw):
             p.key('l', 'look'); st = p.at('down', 'search'); p.idle(); p.nav.refresh(); p.log('  hidden door (103,237): %r' % st['msg'][-40:])
             p.walk(103, 238); st = p.act('u', 'down', 'ladder'); p.nav.refresh(); p.log('  ladder (103,239): L%d' % p.g.state['L'])
         if name == 'Exodus' and p.g.state['L'] == 3:                     # daemons on his level: unseen (Mass Invisibility), straight to him
-            avatar_leads(p); st = p.cast_open()
-            if st['cast']:
-                p.g.type('vsl'); st = p.g.state
-                if st.get('verb') == 'C': st = p.key('ret', 'on the party')   # an area spell: its centre is the Avatar's own tile
-                p.idle(); p.log('  mass invisibility: %r' % st['msg'][-50:])
-            p.sneak = True
+            mass_invis(p); p.sneak = True
         if name == 'Exodus' and p.g.state['L'] == 3 and not beside(reach_set(p), sx, sy): dispel_at(p, 83, 216, 'down')   # fields ring him
         if p.g.state['L'] != sz and not ascend_to(p, sx, sy, sz): p.issue('statues', 'no way up to %s (%d,%d) L%d' % (name, sx, sy, sz)); continue
         cast_light(p)
