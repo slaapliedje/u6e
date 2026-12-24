@@ -7386,6 +7386,16 @@ static int spill_keep(int ci,int*np){
 
 /* (self-test) the first real holder on this level with a recorded thing inside is searched: the thing lies on its
  * tile and its record is on the map now, not in the holder (save_load.md §5 "Searched out") */
+static int player_step(world_t*w,int dx,int dy);
+static int dbg_swap_places(world_t*w){   /* (self-test) a member stands in the leader's way while he walks alone: they change places */
+    int m=0; for(int p=0;p<g_nparty&&!m;p++){ int i=g_party[p].actor; if(i!=1&&g_ahp[i]&&g_atile[i]!=0xffff) m=i; } if(!m) return -1;
+    int on=g_solo_on, mx=g_actx[m], my=g_acty[m], mz=g_actz[m], px=(int)w->px, py=(int)w->py, r=-1; g_solo_on=1;
+    for(int d=0;d<4&&r<0;d++){ static const int8_t X[4]={0,1,0,-1}, Y[4]={-1,0,1,0}; int nx=px+X[d], ny=py+Y[d];
+        g_actx[m]=0; g_acty[m]=0; if(!world_step_ok(w,px,py,nx,ny)) continue;
+        g_actx[m]=(uint16_t)nx; g_acty[m]=(uint16_t)ny; g_actz[m]=(uint8_t)g_cur_level;
+        if(!player_step(w,X[d],Y[d])) continue;
+        r=((int)w->px==nx&&(int)w->py==ny&&g_actx[m]==px&&g_acty[m]==py)?1:0; }
+    g_solo_on=on; w->px=(uint16_t)px; w->py=(uint16_t)py; g_actx[m]=(uint16_t)mx; g_acty[m]=(uint16_t)my; g_actz[m]=(uint8_t)mz; return r; }
 static int dbg_search_keeps(void){
     int ci=-1, kid=-1; int32_t cp; int kk;
     for(int i=0;i<g_ow.nobjs && ci<0;i++){ if(!g_wobj[i].alive || is_temp_obj(i)) continue;
@@ -9313,6 +9323,18 @@ static int avatar_way_blocked(int x,int y)
         if(on_in(g_on.small,5,actor_objn(j)) && actor_objn(1)!=actor_objn(j)) continue;
         return 1; }
     return 0; }
+/* the member on the tile the leader has just taken from (ox,oy) changes places with him, alone or not
+ * (movement_turns.md §2; d the step's way). U6: a mouse shares the tile, and one in FRONT steps on ahead if it can */
+static int walk_to(const world_t*w,int i,int gx,int gy); static int wt_now(int i);
+static void member_gives_way(const world_t*w,int ox,int oy,int d)
+{   int nx=(int)w->px, ny=(int)w->py, M=U6_SURFACE_TILES-1;
+    if(IS_U6 && g_on.mouse && actor_objn(1)==g_on.mouse) return;
+    for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor;
+        if(i==1||g_atile[i]==0xffff||g_ahp[i]==0||(int)g_actz[i]!=g_cur_level||g_actx[i]!=nx||g_acty[i]!=ny) continue;
+        if(IS_U6 && g_on.mouse && actor_objn(i)==g_on.mouse) continue;
+        if(IS_U6 && wt_now(i)==3){ (void)walk_to(w,i,(2*nx-ox)&M,(2*ny-oy)&M); if(g_actx[i]!=nx||g_acty[i]!=ny) return; }
+        g_actx[i]=(uint16_t)ox; g_acty[i]=(uint16_t)oy; if(d>=0) g_facing[i]=(uint8_t)(((d+5)>>1)&3);
+        return; } }
 /* one player step by (dx,dy): on foot, mounted, or steering a vessel. Advances the world by the
  * step's movement cost (a walked step = one turn; vehicles per wind.md §2) and runs the step
  * triggers. Returns 1 if the party moved. */
@@ -9323,6 +9345,7 @@ static int player_step(world_t*w,int dx,int dy)
         if(IS_MD && g_md_dizzy && rng_range(&g_crng,2)){ static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1}; int d=(int)rng_range(&g_crng,8); dx=SX[d]; dy=SY[d]; msgcat(0,"you are dizzy!"); }   /* md_use.md §3af (0x181b1) */
         if(g_alcohol>3){ if(g_gl->stagger8){ if(rng_range(&g_crng,2)){ static const int8_t SX[8]={0,1,1,1,0,-1,-1,-1}, SY[8]={-1,-1,0,1,1,1,0,-1}; int d=(int)rng_range(&g_crng,8); dx=SX[d]; dy=SY[d]; msgcat(0,"Hic!"); } }
             else if(rng_range(&g_crng,4)!=0){ dx=(int)rng_range(&g_crng,3)-1; dy=(int)rng_range(&g_crng,3)-1; msgcat(0,"Hic!"); } }   /* drunk (usecode_use.md Food) */
+        int ox=(int)w->px, oy=(int)w->py;
         if((dx||dy) && g_on.codex_way && !g_cg.on_quest && w->level==0 && obj_idx_at((w->px+dx)&(U6_SURFACE_TILES-1),(w->py+dy)&(U6_SURFACE_TILES-1),g_on.codex_way)>=0){   /* the way to the Codex (usecode_use.md) */
             msgcat(0,"\"Thou art not upon a Sacred Quest!\nPassage denied!\""); return 0; }
         { int r=g_gl->lead_step?g_gl->lead_step(w,dx,dy):-1;   /* a rider steps by the game's rule */
@@ -9335,7 +9358,8 @@ static int player_step(world_t*w,int dx,int dy)
             if(g_veh_kind&&g_veh_kind==g_on.horse){ g_veh_face=veh_face_of(dx,dy); g_veh_phase^=1;   /* mounted: re-face the horse sprite */
                 g_avatar_ovr=(uint16_t)(basetile(g_on.horse)+g_veh_face*2+g_veh_phase); }
             if(dx||dy){ static const int8_t D8[3][3]={{7,0,1},{6,-1,2},{5,4,3}}; int d=D8[(dy>0)-(dy<0)+1][(dx>0)-(dx<0)+1];   /* the step's way, 0 north clockwise */
-                if(d>=0){ g_facing[1]=(uint8_t)(((d+1)>>1)&3); g_walkf[1]^=1; g_amoved[1]=1; } }   /* he turns the way he goes, as everyone does (step_to) */
+                if(d>=0){ g_facing[1]=(uint8_t)(((d+1)>>1)&3); g_walkf[1]^=1; g_amoved[1]=1; }
+                member_gives_way(w,ox,oy,d); }   /* he turns the way he goes, as everyone does (step_to) */
             hazard_check(w,1); pay(1,g_walk_cost); followers_walk(w,0); sched_run(w); if(IS_MD) md_view_turn(w); } }   /* MD: the view after the step (md_use.md §3c) */
     if(stepped) (void)step_triggers(w);
     else if((dx||dy) && !g_veh_kind) sfx_play(1,311);   /* a bump (sound_effects.md) */
@@ -25406,7 +25430,7 @@ int main(int argc, char **argv)
             { g_combat_mode=1; g_paralyze[1]=3; g_pts[1]=0; g_pts[2]=20; sched_run(&w); SC_NUM("paralysed: keys to (2)",g_solo_m);
               int hp=g_ahp[1]; g_ahp[1]=0; sched_run(&w); SC_NUM("the one at the keys falls, the Avatar still paralysed: the next able (3)",g_solo_m); g_ahp[2]=hp; g_paralyze[1]=0; solo_end(&w); g_combat_mode=0; }
             { uint32_t c0=w.clock; for(int i=2;i<U6_MAX_ACTORS;i++){ g_asleep[i]=0; g_paralyze[i]=0; } uint32_t t0=plat_ticks_200hz(); g_pts[1]=0; for(int k=0;k<30;k++){ g_pts[1]=0; sched_run(&w); g_msg[0]=0; } SC_NUM("ms per minute, castle",(plat_ticks_200hz()-t0)*5/30); SC_NUM("minutes",w.clock-c0); }
-            plat_con_puts("SC done\r\n"); plat_acia_hook_shutdown(); plat_exit(); } }
+            SC_NUM("alone swaps places",dbg_swap_places(&w)); plat_con_puts("SC done\r\n"); plat_acia_hook_shutdown(); plat_exit(); } }
     /* headless L)ook checks (usecode_use.md): LOOK.REQ */
     {   int32_t gl=0; const uint8_t*gq=(const uint8_t*)TEST_REQ("LOOK.REQ",&gl);
         if(gq && gl>0){ int M=U6_SURFACE_TILES-1, X=-1,Y=-1;
@@ -27529,6 +27553,7 @@ int main(int argc, char **argv)
                         g_md_gasp[1]=g_md_gasp[6]=0; g_ahp[6]=(uint8_t)h6; g_adead[6]=(uint8_t)d6; g_asleep[6]=(uint8_t)s6; g_msg[0]=0;
                         dbg_num("MD air spares actor 6 alone=", okd); }
                       dbg_num("MD search keeps on the map=", dbg_search_keeps());
+                      dbg_num("MD alone swaps places=", dbg_swap_places(&w));
                       { int h=g_ahp[1], m=g_amaxhp[1]; g_ahp[1]=5; g_amaxhp[1]=5; md_load_reset();   /* a load: the most HP by the rule, not the saved HP */
                         dbg_num("MD load max hp=", g_amaxhp[1]==2*g_astr[1]+24*g_alevel[1] && g_ahp[1]==5 && g_amaxhp[1]>5); g_ahp[1]=(uint8_t)h; g_amaxhp[1]=(uint8_t)m; sync_party_hp(); }
                       g_cg.talk_flags[16]=(uint8_t)tf16; g_md_gasp[1]=0;
@@ -28186,6 +28211,7 @@ int main(int argc, char **argv)
                     use_object(i); dbg_num("SE cont child spilled=", g_wobj[child].alive); }     /* expect 1 */
                 break; }
             dbg_num("SE search keeps on the map=", dbg_search_keeps());
+            dbg_num("SE alone swaps places=", dbg_swap_places(&w));
             /* DOOR (se_use.md §4): the waking hut's door (412,289, shut at frame 5) opens to (411,289) frame 1 and
              * lets the party out. A door open at frame 1 two tiles east shuts east to frame 5, opens back to frame 1,
              * and won't shut onto a crate. And the usable list: a basket is not. */

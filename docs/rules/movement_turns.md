@@ -17,7 +17,7 @@ Tracked in: /docs/INDEX.md  ·  Milestone: M5
 >                  deterministic RNG. All pass.
 > - Confidence   : confirmed (movement mechanics) / PLACEHOLDER (passability
 >                  source) / guessed (exact turn-cost value).
-> - Last updated : 2026-12-14 (§4 MD's forced objects: their own edges, no corner rule); 2026-12-02 (§4 a forced object sets the ground's verdict aside: the bridges both ways)
+> - Last updated : 2026-12-23 (§2 the leader and a member change places); 2026-12-14 (§4 MD's forced objects: their own edges, no corner rule); 2026-12-02 (§4 a forced object sets the ground's verdict aside: the bridges both ways)
 
 ## 1. System
 The player occupies one surface tile (0..1023 on each axis, toroidal wrap). A
@@ -31,14 +31,27 @@ and a successful step advances the game clock by the move's turn cost.
 | step onto blocked tile   | no move; no turn; clock unchanged                 |
 | step off an edge         | wraps to the opposite edge (toroidal, 1024 = 2^10)|
 | step onto another actor  | no move, as a blocked tile (DOS, seen 2026-11-07) |
-| step onto a party member | the Avatar moves; the member steps aside (DOS)    |
+| step onto a party member | the two change places, alone or not (DOS, below)  |
 
 **Someone in the way (DOS U6 4.5, observed 2026-11-07 in DOSBox).** The Avatar at (305,350) pressed Up
 into Nystul's chair at (305,349): the Avatar stayed where he was. The same Avatar pressed down-right into
 Dupre at (306,351): the Avatar took Dupre's tile and Dupre moved to (307,351), aside, not back onto the
-Avatar's old tile. So only party members give way. The small creatures that anyone may share a tile with
+Avatar's old tile. So only party members give way: they change places, and with the party walking the member then
+follows (§3c), which is why it was seen beside him and not behind him. The small creatures that anyone may share a tile with
 (combat.md §7c) are let through for the Avatar as for everyone else. Until 2026-11-07 u6e let the Avatar walk onto
 anyone: the bot found him standing on a giant ant in the Ant Mound, where the fight could no longer go on.
+
+**Changing places (read 2026-12-23: MD's leader step 0x18167, SE's 0x155b3, U6's 0x1787e).** Once the step is
+allowed and before the leader moves, the party is searched in roster order for a member who is not the leader, not
+dead (status 0x10) and stands on the tile to be entered, on the leader's level. The first found is put on the tile the
+leader is leaving, by the common mover, and turned to face the way opposite to the step ((d + 4) & 7). Nothing asks
+whether the leader walks alone (solo), so there too no two members share a tile. U6 adds two exceptions: a mouse
+(object 354), as the leader or as the member, changes no places (it shares the tile); and a member whose worktype is
+3 (FRONT) first tries a step to the tile ahead of him, the leader's way (0x19317), and changes places only when that
+does not move him. Until 2026-12-23 u6e left the member under the leader and relied on the followers' pass to move him
+off, so when one walked alone the two stayed on one tile, where a crosshair picks only one of them (found by the bot:
+rounds M)oved to Dibbs went to the Avatar on his tile). The engine: `member_gives_way`; self-tests `alone swaps
+places` (MDUSE, SEUSE, SCHED.REQ).
 
 ## 3. Turn cost and the clock (RuleSet hook)
 `move_turn_cost(world, dx, dy)` → the step's **movement points**; U6 = **5** for a walking step.
