@@ -4763,6 +4763,7 @@ def seg_argyredream(p, kw):
     """the second dream (md_walkthrough.md argyredream): Rasputin's `name`, Argyre's machine; Faulinei's maze (Shartek the
     liar), Astaroth (to Tarpch), the elixir on Tarpch, Nosfentor's desert, on to Raxachk's hall"""
     p.dream_l = 3
+    if p.g.state['L'] != 3: together(p); arm(p)                        # (each one's rounds in his own pack: the way to Rasputin leads by the
     for step, ck in ((ad_rasputin, None), (ad_enter, None), (ad_faulinei, 'ad_maze'), (ad_maze, 'ad_hate'), (ad_hate, 'ad_tarpch'),
                      (ad_tarpch, 'ad_coward'), (ad_coward, 'ad_desert'), (ad_desert, 'ad_done')):
         if not step(p): return
@@ -5049,6 +5050,8 @@ def seg_raxachk(p, kw):
     hoard's M60 on him: scene 9, awake with the canisters"""
     p.dream_l = 3
     p.heal_up = p.rest_if_hurt = lambda *a, **k: False                   # (a dream has no rest and no healing: a fall is the way back)
+    p.fall_free = True                                                 # (to the hall, at full health: no `near death` gives the try up there; the
+                                                                       # A500 won the beans with 44 HP and lost all three tries to it, 2026-12-23)
     for step, ck in ((ra_beans, None), (ra_berry, 'ra_second'), (ra_ammonoids, None), (ra_maw, 'ra_hoard'), (ra_m60, 'ra_done')):
         if not step(p): return
         if ck: p.idle(); p.nav.refresh(); hm_ck(p, ck)
