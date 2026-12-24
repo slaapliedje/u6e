@@ -2334,7 +2334,7 @@ def seg_cheat(p, kw):
     p.log('  cheat menu: %r' % text[-300:])
     if 'Cheaters Menu' not in text: p.issue('cheat', 'no cheat menu: %r' % text[-200:]); return
     if 'Quest flag = 1' not in text: p.issue('cheat', 'Set Quest Flag did not read back: %r' % text[-200:])
-    while p.g.state['talk']: p.key('esc', 'leave the talk')
+    while p.g.state['talk']: p.key('n' if p.g.state.get('askc') else 'esc', 'leave the talk')
     if not orb_go(p, 19): return
     try: p.nav.goto(923, 872)
     except NavError as e: p.log('  to the Codex way: %s' % e)

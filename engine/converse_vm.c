@@ -410,7 +410,8 @@ static void do_ctrl(cvm_t*vm){
       case OP_BYE: vm->done=1; break;
       case OP_SIDENT:{ ARG(); int o=0; while(vm->itext[o]&&o<CVM_ITEXT-1){ vm->npcname[o]=vm->itext[o]; o++; } vm->npcname[o]=0; } break;
       case OP_SLOOK: outs(vm,"You see "); print_text(vm,(const uint8_t*)vm->itext,slen(vm->itext)); outc(vm,'\n'); break;
-      case OP_KEYWORDS: if(vm->answer_mode!=2) vm->answer_mode = check_keywords(vm->itext,vm->input)?1:0; break;
+      case OP_KEYWORDS: if(!vm->input[0]){ vm->input[0]='b'; vm->input[1]='y'; vm->input[2]='e'; vm->input[3]=0; }   /* an empty line is "bye" (usecode_vm.md §6h) */
+                        if(vm->answer_mode!=2) vm->answer_mode = check_keywords(vm->itext,vm->input)?1:0; break;
       case OP_ANSWER: set_break(vm,OP_KEYWORDS);
                       if(vm->answer_mode==1){ set_run(vm,1); vm->answer_mode=2; } else set_run(vm,0); break;
       case OP_INPUTSTR: case OP_INPUT: case OP_INPUTNUM: vm->decl_v=ARG(); vm->decl_t=(uint8_t)ARG(); break;

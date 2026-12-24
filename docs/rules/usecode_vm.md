@@ -417,6 +417,22 @@ nothing persists). Merchants build their "which one?" lists this way: every matc
 stored into a scratch table, then printed and picked from it. A plain DECL (`n, VAR` or `n, SVAR`)
 clears the data-block target. Test hook: cvmtest (DECL into DATA, then DATA reads it back).
 
+## 6h. The typed line: Esc, an empty line, one-key prompts (2026-12-24)
+
+> Provenance: READING GAME.EXE 4.5: the line input 0x737a, the talk's ask 0x10dd1, the keyword match 0x109b1, the one-key ask
+> 0x10f6e. The Savage Empire has the same line input (0x81a0) and match (0x11884); Martian Dreams the same line input
+> (0x24e80) and a "bye" string beside the talk's others (its match itself is not read). Re-expressed, no code transcribed.
+
+- At "you say:" **Enter** sends the line. **Esc** wipes what was typed and sends the empty line at once. Nothing else ends it.
+- The match (KEYWORDS) turns an **empty line into "bye"** first, so Esc and a bare Enter both take the script's own
+  goodbye, whatever it does there.
+- A number prompt (INPUTNUM) takes Esc or an empty line as 0.
+- A **one-key prompt** (ASKC) waits for one of its listed keys. Esc is not one: it does nothing.
+
+Until 2026-12-24 we ignored an empty line and let Esc shut the talk, also at a one-key prompt, without the script finishing. In
+the Savage Empire Esc at Intanya's first question left the game in the state its script starts from: the companions at 0
+health, in the jungle at night (found on the MiSTer).
+
 ## 7. Status
 VERIFIED — the full conversation VM runs the real bytecode (greeting, expression
 eval, IF/ELSE/ENDIF branching, keyword loop, BYE) for NPCs across CONVERSE.A/.B,

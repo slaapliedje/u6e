@@ -7276,7 +7276,6 @@ static void end_talk(void)
  * while the VM still wants input, else the conversation has ended. */
 static void submit_input(void)
 {
-    if(g_inlen==0) return;                       /* ignore an empty line */
     cvm_input(&g_cv,g_inbuf);
     cvm_status st=cvm_run(&g_cv);
     int tl=0;
@@ -22097,9 +22096,11 @@ static void tb_print(const char*t)
         for(int i=0;i<n;i++){ sef_glyph(g_tbx,g_tby,(unsigned char)t[i],0); g_tbx+=sef_w((unsigned char)t[i]); }
         t+=n; } }
 /* a key or a click; Esc as 0x1b */
+static int cr_raw(void){ int k=plat_input_raw(); return k&0xFF?k&0xFF:k; }
+static int cr_key(void){ for(;;){ int k=cr_raw(); if(k) return k; if(fe_click_edge()) return 0x0d; vsync_pump(); } }
 static int cr_wait(void)
 {   rdr_present_doubled(LH); se_lc_show(); { int d; while((d=plat_input_raw())){ (void)d; } }
-    for(;;){ int k=plat_input_raw(); if(k) return k&0xFF?k&0xFF:k; if(fe_click_edge()) return 0x0d; vsync_pump(); } }
+    return cr_key(); }
 static void cr_sleep_us(int32_t us){ uint32_t t0=plat_ticks_200hz(), n=(uint32_t)(us/5000); while(plat_ticks_200hz()-t0<n) vsync_pump(); }
 static const uint8_t *g_cr_i1, *g_cr_i2, *g_cr_i3; static int32_t g_cr_l1, g_cr_l2, g_cr_l3;
 /* decoded once: Intanya's two layers and the six potion frames (the animation redraws them every frame) */
@@ -22148,13 +22149,18 @@ static int se_run_create(void)
         sef_glyph(g_tbx,g_tby,0x19,1);                                     /* the page wait's arrow, blue (0x4fb6) */
         if(cr_wait()==0x1b) ok=0; }
     if(ok){ int n=0; g_cc_name[0]=0;                                         /* the name (0x539c): letters, digits, space . - ' ; 13 at most */
-        for(;;){ tb_clear(); tb_print(sefe_str(sb,sl,6)); int x=g_tbx;
+        { int d; while((d=plat_input_raw())){ (void)d; } }
+        for(int k=1;k;){ tb_clear(); tb_print(sefe_str(sb,sl,6)); int x=g_tbx;
             for(int i=0;i<n;i++){ sef_glyph(x,g_tby,(unsigned char)g_cc_name[i],0); x+=sef_w((unsigned char)g_cc_name[i]); }
-            int k=cr_wait();
+            rdr_present_doubled(LH); se_lc_show();
+            int was=0, run=0;
+            for(k=cr_key(); k; k=cr_raw()){                                 /* (all that was typed while the last letter was drawn; */
+            run=k==was?run+1:0; was=k; if(run>1) continue;                  /*  a third of the same key at once is a held key) */
             if(k==0x1b){ ok=0; break; }
-            if(k==0x0d){ if(n) break; ok=0; break; }                        /* an empty name: back to the menu */
+            if(k==0x0d){ if(!n) ok=0; break; }                              /* an empty name: back to the menu */
             if((k==0x08 || k==(0x4b<<8)) && n>0){ g_cc_name[--n]=0; continue; }
-            if(n<13 && ((k>='a'&&k<='z')||(k>='A'&&k<='Z')||(k>='0'&&k<='9')||k==' '||k=='.'||k=='-'||k=='\'')){ g_cc_name[n++]=(char)k; g_cc_name[n]=0; } } }
+            if(n<13 && ((k>='a'&&k<='z')||(k>='A'&&k<='Z')||(k>='0'&&k<='9')||k==' '||k=='.'||k=='-'||k=='\'')){ g_cc_name[n++]=(char)k; g_cc_name[n]=0; } }
+            k=!k; } }                                                       /* (Esc or Enter left it in k: done) */
     static const uint8_t ANS[6][2]={{2,0},{1,0},{1,2},{0,2},{0,1},{2,1}};
     int q=(int)rng_range(&g_crng,3);
     for(int round=0;round<3 && ok;round++){                                 /* 0x55a0 */
@@ -24343,7 +24349,7 @@ int main(int argc, char **argv)
         if(avail>=1024L*1024L){ if(avail>CAP) avail=CAP; plat_dma_music_cache_init((uint32_t)avail, use_fast); }
         if(_meminfo) dbg_num("MEM music_cache KB=", (int)(plat_dma_music_cache_size()/1024));
         if(IS_SE){ char nm_[20]; music_name(nm_,"SEFX",".PCM");   /* SE's effects for DMA music (rules/se_sound_effects.md §7a) */
-            int ok_=plat_dma_fx_load(nm_); dbg_num("MEM SE effects bank=", ok_); } }
+            int ok_=plat_dma_fx_load(nm_); if(_meminfo) dbg_num("MEM SE effects bank=", ok_); } }
 
     /* FRONT-END: show the title + main menu on interactive boot (gated on MENU.REQ so
      * plain headless scene captures still render the game). "Journey Onward" returns
@@ -30630,14 +30636,13 @@ int main(int argc, char **argv)
             } else if (g_talking && talk_waiting()) {       /* a page wait takes the key (converse.md §6d) */
                 (void)talk_page_key(a); redraw=1;
             } else if (g_await_input && g_cv.askc[0]) {     /* a y/n-style prompt: ONE of its listed keys, no Enter (usecode_vm.md §6c) */
-                if (a==0x1b) { end_talk(); redraw=1; }
-                else { char c=(char)((a>='A'&&a<='Z')?a+32:a); int ok=0;
+                { char c=(char)((a>='A'&&a<='Z')?a+32:a); int ok=0;
                     for(int k=0;g_cv.askc[k];k++){ char l=g_cv.askc[k]; if(l>='A'&&l<='Z') l=(char)(l+32); if(l==c) ok=1; }
                     if (ok) { g_inbuf[0]=c; g_inbuf[1]=0; g_inlen=1; submit_input(); redraw=1; } }   /* any other key is ignored */
             } else if (g_await_input) {              /* typing a conversation reply */
                 if      (a==0x0d) { submit_input(); redraw=1; }              /* Enter  */
                 else if (a==0x08) { if(g_inlen){ g_inbuf[--g_inlen]=0; } redraw=1; } /* Bksp */
-                else if (a==0x1b) { end_talk(); redraw=1; }                  /* Esc: leave */
+                else if (a==0x1b) { g_inlen=0; g_inbuf[0]=0; submit_input(); redraw=1; }   /* Esc: the line empty and sent, which says "bye" (usecode_vm.md §6h) */
                 else if (a>=0x20 && a<0x7f && g_inlen<CVM_INPUT-1 && (!g_cv.input_num || (a>='0'&&a<='9'))) {   /* a char (a number prompt: digits) */
                     g_inbuf[g_inlen++]=(char)a; g_inbuf[g_inlen]=0; redraw=1;
                 }
