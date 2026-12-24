@@ -2118,7 +2118,8 @@ def grind(p, ex, ey, rounds=4):
         try:
             far = ring_spot(p, ex, ey, 22, 26)
             if far: p.walk(*far)
-            near = ring_spot(p, ex, ey, 11, 15)
+            near = ring_spot(p, ex, ey, 9, 12)                          # eggs are looked at when the party enters a new 8x8 block (eggs.md §2):
+                                                                        # stopping at 13-15 can miss every line within the egg's 20 tiles
             if not near: p.issue('train', 'no way near the egg at (%d,%d)' % (ex, ey)); return
             p.walk(*near)
             if r == 0:                                                   # what hatches there must be in walking reach

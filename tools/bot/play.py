@@ -512,12 +512,18 @@ class Player:
         for _ in range(tries):
             hurt = [m for m in self.g.state['party'] if m['max'] and 0 < m['hp'] < m['max'] * frac and self.in_view(m['id'])]
             if not hurt: break
+            mp = self.g.state['party'][0].get('mp', 0)
+            if mp <= getattr(self, '_heal_dry', -1): break                # too few magic points last time, and no more since
+            self._heal_dry = -1
             worst = min(hurt, key=lambda m: m['hp'] / m['max'])['id']
             st = self.cast_open()
             if not st['cast']: self.idle(); break
             st = self.g.type('im'); self.check('cast heal')
             st = self.aim_at(worst, 'heal') if st.get('verb') else st
-            if 'success' not in st['msg'].lower(): self.log('  heal: %r' % st['msg']); self.idle(); break
+            if 'success' not in st['msg'].lower():
+                self.log('  heal: %r' % st['msg']); self.idle()
+                if 'Not enough magic' in st['msg']: self._heal_dry = mp
+                break
             n += 1
         if n: self.log('  healed x%d: party %s' % (n, ' '.join('%d:%d/%d' % (m['id'], m['hp'], m['max']) for m in self.g.state['party'])))
         return n
