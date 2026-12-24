@@ -10,7 +10,7 @@ the Atari builds everything it needs on the first start. No Linux PC step.
 > - References   : distribution.md, memory_streaming.md, intro_sequence.md §1b.
 > - Confidence   : built and tested in Hatari (§3), with measured 68000 times (§2a): the converter runs in Hatari on a stock
 >   TT, Falcon and ST and its packs are byte-identical to the host build.
-> - Last updated : 2026-12-18 (the 68000 median-cut overflow, §3)
+> - Last updated : 2026-12-24 (SE and MD converted without their new-game state: §5)
 
 ## 1. What the PC builds today
 
@@ -338,3 +338,21 @@ save template 8 s. The notice's estimate (`fr_estimate_s`) and the progress bar'
    README.TXT and LICENSE.TXT, and an allow-list that refuses anything else. It builds from a clean
    export with no refdata. distribution.md's floppy set still carries converted packs; shipping it as
    the program and CONVERT.TOS only is still to do.
+
+## 5. Savage Empire and Martian Dreams, 2026-12-24
+
+**Every release from v0.9-beta to v0.9.8-beta converted these two games wrongly**, on the Atari and with the PC installer, and a new
+game of either did not work: no companions (0 health), the party at (0,0) in the dark, noon instead of 8:00. Without the menu
+Martian Dreams ended at once ("Your character cannot be resurrected").
+
+- **Why.** `mkworld` takes three files of the new-game state: the objects, the actor list and the carried things. The converters passed
+  SE and MD the actor list alone, an early form. When the two games got full packs like Ultima VI's (2026-11-11), `make world-se`
+  and `world-md` were changed and the converters were not. `mkworld` then saw no new-game state and built the pack from the
+  plain map objects.
+- **Why nobody noticed.** The bots play the packs `make` builds. The release checks converted all six (three games, ST and TT) but looked
+  only at the memory figures as the game started. The first look at a converted new game was on the MiSTer.
+- **Now.** All three games pass all three files, in `tools/convert.c` and `installer/pcinstall.c`. **`make check-converter`** converts each
+  game with the installer's own code and compares the pack with the one the bots play, byte for byte: they are the same.
+- **Installed data.** The start in the pack's header (bytes 20-23) is 0 in the faulty ones. The program looks (`pack_without_start`) and says
+  so: with the DOS files and CONVERT.TOS beside it, it converts again; without them it asks for the PC installer to be run again.
+  Checked on a 4 MB ST with TOS 1.04, both ways. SAVE.000 was right all along. Games saved in a wrongly started game cannot be mended.

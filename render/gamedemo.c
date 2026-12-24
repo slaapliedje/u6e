@@ -7075,13 +7075,14 @@ static void se_event_band(int obj_n,int lo,int hi,int align)  /* warriors or dro
         hatched_worktype(c,6); t++;                     /* a try that places one counts twice */
     }
 }
+static int g_se_quit;                             /* event 10 came: the program leaves once the talk's pages are read (converse.md) */
 static void se_event(int n)
 {
     world_t*w=(world_t*)g_wp; if(!w) return;
     switch(n){
     case 1: case 3: case 4: se_event_band(320,2,10,ALIGN_CHAOTIC); break;                        /* "Guards!" */
     case 2: case 5: if(!(g_cg.talk_flags[40]&0x80)) se_event_band(323,5,10,ALIGN_EVIL); break;   /* the Myrmidex */
-    case 10: g_game_over=1; break;                                                               /* Intanya: back to sleep, DOS quits */
+    case 10: g_se_quit=1; break;                                                                 /* Intanya: back to sleep, DOS quits (not the ending: g_game_over) */
     case 149: g_se_counter++; break;
     case 150: if(w->level==0){ int i=persist_obj_new(148,3,533,453,0); if(i>=0) build_blocked(); } break;   /* Tuomaxx's drum */
     case 175: g_actx[25]=997; g_acty[25]=339; g_actz[25]=0;                                      /* Fabozz fades */
@@ -7287,7 +7288,7 @@ static void submit_input(void)
     g_await_input=(st==CVM_ASK); talk_ask_gap();
     sync_party_out(); if(!g_cg.inv_count) sync_inv_out(); sync_health_out(); sync_stats_out(); sync_worktype_out(); sync_carry_in();   /* a keyword may change the party, give/take items/gold, heal */
     if(g_cg.dialect==CVM_DIALECT_SE && g_cg.portrait_npc>=0) g_talk_face=g_cg.portrait_npc;   /* SE: the last PORTRAIT shown */
-    if(g_game_over) end_talk();                                                               /* SE's EVENT 10 ends the game */
+    if(g_game_over) end_talk();
 }
 
 /* index of an NPC orthogonally/diagonally adjacent to the avatar at g_hour,
@@ -17561,11 +17562,26 @@ static void other_game(const char *name, const char *folder)
     plat_con_puts(".\r\n Use the one in the "); plat_con_puts(folder); plat_con_puts(" folder\r\n of the u6e zip instead.\r\n\r\n Press a key.\r\n");
     plat_con_getc(); }
 #endif
+/* SE's and MD's packs made by the converters up to v0.9.8-beta: no new-game state went in, so the start in the header is (0,0)
+ * (docs/design/first_boot_convert.md, "Savage Empire and Martian Dreams, 2026-12-24") */
+static int pack_without_start(void)
+{
+    uint8_t h[24]; plat_file f=plat_fopen(PACK_NAME,PLAT_RDONLY); if(f==PLAT_BADFILE) return 0;
+    int n=(int)plat_read_at(f,0,h,24); plat_fclose(f);
+    return n==24 && ((h[0]=='S'&&h[1]=='E')||(h[0]=='M'&&h[1]=='D')) && h[2]=='W' && h[3]=='T' && !(h[20]|h[21]|h[22]|h[23]);
+}
 static int first_start(void)
 {
-    if (plat_fsize_path(PACK_NAME) > 0) return 0;
+    int bad = pack_without_start();
+    if (plat_fsize_path(PACK_NAME) > 0 && !bad) return 0;
     plat_con_puts("\033E\033f");
     int g = fr_detect_game();
+    if (bad) {
+        plat_con_puts("\r\n This game's data was made by u6e\r\n 0.9.8 or older. A fault in that\r\n version left out the start of the\r\n"
+               " game, so a new game did not work.\r\n");
+        if (g == FR_NONE || !fr_exists(FR_CONVERT)) {
+            plat_con_puts("\r\n Please run the PC installer again,\r\n or copy your DOS files and the new\r\n " FR_CONVERT " here and start the\r\n game again.\r\n\r\n Press a key.\r\n");
+            plat_con_getc(); return 1; } }
     if (g == FR_NONE) {
         plat_con_puts("\r\n No game data here.\r\n\r\n Copy the files of your DOS\r\n Ultima VI, Savage Empire or\r\n"
                " Martian Dreams to this folder, or\r\n your ST Ultima VI disks to a folder\r\n named ST here, then start the game\r\n again.\r\n\r\n Press a key.\r\n");
@@ -17579,9 +17595,10 @@ static int first_start(void)
                " into the game's data. Copy it\r\n here from the game disk.\r\n\r\n Press a key.\r\n");
         plat_con_getc(); return 1; }
     long est = fr_estimate_s(g, fr_speed());
-    plat_con_puts("\r\n "); plat_con_puts(fr_game_name(g)); plat_con_puts(": first start\r\n\r\n"
+    if (bad) plat_con_puts("\r\n Your DOS files must be converted\r\n again. This takes\r\n ");
+    else { plat_con_puts("\r\n "); plat_con_puts(fr_game_name(g)); plat_con_puts(": first start\r\n\r\n"
            " Your DOS files must be converted\r\n for the " FR_MACHINE " before the first game.\r\n"
-           " This is done once and takes\r\n ");
+           " This is done once and takes\r\n "); }
     if (est < 45) plat_con_puts("under a minute");
     else { long m = (est + 30) / 60; char b[4]; int n = 0;   /* to the nearest minute */
            if (m > 99) m = 99;
@@ -17616,7 +17633,7 @@ static int first_start(void)
     strcpy(tail, "\002-c");
     plat_exec(cmd, tail);
     plat_con_puts("\033E");
-    return plat_fsize_path(PACK_NAME) > 0 ? 0 : 1;
+    return plat_fsize_path(PACK_NAME) > 0 && !pack_without_start() ? 0 : 1;
 }
 
 /* the game layers (docs/design/game_layer.md) */
@@ -30982,6 +30999,7 @@ int main(int argc, char **argv)
          * (map-only present, or idle) rely on the explicit Vsync here. */
         if (g_bot){ int b=bot_is_busy();                 /* report once the keys are handled and nothing runs on its own */
             if(!b && (g_bot_keys!=g_bot_rep || g_bot_busy)){ bot_report(&w); g_bot_rep=g_bot_keys; } g_bot_busy=b; }
+        if (HAS_SE && g_se_quit && !(g_talking && talk_waiting())) break;
         if (g_game_over && !g_scene){ conv_palette_settle(); if(g_gl->ending){ if(!IS_U6) rdr_set_ste_mode(0); g_gl->ending(&w); } break; }   /* (SE's and MD's 16s are 3-bit: the STE's 4-bit mode off) */   /* (SE's moonstone: after its scene) */   /* the Codex has vanished: the ending (docs/design/ending.md) */
 
         if (redraw){ if(g_peer_on) draw_peer(&w); present_frame(); }   /* full present (Vsyncs internally); the gem's view over the map */

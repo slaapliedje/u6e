@@ -311,8 +311,7 @@ static int convert_here(const char *dir, int g)
     int rc;
     { char *a[] = { "mksave", ".", "SAVE.000", 0 }; if ((rc = mksave_main(3, a))) return rc; }
     { char *a[] = { "nuviesave", "SAVE.000", "CV_OBB.TMP", "CV_OBL.TMP", "CV_INV.TMP", 0 }; if ((rc = nuviesave_main(5, a))) return rc; }
-    if (g == U6) { char *a[] = { "mkworld", ".", "U6.TMP", "0", "0", "CV_OBB.TMP", "CV_OBL.TMP", "CV_INV.TMP", 0 }; rc = mkworld_main(8, a); }
-    else         { char *a[] = { "mkworld", ".", "U6.TMP", "0", "0", "CV_OBL.TMP", 0 }; rc = mkworld_main(6, a); }
+    { char *a[] = { "mkworld", ".", "U6.TMP", "0", "0", "CV_OBB.TMP", "CV_OBL.TMP", "CV_INV.TMP", 0 }; rc = mkworld_main(8, a); }
     fflush(stdout);
     return rc ? rc : rename("U6.TMP", "U6.PAK") ? 2 : 0;
 }

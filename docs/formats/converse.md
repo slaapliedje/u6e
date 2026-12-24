@@ -187,7 +187,7 @@ closing quote mark: scripts open speech with `"` and close it with `&`.
 |---|---------|--------------|
 | 1, 3, 4 | "Guards! Kill this man!" (Huitlapacti, Kipotli, the Nahuatla queen) | warriors (obj 320, "man") come for the party: count = random 2–10; for each try, pick a spot on the edge of the box round the party (x ± 5 by a random side at y ± 4, or the other way round), and where a man may stand create one there, hostile (alignment 3, chaotic), worktype 6. A try that places one counts twice |
 | 2, 5 | the Myrmidex queen and soldiers | the same with Myrmidex drones (obj 323), count random 5–10, alignment 1 (hostile) — unless actor 40's (Moctapotl's) talk flag 7 is set |
-| 10 | Intanya, when the Avatar fails his questions on waking | the game ends: DOS shuts down and returns to DOS |
+| 10 | Intanya, when the Avatar fails his questions on waking | the game ends: DOS shuts down and returns to DOS. (Ours leaves once the talk's last page is read. Until 2026-12-24 it showed the victory ending here, which shared the flag) |
 | 149 | (none) | adds 1 to a game counter |
 | 150 | the drum-maker: "you can beat it now" | a jungle drum (obj 148, frame 3) appears at (533, 453, level 0), beside Tuomaxx (actor 52) |
 | 175 | Fabozz fades away | actor 25 (Fabozz) moves to (997, 339, level 0); actor 179 gets worktype 0 and alignment 0 |

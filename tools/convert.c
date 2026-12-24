@@ -358,8 +358,9 @@ int main(int argc, char **argv)
     cv_step("Object lists");
     { char *a[] = { "nuviesave", "SAVE.000", "CV_OBB.TMP", "CV_OBL.TMP", "CV_INV.TMP", 0 }; rc = nuviesave_main(5, a); }
     if (rc) exit(rc);
-    if (g == FR_U6) { char *a[] = { "mkworld", src, "U6.TMP", "0", "0", "CV_OBB.TMP", "CV_OBL.TMP", "CV_INV.TMP", 0 }; rc = mkworld_main(8, a); }
-    else            { char *a[] = { "mkworld", ".", "U6.TMP", "0", "0", "CV_OBL.TMP", 0 }; rc = mkworld_main(6, a); }
+    /* every game from its new-game state, as `make world`, `world-se` and `world-md` do. (Until 2026-12-24 SE and MD passed the actor
+     * list alone, an old form mkworld no longer took: their packs began at (0,0) at noon with the map's plain objects.) */
+    { char *a[] = { "mkworld", src, "U6.TMP", "0", "0", "CV_OBB.TMP", "CV_OBL.TMP", "CV_INV.TMP", 0 }; rc = mkworld_main(8, a); }
     if (rc) exit(rc);
     fflush(stdout);
 

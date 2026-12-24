@@ -1194,6 +1194,11 @@ check-st-frames: world
 	$(BUILD)/mksave refdata/dos/u6 $(BUILD)/stframes/hd/SAVE.000 >/dev/null
 	tools/stframes/run.sh $(BUILD)/stframes/hd $(BUILD)/stframes/out
 .PHONY: check-st-frames
+
+# The converters against the packs the bots play (tools/converter_check.sh)
+check-converter: world world-se world-md pc-installer
+	sh tools/converter_check.sh $(BUILD) $(REFDATA) $(SE_REFDATA) $(MD_REFDATA)
+.PHONY: check-converter
 check-md-use: world-md $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	rm -rf $(BUILD)/md-use && mkdir -p $(BUILD)/md-use
 	cp $(BUILD)/MD.PAK $(BUILD)/md-use/U6.PAK && cp $(BUILD)/SAVE.MD $(BUILD)/md-use/SAVE.000
