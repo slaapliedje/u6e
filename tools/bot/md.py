@@ -110,10 +110,11 @@ def carrier_get(p, x, y, what):
     return st
 
 ELEPHANT_KEEP = 28                                      # elephant gun rounds kept (84 tenths) of the trunk's 73
-def lift_off(p, x, y, top):
+def lift_off(p, x, y, top, wanted=False):
     """the pile's top too heavy for anyone as they are (the east cache's trunk: 73 elephant gun rounds, 219 tenths, on the
     58 rifle rounds, and no side takes them): the member with the most room sets things down, lifts it alone, drops it
-    behind (but ELEPHANT_KEEP rounds for an elephant gun of its own) and has its things back; True when it is off"""
+    behind (but ELEPHANT_KEEP rounds for an elephant gun of its own) and has its things back; True when it is off.
+    wanted: kept, and the things set down go to whoever has room"""
     need = obj_wt(top['obj']) * (top.get('qty') or 1); n0 = count(p, top['obj'])
     who = max((m for m in p.g.state['party'] if m['hp'] > 0 and m['id'] != 1), key=lambda m: m.get('lim', 0) - m.get('wt', 0))['id']
     bx, by = p.nav.pos(); stash = pod_unload(p, who, need, bx, by)
@@ -122,7 +123,7 @@ def lift_off(p, x, y, top):
         got_n = count(p, top['obj']) - n0
         if got_n > 0:
             gun = top['obj'] == 60 and any(r['obj'] == 46 and r.get('own', 1) == who for r in p.g.objects()[1])
-            drop = got_n - (ELEPHANT_KEEP if gun else 0); px, py = p.nav.pos()
+            drop = 0 if wanted else got_n - (ELEPHANT_KEEP if gun else 0); px, py = p.nav.pos()
             for dx, dy in ((0, 1), (1, 1), (-1, 1), (1, 0), (-1, 0), (0, -1), (1, -1), (-1, -1)):
                 c = (px + dx, py + dy)
                 if drop <= 0 or c == (x, y) or p.nav.cost(*c) is None or any((o['x'], o['y']) == c for o in p.g.objects()[0]): continue
@@ -150,7 +151,8 @@ def take(p, x, y, obj_n, tries=10):
             if 'too heavy' in st['msg']:
                 p.log('  loads: %s' % ' '.join('%d:%s/%s' % (m['id'], m.get('wt'), m.get('lim')) for m in p.g.state['party']))
                 carrier_get(p, x, y, 'get at (%d,%d)' % (x, y))
-                return count(p, obj_n) > c0
+                if count(p, obj_n) == c0 and top['obj'] == obj_n and not p.solo: lift_off(p, x, y, top, wanted=True)   # (87 shells and the
+                return count(p, obj_n) > c0                                              # elephant rounds left no room for the lens, 2026-12-23)
             continue
         said = []
         for dd, (dx, dy) in sorted(((k, v) for k, v in ((VDIR[t], t) for t in VDIR)), key=lambda kv: (x + kv[1][0], y + kv[1][1]) == (px, py)):
@@ -2718,8 +2720,12 @@ def tw_install(p, obj_n, at, aid, what):
     if flag(p, aid, 0x80): return True
     rows = [r for r in pack_rows(p, obj_n) if not r.get('in', 0)]
     if not rows: p.issue('item', 'towers: no %s to install' % what); return False
-    if not walk_to(p, at[0], at[1], what, adj=True): return False
-    st = use_on(p, rows[0], at[0], at[1], what)
+    for _ in range(3):
+        if not walk_to(p, at[0], at[1], what, adj=True): return False
+        rows = [r for r in pack_rows(p, obj_n) if not r.get('in', 0)]  # (looked up again: a fight on the way deals the packs anew)
+        st = use_on(p, rows[0], at[0], at[1], what) if rows else None
+        if flag(p, aid, 0x80): break
+        p.log('  %s: with %s, %r' % (what, [(r['own'], r['q']) for r in rows], st and st['msg'][-60:])); p.idle(); se.gather(p)
     if not flag(p, aid, 0x80): p.issue('use', 'towers: %s not installed: %r' % (what, st and st['msg'][-100:])); return False
     return True
 
@@ -2769,7 +2775,7 @@ def seg_towers(p, kw):
     """the three polar lens towers mended (Peary, Lowell): the broken motor from (286,277) to Edison, the broken lens
     from (669,278) to Tiffany, each installed on its holder; the vines killed; the lenses' panel set to the time of day"""
     if flag(p, CANALS_HOLDER, 0x20): p.log('  the lenses are aligned already'); return
-    if p.g.state['L'] == 0 and (count(p, 59) < 30 or not any(r['id'] == 1 and (r['obj'] in AMMO or r['obj'] in MELEE) for r in p.g.ready)):
+    if p.g.state['L'] == 0 and (count(p, 59) + count(p, 60) < 30 or not any(r['id'] == 1 and (r['obj'] in AMMO or r['obj'] in MELEE) for r in p.g.ready)):
         restock(p)                                                      # (the mine took the last rounds and the dreams the gun out of his hand:
         if not flag(p, EDISON, 0x80) and not pack_rows(p, MOTOR): via_chamber(p, ELYSIUM_PLACE, 'back to Elysium for the motor')   # he boxed the
     if not flag(p, EDISON, 0x80) and not tw_fetch(p, MOTOR, BROKEN_MOTOR_AT, 'the broken motor'): return
