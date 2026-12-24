@@ -109,6 +109,30 @@ def carrier_get(p, x, y, what):
     finally: rejoin(p, what)
     return st
 
+ELEPHANT_KEEP = 28                                      # elephant gun rounds kept (84 tenths) of the trunk's 73
+def lift_off(p, x, y, top):
+    """the pile's top too heavy for anyone as they are (the east cache's trunk: 73 elephant gun rounds, 219 tenths, on the
+    58 rifle rounds, and no side takes them): the member with the most room sets things down, lifts it alone, drops it
+    behind (but ELEPHANT_KEEP rounds for an elephant gun of its own) and has its things back; True when it is off"""
+    need = obj_wt(top['obj']) * (top.get('qty') or 1); n0 = count(p, top['obj'])
+    who = max((m for m in p.g.state['party'] if m['hp'] > 0 and m['id'] != 1), key=lambda m: m.get('lim', 0) - m.get('wt', 0))['id']
+    bx, by = p.nav.pos(); stash = pod_unload(p, who, need, bx, by)
+    try:
+        carrier_get(p, x, y, 'the %s' % top.get('name', ''))
+        got_n = count(p, top['obj']) - n0
+        if got_n > 0:
+            gun = top['obj'] == 60 and any(r['obj'] == 46 and r.get('own', 1) == who for r in p.g.objects()[1])
+            drop = got_n - (ELEPHANT_KEEP if gun else 0); px, py = p.nav.pos()
+            for dx, dy in ((0, 1), (1, 1), (-1, 1), (1, 0), (-1, 0), (0, -1), (1, -1), (-1, -1)):
+                c = (px + dx, py + dy)
+                if drop <= 0 or c == (x, y) or p.nav.cost(*c) is None or any((o['x'], o['y']) == c for o in p.g.objects()[0]): continue
+                if drop_at(p, top['obj'], c[0], c[1], '%d of them down' % drop, drop, own=who): break
+    finally:
+        for (sx, sy), on in stash:
+            try: take(p, sx, sy, on, tries=3)
+            except NavError as e: p.log('  back up %d: %s' % (on, e))
+    p.log('  lifted off by %d: %d of %d carried' % (who, count(p, top['obj']) - n0, got_n)); return got_n > 0
+
 def take(p, x, y, obj_n, tries=10):
     """G)et obj_n from the pile at (x,y): G)et takes the pile's top (objblk.md "Stacks"), so a thing above it that is not
     wanted is pushed aside with M)ove first (onto a neighbouring tile, or into a container there: md_move.md §3a); True
@@ -139,12 +163,13 @@ def take(p, x, y, obj_n, tries=10):
             st = p.act('g', d, 'get the %s' % top.get('name', ''))                                     # its 58 rifle rounds)
             if 'too heavy' in st['msg'] or 'too much' in st['msg']:
                 st = carrier_get(p, x, y, 'the %s' % top.get('name', ''))
-                if not st or 'too heavy' in st['msg'] or 'too much' in st['msg']: p.log('  ... too heavy for anyone'); break
+                if (not st or 'too heavy' in st['msg'] or 'too much' in st['msg']) and not lift_off(p, x, y, top):
+                    p.log('  ... too heavy for anyone'); break
         else: p.log('  %s aside: %r' % (top.get('name', ''), st['msg'][-40:]))
         p.idle()
     p.issue('get', 'no obj %d from (%d,%d): %r' % (obj_n, x, y, p.g.state['msg'][-120:])); return False
 
-GUNS = ((44, 1), (42, 2), (45, 3), (42, 4), (21, 1), (36, 1))    # rifle on the Avatar, revolver on Spector, the Belgian combine on Nellie
+GUNS = ((44, 1), (42, 2), (45, 3), (42, 4), (46, 5), (21, 1), (36, 1))    # rifle on the Avatar, revolver on Spector, the Belgian combine on Nellie
                                                         # (roster order). The combine's spread (12 tiles, 20 each, md_combat.md §3c) is
                                                         # what clears the mine's cave worms, which come in swarms: with the derringer
                                                         # instead the Avatar fired 85 rounds in one fight there (the A1200, 2026-12-22).
@@ -179,6 +204,9 @@ def arm(p):
         if member > len(party) or (party[member - 1], obj) in have or not count(p, obj): continue
         if obj in AMMO:
             if not any(r['obj'] in AMMO[obj] for r in p.g.objects()[1]): continue   # no rounds for it anywhere: the blade stays
+            if obj == 46:                                  # (45 a shot, reach 9: the best gun, for who has it and its rounds)
+                if not all(any(r['obj'] == o and r.get('own', 1) == party[member - 1] and not r.get('in', 0) for r in p.g.objects()[1]) for o in (46, 60)): continue
+                unready(p, party[member - 1], (41, 42), 'the small gun off for the elephant gun')
             unready(p, party[member - 1], MELEE, 'the blade off for the gun')  # (a sledge hammer fills both hands)
             if obj == 45: unready(p, party[member - 1], (41,), 'the derringer off for the combine')
         lit = obj in (44, 45) and any(r['id'] == party[member - 1] and r['obj'] in (LANTERN, LIT_LANTERN, LIT_TORCH) for r in p.g.ready)
