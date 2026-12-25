@@ -3,7 +3,7 @@
 # Build the player's release zip: the programs and CONVERT.TOS, no game data. The player copies their
 # DOS files next to them and the game converts them at first start (docs/design/first_boot_convert.md).
 # The PC installer (docs/design/pc_installer.md) goes at the top: U6E-INSTALL.EXE for Windows, u6e-install-linux for Linux.
-# With RELEASE_AMIGA=1 each game folder also holds the Amiga's program (U6E) and converter (CONVERT), with
+# With RELEASE_AMIGA=1 each game folder also holds the Amiga's programs (U6E for a 68020 or better, U6E68000) and converter (CONVERT), with
 # Workbench icons made by tools/amiga/mkicon.py, and each folder has a drawer icon (docs/design/amiga_port.md,
 # step 6); the README keeps its "#A " lines (the Amiga's) instead of its "#N " lines.
 # usage: [RELEASE_AMIGA=1] scripts/make-release.sh [version]     -> build/u6e-<version>.zip
@@ -12,6 +12,7 @@ BUILD=${BUILD:-build}
 VER=${1:-$(git rev-parse --short HEAD)}
 OUT=$BUILD/release/u6e-$VER
 STRIP=${STRIP:-m68k-atari-mint-strip}
+A68K_BUILD=${A68K_BUILD:-$BUILD/rel68k}   # and the 68000 Amiga's (make release)
 PRG_BUILD=${PRG_BUILD:-$BUILD}     # where the programs come from (make release: the U6E_RELEASE build)
 AMIGA=${RELEASE_AMIGA:-0}
 
@@ -26,9 +27,11 @@ for g in u6:ULTIMA6 se:SAVAGE md:MARTIAN; do
     "$STRIP" -o "$D/CONVERT.TOS" "$PRG_BUILD/CONVERT.TOS"
     [ "$AMIGA" = 1 ] || continue
     cp "$PRG_BUILD/${g%:*}/amiga/U6E" "$D/U6E"
+    cp "$A68K_BUILD/${g%:*}/amiga/U6E" "$D/U6E68000"
     cp "$PRG_BUILD/amiga/CONVERT" "$D/CONVERT"
-    chmod 755 "$D/U6E" "$D/CONVERT"       # the zip keeps the x bit; a host folder mounted on an Amiga needs it
+    chmod 755 "$D/U6E" "$D/U6E68000" "$D/CONVERT"       # the zip keeps the x bit; a host folder mounted on an Amiga needs it
     python3 tools/amiga/mkicon.py tool "$D/U6E.info"
+    python3 tools/amiga/mkicon.py tool "$D/U6E68000.info"
     python3 tools/amiga/mkicon.py convert "$D/CONVERT.info"
     python3 tools/amiga/mkicon.py drawer "$OUT/${g#*:}.info"
 done
@@ -43,7 +46,7 @@ sed -e "/^#$drop\( \|\$\)/d" -e "s/^#$keep //" -e "s/^#$keep\$//" -e "s/@VER@/$V
 for f in "$OUT"/* "$OUT"/*/*; do
     case "${f#"$OUT"/}" in ULTIMA6|SAVAGE|MARTIAN|ULTIMA6.info|SAVAGE.info|MARTIAN.info|LICENSE.TXT|README.TXT|U6E-INSTALL.EXE|u6e-install-linux) ;;
     ULTIMA6/*|SAVAGE/*|MARTIAN/*) case "${f##*/}" in GAME.PRG|GAMEST.PRG|GAMEVC.PRG|CONVERT.TOS) ;;
-        U6E|U6E.info|CONVERT|CONVERT.info) [ "$AMIGA" = 1 ] || { echo "Amiga file in an Atari release: $f" >&2; exit 1; } ;;
+        U6E|U6E.info|U6E68000|U6E68000.info|CONVERT|CONVERT.info) [ "$AMIGA" = 1 ] || { echo "Amiga file in an Atari release: $f" >&2; exit 1; } ;;
         *) echo "unexpected file in release: $f" >&2; exit 1 ;; esac ;;
     *) echo "unexpected file in release: $f" >&2; exit 1 ;; esac
 done

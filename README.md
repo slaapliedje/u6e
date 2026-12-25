@@ -2,7 +2,8 @@
 
 A from-scratch, clean-room reimplementation of the **Ultima VI: The False Prophet** engine for
 the Atari 68000 line, written in C11. One source tree builds for a plain 4 MB ST, the TT030,
-the Falcon030 and VDI graphics cards, and picks its display path at run time.
+the Falcon030 and VDI graphics cards, and picks its display path at run time. An **Amiga version**
+is available as a first preview (see [On an Amiga](#on-an-amiga-preview)).
 
 You need **your own copy of the DOS Ultima VI data** (GOG sells it). This repository contains no
 game data: the engine reads the original files you provide, as ScummVM/Nuvie and other engine
@@ -49,6 +50,8 @@ expect bugs, and please report them (see [Reporting bugs](#reporting-bugs)).
 | Falcon030 (stock, no FPU needed) | `GAME.PRG` or `GAMEF.PRG` | 256 colours (VIDEL) |
 | Graphics card (NVDI/EdDI), 68020+ | `GAME.PRG` | through the card's VDI driver |
 | Graphics card on a 68000 | `GAMEVC.PRG` | through the card's VDI driver |
+| Amiga, 68020+ with fast RAM (preview) | `U6E` | 256 colours on AGA or a graphics card, 32 on OCS/ECS |
+| Amiga, 68000 with fast RAM (preview) | `U6E68000` | 16 colours on OCS/ECS |
 
 `GAME.PRG` is the unified 68020+ binary: it detects the TT, the Falcon or a card at start-up. No
 FPU is required anywhere. A 4 MB machine works; the engine streams the intro and front-end art
@@ -86,6 +89,19 @@ Savage Empire and Martian Dreams install the same way, each in its own folder wi
 and the programs from the zip's `SAVAGE` or `MARTIAN` folder. Their conversions need about 3.7 MB
 and 5.6 MB besides the DOS files, and take 2 to 3 minutes on an ST, under half a minute on a TT or
 Falcon.
+
+### On an Amiga (preview)
+
+The Amiga version plays all three games in an emulator and on a MiSTer, but nobody has tried it on a
+real Amiga yet, so please tell us how it does on yours. It needs Kickstart 2.0 or later and 4 MB of
+fast RAM.
+
+1. Make a drawer on the hard drive with about 15 MB free and copy every file from the DOS game's folder into it.
+2. From the same game's folder in the zip, copy `CONVERT` and the program for your Amiga: `U6E` for a 68020 or
+   better, `U6E68000` for a 68000 or 68010. Take their `.info` files too.
+3. Double-click the program. The first time, it offers to convert your files and then starts the game.
+
+The PC installer does not know the Amiga yet. How it works: [docs/design/amiga_port.md](docs/design/amiga_port.md).
 
 Skip to [Controls](#3-controls).
 
@@ -142,15 +158,16 @@ cancels; with nothing to cancel, it asks whether to quit. The mouse works on the
 
 ## Known issues
 
-- Where u6e knowingly behaves differently from the original (for example, a summoned creature
-  does not stay once the party leaves), the difference is listed in [docs/rules/deviations.md](docs/rules/deviations.md).
+- Where u6e knowingly behaves differently from the original (for example, eight save slots instead
+  of one), the difference is listed in [docs/rules/deviations.md](docs/rules/deviations.md).
 - Savage Empire and Martian Dreams have each been played from start to finish by our test bot
   (on both the ST and the TT/Falcon programs), but hardly by people: in releases before 0.9.9 the converters made
   faulty data for these two and a new game did not start properly. Expect bugs there, and please report them.
 - Transfer a Character has been tried with real ST and DOS saves from Ultima IV and V, made by
   the games themselves, but only with new characters: a veteran's high level, or the all-zero
   karma of a real Avatar, has only been tried with test files.
-- Everything so far has been tested in Hatari on stock configurations, and partly on a MiSTer (Mega STe). MagiC on a 4 MB ST leaves too
+- Everything so far has been tested in Hatari on stock configurations, and partly on a MiSTer (as a Mega STe and as a
+  68000 Amiga). MagiC on a 4 MB ST leaves too
   little memory for the game.
 - Only the GOG/DOS release's `U.EXE` has been tested for the intro data. With another version,
   the TV and the gypsy's pour animation are left out rather than drawn wrong (`make world` says
@@ -160,7 +177,7 @@ cancels; with nothing to cancel, it asks whether to quit. The mouse works on the
 
 Open an issue with:
 - the machine (or emulator and settings);
-- which `.PRG` you ran;
+- which program you ran;
 - what you did and what you saw;
 - if you can, a save (`SAVED.000`) from just before the problem.
 

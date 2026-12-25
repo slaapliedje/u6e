@@ -257,6 +257,23 @@
 - The chunky-to-planar conversion is the user's MIT c2p-68k, copied from OpenUA into
   `third_party/c2p-68k` (VENDORED.txt says what and from which commit).
 
+- 2026-12-25, the first release packaging (a preview in the zip of 0.9.10):
+  - `make release RELEASE_AMIGA=1` puts two programs in each game's folder: `U6E` (68020 or better, as the bots played
+    it on the A1200) and `U6E68000` (`AMIGA_CPU=-m68000`, as on the A500 and the MiSTer), each with the game's icon.
+    `CONVERT` is built for a 68000 only and serves every Amiga: 112 s for Ultima VI on the A1200 (99 s as a 68020
+    program), 565 s on the A500 (the notice had said 7 minutes; the host was busy). SE 40 s and MD 68 s on the A1200.
+    All packs are the PC installer's, byte for byte.
+  - `U6E` on a 68000: libnix's start code has its own check (`__cpucheck`, start list 48), which shows an alert with
+    the number 00068020 and exits; later entries of that list already use 68020 instructions, so a check in main() is
+    too late. platos_amiga.c defines `__cpucheck` itself in the same place and says which program to start, on the
+    Shell's console or, from the Workbench, in a window for 8 seconds.
+  - Seen in Amiberry: Kickstart 2.04 and 3.1 (A500), 3.0 (A1200) and 3.2 start the game; 1.3 stops with libnix's
+    "utility.library failed to open". `AMIGA_MACHINE=a500wb` boots Workbench 3.2 on a 68000: both icons.
+  - Memory (`AMIGA_FAST`, `AMIGA_CHIP` in run.sh): 4 MB of fast RAM are enough for all three games, with 1 MB of
+    Chip RAM on the A500 and 2 MB on the A1200; Ultima VI saved and loaded so on both, Martian Dreams was started,
+    saved and loaded on the A500. With 2 MB of fast RAM the A1200 still starts, the A500 lacks 144 to 468 KB and says
+    so (the message is the Amiga's own now).
+
 ## Talks on the original chipset (2026-12-24)
 
 Recorded at 25 frames a second, a talk on the A500 opened with four seconds of the old picture in the new

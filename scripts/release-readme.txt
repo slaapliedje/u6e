@@ -28,13 +28,17 @@ INSTALL WITH THE PC INSTALLER (new)
   installer offers to copy the image to your PC first.
   There is no Mac version yet. From the ST floppies, install by hand.
 
-UPGRADING FROM 0.9.8 OR OLDER
-  Replace the programs and CONVERT.TOS in each game's folder, or run
-  the PC installer again. Savage Empire and Martian Dreams must be
-  converted once more: older versions made faulty data for them, and a
-  new game did not start properly. The program notices and offers to do
-  it. Games saved from such a start can't be repaired: begin again.
-  Ultima VI needs no conversion, and its saved games carry on.
+UPGRADING
+  From 0.9.9: replace the programs in each game's folder. Nothing needs
+  converting again, and saved games carry on. (On an ST, converting
+  Ultima VI again also removes a green screen border from one scene of
+  the character creation.)
+  From 0.9.8 or older: replace the programs and CONVERT.TOS, or run the
+  PC installer again. Savage Empire and Martian Dreams must be converted
+  once more: older versions made faulty data for them, and a new game
+  did not start properly. The program notices and offers to do it. Games
+  saved from such a start can't be repaired: begin again. Ultima VI's
+  saved games carry on.
 
 INSTALL BY HAND
   1. Make a folder on your hard drive or CF card, with about 14 MB free:
@@ -59,24 +63,37 @@ INSTALL BY HAND
      Martian Dreams: 2 to 3 minutes on an ST, under half a minute on a
      TT or Falcon). It then starts the game.
 
-#A AMIGA
-#A   Needs a 68020 or better (an A500, A600 or A2000 needs an accelerator)
-#A   and fast RAM. Each game folder of this package also holds U6E (the
-#A   game) and CONVERT, with their Workbench icons.
-#A   1. Make a drawer with about 15 MB free and copy every file from your
-#A      DOS ULTIMA6 folder into it.
-#A   2. Copy U6E, CONVERT and their .info files into it, from the ULTIMA6
-#A      folder of this package (SAVAGE and MARTIAN for the other games).
-#A   3. Double-click U6E. The first time, it offers to convert your files:
-#A      about 2 minutes on an A1200 with fast RAM (Savage Empire and
-#A      Martian Dreams: about 1 minute). It then starts the game.
-#A   The picture: AGA (A1200, A4000) shows the 256 colours. OCS and ECS
-#A   show 32 colours in play and 16 in the cutscenes. A graphics card
-#A   (tested with Picasso96) shows the 256 colours and is used on its
-#A   own on an OCS or ECS machine; an empty file RTG.REQ beside the game
-#A   puts an AGA machine on its card, NATIVE.REQ keeps any machine on the
-#A   chipset. Paula plays the songs and effects, MIDI goes out of the
-#A   serial port, and F9 cycles the sources as on the Atari.
+#A AMIGA (PREVIEW)
+#A   This is the first Amiga version. It plays all three games in an
+#A   emulator and on a MiSTer, but nobody has tried it on a real Amiga
+#A   yet. Please tell us how it does on yours.
+#A
+#A   Needs Kickstart 2.0 or later and 4 MB of fast RAM besides the
+#A   chip RAM (1 MB is enough). No FPU.
+#A   Each game folder of this package holds two programs:
+#A
+#A       68020 or better (A1200, A4000)     U6E
+#A       68000 or 68010 (A500, A600, A2000) U6E68000
+#A
+#A   1. Make a drawer on your hard drive with about 15 MB free and copy
+#A      every file from your DOS ULTIMA6 folder into it.
+#A   2. Copy the program for your Amiga, CONVERT and their .info files
+#A      into it, from the ULTIMA6 folder of this package (SAVAGE and
+#A      MARTIAN for the other games).
+#A   3. Double-click the program. The first time, it offers to convert
+#A      your files and says how long that takes: about 2 minutes on an
+#A      A1200 with fast RAM, 7 to 10 on a 7 MHz 68000 (less for the
+#A      other two games). It then starts the game.
+#A   The PC installer does not know the Amiga yet.
+#A
+#A   The picture: AGA (A1200, A4000) shows the 256 colours. With the
+#A   original chipsets a 68020 shows 32 colours in play and 16 in the
+#A   cutscenes, a 68000 shows 16. A graphics card (tested with
+#A   Picasso96) shows the 256 colours and is used on its own on an OCS
+#A   or ECS machine; an empty file RTG.REQ beside the game puts an AGA
+#A   machine on its card, NATIVE.REQ keeps any machine on the chipset.
+#A   Paula plays the songs and effects, MIDI goes out of the serial
+#A   port, and F9 cycles the sources as on the Atari.
 #A
 PLAY
   Arrow keys walk. The first letter of a command starts it:
@@ -135,11 +152,13 @@ MUSIC
 
 KNOWN LIMITS
   - Tested in the Hatari emulator on TOS 1.04, 3.06 and 4.04, and under
-    MiNT with XaAES and MagiC 6.2, and by a player on a Mega STe and
-    a STacy.
+    MiNT with XaAES and MagiC 6.2, on a MiSTer as a Mega STe, and by
+    a player on a Mega STe and a STacy.
     Real-machine reports are very welcome.
-#A   - The Amiga version is new and has been tested only in the Amiberry
-#A     emulator, on Kickstart 3.2 with 8 MB of fast RAM.
+#A   - The Amiga version is a preview: tested in the Amiberry emulator
+#A     (A1200 and A500, Kickstart 3.2) and on a MiSTer as a 7 MHz 68000
+#A     with 1 MB of chip and 8 MB of fast RAM (Kickstart 3.1). On such a
+#A     68000, opening a talk in Ultima VI takes 4 to 6 seconds.
   - On a plain ST or STE, combat pauses briefly after each blow while the
     map is redrawn.
   - A TT with 4 MB and no TT-RAM draws on one screen to save

@@ -20,10 +20,11 @@
 #       Workbench over ARexx, e.g. SYS:Rexxc/RX "ADDRESS WORKBENCH; ICON WINDOW 'U6E:' NAMES U6E OPEN")
 # AMIGA_MACHINE=a1200 (default: AGA, tools/amiga/a1200.uae.in), ecs (A600 chipset + 68020, ecs.uae.in) or rtg (the
 #   ecs machine plus Amiberry's UAE graphics card, rtg.uae.in; boots from $AMIGA_SYS, the game folder is still DH0:),
-#   or a1200wb (the A1200 booting Workbench from $AMIGA_SYS, for the icons and a Workbench start).
+#   or a1200wb / a500wb (the A1200 / a 68000 booting Workbench from $AMIGA_SYS, for the icons and a Workbench start).
 #   or a500 (a 68000 at 7 MHz, cycle-exact, ECS, 1 MB chip + 8 MB fast).
 # AMIGA_CPU_SPEED=max: the CPU unthrottled (cpu_speed=max; the machine's file says real), as an accelerated machine;
 #   the a500 then is not cycle-exact, but still a 68000 that faults on odd word addresses.
+# AMIGA_FAST=N, AMIGA_CHIP=N: other fast RAM (MB) and Chip RAM (in 512 KB) than the machine's file has.
 # AMIGA_MIDIOUT=NAME: the serial port's MIDI goes to that host MIDI port (an ALSA port name, e.g. aseqdump's).
 # AMIGA_SOUND=FILE (a path the flatpak can see, e.g. under ~/.cache) records the sound; unset = silent.
 # A game folder boots through a one-line S/Startup-Sequence that runs DH0:U6E (written here if missing).
@@ -35,7 +36,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 D=${AMIGA_DISPLAY:-:151}; MACH=${AMIGA_MACHINE:-a1200}
-case $MACH in ecs|a500) DEFKICK=$HOME/Amiberry/ROMs/CDTVA500A600A2000.47.115.rom ;; *) DEFKICK=$HOME/Amiberry/ROMs/kicka1200.rom ;; esac
+case $MACH in ecs|a500|a500wb) DEFKICK=$HOME/Amiberry/ROMs/CDTVA500A600A2000.47.115.rom ;; *) DEFKICK=$HOME/Amiberry/ROMs/kicka1200.rom ;; esac
 case $MACH in rtg) DEFKICK=$HOME/Amiberry/ROMs/CDTVA500A600A2000.47.115.rom ;; esac
 KICK=${AMIGA_KICK:-$DEFKICK}
 SYSD=${AMIGA_SYS:-${XDG_CACHE_HOME:-$HOME/.cache}/u6e-amiga/sys}
@@ -51,6 +52,8 @@ boot() {   # boot MOUNTDIR OUTDIR
     [ -n "${AMIGA_CPU_SPEED:-}" ] && sed -i "s/^cpu_speed=.*/cpu_speed=$AMIGA_CPU_SPEED/" "$CFG"
     # a cycle-exact CPU cannot run unthrottled; cpu_compatible keeps a 68000's address errors
     [ "${AMIGA_CPU_SPEED:-}" = max ] && sed -i "s/^cycle_exact=true/cycle_exact=false\ncpu_compatible=true/" "$CFG"
+    [ -n "${AMIGA_FAST:-}" ] && sed -i "s/^fastmem_size=.*/fastmem_size=$AMIGA_FAST/" "$CFG"
+    [ -n "${AMIGA_CHIP:-}" ] && sed -i "s/^chipmem_size=.*/chipmem_size=$AMIGA_CHIP/" "$CFG"
     [ -n "${AMIGA_MIDIOUT:-}" ] && printf 'amiberry.midiout_device_name=%s\nmidiout_device_name=%s\n' "$AMIGA_MIDIOUT" "$AMIGA_MIDIOUT" >> "$CFG"
     cp "$CFG" "$2/run.uae"
     xvfb; stop

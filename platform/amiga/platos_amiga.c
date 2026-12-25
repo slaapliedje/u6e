@@ -30,6 +30,8 @@
 #include <proto/dos.h>
 #include <proto/graphics.h>
 #include <proto/timer.h>
+#include <workbench/startup.h>
+#include <stabs.h>
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
@@ -181,12 +183,40 @@ static void sys_close(void)
     if (GfxBase) { CloseLibrary((struct Library *)GfxBase); GfxBase = 0; }
 }
 
+/* a line on the console, with calls every Kickstart has (PutStr came with 2.0); from the Workbench, wait so it can be read */
+static void refuse(const char *s, int wb)
+{
+    BPTR o = Output(); LONG n = 0; while (s[n]) n++;
+    if (o) { Write(o, (APTR)s, n); if (wb) Delay(400); }
+}
+
+#ifdef __mc68020__
+/* The 68020 program on a 68000: say which one to start. In place of libnix's check of the same name, which shows an
+ * alert with the number 00068020 and exits; it runs in its place in the start list (48), before the start code that
+ * needs a 68020, so it opens dos.library itself. */
+void __cpucheck(void)
+{
+    struct ExecBase *SysBase = *(struct ExecBase **)4;
+    if (SysBase->AttnFlags & AFF_68020) return;
+    struct DosLibrary *DOSBase = (struct DosLibrary *)OpenLibrary((CONST_STRPTR)"dos.library", 0);
+    if (DOSBase) {
+        static const char msg[] = "This program needs a 68020 or better.\nStart U6E68000 on this Amiga.\n";
+        extern struct WBStartup *_WBenchMsg;
+        BPTR o = _WBenchMsg ? Open((CONST_STRPTR)"CON:0/12/360/60/u6e", MODE_NEWFILE) : Output();
+        if (o) { Write(o, (APTR)msg, sizeof msg - 1); if (_WBenchMsg) { Delay(400); Close(o); } }
+        CloseLibrary((struct Library *)DOSBase);
+    }
+    exit(20);
+}
+ADD2INIT(__cpucheck, 48 - 128);
+#endif
 int main(int argc, char **argv)
 {
+    int wb = argc < 1;
     static char *wb_argv[2] = { (char *)"U6E", 0 };
     if (argc < 1) { argc = 1; argv = wb_argv; }          /* started from the Workbench */
     GfxBase = (struct GfxBase *)OpenLibrary((CONST_STRPTR)"graphics.library", 36);
-    if (!GfxBase) { PutStr((CONST_STRPTR)"u6e needs Kickstart 2.0 or later.\n"); return 20; }
+    if (!GfxBase) { refuse("u6e needs Kickstart 2.0 or later.\n", wb); return 20; }
     atexit(sys_close);                                   /* first in, so it runs LAST: the music timer, input handler,
                                                             Paula and MIDI handlers (atexit too) stop before the timer
                                                             device and graphics.library they use are closed */
