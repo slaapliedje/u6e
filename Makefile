@@ -1195,6 +1195,17 @@ check-st-frames: world
 	tools/stframes/run.sh $(BUILD)/stframes/hd $(BUILD)/stframes/out
 .PHONY: check-st-frames
 
+# The same for an original-chipset Amiga (tools/amiga/talk_frames.sh): a talk opens and closes in one frame each, on a 68000 and on a
+# 68020. About 4 minutes, in Amiberry.
+check-amiga-talk: world
+	$(MAKE) BUILD=$(BUILD)/rel68k/u6 AMIGA_CPU=-m68000 U6E_RELEASE=1 U6E_GAME=U6 game-amiga
+	rm -rf $(BUILD)/amitalk && mkdir -p $(BUILD)/amitalk/hd
+	cp $(BUILD)/U6.PAK $(BUILD)/U6FE.PAK $(BUILD)/U6ECS.PAK refdata/dos/u6/CONVERSE.? refdata/dos/u6/PORTRAIT.? refdata/dos/u6/*.M refdata/dos/u6/MIDI.DAT $(BUILD)/amitalk/hd/
+	cp $(BUILD)/rel68k/u6/amiga/U6E $(BUILD)/amitalk/hd/
+	$(BUILD)/mksave refdata/dos/u6 $(BUILD)/amitalk/hd/SAVE.000 >/dev/null
+	tools/amiga/talk_frames.sh $(BUILD)/amitalk/hd $(BUILD)/amitalk/out
+.PHONY: check-amiga-talk
+
 # The converters against the packs the bots play (tools/converter_check.sh)
 check-converter: world world-se world-md pc-installer
 	sh tools/converter_check.sh $(BUILD) $(REFDATA) $(SE_REFDATA) $(MD_REFDATA)

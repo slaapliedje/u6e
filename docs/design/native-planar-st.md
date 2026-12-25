@@ -341,3 +341,9 @@ the actors that can act, kept up to date wherever an actor appears or changes le
 U6 shares the picker: its ST walk (the throne room, 8 steps) went 1188 -> 811 ms a step, and its bot smoke run's
 transcripts are byte-identical to the commit before. Checks: `TREMOR.REQ` "h11"/"h22" holds the view unshifted or
 moved by (1,1); the two captures match at a 1-pixel shift with 0 pixels differing.
+
+## 10. When something else takes the map window (2026-12-24)
+Savage Empire's and Martian Dreams' talks are drawn in the backbuffer's map window, over the planar map. The first present after the planar map must show
+the whole window from the backbuffer again, since the diff's copy does not know what `rdr_ppresent` put there. It showed groups 1-9 only,
+U6's hole; the planar map also writes half of groups 0 and 10, so a strip of jungle stood on both sides of Intanya's words, on the ST and on
+a 68000 Amiga. Now it takes every group the planar map touches (`present_diff_hole`, both renderers).

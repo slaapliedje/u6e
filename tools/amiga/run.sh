@@ -65,7 +65,11 @@ shot() { DISPLAY=$D import -window root "$1" 2>/dev/null; }
 # capture the mouse before the game starts: Amiberry's first click in the window grabs the host
 # pointer, and from then on only RELATIVE host moves reach the Amiga (OpenUA's finding). Sets W, the window.
 capture() {
-    sleep 4; W=$(DISPLAY=$D xwininfo -root -tree | grep -io '0x[0-9a-f]* "Amiberry' | head -1 | cut -d' ' -f1)
+    sleep 4; W=
+    for _ in $(seq 60); do         # (a busy host shows the window late; xwininfo with an empty id would wait for a click)
+        W=$(DISPLAY=$D xwininfo -root -tree | grep -io '0x[0-9a-f]* "Amiberry' | head -1 | cut -d' ' -f1)
+        [ -n "$W" ] && break; sleep 0.5; done
+    [ -n "$W" ] || { echo "run.sh: no Amiberry window on $D" >&2; stop; exit 2; }
     G=$(DISPLAY=$D xwininfo -id "$W" | awk '/Absolute upper-left X/{x=$4} /Absolute upper-left Y/{y=$4} /Width/{w=$2} /Height/{h=$2} END{print x+w/2, y+h/2}')
     DISPLAY=$D xdotool windowfocus "$W"; DISPLAY=$D xdotool mousemove $G
     DISPLAY=$D xdotool mousedown 1; sleep 0.3; DISPLAY=$D xdotool mouseup 1

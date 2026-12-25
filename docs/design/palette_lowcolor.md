@@ -219,6 +219,8 @@ with an **ordered dither**: each source colour is shown as a fixed pattern of tw
   `CONVPAL.BIN` byte 1 bit 1 turns it off, for a nearest-colour baseline.
 
 ## Portrait line colours (ST/STE conversation, 2026-11-14)
+(On an original-chipset Amiga the copper loads the same data: amiga_port.md, "Talks on the original chipset".)
+
 A Timer-B interrupt on every portrait row reloads four colour registers, so each row of the face sees
 12 fixed colours plus 4 of its own. The mid-line split ruled out above failed because the colours
 changed on rows the map shares. Here the map and parchment simply never use the four reloaded slots,

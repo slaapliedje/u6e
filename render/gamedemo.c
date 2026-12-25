@@ -802,8 +802,12 @@ static const uint8_t *g_convpal4;           /* nconvpal x 48, STE 4-bit (into th
 #endif
 /* the planar map (native-planar-st.md): the ST's shifter, or a 68000 Amiga's OCS/ECS display (in 16 colours there; a
  * faster Amiga keeps the chunky path and the converter's 32 colours) */
+/* the renderers of 16-colour screens, whose palette calls hold and commit (rdr_pal_hold) and which give a portrait its rows' own
+ * colours (rdr_portrait_lines): the ST's, and the Amiga's OCS/ECS */
 #ifdef HAVE_RDR_ST
-#define ST_COLOURS() (rdr_active_backend()==0)   /* the ST renderer: 16 colours, its palette calls hold and commit */
+#define PAL_HOLDS() (rdr_active_backend()==0)
+#elif defined(HAVE_RDR_ECS)
+#define PAL_HOLDS() (rdr_active_backend()==5)
 #endif
 #if defined(HAVE_RDR_ST) || defined(HAVE_RDR_ECS)
 #define HAVE_RDR_PLANAR 1
@@ -6322,9 +6326,14 @@ static int pl_enter(int pidx)
             paper=0; for(int c=1;c<256;c++) if(h[c]>h[paper]) paper=c; g_pl_paper=paper; }
         const uint8_t *gp=g_lcx_nb>=2 ? LCPAL(g_lcx_pal, g_lcx_pal4) : LCPAL(g_lc_pal, g_lc_pal4), *gl=g_lcx_nb>=2 ? g_lcx_lut : g_lc_lut;
         int s=paper>=0 ? g_pl_rec[96+paper] : PL_FIXED;
-        if(gp && gl && s<PL_FIXED) for(int k=0;k<3;k++) pal[s*3+k]=gp[gl[paper]*3+k]; }
+        if(gp && gl && s<PL_FIXED) for(int k=0;k<3;k++) pal[s*3+k]=gp[gl[paper]*3+k];
+#ifdef HAVE_RDR_ECS
+        uint8_t q[3];                              /* (the game's 32 colours have a parchment of their own) */
+        if(s<PL_FIXED && rdr_active_backend()==5 && rdr_ecs32_rgb(paper,q)) for(int k=0;k<3;k++) pal[s*3+k]=(uint8_t)(g_is_ste?q[k]:q[k]>>1);
+#endif
+    }
     rdr_set_lowcolor(pal, g_pl_rec+96);
-#ifdef HAVE_RDR_ST
+#ifdef PAL_HOLDS
     if(g_lcx_nb>=2) rdr_portrait_tail(g_lcx_nb, g_lcx_y0, LCPAL(g_lcx_pal, g_lcx_pal4), g_lcx_lut);   /* the game's colours below the face */
     else { static const uint8_t y00[1]={0}; rdr_portrait_tail(1, y00, LCPAL(g_lc_pal, g_lc_pal4), g_lc_lut); }
 #endif
@@ -6332,7 +6341,7 @@ static int pl_enter(int pidx)
 }
 static void pl_leave(void)
 {
-#ifdef HAVE_RDR_ST
+#ifdef PAL_HOLDS
     if(g_pl_ok) rdr_portrait_lines(0,0,0,0,0,0);
 #endif
     pl_pointer(0); g_pl_ok=0; g_pl_x=-1;
@@ -6361,7 +6370,7 @@ static void pl_draw(const uint8_t *src, int lx, int ly)
                 if(pp && v!=255 && !memcmp(g_basepal+src[y*PL_W+x]*3,pp,3)) g_pl_img[y*PL_W+x]=(uint8_t)g_pl_paper; }   /* the parchment stays the panel's colour (the game's comes back below) */
             for(int k=0;k<4;k++){ unsigned w=((unsigned)wd[k*2]<<8)|wd[k*2+1];
                 for(int c=0;c<3;c++){ int L=(int)((w>>(8-4*c))&15u); lv[(y*4+k)*3+c]=(uint8_t)(g_is_ste?L:L>>1); } } }
-#ifdef HAVE_RDR_ST
+#ifdef PAL_HOLDS
         rdr_portrait_lines(lx, UIY0+ly, PL_W, PL_ROWS, lutp, lv);
 #else
         (void)lutp; (void)lv;                         /* (no 16-colour backend in this build: never on) */
@@ -7045,8 +7054,8 @@ static void conv_palette_apply(void)
     int pidx=g_pal_want-1;
     if(!g_pal_want) return;
     g_pal_want=0; g_pal_recompose=1;
-#ifdef HAVE_RDR_ST
-    if(ST_COLOURS()) rdr_pal_hold();              /* until present_frame, or conv_palette_settle */
+#ifdef PAL_HOLDS
+    if(PAL_HOLDS()) rdr_pal_hold();              /* until present_frame, or conv_palette_settle */
 #endif
     if(pidx<0){ g_conv_up=0; conv_palette_game(); return; }
     if(g_conv_up){ pl_leave(); g_pd_cpal=g_pd_clut=0; }   /* (one talk straight after another) */
@@ -7066,8 +7075,8 @@ static void conv_palette_apply(void)
 static int conv_16(void){ rdr_caps c; rdr_get_caps(&c); return c.colors==16; }
 static void conv_palette_settle(void)             /* a scene takes the screen before the next full present: its colours must show */
 {
-#ifdef HAVE_RDR_ST
-    if(ST_COLOURS()) rdr_pal_commit();
+#ifdef PAL_HOLDS
+    if(PAL_HOLDS()) rdr_pal_commit();
 #endif
 }
 
@@ -10724,8 +10733,8 @@ static void se_strip_present(void)
 static void present_frame_i(void);
 static void present_frame(void)
 {
-#ifdef HAVE_RDR_ST
-    if(ST_COLOURS()){ int held=rdr_pal_begin(); present_frame_i(); if(held) rdr_pal_commit(); return; }
+#ifdef PAL_HOLDS
+    if(PAL_HOLDS()){ int held=rdr_pal_begin(); present_frame_i(); if(held) rdr_pal_commit(); return; }
 #endif
     present_frame_i();
 }

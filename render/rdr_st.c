@@ -785,14 +785,15 @@ void rdr_present_rect(int x, int y, int w, int h);   /* (defined below) */
 /* c2p only what changed since the last present (see g_shadow). No Vsync. Falls back to a full present
  * when there is no valid copy or the screens are flipping. */
 /* hole: skip groups h0..h1-1 on rows y0..y1-1 (what the planar map overlay covers anyway) */
-static int g_pm_ox, g_pm_y0, g_pm_y1;                     /* (below) the planar map's rows: rdr_planar_geom */
+static int g_pm_ox, g_pm_x0, g_pm_x1, g_pm_y0, g_pm_y1;   /* (below) the planar map's part of the screen: rdr_planar_geom */
 static int g_hole_stale;    /* a present left the backbuffer's map area unshown (the planar map covered it) */
 static void present_diff_hole(int y0, int y1, int h0, int h1)
 {
     if (y1 > y0) g_hole_stale = 1;
     else if (g_hole_stale && g_shadow_ok && !g_flip) {      /* a whole-screen diff after the planar map: the screen there is */
         g_hole_stale = 0;                                    /* the planar map, not what the copy says, so show it all */
-        rdr_present_rect(16, g_pm_ox + g_pm_y0, 144, g_pm_y1 - g_pm_y0);
+        int a = (g_pm_ox + g_pm_x0) & ~15, b = (g_pm_ox + g_pm_x1 + 15) & ~15;   /* (whole groups; its edges begin within one) */
+        rdr_present_rect(a, g_pm_ox + g_pm_y0, b - a, g_pm_y1 - g_pm_y0);
     }
     if (!g_shadow || !g_shadow_ok || g_flip) {
         if (y1 > y0) {

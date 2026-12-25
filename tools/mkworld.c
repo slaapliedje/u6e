@@ -1459,6 +1459,8 @@ static void build_lc_freq(const uint8_t *pal6, const long *freq, int ramp_lo, in
     if (np && freq[0]) {                         /* colour 0 is the background: keep it exact, or black drifts grey */
         int r=q_snap3[RGB6TO8(pal6[0])], g=q_snap3[RGB6TO8(pal6[1])], b=q_snap3[RGB6TO8(pal6[2])];
         int k=q_nearest(pal,np,r,g,b); pal[k].r=(uint8_t)r; pal[k].g=(uint8_t)g; pal[k].b=(uint8_t)b; }
+    { int d=0; for (int k=1;k<np;k++) if (pal[k].r+pal[k].g+pal[k].b < pal[d].r+pal[d].g+pal[d].b) d=k;
+      if (np) { CCol t=pal[0]; pal[0]=pal[d]; pal[d]=t; } }          /* the screen border shows slot 0 */
     for (int k=0;k<nr;k++) pal[np++]=rr[k];
     uint8_t *lvl=lc; uint8_t *lut=lc+48;
     for (int i=0;i<16;i++){ int r=0,g=0,b=0;

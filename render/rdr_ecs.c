@@ -15,7 +15,9 @@
  *   graphics.library LoadView(NULL) (-222) + WaitTOF (-270) x2: park the OS display; COP1LC ($DFF080) +
  *     COPJMP1 ($DFF088): run our copper list (a new COP1LC alone takes effect at the next vertical blank);
  *     DMACON ($DFF096): master + bitplane + copper DMA; on exit LoadView(the old view), COP1LC = copinit.
- *   The copper list: BPLCON0 ($100) = $4200 or $5200 (colour, 4 or 5 planes); BPLCON1/2 ($102/$104); BPL1MOD/2MOD = 0
+ *   The copper list: BPLCON0 ($100) = $4201 or $5201 (colour, 4 or 5 planes, ECSENA); BPLCON3 ($106) = $0C20
+ *     (BRDRBLNK: a black border, where colour 0 is not black in some scenes; an ECS Denise only, the OCS one has no such
+ *     register); BPLCON1/2 ($102/$104); BPL1MOD/2MOD = 0
  *     (separate contiguous planes); DIWSTRT/DIWSTOP ($08E/$090) = the 200 lines, centred 28 lines lower on
  *     PAL; DDFSTRT/DDFSTOP ($092/$094) = $38/$D0 (lores 320); BPL1PT..BPL4PT ($0E0..); SPR0PT..SPR7PT ($120..)
  *     to an empty sprite (the game draws its own pointer); band 0's 32 COLORxx ($180..) as 12-bit $0RGB;
@@ -58,6 +60,7 @@
 #define R_BPLCON0 0x100
 #define R_BPLCON1 0x102
 #define R_BPLCON2 0x104
+#define R_BPLCON3 0x106
 #define R_BPL1MOD 0x108
 #define R_BPL2MOD 0x10A
 #define R_DIWSTRT 0x08E
@@ -67,12 +70,13 @@
 #define R_BPL1PTH 0x0E0
 #define R_SPR0PTH 0x120
 #define R_COLOR00 0x180
-#define COP_WORDS (2 * (9 + 2 * NPL + 16 + NCOL + (MAXB - 1) * (2 + NCOL)) + 2)
+#define PL_MAXROWS 64                      /* a portrait's rows, as the ST */
+#define COP_WORDS (2 * (10 + 2 * NPL + 16 + NCOL + (MAXB - 1) * (2 + NCOL) + PL_MAXROWS * (1 + 4)) + 2)
 
 static uint8_t  *g_back;                   /* chunky 320x200, the game's (fast RAM when there is some) */
 static uint8_t  *g_shadow;                 /* chunky copy of what the shown planes hold (the diff present), or NULL */
 static int       g_shadow_ok;              /* the copy matches the shown planes */
-static uint32_t *g_comb;                   /* MAXB x 256: each band's LUT folded with the plane spread (c2p_ecs.s) */
+static uint32_t *g_comb;                   /* (MAXB + 1, the last the portrait's) x 256: each band's LUT folded with the plane spread (c2p_ecs.s) */
 static uint8_t  *g_hi;                     /* MAXB x 1024: plane 4's bit at 4*c, for 5 planes */
 static uint8_t  *g_set[2];                 /* two plane sets in chip RAM */
 static int       g_vis, g_flip;
@@ -98,6 +102,14 @@ static uint8_t   g_row_b[AH];              /* each row's band */
 static ULONG     g_used[MAXB];             /* the slots each band's LUT can give */
 static ULONG     g_moved[MAXB];            /* the slots the running list rewrites at each band */
 static ULONG     g_sticky;                 /* slots a band rewrites even when equal (band 0's cycle slots) */
+/* Portrait line colours (palette_lowcolor.md): the copper gives slots 12-15 four colours of their own on each of the
+ * portrait's rows; there its 16-pixel groups g_pl_g0 .. g_pl_g1-1 go through their own LUT (g_comb's last) */
+static int       g_pl_n, g_pl_y0, g_pl_g0, g_pl_g1;
+static UWORD     g_pl_col[PL_MAXROWS][4];
+static int       g_tl_nb;                  /* the game's bands, which come back below the portrait (0 = none given) */
+static uint8_t   g_tl_y0[MAXB], g_tl_lut[MAXB][256];
+static UWORD     g_tl_col[MAXB][NCOL];
+static int       g_tl_32;                  /* they are the ECS file's 32 colours */
 static const uint8_t *g_row_lut[AH];       /* each row's 256 -> 16 LUT (its band's): the planar map's tiles take the map's */
 
 /* the planar map (native-planar-st.md), a 68000's path: the ST's compose (planar_*.h) in the ST's layout, which the
@@ -116,11 +128,22 @@ static void planar_mark_dirty(void);       /* (planar_cache.h) a LUT change: the
 extern void c2pe_comb(const uint8_t *src, const uint32_t *comb, uint8_t *dst, long ngroups, const uint8_t *hi);
 
 /* row y's groups [g0, g0+gn) of g_back into the plane set `set`, through the row's band */
-static void c2p_row(uint8_t *set, int y, int g0, int gn)
+static void c2p_part(uint8_t *set, int y, int g0, int gn, int b)
 {
-    int b = g_row_b[y];
     c2pe_comb(g_back + (int32_t)y * AW + g0 * 16, g_comb + b * 256, set + (int32_t)y * PITCH + g0 * 2, gn,
               g_npl == 5 ? g_hi + b * 1024 : NULL);
+}
+static void c2p_row(uint8_t *set, int y, int g0, int gn)
+{
+    int b = g_row_b[y], g1 = g0 + gn;
+    if (g_pl_n && y >= g_pl_y0 && y < g_pl_y0 + g_pl_n && g0 < g_pl_g1 && g1 > g_pl_g0) {
+        int a = g0 > g_pl_g0 ? g0 : g_pl_g0, z = g1 < g_pl_g1 ? g1 : g_pl_g1;
+        if (g0 < a) c2p_part(set, y, g0, a - g0, b);
+        c2p_part(set, y, a, z - a, MAXB);
+        if (z < g1) c2p_part(set, y, z, g1 - z, b);
+        return;
+    }
+    c2p_part(set, y, g0, gn, b);
 }
 
 static UWORD col12_4(const uint8_t *rgb) { return (UWORD)(((rgb[0] & 15) << 8) | ((rgb[1] & 15) << 4) | (rgb[2] & 15)); }
@@ -140,9 +163,10 @@ static void cop_build(int n)
 {
     UWORD *cl = g_cop[n];
     int pal = GfxBase && (GfxBase->DisplayFlags & PAL);
-    cl = cop_move(cl, R_BPLCON0, (UWORD)((g_npl << 12) | 0x0200));
+    cl = cop_move(cl, R_BPLCON0, (UWORD)((g_npl << 12) | 0x0201));
     cl = cop_move(cl, R_BPLCON1, 0x0000);
     cl = cop_move(cl, R_BPLCON2, 0x0024);
+    cl = cop_move(cl, R_BPLCON3, 0x0C20);
     cl = cop_move(cl, R_BPL1MOD, 0x0000);
     cl = cop_move(cl, R_BPL2MOD, 0x0000);
     cl = cop_move(cl, R_DIWSTRT, pal ? 0x4881 : 0x2C81);
@@ -163,29 +187,44 @@ static void cop_build(int n)
     g_cop_col0[n] = cl + 1;
     for (int c = 0; c < NCOL; c++)
         cl = cop_move(cl, (UWORD)(R_COLOR00 + c * 2), (c >= 16 && g_npl == 4) ? g_spr_col[c - 16] : g_band_col[0][c]);
-    int wrapped = 0, v0 = vstart();
-    for (int b = 1; b < g_nb; b++) {
+    int wrapped = 0, v0 = vstart(), plend = g_pl_n ? g_pl_y0 + g_pl_n : AH;
+    for (int y = 1, b = 1; y < AH; y++) {
+        int pr = (g_pl_n && y >= g_pl_y0 && y < g_pl_y0 + g_pl_n) ? y - g_pl_y0 : -1;   /* the portrait's row */
+        int line = v0 + y - 1;                   /* the line above */
+        if (line >= 256 && !wrapped && (pr >= 0 || (b < g_nb && g_band_y0[b] == y))) { *cl++ = 0xFFDF; *cl++ = 0xFFFE; wrapped = 1; }
+        if (pr >= 0) {                           /* its four colours, in the blank before the row */
+            *cl++ = (UWORD)(((line & 0xFF) << 8) | 0xDF); *cl++ = 0xFFFE;
+            for (int k = 0; k < 4; k++) cl = cop_move(cl, (UWORD)(R_COLOR00 + (12 + k) * 2), g_pl_col[pr][k]);
+        }
+        if (b >= g_nb || g_band_y0[b] != y) continue;
         /* only the slots that differ from the band above (or that band 0's cycling changes, g_sticky). A MOVE
          * takes 4 colour clocks and the blank from the right edge ($DF) to the next picture ($40 of 227) holds
          * 16; past 16 the moves start earlier on the line above */
         ULONG m = 0; int k = 0;
         for (int c = 0; c < g_ncol; c++)
-            if (g_band_col[b][c] != g_band_col[b-1][c] || ((g_sticky >> c) & 1)) { m |= 1UL << c; k++; }
+            if (g_band_col[b][c] != g_band_col[b-1][c] || ((g_sticky >> c) & 1)
+                || (y >= plend && c >= 12 && c < 16)) { m |= 1UL << c; k++; }   /* (the portrait's rows changed 12-15) */
+        if (y >= plend) plend = AH;
         g_moved[b] = m;
         int hp = 227 + 60 - 4 * k; if (hp > 0xDF) hp = 0xDF; if (hp < 0x41) hp = 0x41;
-        int line = v0 + g_band_y0[b] - 1;        /* the line above the band's first row */
-        if (line >= 256 && !wrapped) { *cl++ = 0xFFDF; *cl++ = 0xFFFE; wrapped = 1; }
         *cl++ = (UWORD)(((line & 0xFF) << 8) | (hp | 1)); *cl++ = 0xFFFE;
         for (int c = 0; c < g_ncol; c++)
             if ((m >> c) & 1) cl = cop_move(cl, (UWORD)(R_COLOR00 + c * 2), g_band_col[b][c]);
+        b++;
     }
     *cl++ = 0xFFFF; *cl++ = 0xFFFE;              /* wait for a line that never comes */
 }
 
+/* The picture and its colours change together (a talk opens or closes; rdr_st.c has the ST's). rdr_pal_hold: the palette
+ * calls from here on only prepare; the running copper list keeps the old colours, plane count and planes. rdr_pal_begin:
+ * the presents go to the other plane set, a copy of the shown one. rdr_pal_commit: one new copper list with the new
+ * planes and colours, which takes effect at a vertical blank. */
+static int g_held, g_begun, g_new5;
+
 /* a palette or band change: rebuild the list not running and switch to it at the next frame */
 static void cop_switch(void)
 {
-    if (!g_cop[0]) return;
+    if (!g_cop[0] || g_held) return;
     if (g_shown && g_amiga_vbl == g_cop_frame) WaitTOF();   /* the other list may still be running this frame */
     int n = g_cur ^ 1;
     cop_build(n);
@@ -216,8 +255,8 @@ bool rdr_init(const platform_caps_t *caps)
     if (!GfxBase) return false;
     g_back = (uint8_t *)any_alloc(AW * AH);
     g_shadow = rdr_low_mem ? NULL : (uint8_t *)any_alloc(AW * AH);
-    g_comb = (uint32_t *)any_alloc(MAXB * 256 * sizeof(uint32_t));
-    g_hi = (uint8_t *)any_alloc(MAXB * 1024);
+    g_comb = (uint32_t *)any_alloc((MAXB + 1) * 256 * sizeof(uint32_t));
+    g_hi = (uint8_t *)any_alloc((MAXB + 1) * 1024);
     g_set[0] = (uint8_t *)plat_alloc_dma(SET_BYTES);
     g_set[1] = rdr_low_mem ? NULL : (uint8_t *)plat_alloc_dma(SET_BYTES);
     g_cop[0] = (UWORD *)plat_alloc_dma(COP_WORDS * sizeof(UWORD));
@@ -296,12 +335,22 @@ static void set_planes(int npl)
 {
     if (npl == g_npl) return;
     g_npl = npl; g_ncol = 1 << npl;
+    if (npl == 5 && g_held) { g_new5 = 1; return; }     /* (the whole present before the commit does it) */
     if (npl == 5 && g_shown) {
         for (int y = 0; y < AH; y++) c2p_row(g_set[g_vis], y, 0, AW / 16);
         if (g_shadow && !g_flip) { memcpy(g_shadow, g_back, AW * AH); g_shadow_ok = 1; }
     }
 }
 
+static void comb_from_lut(int b, const uint8_t *l)               /* the LUT folded into the plane spread */
+{
+    uint32_t *c = g_comb + b * 256; uint8_t *h = g_hi + b * 1024;
+    for (int i = 0; i < 256; i++) {
+        unsigned v = l[i];
+        c[i] = ((uint32_t)(v & 1) << 24) | ((uint32_t)((v >> 1) & 1) << 16) | ((uint32_t)((v >> 2) & 1) << 8) | ((v >> 3) & 1);
+        h[i * 4] = (uint8_t)((v >> 4) & 1);
+    }
+}
 static void rows_from_bands(void)
 {
     int nb = g_nb < 1 ? 1 : g_nb;
@@ -310,12 +359,7 @@ static void rows_from_bands(void)
         if (r1 > AH) r1 = AH;
         for (int y = r0; y < r1; y++) { g_row_b[y] = (uint8_t)b; g_row_lut[y] = g_band_lut[b]; }
         g_used[b] = lut_used(g_band_lut[b]);
-        uint32_t *c = g_comb + b * 256; uint8_t *h = g_hi + b * 1024; const uint8_t *l = g_band_lut[b];
-        for (int i = 0; i < 256; i++) {                          /* the LUT folded into the plane spread */
-            unsigned v = l[i];
-            c[i] = ((uint32_t)(v & 1) << 24) | ((uint32_t)((v >> 1) & 1) << 16) | ((uint32_t)((v >> 2) & 1) << 8) | ((v >> 3) & 1);
-            h[i * 4] = (uint8_t)((v >> 4) & 1);
-        }
+        comb_from_lut(b, g_band_lut[b]);
     }
     g_shadow_ok = 0;                                             /* the same chunky now gives other planes */
     planar_mark_dirty();
@@ -355,6 +399,15 @@ void rdr_ecs32_data(const uint8_t *d, int32_t n, const uint8_t *game_lut, const 
     e32_game_lut = game_lut; e32_band_lut = band_lut;
 }
 
+/* source colour c as the game's screen shows it on its top rows, 4-bit levels: 1 when that is one of the 32 */
+int rdr_ecs32_rgb(int c, uint8_t rgb[3])
+{
+    if (!e32_lut || c < 0 || c > 255) return 0;
+    const uint8_t *p = e32_nb >= 2 ? e32_bpal + e32_blut[c] * 3 : e32_pal + e32_lut[c] * 3;
+    for (int k = 0; k < 3; k++) rgb[k] = p[k];
+    return 1;
+}
+
 /* one palette + LUT for the whole screen (pal16 = 16 x {r,g,b}, 4-bit levels in STE mode, else 3-bit) */
 void rdr_set_lowcolor(const uint8_t *pal16, const uint8_t *lut256)
 {
@@ -390,12 +443,69 @@ void rdr_set_lowcolor_bands(int nb, const uint8_t *y0, const uint8_t *pal, const
     cop_switch();
 }
 
+/* Portrait line colours, as on the ST (rdr_st.c has the calls' contract): rdr_portrait_tail gives the game's bands for the
+ * rows below the portrait, rdr_portrait_lines puts its rows' colours up (n > 0) or takes them off. */
+void rdr_portrait_tail(int nb, const uint8_t *y0, const uint8_t *pal, const uint8_t *lut)
+{
+    if (nb > MAXB) nb = MAXB;
+    if (nb < 1 || !y0 || !pal || !lut) { g_tl_nb = 0; return; }
+    g_tl_32 = e32_lut && (lut == e32_band_lut || lut == e32_game_lut);
+    if (g_tl_32) {                                               /* where the game shows its 32, they come back */
+        int bands = lut == e32_band_lut;
+        g_tl_nb = bands ? e32_nb : 1;
+        for (int b = 0; b < g_tl_nb; b++) {
+            const uint8_t *p = bands ? e32_bpal + b * 96 : e32_pal;
+            g_tl_y0[b] = bands ? e32_y0[b] : 0;
+            for (int i = 0; i < NCOL; i++) g_tl_col[b][i] = col12_4(p + i * 3);
+            memcpy(g_tl_lut[b], bands ? e32_blut + (int32_t)b * 256 : e32_lut, 256);
+        }
+        return;
+    }
+    for (int b = 0; b < nb; b++) {
+        g_tl_y0[b] = y0[b];
+        for (int i = 0; i < 16; i++) g_tl_col[b][i] = col12(pal + b * 48 + i * 3);
+        memcpy(g_tl_lut[b], lut + (int32_t)b * 256, 256);
+    }
+    g_tl_nb = nb;
+}
+/* band 0 = the palette up now, down to the portrait's last row; then the game band holding the next row, and the later ones */
+static void pl_tail_build(void)
+{
+    int ys = g_pl_y0 + g_pl_n, nb = 1, b = 0;
+    while (b + 1 < g_tl_nb && g_tl_y0[b + 1] <= ys) b++;
+    g_band_y0[0] = 0;
+    for (; b < g_tl_nb && nb < MAXB; b++, nb++) {
+        g_band_y0[nb] = (uint8_t)(nb == 1 ? ys : g_tl_y0[b]);
+        memcpy(g_band_col[nb], g_tl_col[b], sizeof g_tl_col[b]);
+        memcpy(g_band_lut[nb], g_tl_lut[b], 256);
+        if (nb == 1 && g_tl_32)                                  /* the portrait's rows use 0-15 only: the rest is in place before them */
+            for (int i = 16; i < NCOL; i++) g_band_col[0][i] = g_tl_col[b][i];
+    }
+    g_nb = nb; g_sticky = 0;
+    rows_from_bands();
+    if (g_tl_32) set_planes(5);
+}
+void rdr_portrait_lines(int x, int y0, int w, int n, const uint8_t *lutp, const uint8_t *lv)
+{
+    g_pl_n = 0;
+    if (n > PL_MAXROWS) n = PL_MAXROWS;
+    if (n > 0 && y0 > 0 && y0 + n <= AH && lutp && lv && w > 0) {
+        g_pl_y0 = y0; g_pl_g0 = x / 16; g_pl_g1 = (x + w - 1) / 16 + 1;
+        comb_from_lut(MAXB, lutp);
+        for (int r = 0; r < n; r++) for (int k = 0; k < 4; k++) g_pl_col[r][k] = col12(lv + (r * 4 + k) * 3);
+        g_pl_n = n;
+        if (g_tl_nb && y0 + n < AH) pl_tail_build();
+    } else g_tl_nb = 0;
+    g_shadow_ok = 0;                                             /* the portrait's groups present differently now */
+    cop_switch();
+}
+
 /* a colour-cycling step: band 0's colours (the map), written straight into both lists. pal16 is the game's 16
  * with its cycle slots (the top ones) turned; with 32 colours those go to the 32's cycle slots. A band below
  * that shows a turned slot without rewriting it gets a move for it (g_sticky) in a rebuilt list. */
 void rdr_lowcolor_cycle(const uint8_t *pal16)
 {
-    if (!pal16) return;
+    if (!pal16 || g_held) return;                    /* (held: the next step that shows this palette turns it on) */
     int lo = 0, n = 16, src = 0;
     if (g_npl == 5) { if (!e32_cyc_n) return; lo = e32_cyc_first; n = e32_cyc_n; src = 16 - n; }
     ULONG need = 0;
@@ -409,6 +519,28 @@ void rdr_lowcolor_cycle(const uint8_t *pal16)
             if (((g_used[b] & ~g_moved[b]) >> i) & 1) need |= 1UL << i;
     }
     if (need) { g_sticky |= need; cop_switch(); }
+}
+
+void rdr_pal_hold(void)
+{
+    if (g_held || !g_shown) return;
+    g_held = 1; g_begun = 0; g_new5 = 0;
+}
+int rdr_pal_begin(void)
+{
+    if (!g_held) return 0;
+    if (g_set[1] && !g_flip) { memcpy(g_set[g_vis ^ 1], g_set[g_vis], SET_BYTES); g_vis ^= 1; }
+    g_begun = 1;
+    return 1;
+}
+void rdr_pal_commit(void)
+{
+    if (!g_held) return;
+    g_held = 0;
+    if (g_new5 && !g_begun)                                      /* no present came between: plane 5 is stale (set_planes) */
+        for (int y = 0; y < AH; y++) c2p_row(g_set[g_vis], y, 0, AW / 16);
+    cop_switch();
+    if (g_shown) WaitTOF();                                      /* the old set and list are free from here on */
 }
 
 void rdr_debug_info(uint32_t out[12])
@@ -583,7 +715,7 @@ static void spr_shape(const uint8_t *curpix, int w, int h, int band)
         }
     }
     for (int k = 0; k < 4; k++) { UWORD *e = g_spr + k * SPR_W + 2 + h * 2; e[0] = 0; e[1] = 0; }
-    for (int n = 0; n < 2; n++) if (g_cop_col0[n])
+    if (!g_held) for (int n = 0; n < 2; n++) if (g_cop_col0[n])  /* (held: the list the commit builds has them) */
         for (int c = 17; c < 32; c++) g_cop_col0[n][c * 2] = g_spr_col[c - 16];
     if (curpix != g_spr_pix) memcpy(g_spr_pix, curpix, (size_t)w * h);
     g_spr_w = w; g_spr_h = h; g_spr_band = band;
@@ -635,7 +767,8 @@ static void present_diff_hole(int y0, int y1, int h0, int h1)
     if (y1 > y0) g_hole_stale = 1;
     else if (g_hole_stale && g_shadow_ok && !g_flip) {      /* a whole-screen diff after the planar map: the planes there show */
         g_hole_stale = 0;                                    /* the planar map, not what the copy says, so show it all */
-        rdr_present_rect(16, g_pm_ox + g_pm_y0, 144, g_pm_y1 - g_pm_y0);
+        int a = (g_pm_ox + g_pm_x0) & ~15, b = (g_pm_ox + g_pm_x1 + 15) & ~15;   /* (whole groups; its edges begin within one) */
+        rdr_present_rect(a, g_pm_ox + g_pm_y0, b - a, g_pm_y1 - g_pm_y0);
     }
     uint8_t *set = g_set[g_vis];
     if (!g_shadow || !g_shadow_ok || g_flip) {

@@ -257,6 +257,32 @@
 - The chunky-to-planar conversion is the user's MIT c2p-68k, copied from OpenUA into
   `third_party/c2p-68k` (VENDORED.txt says what and from which commit).
 
+## Talks on the original chipset (2026-12-24)
+
+Recorded at 25 frames a second, a talk on the A500 opened with four seconds of the old picture in the new
+colours and closed with two or three seconds of the reverse, and every face was wrong. `render/rdr_ecs.c` now has what the ST has:
+
+- **The picture and its colours change together.** `rdr_pal_hold` makes the palette calls prepare only; the running copper
+  list keeps the old colours, plane count and planes. `rdr_pal_begin` sends the presents to the other plane set (a copy of the
+  shown one, so what is not redrawn is right). `rdr_pal_commit` builds one new list with the new planes and colours; COP1LC
+  takes effect at a vertical blank, so all of it changes in one frame.
+- **The face's row colours** (palette_lowcolor.md, "Portrait line colours"). The engine drew the face for them, but the
+  call that loads them was compiled for the ST alone, so four of the face's 16 colours were whatever the table held. The copper waits at the
+  right edge of the line above each of the 64 rows and moves four colours into registers 12-15: 640 words a list and no CPU
+  time. Below the face the game's own bands come back, also as on the ST; where the game shows the converter's 32 colours
+  (68020 and up) those come back, in 5 planes. Their registers 16-31 are loaded at the top of the screen, as the rows above do
+  not use them: the change below the face then fits in the blank. The face's parchment takes the tint of those 32 (`rdr_ecs32_rgb`).
+- **A black border.** The border shows colour 0. BPLCON3's BRDRBLNK makes it black on an ECS Denise. For the OCS one and
+  the ST the converter now puts each scene's darkest colour in slot 0 (`build_lc_freq`): of Ultima VI's scenes only the forest path had
+  another (a green), and Savage Empire's and Martian Dreams' packs come out the same as before.
+
+`make check-amiga-talk` (`tools/amiga/talk_frames.sh`) records a talk on the A500 and on the 68020 machine and wants the picture to
+change as a whole exactly twice.
+
+**On the MiSTer** (Minimig core of 2026-12-05 as a 68000 at 7 MHz, ECS, 1 MB chip and 8 MB fast RAM, Kickstart 3.1, a 40 MB FFS image on its
+IDE port): all three games start, take a new character, play, talk, save and load. That was with the first of the three
+changes; the other two have been seen in Amiberry only. No sound was heard (a board without speakers).
+
 ## Pitfalls already found by OpenUA (keep)
 
 - `m68k-amigaos-strip` corrupts hunk executables: strip at link time with `-s`.
