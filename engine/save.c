@@ -627,8 +627,8 @@ static void wr_u16(wr_t *w, int v){ uint8_t b[2] = { (uint8_t)v, (uint8_t)(v >> 
 static uint16_t g_remap[REMAP_MAX];   /* chunk-local old index -> new index (0xffff = dropped) */
 
 /* Copy one chunk at d[pos] minus the party-held records (links re-indexed), then `nextra`
- * appended records whose links are relative to the first extra, then `nmore` records as they
- * are (on the map or held: no links). Returns the next chunk's offset in d, or -1 on a bad
+ * appended records whose links are relative to the first extra, then `nmore` records whose links
+ * are relative to the first of them. Returns the next chunk's offset in d, or -1 on a bad
  * layout / oversized chunk. */
 static int32_t write_chunk_filtered(wr_t *w, const uint8_t *d, int32_t n, int32_t pos,
                                     const uint8_t *held, int nact, const uint8_t *extra, int nextra,
@@ -658,19 +658,18 @@ static int32_t write_chunk_filtered(wr_t *w, const uint8_t *d, int32_t n, int32_
         }
         wr_put(w, out, 8);
     }
-    for (int k = 0; k < nextra; k++){
-        const uint8_t *r = extra + k * 8; uint8_t out[8];
+    for (int k = 0; k < nextra + nmore; k++){
+        const uint8_t *r = k < nextra ? extra + k * 8 : more + (k - nextra) * 8; uint8_t out[8];
         for (int i = 0; i < 8; i++) out[i] = r[i];
         if ((r[0] & 0x18) == 0x08){
             int rx = r[1] | ((r[2] & 3) << 8), ry = (r[2] >> 2) | ((r[3] & 0x0f) << 6);
-            int p = (((ry & 0x3f) << 10) | rx) + nkept;
+            int p = (((ry & 0x3f) << 10) | rx) + nkept + (k < nextra ? 0 : nextra);
             out[1] = (uint8_t)(p & 0xff);
             out[2] = (uint8_t)(((p >> 8) & 3) | (((p >> 10) & 0x3f) << 2));
             out[3] = (uint8_t)(out[3] & 0xf0);
         }
         wr_put(w, out, 8);
     }
-    if (nmore > 0) wr_put(w, more, nmore * 8);
     return base + (int32_t)cnt * 8;
 }
 

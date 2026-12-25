@@ -661,8 +661,8 @@ What the game creates during play and KEEPS (a new save record, save_load.md §5
   contents; a blood splat or "nothing" drops them on the tile instead). The actor itself is flagged
   **dead** (objlist 0x800 bit 0x10), HP 0, and parked at (0,0) level 0 like the reference; a load
   skips dead actors. Resurrect clears the flag (magic_skills.md §5f).
-- A temporary actor (hatched / summoned) leaves the SAME remains, but temporary — gone at the next
-  save, as the reference's TEMPORARY status does.
+- A temporary actor (hatched / summoned) leaves the SAME remains, but temporary — gone when
+  the party's window leaves them (eggs.md §7b); a save keeps them, as DOS (save_load.md §5b).
 
 What stays TEMPORARY, as in the reference: spell fields (fire / poison / sleep / energy — the
 reference flags them temporary), Reappear / Replicate copies (status 0x21), summoned and hatched

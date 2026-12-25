@@ -172,7 +172,8 @@ int sav_write_rebuilt(const char *path, const uint8_t *d, int32_t n, const uint8
 
 /* As sav_write_rebuilt, with `nmore` further records (8 bytes each) appended as they are to the chunk
  * more_chunk[k] names (0 the actor inventories, 1 the eggs, 2-65 the surface's in file order, 66-70 the
- * dungeon levels), in that order; they hold no container links (save_load.md §5b: the temporaries). */
+ * dungeon levels), in that order; a contained one's link is the index of its holder among that chunk's
+ * (save_load.md §5b: the temporaries). */
 int sav_write_rebuilt_more(const char *path, const uint8_t *d, int32_t n, const uint8_t *party, int nparty,
                            const uint8_t *held, int nact, const uint8_t *more, const uint8_t *more_chunk, int nmore,
                            int32_t *out_len);

@@ -14,7 +14,7 @@ compiled for target), /render gamedemo.c `load_game()`.
 >   fold parity host-vs-target (§3); §5 write-back proven by LOAD.REQ modes 2/3 (two save->load
 >   cycles) and by loading the target-written file in real ScummVM (tools/savecheck.sh).
 > - Confidence   : confirmed
-> - Last updated : 2026-12-23 (§5 step 0: searched-out things go on top of their holder); 2026-12-19 (§5b: SE and MD keep their temporaries, as DOS); 2026-12-19 (§5 step 0: searched-out things go on the map in the save at once); 2026-12-04 (§5 SE writes every live actor's position)
+> - Last updated : 2026-12-25 (§5b: U6 keeps its temporaries too, read in its GAME.EXE; what lies in one is kept; §5 step 5: U6 writes everyone's place); 2026-12-23 (§5 step 0: searched-out things go on top of their holder); 2026-12-19 (§5b: SE and MD keep their temporaries, as DOS); 2026-12-19 (§5 step 0: searched-out things go on the map in the save at once); 2026-12-04 (§5 SE writes every live actor's position)
 
 ## 1. What loading restores (the exact mutable set the save carries)
 
@@ -37,7 +37,8 @@ nuvie_save.md) and rebuilds the LIVE state:
   it for everyone else, so a companion who joined (Sherry, Beh Lem) comes back with what they carry; until
   2026-11-07 only the template's bits were kept and a joiner fell off at the next load (found by the bot).
   Load: rebuilt from the objlist status bit 0x80 (names kept when already known,
-  else resolved from CONVERSE).
+  else resolved from CONVERSE; the Avatar's always from the save, 0xf00: until 2026-12-25 the party
+  list said "Avatar" after a new start, whatever the character was called).
 - **Conversation state**: per-NPC talk flags (0x17f1), quest flag (0x1bf1), knows-Gargish
   (0x1c5f) → the conversation VM's game state (also absorbed from the template at boot).
 - **Pack + equipment + gold**: from the actor-inventory super-chunk (offset 4) — carried
@@ -225,8 +226,9 @@ in this order (each later step looks for what an earlier one produced):
    objlist holds every actor's place, and SE's scripts move people for good (EVENT 175 takes
    the Fabozz head (25) from its cave on level 2 to (997,339) on the surface, converse.md §6c).
    Without it a load put the head back in the cave with its talk flag already set. Found
-   2026-12-04 by the bot (se_walkthrough.md, fabozz). U6 keeps writing only the above: its
-   people walk their schedules from where the save last had them.
+   2026-12-04 by the bot (se_walkthrough.md, fabozz). U6 writes it too since
+   2026-12-25 (its objlist is the whole arrays as well, §5b): a person is where they were,
+   on their way or at their place.
    **Martian Dreams** writes the same, since 2026-12-14: its scenes put people out of the world
    for good (md_dream.md §5, "Put … out of the world"); before, a load put Tiffany back from
    (55,61) in the china shop to where the template had her.
@@ -275,7 +277,7 @@ every level switch, so the template always holds every level's current state.
   CURRENT worktype into objlist 0x11f1; a load re-applies a saved combat / flee code that differs
   from the schedule's (a guard sent after the party stays after it).
 
-## 5b. The temporaries: SE and MD keep them, as DOS (2026-12-19)
+## 5b. The temporaries: a save keeps them, as DOS (SE and MD 2026-12-19, U6 2026-12-25)
 
 **DOS.** Martian Dreams' save (0x2303e, called from 0x13c1a) first sets the egg window's
 corner (DS:0x133e-0x1342) to -1, then unloads and reloads the areas in memory (0x1eb2a: each loaded
@@ -293,10 +295,23 @@ The Savage Empire's save (0x65b7) is the same: corner -1, the areas unloaded and
 (0xa5d:0x32cc), the objlist arrays written whole. So in both games a save made after Raxachk's
 maw hatched has the maw after a restore, with its egg still marked hatched.
 
+**Ultima VI** (GAME.EXE 4.5) does the same. Its save (0x4edf) sets the window's corner
+(DS:0x5da-0x5de) to -1 and calls 0xc88a, which writes the loaded areas out (0xbd48 for each of the
+four surface chunks, 0xc473 for a dungeon level) and loads them again (0xc636, with nothing loaded,
+so its call of the temporaries clear 0xae6a is passed over). Those writers take every object on the
+map of the area, whatever its status, with what it holds (0xba62). Then the objlist is written as
+the whole arrays: 0x000 the object flags (DS:0xa0ab), 0x100 the places, 0x400 the object words,
+0x800 the status, and so on for all 256 actors. The restore (0x49d7, 0x4a6a) reads them back and
+clears nothing; the corner is -1, so the next window step (0x8152) drops only what is outside
+the window (eggs.md §7b) and scans for eggs as a step does, not as a teleport. So the creatures
+that hatched, their things, the bodies they left and the spells' fields are all there after a
+restore. Until 2026-12-25 the engine's U6 dropped them: the opening's gargoyles were gone after a
+save and a load.
+
 **The engine** (until 2026-12-19 it emptied every temporary slot and wrote no runtime object, while
 the egg kept its hatched bit: a save between event 110 and the maw's death lost the maw for good,
-md_walkthrough.md raxachk). Now, in SE and MD:
-- **Creatures** (slots 192-254, `g_temp`): written whole like a kept one (§5 step 5), objlist
+md_walkthrough.md raxachk). Now, in all three games:
+- **Creatures** (slots 192-254, U6 224-255, `g_temp`): written whole like a kept one (§5 step 5), objlist
   0x000 bit 0x20 set, 0x02 for hidden, 0x80 for wild; MD also its quantity and quality (0x600 /
   0x601 + 2 × slot: `g_md_rwq`, `g_md_link`). A kept creature's bit 0x20 is cleared.
 - **What a creature carries** (its kit): records held by it in the actor-inventory chunk, readied
@@ -318,14 +333,21 @@ md_walkthrough.md raxachk). Now, in SE and MD:
   are records with status 0x20 that every load must keep, and a runtime one carries its status in
   a side table (md_dream.md §5); SE's orchids (root 292, heads 282, stalks) are not written, as
   where DOS keeps a head's root is not yet read; SE's bulb eggs made in play (se_eggs.md §2) are
-  not written. Things inside a temporary one are not written. DOS's "original worktype" array is
+  not written. DOS's "original worktype" array is
   not yet found: a loaded one goes back to the worktype it was saved with.
-- U6 is unchanged: its save writes no other actor (§5 step 5), and eggs.md §2's "never saved" is
-  not yet checked against U6's GAME.EXE.
+- **What a temporary thing holds** (since 2026-12-25; before, a body was saved empty): a record in
+  the same chunk after its holder's, status 0x08 with a link to it, 0x20 when it is temporary itself.
+  Something the party put into it has no 0x20: it is the party's. While its holder lives it has no
+  record in the template (`in_temp_holder`); when the holder goes it is put on the ground there
+  (eggs.md §7b). A carried chest's contents (U6's hatchlings) hang under the chest's record in chunk 0.
+- **U6's fields** (317-320, the engine's own list): a record each, status 0x21, back into the list at
+  the load. The moons' gates (85) are not written; the engine raises them again (moongates.md §2).
 
 Self-tests: check-md-use `save keeps a hatched one hatched`, `save keeps a hidden maw`, `save keeps
 a tentacle linked`, `save keeps a hatched thing`, `save forgets the gone ones`; check-se-use `save
-keeps a hatched man and his kit`.
+keeps a hatched man and his kit`; `make check-u6-temps` (LOAD.REQ '5'): the opening's gargoyles with a
+chest of gold and a dozen daggers, one of them unseen, a body with a chest of gold and the party's axe
+in it, a field and a person, twice through a save.
 
 ## 6. The written file: a streaming rebuild (2026-09-30)
 

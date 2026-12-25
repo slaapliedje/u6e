@@ -1182,6 +1182,18 @@ check-u6-body: world $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
 	             'two on a level: rope and sword=1' 'bags=1' 'none left=1'; do \
 	    grep -a -F -q "$$want" $(BUILD)/u6-body/console.txt || { echo "FAILED: $$want"; exit 1; }; done; echo "U6 body: ALL PASS"
 .PHONY: check-u6-body
+# what hatched, its things, bodies and fields through a save and out of the window, as DOS (save_load.md §5b, eggs.md §7b)
+check-u6-temps: world $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF
+	rm -rf $(BUILD)/u6-temps && mkdir -p $(BUILD)/u6-temps
+	cp $(BUILD)/U6.PAK $(BUILD)/U6FE.PAK $(BUILD)/gamef.prg $(BUILD)/NEWDESK.INF $(BUILD)/u6-temps/
+	$(BUILD)/mksave refdata/dos/u6 $(BUILD)/u6-temps/SAVE.000 >/dev/null; printf '5' > $(BUILD)/u6-temps/LOAD.REQ
+	-$(HL) $(HATARI) --machine falcon --fast-boot on --conout 2 \
+	          --tos '$(TOS_FALC)' --harddrive $(BUILD)/u6-temps --auto 'C:\GAMEF.PRG' \
+	          --fast-forward on --run-vbls 14000 </dev/null 2>/dev/null | tr -d '\r' > $(BUILD)/u6-temps/console.txt
+	@grep -a "TP " $(BUILD)/u6-temps/console.txt
+	@if grep -a "^TP " $(BUILD)/u6-temps/console.txt | grep -v "hatched=\|cycle=" | grep -q "=0"; then echo "FAILED"; exit 1; fi
+	@grep -a -q "TP the eggs armed again=1" $(BUILD)/u6-temps/console.txt || { echo "FAILED: it did not finish"; exit 1; }; echo "U6 temporaries: ALL PASS"
+.PHONY: check-u6-temps
 
 # The ST's picture (tools/stframes/run.sh): the player's program on a 4 MB Mega STe, every frame of still play, of a standing
 # talk and of a talk opening and closing looked at (docs/design/palette_lowcolor.md, "Every frame looked at"). About 4 minutes.

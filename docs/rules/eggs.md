@@ -17,7 +17,8 @@ level, hatching, temp actors), no pack change (eggs come from the save template'
 > - Tools        : none
 > - Validated by  : EGG.REQ headless hook (§6) on emulated TT + stock 4 MB Falcon.
 > - Confidence   : confirmed for §1-§4; §5 lists our simplifications.
-> - Last updated : 2026-11-01
+>   §7b: read in DOS GAME.EXE 4.5 (window step 0x8152, clear 0xae6a, remover 0xac65, egg scan 0x26d4e).
+> - Last updated : 2026-12-25 (§7b: DOS's window; a save keeps what hatched)
 
 ## 1. The egg object
 
@@ -29,8 +30,7 @@ An **egg** is object 335 on the map (invisible in play). Its record fields:
 - **contents** (in-container records linked to the egg) = the **embryos**: each has an obj_n,
   a `qty` (how many) and a `quality` (a creature's schedule worktype; 0 for plain objects).
 - status bit **0x40 = ACTIVE** (already hatched on this approach); 0x20 = TEMPORARY marks
-  what an egg produced (never saved in U6 by the engine; not yet checked against U6's GAME.EXE: SE's and
-  MD's DOS saves keep them, save_load.md §5b). An EGG that is itself TEMPORARY hatches once: U6's data has one,
+  what an egg produced (kept by a save, as DOS: save_load.md §5b). An EGG that is itself TEMPORARY hatches once: U6's data has one,
   the opening gargoyles in Lord British's throne room (307,350); a later DOS save no longer holds it, so
   it is spent (chance 0, kept by the save) when it hatches (found by the bot, 2026-11-07: until then it
   hatched three gargoyles on every visit to the throne room). Confidence: probable.
@@ -223,14 +223,14 @@ sea serpent 34/83/51, giant spider 89, giant squid 17/68, wisp 20/69/129, tangle
 
 - Creatures hatch into the fixed 256-actor table's FREE slots (`g_atile == 0xffff`, high
   slots first, as summons do); when none is free the embryo is skipped.
-- Hatched creatures never persist: the save carries eggs, not what hatched (as the original).
+- (Until 2026-12-25 hatched creatures never persisted; a save keeps them now, §7b.)
   A temporary actor is discarded on level change; on the surface it lives until slain or the
   party goes 20+ tiles away and the egg re-arms (it is then simply replaced next time).
 - Worktypes (§3b): the coward's sight range is 5 for every flee code (the reference flees
   within 3 for flee/mousing and 8 for retreat, and a cornered retreater fights back); the
   stationary strike is a per-neighbour 16/81 chance, not 16 random picks; a step "toward a point
   ten tiles off" is one step in that direction; the tangle vine never crawls.
-- Plain-object embryos hatch as ordinary map objects (dirty, not persisted): the reagent
+- Plain-object embryos hatch as temporary map objects: the reagent
   patches regrow every visit, like the original's temporaries.
 - Toss-to-free-tile searches the 5×5 around the egg (the original tries 3×2 / 2×3 / 4×4
   spreads); no grouping by type.
@@ -253,6 +253,30 @@ from the level's eggs within 20 tiles.
 The ACTIVE bit is written back into the template's eggs chunk (status 0x40) whenever the level
 is reconciled (before a level switch / S)ave) and read on load, so a save made near a hatched
 egg does not hatch it again on reload — exactly what the original's saved egg status does.
+
+## 7b. The window, and what leaves it (read in GAME.EXE 4.5, 2026-12-25; overrides §2)
+
+DOS keeps a window of 40 × 40 tiles whose corner is `(x - 16) & ~7`, `(y - 16) & ~7` (0x8152). When the
+corner or the level changes, in this order:
+
+1. **The clear** (0xae6a). Whatever is outside the window or on another level:
+   - a temporary creature (slots 224-255, status 0x20) goes, with its things;
+   - a temporary thing on the map goes: bodies, loot, reagents an egg grew, the spells' fields, and the
+     temporary egg of the throne room. The remover (0xac65) first takes out what it holds onto its tile;
+     of that the temporary goes too, anything else stays there;
+   - an egg marked hatched (0x40) is armed again.
+   So on leaving a level every temporary goes and every egg is armed again, and the level is written so.
+2. **The scan** (0x26d4e): every egg of the window on the party's level hatches (its own tests, §2 and §6),
+   unless both distances from the party are 8 or less. Two exceptions: a teleport (DS:0x28a0, set only
+   around the scan in 0x8690) and a temporary egg hatch at any distance. The start of play and a restore
+   are no teleports.
+
+**The engine:** `u6_eggs_update`; `temp_obj_gone` / `temp_gone_flush` (all three games: MD's remover 0x1c902
+does the same); `temps_leave` before a level is written. Before 2026-12-25 it measured 20 tiles from the
+party, left bodies and loot lying until the level changed, took a start or a load for a teleport, and
+came back to a level with the eggs still marked (in SE and MD too, whose unloads are the same:
+se_eggs.md §2, md_eggs.md §2). The moons' gates are kept wherever they stand (moongates.md §2).
+Self-test: `make check-u6-temps`.
 
 ## Status
 VERIFIED 2026-09-30; §3b added 2026-10-27 — EGG.REQ '4' on emulated TT and the stock 4 MB Falcon (identical): the

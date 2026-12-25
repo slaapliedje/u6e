@@ -12355,11 +12355,6 @@ static void fields_tick(const world_t*w)
         hazard_check(w,a); }
     sync_party_hp();
     memset(g_hz_done,0,sizeof g_hz_done); }
-/* the map window moved: temporaries beyond 20 tiles go, and those on another level */
-static void temp_purge(const world_t*w)
-{   int span=(w->level==0)?U6_SURFACE_TILES:256;
-    for(int i=g_nfields-1;i>=0;i--) if(wrap_dist(g_fields[i].x,w->px,span)>=20||wrap_dist(g_fields[i].y,w->py,span)>=20) field_remove(i); }
-
 /* ---- status effects (docs/rules/magic_skills.md §5b) ---------------------- */
 /* one game turn of status: poison damage-over-time, then decay every timer. */
 /* ---- conditions as FLAGS with the reference's wear-off rolls (magic_skills.md §5b) ---- */
@@ -12587,19 +12582,40 @@ static int hatch_creature(const world_t*w,int x,int y,int obj_n,int align)
     return s;
 }
 /* a plain-object embryo hatches as a temporary map object at the egg's tile (once per hatch) */
+static int temp_obj_new(int obj_n,int frame,int x,int y,int quality); static int is_temp_obj(int i); static void obj_destroy(int idx);
 static void hatch_object(int x,int y,int obj_n,int quality)
 {
     int at=objworld_at(&g_ow,x,y); if(at>=0 && g_wobj[at].obj_n==(uint16_t)obj_n) return;   /* still lying there */
-    int slot=-1;
-    if(g_ow.nobjs<MAXWOBJ) slot=(int)g_ow.nobjs++;
-    else for(int j=0;j<g_ow.nobjs;j++) if(!g_wobj[j].alive && g_wobj[j].parent==WOBJ_PARENT_NONE && !g_wobj[j].dirty){ slot=j; break; }
-    if(slot<0) return;
-    wobj_t*o=&g_wobj[slot];
-    o->obj_n=(uint16_t)obj_n; o->tile=(uint16_t)basetile(obj_n); o->qty=1; o->quality=(uint8_t)quality;
-    o->x=(uint16_t)x; o->y=(uint16_t)y; o->parent=WOBJ_PARENT_NONE; o->origin=WOBJ_PARENT_NONE;
-    o->alive=1; o->dirty=0; o->owned=0;                            /* temporary: never written back */
+    { int slot=temp_obj_new(obj_n,0,x,y,quality); if(slot>=0) g_wobj[slot].owned=0; }
 }
 static int wrap_sub(int a,int b,int span){ int d=(a-b)&(span-1); return d>span/2?d-span:d; }
+/* temporary things of the map go (U6 0xac65, MD 0x1c902): what one holds comes out onto its tile, and of that the
+ * temporary goes too; what the party put into it (WOBJ_DIRTY_NEW) stays there. One pass over the objects a batch */
+static int16_t g_tgone[256]; static int g_ntgone;
+static void temp_gone_flush(void)
+{   int from=0, to=g_ntgone;
+    while(from<to){
+        for(int j=0;j<(int)g_ow.nobjs;j++){ wobj_t*c=&g_wobj[j]; int h=-1; if(c->alive || c->parent==WOBJ_PARENT_NONE) continue;
+            for(int r=from;r<to;r++) if(g_tgone[r]==(int)c->parent){ h=g_tgone[r]; break; }
+            if(h<0) continue;
+            c->parent=WOBJ_PARENT_NONE; c->x=g_wobj[h].x; c->y=g_wobj[h].y;
+            if(is_temp_obj(j)){ obj_destroy(j); if(g_ntgone<256) g_tgone[g_ntgone++]=(int16_t)j; }
+            else if(c->dirty==WOBJ_DIRTY_NEW){ c->alive=1; c->origin=WOBJ_PARENT_NONE; } }
+        from=to; to=g_ntgone; }
+    g_ntgone=0; }
+static void temp_obj_gone(int i){ obj_destroy(i); g_tgone[g_ntgone++]=(int16_t)i; if(g_ntgone>=128) temp_gone_flush(); }
+/* does it lie in a temporary thing, however deep? */
+static int in_temp_holder(int i)
+{   for(int d=0;d<8;d++){ int h=g_wobj[i].parent; if(g_wobj[i].alive || h==WOBJ_PARENT_NONE || h>=(int)g_ow.nobjs) return 0; if(is_temp_obj(h)) return 1; i=h; }
+    return 0; }
+/* the party leaves this level: what it put into a temporary holder is put on the ground, to be saved with the level,
+ * and (the unload with the new level: U6 0xae6a, SE 0xbcf7, MD 0x1caad) every hatched egg is armed again, U6's
+ * temporary one gone */
+static void temps_leave(void)
+{   for(int j=0;j<(int)g_ow.nobjs;j++){ wobj_t*c=&g_wobj[j]; int h; if(c->alive || c->dirty!=WOBJ_DIRTY_NEW || c->parent==WOBJ_PARENT_NONE || !is_temp_obj(c->parent)) continue;
+        h=c->parent; for(int d=0;d<8 && !g_wobj[h].alive && g_wobj[h].parent<g_ow.nobjs;d++) h=g_wobj[h].parent;
+        c->alive=1; c->x=g_wobj[h].x; c->y=g_wobj[h].y; c->parent=WOBJ_PARENT_NONE; c->origin=WOBJ_PARENT_NONE; }
+    for(int e=0;e<g_neggs;e++){ g_eggs[e].active=0; if(IS_U6 && g_eggs[e].temp) g_eggs[e].chance=0; } }
 static int shamino_near(const world_t*w){ int x,y; if(!is_party_member(3)||g_ahp[3]==0||!actor_pos(3,&x,&y)) return 0;
     int dx=x>(int)w->px?x-(int)w->px:(int)w->px-x, dy=y>(int)w->py?y-(int)w->py:(int)w->py-y; return dx<6&&dy<6; }
 static void u6_eggs_update(const world_t *w, int teleport);
@@ -12611,14 +12627,19 @@ static void u6_eggs_update(const world_t *w, int teleport)
     g_egg_blk_x=bx; g_egg_blk_y=by; g_egg_blk_z=bz;
     g_egg_checked=0; g_egg_hatched=0; g_egg_nofree=0;
     int span=(w->level==0)?U6_SURFACE_TILES:256, day=(g_hour>=6 && g_hour<19), added=0, heard=0;
-    for(int i=0;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_atile[i]!=0xffff){          /* far-away temporaries go */
-        if(wrap_dist(g_actx[i],w->px,span)>=20 || wrap_dist(g_acty[i],w->py,span)>=20 || (int)g_actz[i]!=w->level){
-            g_atile[i]=0xffff; g_temp[i]=0; } }
-    temp_purge(w);
+    int M=span-1, wx=((int)w->px-16)&M&~7, wy=((int)w->py-16)&M&~7;      /* DOS's 40 x 40 window (0x8152; eggs.md §7b) */
+    #define IN_WIN(X,Y) ((((int)(X)-wx)&M)<40 && (((int)(Y)-wy)&M)<40)
+    for(int i=0;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_atile[i]!=0xffff && (!IN_WIN(g_actx[i],g_acty[i]) || (int)g_actz[i]!=w->level)){   /* 0xae6a */
+        g_atile[i]=0xffff; g_temp[i]=0; }
+    for(int i=g_nfields-1;i>=0;i--) if(!IN_WIN(g_fields[i].x,g_fields[i].y)) field_remove(i);
+    { int gone=0; for(int b=0;b<=((int)g_ow.nobjs-1)>>3;b++) if(g_wtemp[b]) for(int i=b<<3;i<(b<<3)+8&&i<(int)g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i];
+          if(!is_temp_obj(i) || !o->alive || o->parent!=WOBJ_PARENT_NONE || IN_WIN(o->x,o->y) || o->obj_n==85) continue;   /* (the moongates stand wherever a stone lies: moongates.md §2) */
+          temp_obj_gone(i); gone=1; }
+      temp_gone_flush(); if(gone) build_blocked(); }
     for(int e=0;e<g_neggs;e++){ egg_t*eg=&g_eggs[e];
         int dx=wrap_dist(eg->x,w->px,span), dy=wrap_dist(eg->y,w->py,span);
-        if(eg->active && (dx>=20||dy>=20)) eg->active=0;               /* re-armed for the next approach */
-        if(dx>=20 || dy>=20 || eg->active || !(dx>8 || dy>8 || teleport)) continue;
+        if(!IN_WIN(eg->x,eg->y)){ eg->active=0; if(eg->temp) eg->chance=0; continue; }   /* re-armed for the next approach; a temporary one is gone */
+        if(eg->active || !(dx>8 || dy>8 || teleport==1 || eg->temp)) continue;           /* a start or a load is no teleport (0x26ddc) */
         eg->active=1; g_egg_checked++;
         int period=eg->quality/10, align=eg->quality%10;
         if(!(period==0 || period==3 || (period==1 && day) || (period==2 && !day))) continue;
@@ -12640,18 +12661,19 @@ static void u6_eggs_update(const world_t *w, int teleport)
                         if((on==362||on==363)&&wt==6){ g_astr[s]=(uint8_t)(g_astr[s]*2); g_adex[s]=(uint8_t)(g_adex[s]*2); g_aint[s]=(uint8_t)(g_aint[s]*2); }
                         if(!first_piece){ int placed=0; g_mover=s;                 /* the first stays on the egg; the rest are tossed, 8 tries, or never were (eggs.md §5) */
                             for(int t=0;t<8&&!placed;t++){ int tx=(eg->x+(int)rng_range(&g_egg_rng,4)+(int)rng_range(&g_egg_rng,4)+2-5)&(span-1), ty=(eg->y+(int)rng_range(&g_egg_rng,4)+(int)rng_range(&g_egg_rng,4)+2-5)&(span-1);
-                                if(!teleport&&wrap_dist(tx,w->px,span)<=5&&wrap_dist(ty,w->py,span)<=5) continue;
+                                if(teleport!=1&&!eg->temp&&wrap_dist(tx,w->px,span)<=5&&wrap_dist(ty,w->py,span)<=5) continue;
                                 if(mover_can_enter(w,tx,ty)&&!npc_occupied(s,tx,ty)&&!(tx==(int)w->px&&ty==(int)w->py)){ g_actx[s]=(uint16_t)tx; g_acty[s]=(uint16_t)ty; placed=1; } }
                             g_mover=-1;
                             if(!placed){ g_atile[s]=0xffff; g_temp[s]=0; added--; continue; } }
                         first_piece=0;
                         if(on==365){ static const int8_t VX[4]={0,1,0,-1}, VY[4]={-1,0,1,0};   /* a tangle vine puts out four pods */
                             for(int d=0;d<4;d++){ int vs=hatch_creature(w,(g_actx[s]+VX[d])&(span-1),(g_acty[s]+VY[d])&(span-1),366,al); if(vs>=0) hatched_worktype(vs,13); } }
-                        if(!heard && g_align_hostile[s]){ heard=1;                 /* Shamino's ears (usecode_use.md) */
+                        if(!heard && !eg->temp && g_align_hostile[s]){ heard=1;                 /* Shamino's ears (usecode_use.md) */
                             if(IS_U6 && rng_range(&g_egg_rng,4)!=0 && shamino_near(w)){ int ex=wrap_sub(eg->x,w->px,span), ey=wrap_sub(eg->y,w->py,span), ax=ex<0?-ex:ex, ay=ey<0?-ey:ey;
                                 int sx=ax*2<ay?0:ex<0?-1:1, sy=ay*2<ax?0:ey<0?-1:1, n=msg_tail(); n=msgcat(n,"Shamino says, \"I hear something to the "); n=msgcat(n,dir_name(sx,sy)); msgcat(n,"!\""); } } } else g_egg_nofree++; }
                 else { hatch_object(eg->x,eg->y,on,em->quality); first_piece=0; } } }
         if(added) build_blocked(); }
+    #undef IN_WIN
 }
 /* ---- Savage Empire's eggs (docs/rules/se_eggs.md) ---- */
 static uint8_t g_se_orc[U6_MAX_ACTORS], g_se_odir[U6_MAX_ACTORS];   /* an orchid root's heads; a head's root and direction (se_eggs.md §4) */
@@ -12760,7 +12782,8 @@ static void se_eggs_update(const world_t *w, int teleport)
                 eg->x=o->x; eg->y=o->y; eg->quality=0; eg->chance=201; eg->active=0; eg->temp=0; eg->made=1; eg->nemb=1; eg->emb=(uint16_t)g_nemb; eg->rec=0xffff;
                 g_emb[g_nemb].obj_n=292; g_emb[g_nemb].qty=1; g_emb[g_nemb].quality=0; g_emb[g_nemb].status=0x08; g_nemb++; }
             obj_destroy(i); }
-        else if(g_wtemp[i>>3]&(1u<<(i&7))) obj_destroy(i); }                                 /* any other temporary goes */
+        else if(g_wtemp[i>>3]&(1u<<(i&7))) temp_obj_gone(i); }                               /* any other temporary goes */
+    temp_gone_flush();
     for(int e=0;e<g_neggs;e++){ egg_t*eg=&g_eggs[e]; if(eg->made==3) continue;
         int dx=wrap_dist(eg->x,w->px,span), dy=wrap_dist(eg->y,w->py,span);
         if(wrap_dist(eg->x,cx,span)>20||wrap_dist(eg->y,cy,span)>20){ eg->active=0; if(eg->made==2){ eg->made=3; eg->nemb=0; } continue; }   /* re-armed; a far bulb egg is gone */
@@ -12875,7 +12898,8 @@ static void md_eggs_update(const world_t *w, int teleport)
         (wrap_dist(g_actx[i],cx,span)>=20 || wrap_dist(g_acty[i],cy,span)>=20 || (int)g_actz[i]!=w->level)){ if(actor_objn(i)==372) md_rw_drop_pieces(i); g_atile[i]=0xffff; g_temp[i]=0; }
     for(int i=0;i<(int)g_ow.nobjs;i++){ wobj_t*o=&g_wobj[i]; if(!o->alive || o->parent!=WOBJ_PARENT_NONE) continue;
         if(wrap_dist(o->x,cx,span)<20 && wrap_dist(o->y,cy,span)<20) continue;
-        if((g_wtemp[i>>3]&(1u<<(i&7))) && o->obj_n!=461 && o->obj_n!=371) obj_destroy(i); }   /* the dream teleporters stay; a body piece goes with its head */
+        if((g_wtemp[i>>3]&(1u<<(i&7))) && o->obj_n!=461 && o->obj_n!=371) temp_obj_gone(i); }
+    temp_gone_flush();                                               /* the dream teleporters stay; a body piece goes with its head */
     for(int e=0;e<g_neggs;e++){ egg_t*eg=&g_eggs[e];
         if(wrap_dist(eg->x,cx,span)>=20||wrap_dist(eg->y,cy,span)>=20){ eg->active=0; continue; }   /* re-armed */
         if(((eg->x-wx)&M)>=40||((eg->y-wy)&M)>=40) continue;
@@ -13972,8 +13996,8 @@ static int rec_locate(int i,int32_t*cpos,int*k,int depth)
  * drops and moves land first) the thing's record — with its own contents — becomes an in-container
  * record of the holder; a stack that merged into a child inside patches that child's count and loses
  * its own record; a holder without a record (a runtime object) takes the record away with it. */
-static void contain_persist(int i,int ci,int merged)
-{   if(!g_savetmpl || !g_wp) return;
+static int contain_persist(int i,int ci,int merged)     /* 1: it has no record now but is kept (a temporary holder, save_load.md §5b) */
+{   int keep=0; if(!g_savetmpl || !g_wp) return 0;
     (void)objects_reconcile(g_wp);
     int32_t n=g_savetmpl_len, sc; int sk;
     if(merged>=0){ int32_t mc; int mk; if(rec_locate(merged,&mc,&mk,0)) sav_set_rec_qty(g_savetmpl,n,mc,mk,(int)g_wobj[merged].qty); }
@@ -13981,14 +14005,14 @@ static void contain_persist(int i,int ci,int merged)
         int32_t dc, nn; int dk;
         if(merged>=0 || !rec_locate(ci,&dc,&dk,0)) nn=sav_delete_at(g_savetmpl,n,sc,sk);
         else nn=sav_recontain(g_savetmpl,n,g_savetmpl_cap,sc,sk,dc,dk);
-        if(nn>0){ g_savetmpl_len=nn; g_objlist_off=sav_objlist_off(g_savetmpl,nn); } }
-    moved_forget(i); }
+        if(nn>0){ g_savetmpl_len=nn; g_objlist_off=sav_objlist_off(g_savetmpl,nn); if(is_temp_obj(ci)) keep=1; } }
+    moved_forget(i); return keep; }
 /* put world object i inside holder ci: a stackable joins a matching stack (type, frame, quality)
  * already inside; the thing leaves the map. */
 static void contain_obj(int i,int ci)
-{   wobj_t*o=&g_wobj[i]; int merged=-1;
-    contain_persist(i,ci,merged);                            /* while i is still the on-map thing it was */
-    o->alive=0; o->dirty=0; o->origin=WOBJ_PARENT_NONE;
+{   wobj_t*o=&g_wobj[i]; int merged=-1, keep;
+    keep=contain_persist(i,ci,merged);                       /* while i is still the on-map thing it was */
+    o->alive=0; o->dirty=(uint8_t)(keep?WOBJ_DIRTY_NEW:0); o->origin=WOBJ_PARENT_NONE;
     if(merged>=0){ o->parent=WOBJ_PARENT_NONE; if(is_temp_obj(i)) g_wtemp[i>>3]&=(uint8_t)~(1u<<(i&7)); }
     else { o->x=g_wobj[ci].x; o->y=g_wobj[ci].y; o->parent=(uint16_t)ci; }
     build_blocked(); }
@@ -14758,6 +14782,7 @@ static int reconcile_new(uint8_t*d,int32_t*np,int32_t surf,int lv,int wait_drop)
         if(o->dirty!=WOBJ_DIRTY_NEW) continue;
         if(wait_drop && o->parent!=WOBJ_PARENT_NONE && o->parent<g_ow.nobjs && g_wobj[o->parent].dirty==WOBJ_DIRTY_DROPPED) continue;   /* a dropped book's spells: once it has its map record */
         if(g_wtemp[i>>3]&(1u<<(i&7))){ o->dirty=0; continue; }
+        if(in_temp_holder(i)) continue;   /* in a temporary holder: its record is written with it (temp_records) */
         int fr=(int)o->tile-basetile(o->obj_n); if(fr<0||fr>63) fr=0;
         int q=(int)o->qty, ql=o->quality; if(is_stackable(o->obj_n)){ ql=(q>>8)&0xff; q&=0xff; }
         int32_t nn=-1;
@@ -14946,17 +14971,19 @@ static int build_party_records(uint8_t *out)
     return nr;
 }
 
-/* THE TEMPORARIES A SAVE KEEPS (save_load.md §5b): SE's and MD's hatched creatures, what they carry, and the
- * temporary things on the map around the party, written as DOS writes them (status 0x20, objlist 0x000 bit 0x20) */
+/* THE TEMPORARIES A SAVE KEEPS (save_load.md §5b), as DOS writes them: the hatched creatures (status 0x20, objlist
+ * 0x000 bit 0x20), what they carry, the temporary things on the map around the party and what lies in those */
+#define TEMP_LO (IS_U6?224:192)                                 /* the creature slots: 224-255, SE and MD 192-254 */
 static int temp_saves(int i)
 {   int on;
-    if(!(IS_SE||IS_MD) || i<192 || i>=U6_MAX_ACTORS || !g_temp[i] || g_atile[i]==0xffff || g_adead[i] || is_party_member(i)) return 0;
+    if(i<TEMP_LO || i>=U6_MAX_ACTORS || !g_temp[i] || g_atile[i]==0xffff || g_adead[i] || is_party_member(i)) return 0;
     on=actor_objn(i);
     return on>0 && !(IS_SE && (on==292||on==282)); }            /* SE's orchids: where DOS keeps a head's root is not yet known */
 static int temp_obj_saves(int j)
 {   const wobj_t*o=&g_wobj[j]; int on=o->obj_n;
-    if(!(IS_SE||IS_MD) || !o->alive || o->parent!=WOBJ_PARENT_NONE || !is_temp_obj(j)) return 0;
-    if(on==461 || j==g_rest_fire) return 0;                      /* MD's dream teleporters: not yet; the camp's fire */
+    if(!o->alive || o->parent!=WOBJ_PARENT_NONE || !is_temp_obj(j) || j==g_rest_fire) return 0;   /* the camp's fire */
+    if(IS_U6) return on!=85;                                     /* the moons' own gates stand again after the load (moongates.md §2) */
+    if(on==461) return 0;                                        /* MD's dream teleporters: not yet */
     if(IS_SE){ for(int p=0;p<8;p++) if(g_se_blanket[p]==j) return 0;
         if(on==292 || se_dead_of(j)>0) return 0; }                /* an orchid's stalk; SE's dead lie as their slots' remains */
     return 1; }
@@ -14964,26 +14991,40 @@ static void temp_rec_qty(uint8_t*r,int on,int qty,int quality)  /* as a kept obj
 {   if(is_stackable(on)){ r[6]=(uint8_t)(qty&0xff); r[7]=(uint8_t)((qty>>8)&0xff); } else { r[6]=(uint8_t)(qty>1?qty:0); r[7]=(uint8_t)quality; } }
 #define TEMP_REC_MAX 400
 static int temp_records(const world_t*w,uint8_t*out,uint8_t*chunk)
-{   static uint8_t rec[TEMP_REC_MAX*8], ch[TEMP_REC_MAX]; int nr=0, k=0;
-    for(int i=192;i<U6_MAX_ACTORS;i++) if(temp_saves(i))          /* what each carries: chunk 0, held by it */
-        for(int e=0;e<g_nkit[i-160];e++){ const kit_t*t=&g_kit[i-160][e]; if(t->flags&KIT_INCHEST) continue;
+{   static uint8_t rec[TEMP_REC_MAX*8], ch[TEMP_REC_MAX]; static int16_t up[TEMP_REC_MAX], src[TEMP_REC_MAX], at[TEMP_REC_MAX]; int nr=0, k=0;
+    for(int i=TEMP_LO;i<U6_MAX_ACTORS;i++) if(temp_saves(i)){     /* what each carries: chunk 0, held by it, or in its chest */
+        int chest=-1;
+        for(int e=0;e<g_nkit[i-160];e++){ const kit_t*t=&g_kit[i-160][e]; int in=t->flags&KIT_INCHEST; if(in && chest<0) continue;
             for(int c=0;c<(t->copies?t->copies:1) && nr<TEMP_REC_MAX;c++){
-                sav_encode_record(rec+8*nr,((t->flags&KIT_READY)?0x18:0x10)|0x21,i,0,0,t->obj_n,t->frame,0,0);
-                temp_rec_qty(rec+8*nr,t->obj_n,t->qty,t->quality); ch[nr++]=0; } }
-    for(int j=0;j<(int)g_ow.nobjs && nr<TEMP_REC_MAX;j++){ const wobj_t*o=&g_wobj[j]; int fr, st;
-        if(!temp_obj_saves(j)) continue;
-        fr=(int)o->tile-basetile(o->obj_n); if(fr<0||fr>63) fr=0;
-        st=0x20|((o->owned&WOBJ_OWNED)?0:0x01)|(IS_MD?(o->owned&WOBJ_INVIS):0);
-        sav_encode_record(rec+8*nr,st,o->x,o->y,w->level,o->obj_n,fr,0,0); temp_rec_qty(rec+8*nr,o->obj_n,o->qty,o->quality);
-        ch[nr++]=(uint8_t)(2+(w->level==0?((o->y>>7)&7)*8+((o->x>>7)&7):64+w->level-1)); }
-    for(int c=0;c<2+64+5;c++) for(int r=0;r<nr;r++) if(ch[r]==c){ memcpy(out+8*k,rec+8*r,8); chunk[k++]=(uint8_t)c; }   /* in chunk order */
+                sav_encode_record(rec+8*nr,(in?0x08:(t->flags&KIT_READY)?0x18:0x10)|0x21,in?0:i,0,0,t->obj_n,t->frame,0,0);
+                temp_rec_qty(rec+8*nr,t->obj_n,t->qty,t->quality); up[nr]=(int16_t)(in?chest:-1); src[nr]=-1; ch[nr++]=0; }
+            if(!in && ON_IS(t->obj_n,g_on.chest)) chest=nr-1; } }
+    if(IS_U6) for(int f=0;f<g_nfields && nr<TEMP_REC_MAX;f++){    /* the spells' fields, things of the map in DOS */
+        sav_encode_record(rec+8*nr,0x21,g_fields[f].x,g_fields[f].y,w->level,g_fields[f].obj_n,0,0,0); up[nr]=src[nr]=-1;
+        ch[nr++]=(uint8_t)(2+(w->level==0?((g_fields[f].y>>7)&7)*8+((g_fields[f].x>>7)&7):64+w->level-1)); }
+    for(int deep=0,from=0;deep<6;deep++){ int n0=nr;              /* the things on the map, then what they hold, a layer at a time */
+        for(int j=0;j<(int)g_ow.nobjs && nr<TEMP_REC_MAX;j++){ const wobj_t*o=&g_wobj[j]; int fr, st, h=-1;
+            if(deep==0){ if(!is_temp_obj(j) || !temp_obj_saves(j)) continue; }
+            else { if(o->alive || o->parent==WOBJ_PARENT_NONE || !(is_temp_obj(j)||o->dirty==WOBJ_DIRTY_NEW)) continue;
+                for(int r=from;r<n0;r++) if(src[r]==(int)o->parent){ h=r; break; }
+                if(h<0) continue; }
+            fr=(int)o->tile-basetile(o->obj_n); if(fr<0||fr>63) fr=0;
+            st=(h>=0?0x08:0)|(is_temp_obj(j)?0x20:0)|((o->owned&WOBJ_OWNED)?0:0x01)|(IS_MD?(o->owned&WOBJ_INVIS)|((o->owned&WOBJ_WASREADY)?0x40:0)|((o->owned&WOBJ_WILD)?0x80:0):0);
+            sav_encode_record(rec+8*nr,st,h>=0?0:o->x,h>=0?0:o->y,h>=0?0:w->level,o->obj_n,fr,0,0); temp_rec_qty(rec+8*nr,o->obj_n,o->qty,o->quality);
+            up[nr]=(int16_t)h; src[nr]=(int16_t)j; ch[nr]=h>=0?ch[h]:(uint8_t)(2+(w->level==0?((o->y>>7)&7)*8+((o->x>>7)&7):64+w->level-1)); nr++; }
+        if(nr==n0) break;
+        from=n0; }
+    for(int c=0;c<2+64+5;c++){ int k0=k; for(int r=0;r<nr;r++) if(ch[r]==c){   /* in chunk order, a holder before what it holds; links count from the chunk's first */
+        memcpy(out+8*k,rec+8*r,8); at[r]=(int16_t)(k-k0);
+        if(up[r]>=0){ int l=at[up[r]]; out[8*k+1]=(uint8_t)(l&0xff); out[8*k+2]=(uint8_t)((l>>8)&3); out[8*k+3]=0; }   /* (under 1024) */
+        chunk[k++]=(uint8_t)c; } }
     return k; }
 
 /* the file, safely (save_load.md §2b): the old copies move only once the new save is whole */
 static int save_commit(const world_t *w, const uint8_t *d, int32_t n, const uint8_t *party, int np)
 {
     static const char TMP[]="SAVED.TMP"; char a[12], b[12]; int s=g_save_slot; int32_t wl=0;
-    static uint8_t more[TEMP_REC_MAX*8], mch[TEMP_REC_MAX]; int nm=(IS_SE||IS_MD)?temp_records(w,more,mch):0;
+    static uint8_t more[TEMP_REC_MAX*8], mch[TEMP_REC_MAX]; int nm=temp_records(w,more,mch);
     int rc=sav_write_rebuilt_more(TMP, d, n, party, np, g_pooled, U6_MAX_ACTORS, more, mch, nm, &wl);
     if(rc!=0){ save_path(a,s,2); plat_fdelete(a);       /* full? the oldest copy goes, once */
         rc=sav_write_rebuilt_more(TMP, d, n, party, np, g_pooled, U6_MAX_ACTORS, more, mch, nm, &wl); }
@@ -15039,16 +15080,17 @@ static int do_save(const world_t *w)
                 d[off+0x400+i*2]=(uint8_t)(g_se_don[i]&0xff); d[off+0x401+i*2]=(uint8_t)(((g_se_don[i]>>8)&3)|(g_se_dfr[i]<<2)); }
             else if(IS_SE && g_se_dl[i]==2) sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], 6);   /* none: on level 6 (0xa5d:0x19bf) */
             else sav_set_actor_pos(d, off, i, 0, 0, 0); } }
-    if(g_gl->ol_talk)                         /* SE/MD: everyone else where they are now (a script's move, EVENT 175, MD's people put out of the world, lasts: save_load.md §5) */
+    /* everyone else where they are now, as DOS's whole arrays (a script's move, EVENT 175, MD's people put out of the world, lasts: save_load.md §5) */
         for(int i=2;i<U6_MAX_ACTORS;i++) if(g_atile[i]!=0xffff && !g_adead[i] && (!g_temp[i]||temp_saves(i)) && g_actz[i]!=0xff && !is_party_member(i))
             sav_set_actor_pos(d, off, i, g_actx[i], g_acty[i], g_actz[i]);
-    if(g_gl->ol_talk)                         /* SE/MD: the creature slots 192-254 as they are: a kept creature (made, not temporary: MD's minotaur, SE's */
-        for(int i=192;i<U6_MAX_ACTORS;i++){   /* helper beast) and a hatched one (save_load.md §5b) whole, every other slot empty (save_load.md §5) */
+    /* the creature slots (TEMP_LO on) as they are: a kept creature (made, not temporary: MD's minotaur, SE's helper beast) */
+        for(int i=TEMP_LO;i<U6_MAX_ACTORS;i++){   /* and a hatched one (save_load.md §5b) whole, every other slot empty (save_load.md §5) */
             uint8_t *ob=d+off+0x400+i*2; int on, fr;
             if(g_adead[i] || is_party_member(i)) continue;
             if(g_atile[i]!=0xffff && (!g_temp[i]||temp_saves(i)) && (on=actor_objn(i))>0){ fr=(int)g_atile[i]-basetile(on); if(fr<0||fr>63) fr=0;
                 ob[0]=(uint8_t)(on&0xff); ob[1]=(uint8_t)(((on>>8)&3)|(fr<<2));
-                sav_set_actor_stats(d,off,i,g_ahp[i],g_astr[i],g_adex[i],g_aint[i]); sav_set_actor_exp(d,off,i,g_aexp[i]); d[off+0xff1+i]=(uint8_t)g_alevel[i];
+                sav_set_actor_stats(d,off,i,g_ahp[i],g_astr[i],g_adex[i],g_aint[i]); sav_set_actor_exp(d,off,i,g_aexp[i]);
+                if(g_gl->ol_nomana) d[off+0xff1+i]=(uint8_t)g_alevel[i]; else sav_set_actor_level_mana(d,off,i,g_alevel[i],g_amana[i]);
                 if(g_temp[i]){ d[off+i]=(uint8_t)((d[off+i]&~0xba)|0x20|(g_ainvis[i]?0x02:0)|(g_se_wild[i]?0x80:0));   /* temporary, hidden, wild (objlist 0x000) */
                     if(IS_MD){ d[off+0x600+i*2]=g_md_rwq[i]; d[off+0x601+i*2]=g_md_link[i]; } }                     /* MD: its quantity and quality (a tentacle's maw) */
                 else d[off+i]&=(uint8_t)~0x20; }
@@ -15184,7 +15226,7 @@ static int32_t level_decode(const uint8_t *d, int32_t n, int level, int reset_pa
         objects_stack_order(nk);
         objworld_init(&g_ow, g_wobj, (int)nk, g_ow.gettable); g_ow.stackable=g_stackable; g_ow.add_owner=1; g_ow.away=g_away; for(int i=0;i<256;i++) g_away[i]=0;   /* empties the pack */
         if(!reset_pack){ memcpy(g_ow.inv, keep_inv, sizeof keep_inv); g_ow.ninv = keep_n; } }
-    memset(g_wtemp, 0, sizeof g_wtemp);                           /* every object now has a record */
+    memset(g_wtemp, 0, sizeof g_wtemp); g_nfields = 0;            /* every object now has a record; the spells' fields were of the old level */
     g_nobjs = nk; g_nmoved = 0;                                   /* indices are new; records are at their positions */
     temp_actors_clear();                                          /* what hatched here is gone (eggs.md §5) */
     eggs_load_level(d, n, level);
@@ -15200,7 +15242,7 @@ static int do_transition(world_t *w, int kind, int quality)
     if(veh_aboard()){ msgcat(0,"Not from a boat."); return 1; }
     if(!g_savetmpl){ msgcat(0,"No dungeon data (SAVE.000)."); return 1; }
     int lv0=w->level; uint16_t px0=w->px, py0=w->py;
-    (void)objects_reconcile(w);
+    temps_leave(); (void)objects_reconcile(w);
     if(!world_transition(w, kind, quality)){ msgcat(0,"There is no way up here."); return 1; }
     if(level_decode(g_savetmpl, g_savetmpl_len, w->level, 0) < 0){   /* out of memory: stay put */
         w->level=lv0; w->px=px0; w->py=py0; (void)level_decode(g_savetmpl, g_savetmpl_len, lv0, 0);
@@ -15289,7 +15331,7 @@ static int travel_to(world_t*w,int x,int y,int z)
     if(z==w->level){ teleport_party(w,x,y); moongates_update(w); return 1; }
     if(z<0||z>5||!g_savetmpl) return 0;
     int lv0=w->level; uint16_t px0=w->px, py0=w->py;
-    (void)objects_reconcile(w);
+    temps_leave(); (void)objects_reconcile(w);
     w->level=z;
     if(level_decode(g_savetmpl,g_savetmpl_len,z,0)<0){
         w->level=lv0; w->px=px0; w->py=py0; (void)level_decode(g_savetmpl,g_savetmpl_len,lv0,0); g_cur_level=lv0; build_blocked();
@@ -15676,7 +15718,7 @@ static int se_level_go(world_t*w,int x,int y,int z,int mode)   /* mode: DOS's fo
     struct { uint16_t x,y; uint8_t z; } was[MAXPARTY];
     for(int p=0;p<g_nparty;p++){ int i=g_party[p].actor; was[p].x=g_actx[i]; was[p].y=g_acty[i]; was[p].z=g_actz[i]; }
     if(gm>=0) se_gather(w,gm);
-    (void)objects_reconcile(w);
+    temps_leave(); (void)objects_reconcile(w);
     w->level=(uint8_t)z; w->px=(uint16_t)x; w->py=(uint16_t)y;
     if(level_decode(g_savetmpl, g_savetmpl_len, w->level, 0) < 0){
         w->level=(uint8_t)lv0; w->px=px0; w->py=py0; (void)level_decode(g_savetmpl, g_savetmpl_len, lv0, 0);
@@ -15800,7 +15842,7 @@ static int md_level_change(world_t*w,int idx)
             bes[nb].on=b->obj_n; bes[nb].fr=(uint8_t)se_frame(i); bes[nb].q=b->quality; bes[nb].qty=b->qty; nb++; obj_destroy(i); } }
     if(lv0==3 && q==3 && on!=197 && !(g_cg.talk_flags[102]&0x10)){ md_temps_clear(); g_mdd.foes=6; }   /* Raxachk's second fight: the
                                                     * foe count (DS:0x16a3) 6, the arrival hatches at any distance below (md_levels.md §2 step 6) */
-    (void)objects_reconcile(w);
+    temps_leave(); (void)objects_reconcile(w);
     w->level=(uint8_t)z; w->px=(uint16_t)x; w->py=(uint16_t)y;
     if(level_decode(g_savetmpl, g_savetmpl_len, w->level, 0) < 0){
         w->level=(uint8_t)lv0; w->px=px0; w->py=py0; (void)level_decode(g_savetmpl, g_savetmpl_len, lv0, 0);
@@ -15870,20 +15912,20 @@ static void load_vessel(world_t*w)
 static struct { uint8_t chunk, r[8]; int16_t parent; } g_tt[TEMP_REC_MAX];
 static int     g_ntt;
 static uint8_t g_tt_actor[U6_MAX_ACTORS], g_tt_fl[U6_MAX_ACTORS], g_tt_wt[U6_MAX_ACTORS], g_tt_qty[U6_MAX_ACTORS], g_tt_q[U6_MAX_ACTORS];
-static int  tt_keep(int on){ return on==461; }                   /* MD's dream teleporters keep their records (the new game's 16 are temporary) */
+static int  tt_keep(int on){ return !IS_U6 && on==461; }                   /* MD's dream teleporters keep their records (the new game's 16 are temporary) */
 static void tt_take(void*ctx,int chunk,const uint8_t*r,int parent)
 {   (void)ctx; if(g_ntt>=TEMP_REC_MAX) return;
     g_tt[g_ntt].chunk=(uint8_t)chunk; memcpy(g_tt[g_ntt].r,r,8); g_tt[g_ntt].parent=(int16_t)parent; g_ntt++; }
 static int32_t temps_take(uint8_t*d,int32_t n)                  /* d: the buffer the load decodes from */
 {   int32_t o=sav_objlist_off(d,n); const uint8_t*ol;
     if(o<0) return n; ol=d+o;
-    for(int i=192;i<U6_MAX_ACTORS;i++){ int on=ol[0x400+i*2]|((ol[0x401+i*2]&3)<<8);   /* objlist 0x000 bit 0x20: hatched */
+    for(int i=TEMP_LO;i<U6_MAX_ACTORS;i++){ int on=ol[0x400+i*2]|((ol[0x401+i*2]&3)<<8);   /* objlist 0x000 bit 0x20: hatched */
         if(!on || !(ol[i]&0x20) || sav_get_actor_dead(d,o,i)) continue;
         g_tt_actor[i]=1; g_tt_fl[i]=ol[i]; g_tt_wt[i]=ol[0x11f1+i]; g_tt_qty[i]=ol[0x600+i*2]; g_tt_q[i]=ol[0x601+i*2]; }
     return sav_take_temps(d,n,g_tt_actor,U6_MAX_ACTORS,tt_keep,tt_take,0); }
 static void temps_restore(const world_t*w)
-{   if(!(IS_SE||IS_MD)){ g_ntt=0; return; }
-    for(int i=192;i<U6_MAX_ACTORS;i++){ int f, wt;
+{   static int16_t slot[TEMP_REC_MAX];                             /* where record k went: an actor whose chest it is, or a thing of the map */
+    for(int i=TEMP_LO;i<U6_MAX_ACTORS;i++){ int f, wt;
         if(!g_tt_actor[i] || g_atile[i]==0xffff || g_adead[i]) continue;
         if((int)g_actz[i]!=w->level){ g_atile[i]=0xffff; continue; }   /* (elsewhere: the unload's, md_eggs.md §2; DOS's saves hold none) */
         f=g_tt_fl[i]; wt=g_tt_wt[i];
@@ -15895,12 +15937,22 @@ static void temps_restore(const world_t*w)
     for(int k=0;k<g_ntt;k++){ const uint8_t*r=g_tt[k].r; int loc=r[0]&0x18, on=r[4]|((r[5]&3)<<8), fr=r[5]>>2, j;
         int x=r[1]|((r[2]&3)<<8), y=(r[2]>>2)|((r[3]&0xf)<<6), z=r[3]>>4, st=is_stackable(on), qty=st?(r[6]|(r[7]<<8)):(r[6]?r[6]:1), q=st?0:r[7];
         if(!qty) qty=1;
-        if(g_tt[k].chunk==0){ if((loc==0x10||loc==0x18) && x>=192 && x<U6_MAX_ACTORS && g_temp[x]) kit_add(x,on,qty,q,fr,1,loc==0x18?KIT_READY:0); continue; }
-        if(loc!=0 || z!=w->level) continue;                        /* (what lay inside one: the engine writes none) */
-        if((j=temp_obj_new(on,fr,x,y,q))<0) break;
-        g_wobj[j].qty=(uint16_t)qty; g_wobj[j].owned=(uint8_t)(((r[0]&1)?0:WOBJ_OWNED)|(IS_MD?(r[0]&WOBJ_INVIS):0)); }
-    for(int i=192;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_nkit[i-160]){ uint16_t set[EQ_NSLOTS]={0};   /* readied again, and folded */
-        for(int e=0;e<g_nkit[i-160];e++) if(g_kit[i-160][e].flags&KIT_READY) (void)equip_ready(set,g_kit[i-160][e].obj_n);
+        slot[k]=-1; j=g_tt[k].parent>=0 && g_tt[k].parent<k ? slot[g_tt[k].parent] : -1;
+        if(g_tt[k].chunk==0){ int a=loc==0x08?j:x, fl=loc==0x08?KIT_INCHEST:loc==0x18?KIT_READY:0; kit_t*e;   /* carried, or in the chest it carries */
+            if(a<TEMP_LO || a>=U6_MAX_ACTORS || !g_temp[a]) continue;
+            if(loc!=0x08 && ON_IS(on,g_on.chest)) slot[k]=(int16_t)a;
+            e=g_nkit[a-160]?&g_kit[a-160][g_nkit[a-160]-1]:0;           /* a dozen daggers are one row (eggs.md §3c) */
+            if(e && !st && e->obj_n==on && e->qty==qty && e->quality==q && e->frame==fr && e->flags==fl && e->copies<255) e->copies++;
+            else kit_add(a,on,qty,q,fr,1,fl);
+            continue; }
+        if(loc==0x08 ? j<0 : loc!=0 || z!=w->level) continue;
+        if(IS_U6 && loc==0 && on>=317 && on<=320){ field_add(x,y,(uint16_t)on,(uint8_t)(on==317?0:on==318?1:on==320?2:3),1); continue; }   /* a spell's field (magic_skills.md §5a) */
+        if(loc==0x08){ x=g_wobj[j].x; y=g_wobj[j].y; }
+        { int h=j; if((j=temp_obj_new(on,fr,x,y,q))<0) break; slot[k]=(int16_t)j;
+          if(loc==0x08){ g_wobj[j].alive=0; g_wobj[j].parent=(uint16_t)h; if(!(r[0]&0x20)){ g_wtemp[j>>3]&=(uint8_t)~(1u<<(j&7)); g_wobj[j].dirty=WOBJ_DIRTY_NEW; } } }   /* the party's own, put into it */
+        g_wobj[j].qty=(uint16_t)qty; g_wobj[j].owned=(uint8_t)(((r[0]&1)?0:WOBJ_OWNED)|(IS_MD?(r[0]&WOBJ_INVIS)|((r[0]&0x40)?WOBJ_WASREADY:0)|((r[0]&0x80)?WOBJ_WILD:0):0)); }
+    for(int i=TEMP_LO;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_nkit[i-160]){ uint16_t set[EQ_NSLOTS]={0};   /* readied again, and folded */
+        for(int e=0;e<g_nkit[i-160];e++) if(g_kit[i-160][e].flags&KIT_READY) for(int c=0;c<(int)g_kit[i-160][e].copies;c++) (void)equip_ready(set,g_kit[i-160][e].obj_n);
         for(int sl=0;sl<EQ_NSLOTS;sl++) g_aready[i][sl]=set[sl];
         equip_fold(set,&g_aweapon[i],&g_aac[i]); }
     g_ntt=0; memset(g_tt_actor,0,sizeof g_tt_actor); build_blocked(); }
@@ -15926,7 +15978,7 @@ static int load_game(world_t *w)
     if(tmpl_now){ memcpy(g_savetmpl, d, (size_t)n); g_savetmpl_len = n; g_objlist_off = sav_objlist_off(g_savetmpl, n);
         plat_chip_reset(mk); d = g_savetmpl; }
     g_ntt = 0; memset(g_tt_actor, 0, sizeof g_tt_actor);
-    if(IS_SE || IS_MD){                                                  /* the temporaries out of what is decoded (save_load.md §5b) */
+    {                                                                    /* the temporaries out of what is decoded (save_load.md §5b) */
         n = temps_take(d, n); ol = sav_objlist_off(d, n);
         if(tmpl_now){ g_savetmpl_len = n; g_objlist_off = ol; }
         so = sav_surface_off(d, n); se = sav_surface_end(d, n); ive = sav_inv_end(d, n); }
@@ -16007,10 +16059,10 @@ static int load_game(world_t *w)
             if(!(d[ol + 0x800 + i] & 0x80)) continue;
             if(i>1 && (d[ol + 0x800 + i] & 0x10)){ g_lost[i] = 1; resolve_name(i, g_lost_name[i], 16); continue; }   /* dead: off the roster */
             g_party[g_nparty].actor = i; g_party[g_nparty].hp = g_ahp[i]; g_party[g_nparty].name[0] = 0;
-            for(int p = 0; p < old_n; p++) if(keep[p].actor == i){          /* keep a known name */
+            if(i != 1) for(int p = 0; p < old_n; p++) if(keep[p].actor == i){   /* keep a known name; the Avatar's is the save's */
                 for(int k = 0; k < 16; k++) g_party[g_nparty].name[k] = keep[p].name[k]; break; }
             if(!g_party[g_nparty].name[0]){
-                if(i == 1){ int o = 0; while(g_avatar_name[o] && o < 15){ g_party[0].name[o] = g_avatar_name[o]; o++; } g_party[0].name[o] = 0; }
+                if(i == 1){ const char *an = g_avatar_name[0] ? g_avatar_name : "Avatar"; int o = 0; while(an[o] && o < 15){ g_party[0].name[o] = an[o]; o++; } g_party[0].name[o] = 0; }
                 else resolve_name(i, g_party[g_nparty].name, 16); }
             g_nparty++; } }
 
@@ -21382,7 +21434,7 @@ static int md_dream_go(world_t*w,int x,int y,int z)
 {   int M=(z==0?U6_SURFACE_TILES:256)-1;
     if(z!=(int)w->level){ int lv0=w->level; uint16_t px0=w->px, py0=w->py;
         if(!g_savetmpl) return 0;
-        (void)objects_reconcile(w);
+        temps_leave(); (void)objects_reconcile(w);
         w->level=(uint8_t)z; w->px=(uint16_t)(x&M); w->py=(uint16_t)(y&M);
         if(level_decode(g_savetmpl,g_savetmpl_len,w->level,0)<0){ w->level=(uint8_t)lv0; w->px=px0; w->py=py0;
             (void)level_decode(g_savetmpl,g_savetmpl_len,lv0,0); build_blocked(); msgcat(0,"Not enough memory to change level."); return 0; }
@@ -23682,11 +23734,23 @@ int main(int argc, char **argv)
     if (first_start()) return 0;   /* no pack yet: convert the DOS files first (CONVERT.TOS) */   /* resolve data relative to GAMEF.PRG (launchers that pass argv[0]) */
     platform_caps_t caps; platform_detect(&caps);
     plat_con_puts("u6e loading (stage 1: memory)...\r\n");
-    if (!plat_mem_init(&caps)) { plat_con_puts("*** Not enough free memory to start: the game needs a 4 MB machine.\r\n"); plat_con_getc(); return 1; }
+    if (!plat_mem_init(&caps)) { plat_con_puts(
+#ifdef U6E_AMIGA
+        "*** Not enough free memory to start: the game needs about 4 MB of fast RAM.\r\n"
+#else
+        "*** Not enough free memory to start: the game needs a 4 MB machine.\r\n"
+#endif
+        ); plat_con_getc(); return 1; }
     {   /* One console line of memory facts (also what a real-HW report photographs): the pools we
          * got. Drives the resident-vs-stream policy below (docs/design/memory_streaming.md). */
         plat_mem_info_t mi; plat_mem_get_info(&mi);
-        dbg_num("  ST-RAM pool KB = ", (int)(mi.chip_size/1024));
+        dbg_num(
+#ifdef U6E_AMIGA
+            "  Chip RAM pool KB = ",
+#else
+            "  ST-RAM pool KB = ",
+#endif
+            (int)(mi.chip_size/1024));
         if(mi.have_altram) dbg_num("  Fast-RAM pool KB = ", (int)(mi.fast_size/1024));
         else plat_con_puts("  Fast-RAM: none\r\n"); }
     plat_con_puts("stage 1b: audio...\r\n");
@@ -23836,8 +23900,12 @@ int main(int argc, char **argv)
             do { t[j++] = (char)('0' + v % 10); v /= 10; } while (v && j < 10);
             while (j) kb[k++] = t[--j]; kb[k] = 0;
             plat_con_puts("\r\n*** Not enough free memory to play: "); plat_con_puts(kb); plat_con_puts(" KB more are needed.\r\n");
+#ifdef U6E_AMIGA
+            plat_con_puts("    4 MB of fast RAM are enough. If you have them, close other\r\n    programs and run it again.\r\n");
+#else
             plat_con_puts("    Start the game without desk accessories or AUTO-folder programs\r\n");
             plat_con_puts("    (rename them to .ACX or .PRX and reboot), then run it again.\r\n");
+#endif
             plat_con_getc(); return 1; }
 #endif
     }
@@ -26428,6 +26496,51 @@ int main(int argc, char **argv)
                 dbg_num("REBUILD ninv=", g_ow.ninv);
                 { int sp1=0; for(int sp=0;sp<SPELL_COUNT;sp++) sp1+=g_known[sp]; dbg_num("REBUILD spells match=", sp1==spells0); }
                 dbg_num("REBUILD a2 ac=", g_aac[2]); dbg_num("REBUILD nobjs=", (int)g_ow.nobjs); } }
+        else if(lq && ll>0 && lq[0]=='5' && IS_U6){
+            /* THE TEMPORARIES (save_load.md §5b, eggs.md §7b): the opening's gargoyles, a body with a chest of
+             * gold in it and something of the party's, a field, a person where they walked to: twice through a
+             * save, then out of the window and off the level */
+            int M=U6_SURFACE_TILES-1, X=(int)w.px, Y=(int)w.py, g0=0, hp0=0, kit0=0, who=-1, wx=0, wy=0, b, c, co, ok;
+            #define TP_G(N,HP,KIT) do{ N=HP=KIT=0; for(int i_=224;i_<U6_MAX_ACTORS;i_++) if(g_temp[i_]&&g_atile[i_]!=0xffff){ N++; HP+=g_ahp[i_]; for(int e_=0;e_<g_nkit[i_-160];e_++) KIT+=(g_kit[i_-160][e_].qty*3+g_kit[i_-160][e_].obj_n)*g_kit[i_-160][e_].copies*(g_kit[i_-160][e_].flags+1); } }while(0)
+            #define TP_IN(ON,H) ({ int r_=-1; for(int j_=0;j_<(int)g_ow.nobjs;j_++) if(!g_wobj[j_].alive&&g_wobj[j_].obj_n==(ON)&&(H)>=0&&g_wobj[j_].parent==(uint16_t)(H)) r_=j_; r_; })
+            { int s1=-1; for(int i=224;i<U6_MAX_ACTORS&&s1<0;i++) if(g_temp[i]&&g_atile[i]!=0xffff) s1=i;   /* one carries a chest with gold, and twelve daggers */
+              if(s1>=0){ g_nkit[s1-160]=0; kit_add(s1,38,1,0,0,12,0); kit_add(s1,g_on.chest,1,0,1,1,0); kit_add(s1,88,44,0,0,1,KIT_INCHEST); kit_add(s1,39,1,0,0,1,KIT_READY); g_ainvis[s1]=1; } }
+            TP_G(g0,hp0,kit0); dbg_num("TP hatched=", g0);
+            b=temp_obj_new(340,0,(X+2)&M,Y,1); c=temp_obj_new(g_on.chest,1,(X+2)&M,Y,0); co=temp_obj_new(88,0,(X+2)&M,Y,0);
+            if(b>=0&&c>=0&&co>=0){ g_wobj[c].alive=0; g_wobj[c].parent=(uint16_t)b; g_wobj[co].alive=0; g_wobj[co].parent=(uint16_t)c; g_wobj[co].qty=55; }
+            { int o=persist_obj_new(43,0,(X+3)&M,Y,0); if(o>=0&&b>=0){ (void)objects_reconcile(&w); contain_obj(o,b); } }   /* the party's axe, put into the body */
+            field_add((X+1)&M,(Y+1)&M,317,0,1);
+            for(int i=2;i<224&&who<0;i++) if(g_atile[i]!=0xffff&&!g_adead[i]&&!is_party_member(i)&&g_actz[i]==w.level&&g_actors[i].nsched>0) who=i;
+            if(who>=0){ g_actx[who]=(uint16_t)((X+5)&M); g_acty[who]=(uint16_t)((Y+6)&M); wx=g_actx[who]; wy=g_acty[who]; }
+            for(int cyc=1;cyc<=2;cyc++){ int n, hp, kit, inv=0, bi, ci, gi, ai;
+                strcpy(g_avatar_name,"Beatrix"); ok=do_save(&w); strcpy(g_avatar_name,"Avatar"); strcpy(g_party[0].name,"Avatar");   /* as after a new start */
+                temp_actors_clear(); g_nfields=0; if(who>=0) g_actx[who]=0; ok=ok&&load_game(&w); TP_G(n,hp,kit);
+                dbg_num("TP the Avatar's name in the party list=", ok && !strcmp(g_party[0].name,"Beatrix"));
+                for(int i=224;i<U6_MAX_ACTORS;i++) if(g_temp[i]&&g_atile[i]!=0xffff&&g_ainvis[i]) inv++;
+                bi=obj_idx_at((X+2)&M,Y,340); ci=TP_IN(g_on.chest,bi); gi=TP_IN(88,ci); ai=TP_IN(43,bi);
+                dbg_num("TP cycle=", cyc); dbg_num("TP hatched ones as they were=", ok && g0>0 && n==g0 && hp==hp0 && kit==kit0 && inv==1);
+                { int foe=1; for(int i=224;i<U6_MAX_ACTORS;i++) if(g_temp[i]&&g_atile[i]!=0xffff&&(!g_align_hostile[i]||!g_alert[i])) foe=0; dbg_num("TP and foes still=", foe); }
+                dbg_num("TP body and chest and gold=", bi>=0 && is_temp_obj(bi) && ci>=0 && is_temp_obj(ci) && gi>=0 && g_wobj[gi].qty==55);
+                dbg_num("TP the party's axe in it=", ai>=0 && !is_temp_obj(ai) && g_wobj[ai].dirty==WOBJ_DIRTY_NEW);
+                dbg_num("TP field=", g_nfields==1 && field_at((X+1)&M,(Y+1)&M)>=0);
+                dbg_num("TP a person where they were=", who<0 || (g_actx[who]==wx && g_acty[who]==wy)); }
+            { int act=0, n, hp, kit, left=0; eggs_update(&w,2); TP_G(n,hp,kit); (void)hp; (void)kit; dbg_num("TP nothing hatched again=", n==g0);
+              w.px=(uint16_t)((X+48)&M); eggs_update(&w,0);               /* out of the window */
+              for(int i=224;i<U6_MAX_ACTORS;i++) if(g_temp[i]&&g_atile[i]!=0xffff&&wrap_dist(g_actx[i],X,M+1)<16) left++;
+              { int ax=obj_idx_at((X+2)&M,Y,43), loose=0; for(int j=0;j<(int)g_ow.nobjs;j++) if(is_temp_obj(j)&&g_wobj[j].x==((X+2)&M)&&g_wobj[j].y==Y) loose++;
+                dbg_num("TP far: they are gone=", left==0 && loose==0 && g_nfields==0 && obj_idx_at((X+2)&M,Y,340)<0);
+                dbg_num("TP far: the axe lies there=", ax>=0 && !is_temp_obj(ax)); }
+              w.px=(uint16_t)X; eggs_update(&w,0);
+              { int n2, h2, k2, thr=0; TP_G(n2,h2,k2); (void)h2; (void)k2; for(int e=0;e<g_neggs;e++) if(g_eggs[e].temp&&g_eggs[e].chance) thr++; for(int i=224;i<U6_MAX_ACTORS;i++) if(g_temp[i]&&g_atile[i]!=0xffff&&wrap_dist(g_actx[i],307,M+1)<4&&wrap_dist(g_acty[i],350,M+1)<4) thr++;
+                dbg_num("TP the throne room's egg hatched once=", thr==0); }
+              b=temp_obj_new(340,0,(X+2)&M,Y,1); { int o=persist_obj_new(44,0,(X+3)&M,Y,0); if(o>=0&&b>=0){ (void)objects_reconcile(&w); contain_obj(o,b); } }
+              temps_leave(); (void)objects_reconcile(&w); (void)level_decode(g_savetmpl,g_savetmpl_len,0,0); build_blocked();
+              for(int e=0;e<g_neggs;e++) if(g_eggs[e].active) act++;
+              dbg_num("TP off the level: the body gone=", obj_idx_at((X+2)&M,Y,340)<0); dbg_num("TP what the party put in lies there=", obj_idx_at((X+2)&M,Y,44)>=0 && obj_idx_at((X+2)&M,Y,43)>=0);
+              dbg_num("TP the eggs armed again=", act==0); }
+            #undef TP_G
+            #undef TP_IN
+        }
         else if(lq){
             int sx, sy; uint32_t sclk;
             { int n=0; for(int i=0;i<U6_MAX_ACTORS;i++) if(g_temp[i] && g_atile[i]!=0xffff) n++; dbg_num("LOAD hatched at start=", n); }
