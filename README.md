@@ -62,10 +62,10 @@ when RAM is short.
 ### From a release, with the PC installer
 
 The release zip holds the programs, `CONVERT.TOS` and an installer for Windows and Linux, and no game
-data. Unpack all of it on your PC, put the Atari's card in, and start `U6E-INSTALL.EXE` (Windows) or
-`./u6e-install-linux` in a terminal (Linux). It finds your DOS games, asks which Atari and which card, converts
-the games on the PC and copies what the Atari needs, one folder per game. Your DOS files and any saved
-games on the card stay as they are. The card needs a FAT16 partition for TOS to read it. If it holds hard
+data. Unpack all of it on your PC, put the card for your Atari or Amiga in, and start `U6E-INSTALL.EXE` (Windows) or
+`./u6e-install-linux` in a terminal (Linux). It finds your DOS games, asks which computer and which card, converts
+the games on the PC and copies what the game needs, one folder per game. Your DOS files and any saved
+games on the card stay as they are. An Atari's card needs a FAT16 partition for TOS to read it. If it holds hard
 disk images instead (ZuluSCSI, MiSTer and the like), the installer can write into a FAT16 partition of one
 of those. Such images work on a MiSTer's Atari ST core and in emulators, but nobody has tried one with a real card
 in a real Atari yet, so let it back up the image first
@@ -96,13 +96,15 @@ The Amiga version plays all three games in an emulator and on a MiSTer, but nobo
 real Amiga yet, so please tell us how it does on yours. It needs Kickstart 2.0 or later and 4 MB of
 fast RAM.
 
+The easiest way is the PC installer (above): choose your Amiga there, and it puts a finished drawer on a card or
+into a folder. Copy the drawer to the Amiga's hard disk and start the program in it. By hand:
+
 1. Make a drawer on the hard drive with about 15 MB free and copy every file from the DOS game's folder into it.
 2. From the same game's folder in the zip, copy `CONVERT` and the program for your Amiga: `U6E` for a 68020 or
    better, `U6E68000` for a 68000 or 68010. Take their `.info` files too.
 3. Double-click the program. The first time, it offers to convert your files and then starts the game.
 
-From the release after v0.9.10-beta on, the PC installer does this too: choose your Amiga there, and it puts a
-finished drawer on a card or into a folder. How it works: [docs/design/amiga_port.md](docs/design/amiga_port.md).
+How it works: [docs/design/amiga_port.md](docs/design/amiga_port.md).
 
 Skip to [Controls](#3-controls).
 

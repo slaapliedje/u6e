@@ -41,6 +41,7 @@ INSTALL WITH THE PC INSTALLER (new)
   There is no Mac version yet. From the ST floppies, install by hand.
 
 UPGRADING
+  From 0.9.10: the games are the same, so there is nothing to do.
   From 0.9.9: replace the programs in each game's folder. Nothing needs
   converting again, and saved games carry on. (On an ST, converting
   Ultima VI again also removes a green screen border from one scene of
