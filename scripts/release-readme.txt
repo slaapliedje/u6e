@@ -172,7 +172,7 @@ KNOWN LIMITS
 #A   - The Amiga version is a preview: tested in the Amiberry emulator
 #A     (A1200 and A500, Kickstart 3.2) and on a MiSTer as a 7 MHz 68000
 #A     with 1 MB of chip and 8 MB of fast RAM (Kickstart 3.1). On such a
-#A     68000, opening a talk in Ultima VI takes 4 to 6 seconds.
+#A     68000, opening a talk in Ultima VI takes about 2 seconds.
   - On a plain ST or STE, combat pauses briefly after each blow while the
     map is redrawn.
   - A TT with 4 MB and no TT-RAM draws on one screen to save

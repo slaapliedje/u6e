@@ -71,13 +71,15 @@ static int       g_flip;              /* double-buffer (tear-free) mode active *
 /* The DIFF present (performance.md, 2026-11-13): a chunky copy of what the last presents put on screen;
  * rdr_present_diff c2p's only the 16-pixel groups of g_back that differ from it. A full 320x200 c2p costs
  * ~950 ms on an 8 MHz ST, and every combat key used to pay it for a line of text. Every present below keeps
- * the copy in step; anything else that changes the screen or the LUT makes it invalid (the next diff is full). */
+ * the copy in step; anything else that changes the screen makes it invalid (the next diff is full). A change of LUTs
+ * (g_lut_moved) spoils only the rows whose LUT is a different one now: shadow_rows. */
 static uint8_t  *g_shadow;            /* 64000 bytes, or NULL (then every diff is a full present) */
 static int       g_shadow_ok;         /* the copy matches the screen */
 static void shadow_rect(int x0, int g0, int gn, int y0, int h) {   /* the copy takes g_back's groups [g0,g0+gn) on rows y0..y0+h-1 */
     (void)x0; if (!g_shadow_ok) return;
     for (int y = y0; y < y0 + h; y++) memcpy(g_shadow + (int32_t)y*STW + g0*16, g_back + (int32_t)y*STW + g0*16, (size_t)gn*16);
 }
+static int       g_lut_moved;         /* the rows' LUTs may have changed since g_shadow was last in step */
 static int       g_has_blitter;       /* Phase 3: BLiTTER present (from caps) -> masked-blit path */
 static int       g_blit_compose;      /* use the Blitter in the live compose? default OFF (measured a wash:
                                        * the masked blit is a few ms of the ~400ms compose, dim dominates) */
@@ -172,10 +174,12 @@ extern void c2p4_lut_asm(const uint8_t *src, const uint8_t *lut, uint16_t *dst, 
  * (the one-palette screens: the front ends, the endings, the plain game screen); a band's or a portrait's LUT keeps
  * c2p4_lut_asm, since rows change LUT within a present and a refold (256 entries) would cost more than it saves. */
 extern void c2p4_comb_asm(const uint8_t *src, const uint32_t *comb, uint16_t *dst, int ngroups);
+extern int  diff_same_asm(const uint8_t *a, const uint8_t *b, int n);
 extern const uint32_t c2p_spread[256];
 extern uint16_t g_c2p_slow;
 static uint32_t *g_comb;              /* 256 longs, taken when this backend starts (the TT/Falcon program links it too) */
-static uint8_t  g_comb_ok;            /* g_comb holds g_lut folded (cleared where g_lut is written) */
+static const uint8_t *g_comb_of;      /* the LUT g_comb holds folded (0 where a LUT is written) */
+static const uint8_t *g_comb_next; static int g_comb_n;   /* the last LUT run without it, and its groups so far */
 __attribute__((unused))
 static void c2p4_lut(const uint8_t *src, const uint8_t *lut, uint16_t *dst, int ngroups)
 {
@@ -206,7 +210,7 @@ bool rdr_init(const platform_caps_t *caps)
     g_back   = (uint8_t *)plat_alloc_fast(ST_BACK_BYTES);
     if (!g_back) g_back = (uint8_t *)plat_alloc_chip(ST_BACK_BYTES);
     if (!g_c2p_slow && !g_comb){ g_comb = (uint32_t *)plat_alloc_fast(256 * sizeof(uint32_t));   /* optional: without it c2p4_lut_asm */
-        if (!g_comb) g_comb = (uint32_t *)plat_alloc_chip(256 * sizeof(uint32_t)); g_comb_ok = 0; }
+        if (!g_comb) g_comb = (uint32_t *)plat_alloc_chip(256 * sizeof(uint32_t)); g_comb_of = 0; }
     g_screen = (uint8_t *)plat_alloc_chip(ST_SCREEN_BYTES);   /* chip RAM, 256-byte aligned */
     if (!g_back || !g_screen) return false;
     g_vis = g_screen;
@@ -222,7 +226,7 @@ bool rdr_init(const platform_caps_t *caps)
     /* identity-ish default remap + a grey ramp, until rdr_set_lowcolor supplies the real
      * U6WW palette/LUT (so a present before that isn't total garbage). */
     for (int i = 0; i < 256; i++) g_lut[i] = (uint8_t)(i & 0x0F);
-    g_comb_ok = 0;
+    g_comb_of = 0;
     for (int i = 0; i < 16;  i++){ unsigned v=(unsigned)(i*7/15); g_stpal[i]=(uint16_t)((v<<8)|(v<<4)|v); }
     for (int i = 0; i < STH; i++) g_row_lut[i] = g_lut;   /* single band until bands installed */
 
@@ -281,13 +285,13 @@ static void planar_mark_dirty(void);   /* defined with the planar block; LUT cha
 static void rs_list(raster_t *r);
 void rdr_set_lowcolor(const uint8_t *pal16, const uint8_t *lut256)
 {
-    if (lut256){ memcpy(g_lut, lut256, 256); planar_mark_dirty(); g_comb_ok = 0; }  /* new 256->16 LUT invalidates planar */
+    if (lut256){ memcpy(g_lut, lut256, 256); planar_mark_dirty(); g_comb_of = 0; }  /* new 256->16 LUT invalidates planar */
     if (pal16) {
         for (int i = 0; i < 16; i++)
             g_stpal[i] = st_reg(pal16[i*3+0], pal16[i*3+1], pal16[i*3+2]);
         if (!HELD) Setpalette(g_stpal);
     }
-    if (g_nb) g_shadow_ok = 0;                       /* the rows' LUTs change */
+    g_lut_moved = 1;                                 /* the rows' LUTs change */
     g_nb = 0; rs_list(g_rs);                         /* single band: every row uses g_lut */
     for (int i = 0; i < STH; i++) g_row_lut[i] = g_lut;
 }
@@ -616,6 +620,7 @@ void rdr_set_lowcolor_bands(int nb, const uint8_t *y0, const uint8_t *pal, const
         if (r1 > STH) r1 = STH;
         for (int y = r0; y < r1; y++) g_row_lut[y] = g_band_lut[b];
     }
+    g_comb_of = 0; g_lut_moved = 1;
     planar_mark_dirty();                             /* the map's row-LUT (g_row_lut[PMAP_TOP]) changed */
     g_nb = nb; rs_list(g_rs);
     for (int i = 0; i < 16; i++) g_stpal[i] = g_band_reg[0][i];
@@ -666,7 +671,7 @@ static void pl_tail_build(void)
         int r0 = g_band_y0[k], r1 = (k+1 < nb) ? g_band_y0[k+1] : STH;
         for (int y = r0; y < r1; y++) g_row_lut[y] = g_band_lut[k];
     }
-    g_nb = nb; rs_list(g_rs);
+    g_nb = nb; rs_list(g_rs); g_comb_of = 0;
     planar_mark_dirty();                             /* the map now spans two LUTs (native planar is off) */
     g_rs->tail = 1;
 }
@@ -685,7 +690,7 @@ void rdr_portrait_lines(int x, int y0, int w, int n, const uint8_t *lutp, const 
         if (!g_raster_on) { raster_up(); }
         if (g_vblslot >= 0) { g_pl_n = n; if (g_tl_nb && y0 + n < STH) pl_tail_build(); }
     } else { g_tl_nb = 0; if (g_raster_on && !HELD) (void)Supexec(pl_mask_tb); }
-    g_shadow_ok = 0;                                 /* the portrait groups present differently now */
+    g_lut_moved = 1;                                 /* the portrait groups present differently now */
 }
 
 /* The picture and its colours change together (a conversation opens or closes). rdr_pal_hold: the palette, band and
@@ -749,10 +754,12 @@ void rdr_debug_info(uint32_t out[12])
  * g_pl_lut. src and dst point at group g0 of the row. */
 static void c2p_run(const uint8_t *src, const uint8_t *lut, uint16_t *dst, int gn)
 {
-    if (lut == g_lut && g_comb) {
-        if (!g_comb_ok) { for (int i = 0; i < 256; i++) g_comb[i] = c2p_spread[g_lut[i]]; g_comb_ok = 1; }
-        c2p4_comb_asm(src, g_comb, dst, gn);
-    } else c2p4_lut_asm(src, lut, dst, gn);
+    if (lut != g_comb_of && g_comb) {                /* folding a LUT costs what about 60 groups gain by it: only for a longer job */
+        if (lut != g_comb_next) { g_comb_next = lut; g_comb_n = 0; }
+        if ((g_comb_n += gn) > 60) { uint32_t *c = g_comb; const uint8_t *l = lut; for (int i = 256; i > 0; i--) *c++ = c2p_spread[*l++]; g_comb_of = lut; g_comb_n = 0; }
+    }
+    if (lut == g_comb_of) c2p4_comb_asm(src, g_comb, dst, gn);
+    else c2p4_lut_asm(src, lut, dst, gn);
 }
 static void c2p_seg(int y, const uint8_t *src, const uint8_t *lut, uint16_t *dst, int g0, int gn)
 {
@@ -767,6 +774,33 @@ static void c2p_seg(int y, const uint8_t *src, const uint8_t *lut, uint16_t *dst
     c2p_run(src, lut, dst, gn);
 }
 
+/* What the rows on the screen were converted through, kept with g_shadow: a talk opens and closes in the colours of its
+ * portrait above, but below the face the game's own stay (rdr_portrait_tail), and those rows need no second conversion. */
+static uint8_t g_sh_lut[MAXBANDS][256], g_sh_y0[MAXBANDS], g_sh_nb, g_sh_pl_y0, g_sh_pl_n;
+static void shadow_luts(void)
+{
+    g_sh_nb = (uint8_t)(g_nb ? g_nb : 1);
+    for (int k = 0; k < g_sh_nb; k++) { memcpy(g_sh_lut[k], g_nb ? g_band_lut[k] : g_lut, 256); g_sh_y0[k] = g_nb ? g_band_y0[k] : 0; }
+    g_sh_pl_y0 = (uint8_t)g_pl_y0; g_sh_pl_n = (uint8_t)g_pl_n;
+    g_lut_moved = 0;
+}
+/* make the copy differ from g_back in every group g0..g1-1 of row y, so that the diff converts them */
+static void shadow_spoil(int y, int g0, int g1)
+{
+    const uint32_t *a = (const uint32_t *)(g_back + (int32_t)y * STW) + g0*4;
+    uint32_t       *b = (uint32_t *)(g_shadow + (int32_t)y * STW) + g0*4;
+    for (int n = g1 - g0; n > 0; n--, a += 4, b += 4) *b = ~*a;
+}
+static void shadow_rows(void)                        /* the LUTs moved: spoil the rows that have another one now */
+{
+    const uint8_t *was = 0, *lut = 0; int k = 0, differ = 0;
+    for (int y = 0; y < STH; y++) {
+        while (k + 1 < g_sh_nb && g_sh_y0[k+1] <= y) k++;
+        if (g_sh_lut[k] != was || g_row_lut[y] != lut) { was = g_sh_lut[k]; lut = g_row_lut[y]; differ = memcmp(was, lut, 256) != 0; }
+        if (differ || (y >= g_sh_pl_y0 && y < g_sh_pl_y0 + g_sh_pl_n) || (y >= g_pl_y0 && y < g_pl_y0 + g_pl_n)) shadow_spoil(y, 0, ST_GROUPS);
+    }
+}
+
 static void pcur_guard(int x0, int y0, int x1, int y1);   /* (below) the pointer off the screen only where a present writes */
 /* Full-screen present: LUT-remap + c2p the whole 320x200 backbuffer to the 4-plane screen. */
 static void rdr_present_i(void)
@@ -777,7 +811,7 @@ static void rdr_present_i(void)
         uint16_t      *dst = (uint16_t *)(g_screen + (int32_t)y * ST_ROWBYTES);
         c2p_seg(y, px, g_row_lut[y], dst, 0, ST_GROUPS);
     }
-    if (g_shadow) { memcpy(g_shadow, g_back, ST_BACK_BYTES); g_shadow_ok = !g_flip; }
+    if (g_shadow) { memcpy(g_shadow, g_back, ST_BACK_BYTES); g_shadow_ok = !g_flip; shadow_luts(); }
     Vsync();
 }
 
@@ -792,32 +826,30 @@ static void present_diff_hole(int y0, int y1, int h0, int h1)
     if (y1 > y0) g_hole_stale = 1;
     else if (g_hole_stale && g_shadow_ok && !g_flip) {      /* a whole-screen diff after the planar map: the screen there is */
         g_hole_stale = 0;                                    /* the planar map, not what the copy says, so show it all */
-        int a = (g_pm_ox + g_pm_x0) & ~15, b = (g_pm_ox + g_pm_x1 + 15) & ~15;   /* (whole groups; its edges begin within one) */
-        rdr_present_rect(a, g_pm_ox + g_pm_y0, b - a, g_pm_y1 - g_pm_y0);
+        int a = (g_pm_ox + g_pm_x0) >> 4, b = (g_pm_ox + g_pm_x1 + 15) >> 4;   /* (whole groups; its edges begin within one) */
+        for (int y = g_pm_ox + g_pm_y0; y < g_pm_ox + g_pm_y1; y++) shadow_spoil(y, a, b);
     }
+    if (g_lut_moved && g_shadow_ok && g_shadow && !g_flip) { shadow_rows(); shadow_luts(); }
     if (!g_shadow || !g_shadow_ok || g_flip) {
         if (y1 > y0) {
             rdr_present_rect(0, 0, STW, y0); rdr_present_rect(0, y1, STW, STH - y1);
             rdr_present_rect(0, y0, h0*16, y1 - y0); rdr_present_rect(h1*16, y0, STW - h1*16, y1 - y0);
         } else rdr_present_rect(0, 0, STW, STH);
-        if (g_shadow && !g_flip) { memcpy(g_shadow, g_back, ST_BACK_BYTES); g_shadow_ok = 1; } return; }
-    for (int y = 0; y < STH; y++) {
+        if (g_shadow && !g_flip) { memcpy(g_shadow, g_back, ST_BACK_BYTES); g_shadow_ok = 1; shadow_luts(); } return; }
+    const uint8_t *a = g_back; uint8_t *b = g_shadow;
+    for (int y = 0; y < STH; y++, a += STW, b += STW) {
         int skip = y >= y0 && y < y1;
-        const uint32_t *a = (const uint32_t *)(g_back + (int32_t)y * STW);
-        uint32_t       *b = (uint32_t *)(g_shadow + (int32_t)y * STW);
-        int g = 0;
-        while (g < ST_GROUPS) {
-            const uint32_t *pa = a + g*4; const uint32_t *pb = b + g*4;
-            if (skip && g == h0) { g = h1; continue; }
-            if (pa[0] == pb[0] && pa[1] == pb[1] && pa[2] == pb[2] && pa[3] == pb[3]) { g++; continue; }
-            int g1 = g + 1;                                       /* the run of changed groups */
-            while (g1 < ST_GROUPS && !(skip && g1 == h0)) { const uint32_t *qa = a + g1*4, *qb = b + g1*4;
-                if (qa[0] == qb[0] && qa[1] == qb[1] && qa[2] == qb[2] && qa[3] == qb[3]) break; g1++; }
-            pcur_guard(g*16, y, g1*16, y + 1);
-            c2p_seg(y, (const uint8_t *)(a + g*4), g_row_lut[y], (uint16_t *)(g_screen + (int32_t)y * ST_ROWBYTES) + g*4, g, g1 - g);
-            memcpy(b + g*4, a + g*4, (size_t)(g1 - g) * 16);
-            g = g1;
-        }
+        for (int part = 0; part <= skip; part++) {              /* the row, or its two sides of the hole */
+            int g = part ? h1 : 0, end = skip && !part ? h0 : ST_GROUPS;
+            while (g < end && (g += (int)diff_same_asm(a + g*16, b + g*16, end - g)) < end) {
+                int g1 = g + 1;                                   /* the run of changed groups */
+                while (g1 < end) { const uint32_t *qa = (const uint32_t *)(a + g1*16), *qb = (const uint32_t *)(b + g1*16);
+                    if (qa[0] == qb[0] && qa[1] == qb[1] && qa[2] == qb[2] && qa[3] == qb[3]) break; g1++; }
+                pcur_guard(g*16, y, g1*16, y + 1);
+                c2p_seg(y, a + g*16, g_row_lut[y], (uint16_t *)(g_screen + (int32_t)y * ST_ROWBYTES) + g*4, g, g1 - g);
+                memcpy(b + g*16, a + g*16, (size_t)(g1 - g) * 16);
+                g = g1 + 1;                                       /* (group g1 is the end or was found equal) */
+            } }
     }
 }
 static void rdr_present_diff_i(void) { present_diff_hole(0, 0, 0, 0); }

@@ -64,4 +64,53 @@ static inline void pl_map_row(const uint8_t *row, int w, const uint8_t *rgb6, in
         out[x] = slot[v];
     }
 }
+
+/* The whole face at once, the same slots as pl_row_colours + pl_map_row row by row (`make portlinestest`), for the 68000: a
+ * colour's nearest fixed slot is the same on every row, so it is found once, and a row compares only its own four with it (the
+ * fixed ones win a tie, as the lower slots do there). out[] gets code[slot]; a pixel whose colour is flagged in same[] gets
+ * `keep`, colour 255 stays 255. The row's words are turned into colours through a table (a division a component otherwise). */
+#if defined(__m68k__)
+#define PL_FAST __attribute__((noinline, optimize("O2")))     /* (gamedemo.c is built -Os for the 68000) */
+#else
+#define PL_FAST __attribute__((unused))
+#endif
+typedef struct { int32_t err[256]; uint8_t best[256], seen[256], row[256], rcode[256]; } pl_work_t;
+static PL_FAST void pl_map_face(const uint8_t *src, int w, int rows, const uint8_t *rgb6, const uint8_t *lvl, int maxlvl,
+                               const uint8_t *words, unsigned avail, const uint8_t code[16], const uint8_t *same, uint8_t keep,
+                               uint8_t *out, pl_work_t *k)
+{
+    int16_t c[16][3], val[16];
+    { static const uint8_t none[8] = {0}; pl_row_colours(lvl, maxlvl, none, c); }
+    for (int L = 0; L < 16; L++) val[L] = (int16_t)(((int)(maxlvl == 7 ? L >> 1 : L)*63*16 + maxlvl/2) / maxlvl);
+    for (int i = 0; i < 256; i++) k->seen[i] = k->row[i] = 0;
+    for (int y = 0; y < rows; y++) {
+        int16_t *q = c[PL_FIXED]; uint8_t mark = (uint8_t)(y + 1);
+        for (int j = 0; j < 4; j++, words += 2) {
+            *q++ = val[words[0] & 15]; *q++ = val[words[1] >> 4]; *q++ = val[words[1] & 15]; }
+        for (int x = 0; x < w; x++) {
+            unsigned v = *src++;
+            if (k->row[v] != mark) {
+                k->row[v] = mark;
+                if (v == 255) k->rcode[v] = 255;
+                else if (same && same[v]) k->rcode[v] = keep;
+                else {
+                    const uint8_t *p = rgb6 + v + v + v; int r = p[0] << 4, g = p[1] << 4, b = p[2] << 4;
+                    if (!k->seen[v]) {
+                        int32_t be = 0x7fffffff; int best = 0;
+                        for (int i = 0; i < PL_FIXED; i++) if (avail & (1u << i)) {
+                            int32_t e = pl_d2(c[i][0]-r, c[i][1]-g, c[i][2]-b);
+                            if (e < be) { be = e; best = i; } }
+                        k->seen[v] = 1; k->err[v] = be; k->best[v] = (uint8_t)best; }
+                    int32_t be = k->err[v]; int best = k->best[v]; const int16_t *l = c[PL_FIXED];
+                    for (int j = 0; j < 4; j++, l += 3) {
+                        int16_t d = (int16_t)(l[1]-g); int32_t t, e = muls16(d, d) << 2;   /* green alone is often too far already */
+                        if (e >= be) continue;
+                        d = (int16_t)(l[0]-r); t = muls16(d, d); e += t + t + t;
+                        d = (int16_t)(l[2]-b); t = muls16(d, d); e += t + t;
+                        if (e < be) { be = e; best = PL_FIXED + j; } }
+                    k->rcode[v] = code[best]; } }
+            *out++ = k->rcode[v];
+        }
+    }
+}
 #endif

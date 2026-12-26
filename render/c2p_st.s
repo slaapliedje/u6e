@@ -111,6 +111,25 @@ _c2p4_comb_asm:
 8:	movem.l	(%sp)+,%d2-%d4/%a2-%a4
 	rts
 
+| long diff_same_asm(const uint8_t *a, const uint8_t *b, long n): how many of the first n 16-byte groups are equal (n = all).
+| Even addresses. 122 cycles a group; every full present compares the whole screen (4000 groups), and the C took twice that.
+	.globl	_diff_same_asm
+_diff_same_asm:
+	move.l	4(%sp),%a0
+	move.l	8(%sp),%a1
+	move.l	12(%sp),%d1
+	subq.l	#1,%d1
+	bmi.s	9f
+0:	.rept	4
+	cmpm.l	(%a0)+,(%a1)+
+	bne.s	9f
+	.endr
+	dbra	%d1,0b
+9:	move.l	12(%sp),%d0
+	subq.l	#1,%d0
+	sub.w	%d1,%d0			| n - 1 - (the last group begun, or -1)
+	rts
+
 c2p4_slow:
 	movem.l	%d2-%d4/%a2-%a4,-(%sp)	| save callee-saved (6 regs = 24 bytes)
 	move.l	28(%sp),%a0		| a0 = src

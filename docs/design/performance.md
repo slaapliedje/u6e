@@ -1046,3 +1046,38 @@ from the disk each time, and all three go pixel by pixel. Measured in Hatari (Me
 - `talk_panel_key` names the panel that is up (speaker, backdrop, name). While it stays the same the panel (rows 0-119) stands, and only the
   text window is drawn. Same picture to the pixel as before, in both games.
 - The bots never showed it: they wait for the game after each key. `make check-st-frames` looks at Ultima VI only.
+
+## 2026-12-25: opening a talk in Ultima VI on an 8 MHz 68000
+
+Hatari's CPU profiler from the key to the next pass of the main loop (8 MHz ST, 4 MB, the player's program, Dupre in the throne room).
+Times in ms, the whole of what the key costs:
+
+| key | before | now |
+|---|--:|--:|
+| Return on somebody: the talk opens | 5,840 | 1,830 |
+| Space: the next page | 1,460 | 440 |
+| Return: an answer | 1,070 | 440 |
+| T: the crosshair comes up | 660 | 555 |
+| Tab, L and a target, steps | | about 0.1 s less each |
+
+A 7 MHz Amiga (A500, 16 colours) opens the talk in 2.1 s instead of 4.6, a 68020 with the original chipset in 0.7 instead of 1.2.
+No picture changed: 72 screens of Ultima VI (ST and Mega STe: talk, closing, inventory, status page, look, steps, fight, saving), 40 of Savage Empire
+and 63 of Martian Dreams are the same 32,000 bytes as v0.9.11's, but for the cell of the blinking cursor.
+
+What it was, in order of size:
+1. **The face's line colours, 2.1 s.** Every row compared each of its colours with all 16 slots, and worked out the 12 fixed ones' levels again (36
+   divisions a row). A colour's nearest fixed slot is the same on every row: `pl_map_face` (portlines.h) finds it once, and a row compares only its
+   own four. `make portlinestest` holds it against the definition (`pl_row_colours` + `pl_map_row`).
+2. **The map, composed twice, 1.5 s.** Return drew it without the crosshair, and then again in the talk's colours: with 16 colours it is drawn once
+   now. A talk's map is chunky (its rows go through two LUTs), and was filled undimmed and then dimmed cell by cell: `build_dimmed` takes the
+   tiles dimmed beforehand, as the planar layer does.
+3. **The present, 0.75 s.** All 200 rows were converted anew. Below the face the game's own colours stay up, so those rows are only compared:
+   `shadow_rows` spoils the copy just where a row's LUT is another one than it was converted through. `planar_mark_dirty` used to throw the whole copy
+   away. The folded table (`c2p4_comb_asm`) now serves whichever LUT has a long job, not only the single one.
+4. **The panel.** `tile_over`, the masked 16 x 16 copy, is in assembler (a long at a time). The ST's cache of unpacked tiles has 48 places, not 16: the
+   border, the bar and the roster pushed each other out, some 60 times a key. The screen compare is in assembler (`diff_same_asm`), 65 ms for a
+   screen that did not change. PAPER.BMP's colour is counted at boot, not in the first talk (0.2 s).
+5. **Closing.** The tiles converted for the planar map are kept when the game's LUT comes back as it was (`planar_lut_check`): 0.5 s.
+
+What is left of the 1.8 s: converting the rows that did change (0.35), the face (0.25), the script and face from the disk and unpacked (0.2), the map (0.2).
+A key that closes a talk also passes the turn; in the opening fight that turn alone takes 3 to 5 s.

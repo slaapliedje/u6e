@@ -15,8 +15,11 @@ uint32_t g_pcache_calls, g_pcache_miss;   /* planar-cache instrumentation */
 #endif
 static const uint8_t *(*g_psrc)(int32_t key);       /* supplies a NULL chunky on a miss (rdr_planar_set_src) */
 void rdr_planar_set_src(const uint8_t *(*fn)(int32_t key)){ g_psrc = fn; }
+static int g_plut_look;                              /* (below) the LUTs were written: is the cache's still the map's? */
+static void planar_lut_check(void);
 static const planar_tile_t *rdr_planar_get(int32_t key, const uint8_t *chunky, const uint8_t *lut)
 {
+    if (g_plut_look) planar_lut_check();
     if (!g_pcache_ready){ for (int i=0;i<PLANAR_SLOTS;i++) g_pkey[i]=-1; g_pcache_ready=1; }
     int slot = (int)(((uint32_t)key * 2654435761u) >> 23) & (PLANAR_SLOTS-1);
 #ifdef BENCH
@@ -33,12 +36,16 @@ static const planar_tile_t *rdr_planar_get(int32_t key, const uint8_t *chunky, c
 
 /* LUT change (new scene palette) invalidates the post-LUT planar caches. The dynamic (tile,level)
  * cache is cleared here; the STATIC layer's staleness is signalled to gamedemo via rdr_planar_take_dirty
- * (it drives the rebuild through g_pd_valid). Colour CYCLING (rdr_lowcolor_cycle) rotates only the
+ * (it drives the rebuild through g_pd_valid). Whether the map's LUT is another one is asked at the first use after
+ * the LUTs were written: a conversation puts its portrait's up and then the game's back, and between the two nothing planar
+ * is drawn, so the tiles converted before it still serve (converting them anew cost an 8 MHz ST half a second). Colour CYCLING (rdr_lowcolor_cycle) rotates only the
  * hardware registers, not g_lut, so the index-based planar bits stay valid — no invalidation there. */
 static int g_planar_dirty = 0;
 static int g_fray_gen = 1;                           /* bumped with every new LUT: the pre-shifted fray tiles go stale */
-static void planar_mark_dirty(void){ g_pcache_ready = 0; g_planar_dirty = 1; g_shadow_ok = 0; g_fray_gen++; }   /* a new LUT: the same chunky gives other planes */
-int  rdr_planar_take_dirty(void){ int d = g_planar_dirty; g_planar_dirty = 0; return d; }
+static uint8_t g_plut[256];                          /* the LUT the cached tiles were converted through */
+static void planar_forget(void){ g_pcache_ready = 0; g_planar_dirty = 1; g_fray_gen++; }    /* a new LUT: the same chunky gives other planes */
+static void planar_mark_dirty(void){ g_plut_look = 1; }      /* (the caller sees to its diff present's copy) */
+int  rdr_planar_take_dirty(void){ if (g_plut_look) planar_lut_check(); int d = g_planar_dirty; g_planar_dirty = 0; return d; }
 
 /* The map content is presented at screen rows PMAP_TOP..PMAP_TOP+159 (== gamedemo MAP_INSET). Native
  * planar builds tiles with THAT region's 256->16 LUT (g_row_lut[PMAP_TOP]) so it matches the chunky
@@ -51,11 +58,15 @@ int  rdr_planar_take_dirty(void){ int d = g_planar_dirty; g_planar_dirty = 0; re
 static int g_pm_ox = 8, g_pm_x0 = 0, g_pm_x1 = 160, g_pm_y0 = 0, g_pm_y1 = 160;
 #define PMAP_TOP (g_pm_ox + g_pm_y0)
 #define PLANAR_LUT (g_row_lut[PMAP_TOP])
+static void planar_lut_check(void)
+{   g_plut_look = 0;
+    if (g_pcache_ready && !memcmp(g_plut, PLANAR_LUT, 256)) return;
+    memcpy(g_plut, PLANAR_LUT, 256); planar_forget(); }
 void rdr_planar_geom(int ox, int x0, int x1, int y0, int y1)
 {   if (ox != 0) ox = 8;                                   /* the two the present has: +8 shifted, or aligned */
     if (ox == g_pm_ox && x0 == g_pm_x0 && x1 == g_pm_x1 && y0 == g_pm_y0 && y1 == g_pm_y1) return;
     g_pm_ox = ox; g_pm_x0 = x0; g_pm_x1 = x1; g_pm_y0 = y0; g_pm_y1 = y1;
-    planar_mark_dirty(); }                                  /* the tiles take the LUT of the map's first row */
+    planar_mark_dirty(); planar_forget(); g_shadow_ok = 0; }     /* the tiles take the LUT of the map's first row */
 int  rdr_native_planar_ok(void){
 #ifdef PLANAR_EXTRA_OK
     if (!(PLANAR_EXTRA_OK)) return 0;                      /* the includer's own condition (rdr_ecs.c: 16 colours) */

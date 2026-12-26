@@ -512,6 +512,12 @@ xfertest: $(BUILD)/xfertest
 	$(BUILD)/xfertest
 
 # combat math unit test (docs/rules/combat.md)
+# the conversation face's fast colour matching against its definition (render/portlines.h)
+portlinestest: tools/portlinestest.c render/portlines.h dataformats/mul16.h
+	@mkdir -p $(BUILD)
+	$(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -o $(BUILD)/portlinestest tools/portlinestest.c && $(BUILD)/portlinestest
+.PHONY: portlinestest
+
 $(BUILD)/combattest: tools/combattest.c engine/combat.c engine/equip.c engine/monsters.c engine/rng.c
 	@mkdir -p $(BUILD)
 	$(HOSTCC) $(HOSTCFLAGS) -Iengine -o $@ $^

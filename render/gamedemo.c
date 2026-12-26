@@ -106,16 +106,17 @@ static uint8_t  *g_tpk_n;               /* per tile: its colour count, 0 = raw (
 static uint8_t  *g_tpk;                 /* the records */
 static uint16_t *g_tpk_off;             /* per tile: its record, in 16-byte units */
 static int32_t   g_tpk_nt;              /* tiles */
-static uint8_t   g_tdec[16][256];       /* the last 16 tiles decoded */
-static int16_t   g_tdec_t[16]={-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}; static int g_tdec_next;
+#define TDEC_N 48                       /* the border, the date line, the command bar, the figure and the roster together: 16 were too few, each key decoded some 60 again */
+static uint8_t   g_tdec[TDEC_N][256] __attribute__((aligned(2)));   /* the last tiles decoded */
+static int16_t   g_tdec_t[TDEC_N]; static int g_tdec_next;          /* the tile in each slot + 1 (0 = none) */
 static uint8_t   g_tdec_at[2048];       /* per tile: the slot it was last decoded into (checked against g_tdec_t) */
-/* tile t's 256 pixels (256-colour indices; 255 = transparent), valid until 16 more tiles are decoded */
+/* tile t's 256 pixels (256-colour indices; 255 = transparent), valid until TDEC_N more tiles are decoded */
 static const uint8_t *tile_px(int t)
 {   if(!g_tpk) return g_tileset+(int32_t)t*256;
     const uint8_t *r=g_tpk+((int32_t)g_tpk_off[t]<<4);
     if(!g_tpk_n[t]) return r;                                        /* raw: as it lies */
-    int sl=g_tdec_at[t&2047]&15; if(g_tdec_t[sl]==t) return g_tdec[sl];   /* (the frayed border asks ~200 times a frame) */
-    sl=g_tdec_next; g_tdec_next=(sl+1)&15; g_tdec_t[sl]=(int16_t)t; g_tdec_at[t&2047]=(uint8_t)sl;
+    int sl=g_tdec_at[t&2047]; if(g_tdec_t[sl]==t+1) return g_tdec[sl];   /* (the frayed border asks ~200 times a frame) */
+    sl=g_tdec_next; g_tdec_next=sl+1<TDEC_N?sl+1:0; g_tdec_t[sl]=(int16_t)(t+1); g_tdec_at[t&2047]=(uint8_t)sl;
     uint8_t *d=g_tdec[sl]; const uint8_t *q=r+16;
     for(int i=0;i<128;i++){ uint8_t b=q[i]; d[0]=r[b>>4]; d[1]=r[b&15]; d+=2; }
     return g_tdec[sl]; }
@@ -625,7 +626,7 @@ static uint16_t       g_lsbkt_idx[MAXWOBJ];
  * lead 2-cell band is recomposed; actors, foreground objects, roofs and lighting are redrawn
  * full per frame (so no actor-erase or shifted-light artifacts). See docs/design/performance.md. */
 #define TMP_T (VT*16)
-static uint8_t        g_tmp_map[TMP_T*TMP_T];
+static uint8_t        g_tmp_map[TMP_T*TMP_T] __attribute__((aligned(2)));
 static int            g_tmp_valid=0, g_tmp_px=-30000, g_tmp_py=-30000;
 static int            g_avatar_hide;   /* vehicles: 1 = draw no avatar sprite (the boat IS the visual) */
 static uint16_t       g_avatar_ovr;    /* vehicles: nonzero = draw this tile at centre (horse-with-rider) */
@@ -640,7 +641,7 @@ static int            g_idle_allow=0;  /* set by the caller ONLY for an animatio
  * reused from the shifted buffer. So the free block-copy present of PREDIM is kept, but the 598 ms
  * full re-dim collapses to edge+globe work. g_dm_light caches last frame's per-cell light (0..255,
  * vis already folded in as 0) to detect the changed cells. See docs/rules/lighting.md Stage F. */
-static uint8_t        g_dimmed_map[TMP_T*TMP_T];
+static uint8_t        g_dimmed_map[TMP_T*TMP_T] __attribute__((aligned(2)));
 static uint8_t        g_dm_light[VT*VT];
 static int            g_dm_valid=0;
 /* cell-granular clip rect for draw_cell (default = whole view); recompose_band narrows it so a
@@ -4639,6 +4640,45 @@ static void draw_cell_outline(uint8_t*tmp,int T,int cvx,int cvy,int tile)
         for(int r=0;r<16;r++){ uint8_t*d=tmp+(cvy*16+r)*T+cvx*16; const uint8_t*o=ol+r*16;
             for(int c=0;c<16;c++) if(o[c]!=TILE_TRANSPARENT) d[c]=o[c]; }
 }
+/* A 16 x 16 tile with holes (255) into rows of T bytes: four pixels at a time, one by one only where a long holds both. On the
+ * 68000 in assembler (every key redraws some forty of them: the C, built -Os, took 1.3 ms a tile at 8 MHz, this half). */
+static __attribute__((noinline)) void tile_over(uint8_t*d,int T,const uint8_t*s)
+{
+    if(((uintptr_t)d|(uintptr_t)s|(unsigned)T)&1){ for(int r=0;r<16;r++,d+=T,s+=16) for(int c=0;c<16;c++) if(s[c]!=TILE_TRANSPARENT) d[c]=s[c]; return; }
+#if defined(__m68k__)
+    int32_t skip=T-16, rows=15, v, t; const int32_t none=-1; const uint32_t fe=0xfefefefeUL, hi=0x80808080UL;   /* ((~v)-0x01010101 is 0xfefefefe - v) */
+    __asm__ volatile(
+    "0:\n"
+    "\t.rept 4\n"
+    "\tmove.l (%[s])+,%[v]\n"
+    "\tcmp.l %[none],%[v]\n"
+    "\tbeq.s 3f\n"                                 /* four holes */
+    "\tmove.l %[fe],%[t]\n"
+    "\tsub.l %[v],%[t]\n"
+    "\tand.l %[v],%[t]\n"
+    "\tand.l %[hi],%[t]\n"
+    "\tbne.s 2f\n"
+    "\tmove.l %[v],(%[d])+\n"                      /* no byte of it is 255 */
+    "\tbra.s 4f\n"
+    "2:\tcmp.b %[none],%[v]\n\tbeq.s 5f\n\tmove.b %[v],3(%[d])\n5:\tlsr.w #8,%[v]\n"
+    "\tcmp.b %[none],%[v]\n\tbeq.s 5f\n\tmove.b %[v],2(%[d])\n5:\tswap %[v]\n"
+    "\tcmp.b %[none],%[v]\n\tbeq.s 5f\n\tmove.b %[v],1(%[d])\n5:\tlsr.w #8,%[v]\n"
+    "\tcmp.b %[none],%[v]\n\tbeq.s 3f\n\tmove.b %[v],(%[d])\n"
+    "3:\taddq.l #4,%[d]\n"
+    "4:\n"
+    "\t.endr\n"
+    "\tadd.l %[skip],%[d]\n"
+    "\tdbra %[rows],0b\n"
+    : [s]"+a"(s), [d]"+a"(d), [rows]"+d"(rows), [v]"=&d"(v), [t]"=&d"(t)
+    : [none]"d"(none), [fe]"d"(fe), [hi]"d"(hi), [skip]"ad"(skip) : "cc","memory");
+#else
+    for(int r=0;r<16;r++,d+=T-16) for(int c=0;c<4;c++,d+=4,s+=4){
+        uint32_t v=*(const uint32_t*)s; if(v==0xffffffffUL) continue;
+        if(!((~v-0x01010101UL)&v&0x80808080UL)){ *(uint32_t*)d=v; continue; }
+        for(int k=0;k<4;k++) if(s[k]!=TILE_TRANSPARENT) d[k]=s[k]; }
+#endif
+}
+_Static_assert(TILE_TRANSPARENT==255,"tile_over's test");
 static void draw_cell(uint8_t*tmp,int T,int cvx,int cvy,int tile,int pass)
 {
     if(cvx<0||cvy<0||cvx>=VT||cvy>=VT||tile<0||tile>=2048) return;
@@ -4675,8 +4715,7 @@ static void draw_cell(uint8_t*tmp,int T,int cvx,int cvy,int tile,int pass)
     }
     if((!g_predim || g_chunky_dyn) && !g_planar_static){   /* planar-static / planar-only skip the chunky copy */
         if(!src) src=tile_px(tile);                         /* (undimmed; read only when it is drawn) */
-        for(int r=0;r<16;r++){uint8_t*d=tmp+(cvy*16+r)*T+cvx*16;const uint8_t*s=src+r*16;
-            for(int c=0;c<16;c++) if(s[c]!=TILE_TRANSPARENT) d[c]=s[c];} }
+        tile_over(tmp+(int32_t)(cvy*16)*T+cvx*16,T,src); }
 }
 
 /* draw an object/actor at view cell (vx,vy): `tile` is what the anchor cell shows (anim-resolved),
@@ -4731,7 +4770,7 @@ static const uint8_t g_bayer4[4][4] = {   /* ordered-dither thresholds 0..15 (re
  * screen — a standing/steady view costs ~0 dimming after the first frame. This is the chunky proxy
  * for the future planar path (the same variant selection, but the Blitter blits planar variants). */
 #define DIMSLOTS 512               /* 128 KB cache; multiplicative hash spreads (tile,level) evenly */
-static uint8_t  g_dimcache[DIMSLOTS][256];
+static uint8_t  g_dimcache[DIMSLOTS][256] __attribute__((aligned(2)));
 static int32_t  g_dimkey[DIMSLOTS];       /* (tile<<4)|level per slot; -1 = empty */
 static int      g_dim_ready = 0;
 static uint8_t *intro_scratch(int32_t off){ g_dim_ready=0; return &g_dimcache[0][0]+off; }
@@ -5351,6 +5390,22 @@ static uint32_t g_pd_sig; static int g_pd_sig_ok;
 int g_still_hits, g_still_tries;
 #endif
 #endif
+static int g_tmp_stale;                         /* 1 = g_tmp_map was passed over by build_dimmed: nothing may be shifted or dimmed out of it whole */
+#ifdef HAVE_RDR_PLANAR
+/* The whole dimmed layer at once from tiles dimmed beforehand, as the planar static has it (dim_tile_base + dim_tile, the same
+ * pixels as dimming the finished layer: rdr_planar_dim_selftest), for the ST's talks: their map is chunky, composed anew when the
+ * talk opens, and never walked over. An 8 MHz ST took 0.6 s to fill and dim it cell by cell. */
+static void build_dimmed(const world_t*w,const uint8_t*light,int dither){
+    int32_t left=VPX(w)-VT/2, top=VPY(w)-VT/2;
+    for(int vy=0,cc=0;vy<VT;vy++) for(int vx=0;vx<VT;vx++,cc++){
+        const uint32_t *s=(const uint32_t*)dim_tile_base(anim_tile(world_tile(w,left+vx,top+vy)),light[cc],dither);
+        uint32_t *d=(uint32_t*)(g_dimmed_map+(int32_t)(vy*16)*TMP_T+vx*16);
+        for(int r=0;r<16;r++,d+=TMP_T/4-4){ *d++=*s++; *d++=*s++; *d++=*s++; *d++=*s++; }
+        g_dm_light[cc]=light[cc]; }
+    g_predim=1; g_dim_dither=dither; draw_view_objects(g_dimmed_map,TMP_T,left,top,0); g_predim=0;   /* (g_predim_light, _vis: set by compose_map_i) */
+    g_tmp_stale=1;
+}
+#endif
 static void predim_compose_static(const world_t*w,const uint8_t*light,int dither){
     KP(11);
     int dx=(int)w->px-g_tmp_px, dy=(int)w->py-g_tmp_py;         /* wrap to shortest signed delta */
@@ -5442,7 +5497,7 @@ static void predim_compose_static(const world_t*w,const uint8_t*light,int dither
 #endif
     {
         if(!can_idle) g_pd_anim_valid=0;                       /* view changed -> the cached anim-cell set is stale */
-        if(can_scroll && g_dm_valid){
+        if(can_scroll && g_dm_valid && !g_tmp_stale){
             SUB_T(); scroll_static(w,dx,dy); mark_view_anim(w); SUB_ADD(g_ph0_scroll);
             SUB_T();
             shift_buf(g_dimmed_map,TMP_T,16*dx,16*dy);          /* dimmed cache: shift in lockstep */
@@ -5477,8 +5532,11 @@ static void predim_compose_static(const world_t*w,const uint8_t*light,int dither
             for(int vy=0;vy<VT;vy++)for(int vx=0;vx<VT;vx++){ int cc=vy*VT+vx;
                 if(g_pd_dirty[cc]){ dim_cell_into(vx,vy,light[cc],dither); g_dm_light[cc]=light[cc]; } }
             SUB_ADD(g_ph0_shift);
+#ifdef HAVE_RDR_PLANAR
+        } else if(g_talking && !g_native_planar){ build_dimmed(w,light,dither); g_pd_anim_valid=0;
+#endif
         } else {                                               /* full rebuild */
-            build_static(w);
+            build_static(w); g_tmp_stale=0;
             for(int vy=0;vy<VT;vy++)for(int vx=0;vx<VT;vx++){ int cc=vy*VT+vx;
                 dim_cell_into(vx,vy,light[cc],dither); g_dm_light[cc]=light[cc]; }
             g_pd_anim_valid=0;                                  /* fresh view -> recompute the anim-cell set next idle */
@@ -5626,7 +5684,7 @@ static void compose_map(const world_t*w);         /* (compose_map_i, and the dat
 static void compose_map_i(const world_t*w)
 {
     KP(1);
-    static uint8_t tmp[TMP_T*TMP_T];               /* 176x176 working buffer (static layer + dynamic) */
+    static uint8_t tmp[TMP_T*TMP_T] __attribute__((aligned(2)));               /* 176x176 working buffer (static layer + dynamic) */
     const int T=TMP_T;
 #ifdef BENCH
     uint32_t subt;                                 /* for the SUB_T/SUB_ADD ph0-copy timer */
@@ -6024,9 +6082,8 @@ static void blit_tile(int sx,int sy,int tile,int transp)
     const uint8_t*src=tile_px(tile);
     if(sx>=0 && sx+16<=LW && sy>=0 && sy+16<=LH){      /* wholly on screen: row pointers */
         uint8_t*d=ROW(sy)+sx;
-        for(int y=0;y<16;y++,d+=g_W,src+=16){
-            if(!transp){ memcpy(d,src,16); continue; }
-            for(int x=0;x<16;x++){ uint8_t v=src[x]; if(v!=TILE_TRANSPARENT) d[x]=v; } }
+        if(transp) tile_over(d,g_W,src);
+        else for(int y=0;y<16;y++,d+=g_W,src+=16) memcpy(d,src,16);
         return; }
     for(int y=0;y<16;y++)for(int x=0;x<16;x++){
         uint8_t v=src[y*16+x];
@@ -6304,6 +6361,14 @@ static void pl_pointer(int on)
         g_curpix[i] = (uint8_t)((g_basepal[v*3]+g_basepal[v*3+1]+g_basepal[v*3+2] >= 96) ? lite : dark); }
     g_pl_curswap=1;
 }
+static void pl_paper_find(void)                   /* the most common colour of PAPER.BMP's panel; at boot (0.2 s on an 8 MHz ST) */
+{
+    if(g_pl_paper>=0 || !g_paper) return;
+    static uint16_t h[256]; int paper=0; memset(h,0,sizeof h);
+    for(int y=MAPY;y<196;y++){ const uint8_t*r=g_paper+(int32_t)y*LW+PANX; for(int n=LW-PANX;n>0;n--) h[*r++]++; }
+    for(int c=1;c<256;c++) if(h[c]>h[paper]) paper=c;
+    g_pl_paper=paper;
+}
 static int pl_enter(int pidx)
 {
     g_pl_ok=0; g_pl_x=-1;
@@ -6320,10 +6385,7 @@ static int pl_enter(int pidx)
     uint8_t *pal = g_is_ste ? g_pl_rec+48 : g_pl_rec;
     {   /* the game's colours come back below the face: the parchment's slot takes the game's parchment, so
          * the panel shows no step there (the most common colour of PAPER.BMP's panel) */
-        int paper=g_pl_paper;
-        if(paper<0 && g_paper){ static uint16_t h[256]; memset(h,0,sizeof h);
-            for(int y=MAPY;y<196;y++){ const uint8_t*r=g_paper+(int32_t)y*LW; for(int x=PANX;x<LW;x++) h[r[x]]++; }
-            paper=0; for(int c=1;c<256;c++) if(h[c]>h[paper]) paper=c; g_pl_paper=paper; }
+        pl_paper_find(); int paper=g_pl_paper;
         const uint8_t *gp=g_lcx_nb>=2 ? LCPAL(g_lcx_pal, g_lcx_pal4) : LCPAL(g_lc_pal, g_lc_pal4), *gl=g_lcx_nb>=2 ? g_lcx_lut : g_lc_lut;
         int s=paper>=0 ? g_pl_rec[96+paper] : PL_FIXED;
         if(gp && gl && s<PL_FIXED) for(int k=0;k<3;k++) pal[s*3+k]=gp[gl[paper]*3+k];
@@ -6346,15 +6408,21 @@ static void pl_leave(void)
 #endif
     pl_pointer(0); g_pl_ok=0; g_pl_x=-1;
 }
+static uint32_t pl_sum(const uint8_t *src)       /* has the face's buffer another face in it? */
+{
+    uint32_t sum=0; for(int i=PL_W*PL_ROWS/4;i>0;i--,src+=4) sum=(sum<<1 | sum>>31) + (((uint32_t)src[0]<<24)|((uint32_t)src[1]<<16)|((uint32_t)src[2]<<8)|src[3]);
+    return sum;
+}
 static void pl_draw(const uint8_t *src, int lx, int ly)
 {
-    uint32_t sum=0; for(int i=0;i<PL_W*PL_ROWS;i++) sum=(sum<<1 | sum>>31) + src[i];
+    uint32_t sum=pl_sum(src);
     if(lx!=g_pl_x || ly!=g_pl_y || sum!=g_pl_sum){
         const uint8_t *lut=g_pl_rec+96, *pal=g_is_ste ? g_pl_rec+48 : g_pl_rec; int maxlvl=g_is_ste?15:7;
         /* four source colours not used in the portrait's columns around it (frame, parchment) */
         int g0=lx/16, g1=(lx+PL_W-1)/16+1; uint8_t used[256], code[4]; memset(used,0,sizeof used);
         for(int y=0;y<PL_ROWS;y++){ const uint8_t *r=ROW(ly+y);
-            for(int x=g0*16;x<g1*16;x++) if(x<lx || x>=lx+PL_W) used[r[x]]=1; }
+            for(int x=g0*16;x<lx;x++) used[r[x]]=1;
+            for(int x=lx+PL_W;x<g1*16;x++) used[r[x]]=1; }
         int nc=0; for(int c=254;c>=0 && nc<4;c--) if(!used[c]) code[nc++]=(uint8_t)c;
         if(nc<4){ pl_leave(); return; }
         uint8_t lutp[256]; memcpy(lutp,lut,256); for(int k=0;k<4;k++) lutp[code[k]]=(uint8_t)(PL_FIXED+k);
@@ -6362,12 +6430,14 @@ static void pl_draw(const uint8_t *src, int lx, int ly)
         for(int c=0;c<255;c++){ int sl=lut[c]; if(sl<PL_FIXED && !(avail&(1u<<sl)) && c!=code[0]&&c!=code[1]&&c!=code[2]&&c!=code[3]){ inv[sl]=(uint8_t)c; avail|=1u<<sl; } }
         static uint8_t lv[PL_ROWS*4*3];
         const uint8_t *pp = (g_pl_paper>=0 && g_basepal) ? g_basepal+g_pl_paper*3 : 0;
+        {   /* (the parchment stays the panel's colour: the game's comes back below) */
+            static pl_work_t work; uint8_t to[16], paper[256];
+            for(int k=0;k<PL_FIXED;k++) to[k]=(avail>>k&1)?inv[k]:0;
+            for(int k=0;k<4;k++) to[PL_FIXED+k]=code[k];
+            if(pp) for(int c=0;c<256;c++){ const uint8_t *q=g_basepal+c*3; paper[c]=q[0]==pp[0]&&q[1]==pp[1]&&q[2]==pp[2]; }
+            pl_map_face(src,PL_W,PL_ROWS,g_basepal,pal,maxlvl,g_pl_rec+96+256,avail,to,pp?paper:0,(uint8_t)g_pl_paper,g_pl_img,&work); }
         for(int y=0;y<PL_ROWS;y++){
-            const uint8_t *wd=g_pl_rec+96+256+y*8; int16_t cc[16][3]; uint8_t sl[PL_W];
-            pl_row_colours(pal,maxlvl,wd,cc);
-            pl_map_row(src+y*PL_W,PL_W,g_basepal,cc,avail,sl);
-            for(int x=0;x<PL_W;x++){ int v=sl[x]; g_pl_img[y*PL_W+x] = v==255 ? 255 : v<PL_FIXED ? inv[v] : code[v-PL_FIXED];
-                if(pp && v!=255 && !memcmp(g_basepal+src[y*PL_W+x]*3,pp,3)) g_pl_img[y*PL_W+x]=(uint8_t)g_pl_paper; }   /* the parchment stays the panel's colour (the game's comes back below) */
+            const uint8_t *wd=g_pl_rec+96+256+y*8;
             for(int k=0;k<4;k++){ unsigned w=((unsigned)wd[k*2]<<8)|wd[k*2+1];
                 for(int c=0;c<3;c++){ int L=(int)((w>>(8-4*c))&15u); lv[(y*4+k)*3+c]=(uint8_t)(g_is_ste?L:L>>1); } } }
 #ifdef PAL_HOLDS
@@ -6377,7 +6447,8 @@ static void pl_draw(const uint8_t *src, int lx, int ly)
 #endif
         g_pl_x=lx; g_pl_y=ly; g_pl_sum=sum;
     }
-    for(int y=0;y<PL_ROWS;y++) for(int x=0;x<PL_W;x++) ui_px(lx+x,ly+y,g_pl_img[y*PL_W+x]);
+    if(lx>=0 && lx+PL_W<=LW && ly>=0 && ly+PL_ROWS<=LH) for(int y=0;y<PL_ROWS;y++) memcpy(ROW(ly+y)+lx,g_pl_img+y*PL_W,PL_W);
+    else for(int y=0;y<PL_ROWS;y++) for(int x=0;x<PL_W;x++) ui_px(lx+x,ly+y,g_pl_img[y*PL_W+x]);
 }
 static void draw_portrait_raw(const uint8_t*src,int lx,int ly);
 static void draw_portrait_buf(const uint8_t*src,int lx,int ly)
@@ -24354,6 +24425,7 @@ int main(int argc, char **argv)
     g_is_ste = (caps.video == VIDEO_STE) && g_have_ste;
 #endif
     rdr_set_ste_mode(g_is_ste);
+    if(IS_U6){ rdr_caps c; rdr_get_caps(&c); if(c.colors==16) pl_paper_find(); }
 #ifdef HAVE_RDR_ECS
     /* the Amiga ECS display's 32 colours, in a file of their own beside the pack (U6.PAK -> U6ECS.PAK,
      * tools/mkworld.c write_ecs32): it shows them while the game's own palette and bands are up */
@@ -30936,7 +31008,10 @@ int main(int argc, char **argv)
                     else if (g_pending_verb=='O' && a==0x0d){ int cx=g_tcur_dx, cy=g_tcur_dy; g_pending_verb=0;   /* Enter: the red gate opens there */
                         (void)resolve_target(&w,'O',cx,cy); compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
                     else if (g_pending_verb=='T' && a==0x0d){ int cx=g_tcur_dx, cy=g_tcur_dy; g_pending_verb=0;   /* Enter: talk to whoever stands there */
-                        compose_map(&w); draw_border_tiles(); (void)resolve_target(&w,'T',cx,cy); draw_status(&w,ink); redraw=1; }
+                        if(IS_U6 && g_have_lowcolor && conv_16()){           /* 16 colours: a talk with a face composes the map in its colours below, once */
+                            (void)resolve_target(&w,'T',cx,cy); if(g_pal_want<=0){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } }
+                        else { compose_map(&w); draw_border_tiles(); (void)resolve_target(&w,'T',cx,cy); draw_status(&w,ink); }
+                        redraw=1; }
                     else if ((g_pending_verb=='L'||g_pending_verb=='G'||g_pending_verb=='U'||g_pending_verb=='M'||g_pending_verb=='D'||g_pending_verb=='W'||g_pending_verb=='K'||g_pending_verb=='X') && a==0x0d && !g_drop_pick){ int cx=g_tcur_dx, cy=g_tcur_dy, pv=g_pending_verb;   /* Enter: the verb acts on the tile under the crosshair */
                         g_pending_verb=0; (void)resolve_target(&w,pv,cx,cy); g_pending_verb=g_next_verb; g_next_verb=0; g_tcur_dx=g_tcur_dy=0; if(!g_casting) g_show_inv=0;
                         compose_map(&w); draw_border_tiles(); draw_status(&w,ink); redraw=1; }
@@ -31151,7 +31226,7 @@ int main(int argc, char **argv)
         conv_palette_apply();                            /* a conversation opened or closed: its colours now, with the redraw */
         if (g_pal_recompose){ redraw|=g_have_lowcolor;    /* the LUT changed (conversation) */
             if(!(g_pl_ok && g_pl_x<0)){ g_pal_recompose=0; if(g_have_lowcolor){ compose_map(&w); draw_border_tiles(); } } }
-        if (redraw){ draw_conversation(ink); draw_status(&w,ink); draw_command_bar(15); }
+        if (redraw){ draw_conversation(ink); if(!(g_pal_recompose && g_have_lowcolor)) draw_status(&w,ink); draw_command_bar(15); }
         /* a portrait with line colours: its first drawing splits the screen's colours at its last row, through the map, so the
          * map is composed after it (before it, the planar map went out through the portrait's LUT alone: green below the face) */
         if (g_pal_recompose){ g_pal_recompose=0; if(g_have_lowcolor){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } }
