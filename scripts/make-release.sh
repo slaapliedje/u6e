@@ -3,6 +3,7 @@
 # Build the player's release zip: the programs and CONVERT.TOS, no game data. The player copies their
 # DOS files next to them and the game converts them at first start (docs/design/first_boot_convert.md).
 # The PC installer (docs/design/pc_installer.md) goes at the top: U6E-INSTALL.EXE for Windows, u6e-install-linux for Linux.
+# It installs for the Atari, and for the Amiga when the package holds the Amiga's programs.
 # With RELEASE_AMIGA=1 each game folder also holds the Amiga's programs (U6E for a 68020 or better, U6E68000) and converter (CONVERT), with
 # Workbench icons made by tools/amiga/mkicon.py, and each folder has a drawer icon (docs/design/amiga_port.md,
 # step 6); the README keeps its "#A " lines (the Amiga's) instead of its "#N " lines.

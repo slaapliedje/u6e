@@ -8,24 +8,36 @@ your own copy of the DOS games (GOG sells them). This package contains
 no game data.
 
 INSTALL WITH THE PC INSTALLER (new)
-  1. Unpack this whole package on your PC and put the Atari's card in it.
+#N   1. Unpack this whole package on your PC and put the Atari's card in it.
+#A   1. Unpack this whole package on your PC and put the card for your Atari
+#A      or Amiga in it.
   2. Windows: start U6E-INSTALL.EXE. Windows may warn that the publisher
      is unknown: choose "More info", then "Run anyway".
      Linux: run ./u6e-install-linux in a terminal.
   3. It looks for your DOS games (GOG's usual folders, or tell it where),
-     asks which Atari you have and which card, converts the games on the
-     PC and copies what the Atari needs, one folder per game. Your DOS
+     asks which computer you have and which card, converts the games on
+     the PC and copies what the game needs, one folder per game. Your DOS
      files stay as they are, and so do saved games already on the card.
   4. Eject the card. On the Atari, open the game's folder and start the
      program.
+#A      On the Amiga, copy the game's drawer to the hard disk, open it and
+#A      start the program.
 
   The card needs a partition your PC can open and your Atari can read:
   FAT16 for TOS. The installer says so if it is FAT32 or exFAT.
-  If your card holds hard disk images (ZuluSCSI, MiSTer and the like),
-  choose the image instead of the card, then a partition in it. Such
+  If the Atari's card holds hard disk images (ZuluSCSI, MiSTer and the
+  like), choose the image instead of the card, then a partition in it. Such
   images work on a MiSTer's Atari ST core and in emulators; nobody has
   tried one with a real card in a real Atari yet, so say yes when the
   installer offers to copy the image to your PC first.
+#A
+#A   For the Amiga the installer writes to a card or a folder, not into a
+#A   hard disk image. Workbench 3.2 reads a FAT16 card itself (CrossDOS),
+#A   once your card reader's driver is set up. For FAT32, or an older
+#A   Workbench, get fat95 from Aminet. If the drawer looks empty there,
+#A   choose Window > Show > All Files. For an emulator, let it write into a
+#A   folder and give the emulator that folder as a hard drive.
+#A
   There is no Mac version yet. From the ST floppies, install by hand.
 
 UPGRADING
@@ -75,6 +87,8 @@ INSTALL BY HAND
 #A       68020 or better (A1200, A4000)     U6E
 #A       68000 or 68010 (A500, A600, A2000) U6E68000
 #A
+#A   The PC installer (above) does all the rest on your PC. By hand:
+#A
 #A   1. Make a drawer on your hard drive with about 15 MB free and copy
 #A      every file from your DOS ULTIMA6 folder into it.
 #A   2. Copy the program for your Amiga, CONVERT and their .info files
@@ -84,7 +98,6 @@ INSTALL BY HAND
 #A      your files and says how long that takes: about 2 minutes on an
 #A      A1200 with fast RAM, 7 to 10 on a 7 MHz 68000 (less for the
 #A      other two games). It then starts the game.
-#A   The PC installer does not know the Amiga yet.
 #A
 #A   The picture: AGA (A1200, A4000) shows the 256 colours. With the
 #A   original chipsets a 68020 shows 32 colours in play and 16 in the

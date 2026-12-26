@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /* pcinstall.c: the PC installer (docs/design/pc_installer.md). Runs on the player's PC, finds their DOS
  * games, converts them there with the converter's own code (mksave, nuviesave, mkworld: the packs are
- * CONVERT.TOS's byte for byte) and copies what the Atari needs onto a mounted card.
+ * CONVERT.TOS's byte for byte) and copies what the Atari or the Amiga needs onto a mounted card.
  *
  *   u6e-install                       asks everything
- *   u6e-install --game u6|se|md --from DIR --to DIR --machine st|tt|card|all [--programs DIR] [--yes]
+ *   u6e-install --game u6|se|md --from DIR --to DIR --machine st|tt|card|all|amiga|amiga68000 [--programs DIR] [--yes]
  *   u6e-install ... --to IMAGE --partition N [--backup DIR]
  *
  * The target is a folder (a mounted card) or a FAT16 partition inside a hard disk image (fatimg.c), as ZuluSCSI,
- * SCSI2SD-like adapters, MiSTer and the emulators use.
+ * SCSI2SD-like adapters, MiSTer and the emulators use. For the Amiga it is always a folder.
  *
- * It holds no game data and none of the Atari programs: those lie beside it, in the release zip's folders
+ * It holds no game data and none of the games' programs: those lie beside it, in the release zip's folders
  * ULTIMA6, SAVAGE and MARTIAN. The DOS files are only read. On the card it writes only the files it lists
  * (the program, the packs, SAVE.000 and so on), never the player's saves or settings.
  *
@@ -57,25 +57,28 @@ void cv_tick(void) {}
 #define PATHMAX 1024
 enum { U6, SE, MD, NGAMES };
 static const struct {
-    const char *key, *name, *folder, *env; long out_kb;
+    const char *key, *name, *folder, *env;
     const char *core[24];                       /* what a conversion cannot do without (firstrun.h's lists) */
 } GAME[NGAMES] = {
-    { "u6", "Ultima VI", "ULTIMA6", NULL, 4400,
+    { "u6", "Ultima VI", "ULTIMA6", NULL,
       { "MAP", "CHUNKS", "LZOBJBLK", "LZDNGBLK", "MAPTILES.VGA", "OBJTILES.VGA", "TILEINDX.VGA", "MASKTYPE.VGA", "TILEFLAG",
         "BASETILE", "ANIMDATA", "SCHEDULE", "U6PAL", "LOOK.LZD", "U6.CH", "PAPER.BMP", "PALETTES.INT",
         "CONVERSE.A", "CONVERSE.B", "PORTRAIT.A", "PORTRAIT.B", 0 } },
-    { "se", "Savage Empire", "SAVAGE", "savage", 4400,
+    { "se", "Savage Empire", "SAVAGE", "savage",
       { "SAVAGE.EXE", "MAP", "CHUNKS", "LZOBJBLK", "LZDNGBLK", "MAPTILES.VGA", "OBJTILES.VGA", "TILEINDX.VGA", "MASKTYPE.VGA", "TILEFLAG",
         "BASETILE", "ANIMDATA", "SCHEDULE", "SEPAL", "LOOK.LZC", "SAVAGE.FNT", "TALK.LZC", 0 } },
-    { "md", "Martian Dreams", "MARTIAN", "martian", 6200,
+    { "md", "Martian Dreams", "MARTIAN", "martian",
       { "MARTIAN.EXE", "MAP", "CHUNKS", "LZOBJBLK", "LZDNGBLK", "MAPTILES.VGA", "OBJTILES.VGA", "TILEINDX.VGA", "MASKTYPE.VGA", "TILEFLAG",
         "BASETILE", "ANIMDATA", "SCHEDULE", "MDPAL", "LOOK.LZC", "FONTS.LZC", "TALK.LZC", 0 } } };
 static const struct { const char *key, *prg, *name; } MACHINE[] = {
-    { "st",   "GAMEST.PRG", "ST, STE, Mega ST or Mega STE (4 MB)" },
-    { "tt",   "GAME.PRG",   "TT, Falcon, or a 68020+ with a graphics card" },
-    { "card", "GAMEVC.PRG", "graphics card on a 68000" },
-    { "all",  NULL,         "not sure: copy all three programs" } };
-enum { NMACH = 4 };
+    { "st",   "GAMEST.PRG", "Atari ST, STE, Mega ST or Mega STE (4 MB)" },
+    { "tt",   "GAME.PRG",   "Atari TT, Falcon, or a 68020+ with a graphics card" },
+    { "card", "GAMEVC.PRG", "Atari with a graphics card on a 68000" },
+    { "all",  NULL,         "An Atari, not sure which: copy all three programs" },
+    { "amiga",      "U6E",      "Amiga with a 68020 or better (A1200, A4000)" },
+    { "amiga68000", "U6E68000", "Amiga with a 68000 or 68010 (A500, A600, A2000)" } };
+enum { NMACH = 6, M_ALL = 3, M_AMIGA = 4 };     /* from M_AMIGA on: the Amiga's */
+static int wanted(int m, int mach) { return MACHINE[m].prg && (m == mach || (mach == M_ALL && m < M_ALL)); }
 /* Ultima VI's own files that the game reads as they are */
 static const char *const U6_KEEP[] = { "CONVERSE.A", "CONVERSE.B", "PORTRAIT.A", "PORTRAIT.B", "MIDI.DAT", 0 };
 
@@ -313,6 +316,7 @@ static int convert_here(const char *dir, int g)
     { char *a[] = { "nuviesave", "SAVE.000", "CV_OBB.TMP", "CV_OBL.TMP", "CV_INV.TMP", 0 }; if ((rc = nuviesave_main(5, a))) return rc; }
     { char *a[] = { "mkworld", ".", "U6.TMP", "0", "0", "CV_OBB.TMP", "CV_OBL.TMP", "CV_INV.TMP", 0 }; rc = mkworld_main(8, a); }
     fflush(stdout);
+    if (is_file("U6.TMP.ecs")) rename("U6.TMP.ecs", "U6ECS.PAK");     /* the 32 colours of an OCS or ECS Amiga (mkworld write_ecs32) */
     return rc ? rc : rename("U6.TMP", "U6.PAK") ? 2 : 0;
 }
 static int run_convert(const char *dir, int g)
@@ -358,9 +362,7 @@ static int install(int g, const char *from, int mach)
     if (g_to.img) printf("  to   %s, partition %d, folder %s\n", g_to.path, g_to.part.num, GAME[g].folder);
     else {
         printf("  to   %s\n", dst);
-        if (game_in(dst) >= 0) printf("  (your DOS files are in that folder already: they stay as they are)\n");
-        int fs; long kb = card_info(g_to.path, &fs); join(a, dst, "U6.PAK");
-        if (kb >= 0 && kb < GAME[g].out_kb && !is_file(a)) { printf("  Not enough room: it needs %ld KB, %ld KB are free.\n", GAME[g].out_kb, kb); return 0; } }
+        if (game_in(dst) >= 0) printf("  (your DOS files are in that folder already: they stay as they are)\n"); }
 
     if (!make_temp(tmp)) { printf("  Cannot make a temporary folder.\n"); return 0; }
     printf("  Converting..."); fflush(stdout);
@@ -371,7 +373,7 @@ static int install(int g, const char *from, int mach)
         join(a, from, e->d_name);
         if (n > 12 || !is_file(a)) continue;
         const char *x = strrchr(e->d_name, '.');
-        if (same_name(e->d_name, "U6.PAK") || same_name(e->d_name, "U6FE.PAK") || same_name(e->d_name, "SAVE.000")
+        if (same_name(e->d_name, "U6.PAK") || same_name(e->d_name, "U6FE.PAK") || same_name(e->d_name, "U6ECS.PAK") || same_name(e->d_name, "SAVE.000")
             || (x && (same_name(x, ".PRG") || same_name(x, ".TOS") || same_name(x, ".PCM")))) continue;   /* an earlier install's, not DOS's */
         for (size_t i = 0; i <= n; i++) up[i] = (char)toupper((unsigned char)e->d_name[i]);
         join(b, tmp, up); ok = copy_file(a, b); }
@@ -385,7 +387,8 @@ static int install(int g, const char *from, int mach)
 
     /* what goes over, in this order */
     g_nitem = 0; join(b, g_pkg, GAME[g].folder);
-    for (int m = 0; m < NMACH; m++) if (MACHINE[m].prg && (mach == m || mach == NMACH - 1)) item(b, MACHINE[m].prg);
+    for (int m = 0; m < NMACH; m++) if (wanted(m, mach)) item(b, MACHINE[m].prg);
+    if (mach >= M_AMIGA) { snprintf(a, sizeof a, "%s.info", MACHINE[mach].prg); item(b, a); item(tmp, "U6ECS.PAK"); }   /* its Workbench icon */
     if (g == U6) {
         for (int i = 0; U6_KEEP[i]; i++) item(tmp, U6_KEEP[i]);
         d = opendir(tmp);
@@ -396,14 +399,23 @@ static int install(int g, const char *from, int mach)
     join(a, tmp, "MENU.REQ"); { FILE *f = fopen(a, "wb"); if (f) { fputc('1', f); fclose(f); } } item(tmp, "MENU.REQ");    /* the intro and the title menu */
     item(tmp, "U6.PAK");                                                                              /* last: the game starts by it */
 
-    if (g_to.img) {                             /* exactly: big clusters make small files take more. A file already there is
-                                                 * replaced by writing the new one first, so it needs its room once more */
-        long need = fi_need_kb(&g_to.vol, 1), extra = 0, kb = fi_free_kb(&g_to.vol);
-        for (int i = 0; i < g_nitem; i++) { long k = fi_need_kb(&g_to.vol, file_size_of(g_item[i].from));
-            if (!fi_exists(&g_to.vol, GAME[g].folder, g_item[i].name)) need += k; else if (k > extra) extra = k; }
-        if (kb < need + extra) { printf("\n  Not enough room in the partition: it needs %ld KB, %ld KB are free.\n", need + extra, kb); ok = 0; }
-    } else if (!is_dir(dst) && MKDIR(dst) != 0) { printf("\n  Cannot make %s: %s\n", dst, strerror(errno)); ok = 0; }
+    /* the room: in an image exactly (big clusters make small files take more), in a folder at least. A file already
+     * there is replaced by writing the new one first, so the biggest of those needs its room once more */
+    int fs; long need = g_to.img ? fi_need_kb(&g_to.vol, 1) : 0, extra = 0, kb = g_to.img ? fi_free_kb(&g_to.vol) : card_info(g_to.path, &fs);
+    for (int i = 0; i < g_nitem; i++) {
+        long size = file_size_of(g_item[i].from), k = g_to.img ? fi_need_kb(&g_to.vol, size) : (size + 1023) / 1024;
+        join(a, dst, g_item[i].name);
+        if (!(g_to.img ? fi_exists(&g_to.vol, GAME[g].folder, g_item[i].name) : is_file(a))) need += k; else if (k > extra) extra = k; }
+    if (kb >= 0 && kb < need + extra) { printf("\n  Not enough room%s: it needs %ld KB, %ld KB are free.\n", g_to.img ? " in the partition" : "", need + extra, kb); ok = 0; }
+    if (ok && !g_to.img && !is_dir(dst) && MKDIR(dst) != 0) { printf("\n  Cannot make %s: %s\n", dst, strerror(errno)); ok = 0; }
     for (int i = 0; ok && i < g_nitem; i++) ok = put_file(GAME[g].folder, g_item[i].name, g_item[i].from);
+    if (ok && mach >= M_AMIGA) {                /* the drawer's icon goes beside it: Workbench shows no drawer without one */
+        snprintf(b, sizeof b, "%s.info", GAME[g].folder); join(a, g_pkg, b);
+        if (is_file(a) && (ok = put_file("", b, a))) g_nitem++;
+#ifndef _WIN32
+        join(a, dst, MACHINE[mach].prg); chmod(a, 0755);        /* an emulator that shows the Amiga this folder goes by the x bit */
+#endif
+    }
     empty_dir(tmp);
     if (ok) printf(" %d files, checked.\n", g_nitem);
     return ok;
@@ -488,9 +500,10 @@ static void find_self(const char *argv0)
 static int has_programs(int g, int mach)
 {
     char a[PATHMAX], b[PATHMAX]; join(a, g_pkg, GAME[g].folder);
-    for (int m = 0; m < NMACH; m++) if (MACHINE[m].prg && (mach == m || mach == NMACH - 1)) { join(b, a, MACHINE[m].prg); if (!is_file(b)) return 0; }
+    for (int m = 0; m < NMACH; m++) if (wanted(m, mach)) { join(b, a, MACHINE[m].prg); if (!is_file(b)) return 0; }
     return 1;
 }
+static int any_programs(int mach) { return has_programs(U6, mach) || has_programs(SE, mach) || has_programs(MD, mach); }
 static int finish(int rc)                        /* a double-clicked window closes at once otherwise */
 {
     char a[8]; if (!g_yes) ask("\nPress Enter to close. ", a, sizeof a);
@@ -522,9 +535,12 @@ int main(int argc, char **argv)
         if (!*v) goto usage;
         i++; }
 
-    printf("u6e installer: Ultima VI, Savage Empire and Martian Dreams for the Atari\n"
-           "It reads your own DOS games and puts what the Atari needs on a card.\n\n");
-    if (!has_programs(U6, 0) && !has_programs(SE, 0) && !has_programs(MD, 0)) {
+    int have[NMACH], amiga = 0, atari = 0;      /* the machines this package has programs for */
+    for (int m = 0; m < NMACH; m++) if ((have[m] = any_programs(m))) { if (m >= M_AMIGA) amiga = 1; else atari = 1; }
+    const char *comp = amiga && atari ? "Atari or the Amiga" : amiga ? "Amiga" : "Atari";
+    printf("u6e installer: Ultima VI, Savage Empire and Martian Dreams for the %s\n"
+           "It reads your own DOS games and puts what the %s needs on a card.\n\n", comp, comp);
+    if (!amiga && !atari) {
         printf("The folders ULTIMA6, SAVAGE and MARTIAN are not beside this program.\nUnpack the whole zip first, then start it from there.\n"); return finish(1); }
 
     /* 1. the games */
@@ -548,31 +564,38 @@ int main(int argc, char **argv)
     /* 2. the machine */
     if (mach < 0) {
         if (g_yes) goto usage;
-        printf("\nWhich Atari?\n"); for (int m = 0; m < NMACH; m++) printf("  %d  %s\n", m + 1, MACHINE[m].name);
-        while (mach < 0) { ask("Number: ", a, sizeof a); int v = atoi(a); if (v >= 1 && v <= NMACH) mach = v - 1; } }
-    for (int g = 0; g < NGAMES; g++) if (from[g][0] && !has_programs(g, mach)) { printf("The Atari program for %s is not in %s. Unpack the whole zip first.\n", GAME[g].name, g_pkg); return finish(1); }
+        printf("\nWhich computer?\n"); for (int m = 0; m < NMACH; m++) if (have[m]) printf("  %d  %s\n", m + 1, MACHINE[m].name);
+        while (mach < 0) { ask("Number: ", a, sizeof a); int v = atoi(a); if (v >= 1 && v <= NMACH && have[v - 1]) mach = v - 1; } }
+    int ami = mach >= M_AMIGA;
+    for (int g = 0; g < NGAMES; g++) if (from[g][0] && !has_programs(g, mach)) { printf("The %s program for %s is not in %s. Unpack the whole zip first.\n", ami ? "Amiga" : "Atari", GAME[g].name, g_pkg); return finish(1); }
 
     /* 3. the card, or an image */
     static char card[32][PATHMAX]; int nc = 0, nt = 0;
     if (!bak) bak = g_pkg;
-    if (to[0] && is_file(to)) { if (!choose_partition(to, part, bak)) return finish(1); }
+    static const char NO_HDF[] = "An Amiga's hard disk image cannot be written from here. Choose a card or a folder,\nand copy the games from there on the Amiga.\n";
+    if (to[0] && is_file(to)) { if (ami) { printf("%s", NO_HDF); return finish(1); } if (!choose_partition(to, part, bak)) return finish(1); }
     else if (!to[0]) {
         if (g_yes) goto usage;
         nt = nc = list_cards(card, 16);
-        for (int i = 0; i < nc; i++) nt = list_images(card[i], card, nt, 32);
+        for (int i = 0; i < nc && !ami; i++) nt = list_images(card[i], card, nt, 32);
 again:
         to[0] = 0;
         printf("\nWhere to? Each game gets a folder of its own there.\n");
         for (int i = 0; i < nc; i++) { int fs; long kb = card_info(card[i], &fs); printf("  %d  %s%s  (%s, %ld MB free)\n", i + 1, card[i], card_label(card[i]), fs_name(fs), kb / 1024); }
         for (int i = nc; i < nt; i++) printf("  %d  %s  (hard disk image)\n", i + 1, card[i]);
         while (!to[0]) {
-            ask(nt ? "Number, or a folder or a disk image: " : "No card found. A drive, a folder or a hard disk image: ", a, sizeof a);
+            ask(ami ? (nt ? "Number, or a folder: " : "No card found. A drive or a folder: ") : nt ? "Number, or a folder or a disk image: " : "No card found. A drive, a folder or a hard disk image: ", a, sizeof a);
             char *end; long v = strtol(a, &end, 10);
-            if (a[0] && !*end && v >= 1 && v <= nt) strcpy(to, card[v - 1]); else if (a[0] && (is_dir(a) || is_file(a))) strcpy(to, a); else if (a[0]) printf("  There is no folder or image %s\n", a); }
+            if (a[0] && !*end && v >= 1 && v <= nt) strcpy(to, card[v - 1]); else if (a[0] && ami && is_file(a)) printf("  %s", NO_HDF); else if (a[0] && (is_dir(a) || is_file(a))) strcpy(to, a); else if (a[0]) printf("  There is no folder or image %s\n", a); }
         if (is_file(to) && !choose_partition(to, 0, bak)) goto again; }
     if (!g_to.img && !is_dir(to)) { printf("There is no folder or image %s\n", to); return finish(1); }
     int fs = FS_UNKNOWN; if (!g_to.img) { snprintf(g_to.path, PATHMAX, "%s", to); card_info(to, &fs); }
-    if (fs == FS_FAT32 || fs == FS_EXFAT) {
+    if (ami && (fs == FS_FAT32 || fs == FS_EXFAT)) {
+        printf("\nThis card is %s. %s\n", fs_name(fs),
+               fs == FS_FAT32 ? "The Amiga needs a file system for it, such as fat95 from Aminet."
+                              : "The Amiga itself cannot read it. (For a MiSTer's shared folder it is\nright: type that folder's path instead of the card's.)");
+        if (!yes("Go on? [Y/n] ")) return finish(1); }
+    else if (fs == FS_FAT32 || fs == FS_EXFAT) {
         printf("\nThis card is %s. TOS itself reads only FAT16 partitions: %s\n", fs_name(fs),
                fs == FS_FAT32 ? "with a FAT32 card\nthe Atari needs MagiC or MiNT. (For a hard disk image on the card, choose the\nimage instead.)"
                               : "the Atari cannot\nread this card. (For a hard disk image on the card, choose the image instead.)");
@@ -585,11 +608,13 @@ again:
     sync();
 #endif
     if (bad) printf("\n%d of %d not installed: see above.\n", bad, n);
-    else printf("\nAll done. Eject the card before you take it out. On the Atari, open the game's\nfolder and start %s.\n", mach == NMACH - 1 ? "the program for your machine (README.TXT says which)" : MACHINE[mach].prg);
+    else if (ami) printf("\nAll done. Eject the card before you take it out. On the Amiga, copy the game's\ndrawer to the hard disk and start %s in it. If the drawer looks empty, choose\nWindow > Show > All Files.\n", MACHINE[mach].prg);
+    else printf("\nAll done. Eject the card before you take it out. On the Atari, open the game's\nfolder and start %s.\n", mach == M_ALL ? "the program for your machine (README.TXT says which)" : MACHINE[mach].prg);
     return finish(bad ? 1 : 0);
 usage:
-    printf("usage: u6e-install [--game u6|se|md] [--from DIR] [--to DIR] [--machine st|tt|card|all] [--programs DIR] [--yes]\n"
-           "       --to can be a hard disk image: [--partition N] [--backup DIR]\n"
+    printf("usage: u6e-install [--game u6|se|md] [--from DIR] [--to DIR] [--machine st|tt|card|all|amiga|amiga68000]\n"
+           "                   [--programs DIR] [--yes]\n"
+           "       --to can be an Atari hard disk image: [--partition N] [--backup DIR]\n"
            "With --yes, --to and --machine must be given; nothing is asked.\n");
     return 2;
 }

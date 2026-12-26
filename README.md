@@ -101,7 +101,8 @@ fast RAM.
    better, `U6E68000` for a 68000 or 68010. Take their `.info` files too.
 3. Double-click the program. The first time, it offers to convert your files and then starts the game.
 
-The PC installer does not know the Amiga yet. How it works: [docs/design/amiga_port.md](docs/design/amiga_port.md).
+From the release after v0.9.10-beta on, the PC installer does this too: choose your Amiga there, and it puts a
+finished drawer on a card or into a folder. How it works: [docs/design/amiga_port.md](docs/design/amiga_port.md).
 
 Skip to [Controls](#3-controls).
 
