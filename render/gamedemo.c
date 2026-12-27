@@ -4632,7 +4632,7 @@ static inline int smooth_lp(int X,int Y,const uint8_t*light){
  * composite) presented with no per-frame c2p. draw_cell/roofs blit the same dynamic cells planar; the
  * incremental static layer is c2p'd per dirty cell. g_pd_valid gates the incremental path (0 => the
  * planar static must be fully rebuilt before shifting). All under HAVE_RDR_ST (ST backend linked). */
-static int se_window_taken(void){ return !IS_U6 && (g_talking||g_se_dream_a>0||g_md_dream_a>0||g_scene); }   /* SE's or MD's talk, dream or scene holds the map window (rules/se_screen.md §5) */
+static int se_window_taken(void){ return !IS_U6 && (g_talking||g_se_dream_a>0||g_md_dream_a>0||g_scene||(HAS_MD&&g_md_halt)); }   /* SE's or MD's talk, dream or scene holds the map window (rules/se_screen.md §5); so does "You must first create a character" (md_front_end.md) */
 #ifdef HAVE_RDR_PLANAR
 static int g_planar_allow = 1;          /* master enable (the bench clears it for the chunky baseline) */
 static int g_native_planar = 0;         /* planar compose active THIS frame (recomputed in compose_map) */
