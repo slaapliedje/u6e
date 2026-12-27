@@ -120,7 +120,6 @@ static const uint8_t *tile_px(int t)
     uint8_t *d=g_tdec[sl]; const uint8_t *q=r+16;
     for(int i=0;i<128;i++){ uint8_t b=q[i]; d[0]=r[b>>4]; d[1]=r[b&15]; d+=2; }
     return g_tdec[sl]; }
-static const uint8_t *fray_src(int32_t key){ return tile_px((int)(key&0x7ff)); }   /* the border's tile, on a miss */
 static uint8_t tile_pixel(int t,int i)                              /* one pixel, without a decode */
 {   if(!g_tpk) return g_tileset[(int32_t)t*256+i];
     const uint8_t *r=g_tpk+((int32_t)g_tpk_off[t]<<4);
@@ -141,6 +140,7 @@ static inline const uint8_t *tile_px(int t){ return g_tileset+(int32_t)t*256; }
 static inline uint8_t tile_pixel(int t,int i){ return g_tileset[(int32_t)t*256+i]; }
 static inline int tile_mapped(int t,const uint8_t *lut,int base,uint8_t *d){ (void)t; (void)lut; (void)base; (void)d; return 0; }
 #endif
+static __attribute__((unused)) const uint8_t *fray_src(int32_t key){ return tile_px((int)(key&0x7ff)); }   /* the border's tile, on a miss */
 static const char *g_gamename;   /* SE/MD: the game's name, shown in the panel; NULL for U6 */
 static const GameDef *g_gd = &gamedef_u6;   /* the loaded game's GameDef — authoritative game identity + per-game
                                              * data (id, geometry, wko, rules). Set at pack-load; drives the
@@ -4049,6 +4049,23 @@ static int obj_idx_at(int x,int y,int on){
         if(o->alive && o->x==x && o->y==y && o->obj_n==(uint16_t)on) return i; }
     return -1;
 }
+/* objworld_at through the bucket index: the top object at (x,y), the last of its bucket there (the runs are in index order).
+ * Good whenever build_blocked has run since the objects last changed, as after every action; a missile asks once a tile, and
+ * going through all 8,350 records took an 8 MHz ST 0.08 s each time. */
+#ifdef TOPVERIFY
+static uint32_t g_topv_n, g_topv_bad;
+static void dbg_num(const char*label,int v);
+#endif
+static int obj_top_at(int x,int y){
+    x&=U6_SURFACE_TILES-1; y&=U6_SURFACE_TILES-1;
+    int b=((y>>4)&(OBKT-1))*OBKT+((x>>4)&(OBKT-1)), r=-1;
+    for(int k=g_obkt_start[b+1];k-->g_obkt_start[b];){ int i=g_obkt_idx[k]; const wobj_t*o=&g_wobj[i];
+        if(o->x==x && o->y==y && o->alive){ r=i; break; } }
+#ifdef TOPVERIFY                                 /* -DTOPVERIFY: held against the whole scan (the bot's segments) */
+    { int t=objworld_at(&g_ow,x,y); g_topv_n++; if(t!=r){ g_topv_bad++; dbg_num("TOPVERIFY MISMATCH scan=",t); dbg_num("   index=",r); dbg_num("   x=",x); dbg_num("   y=",y); return t; } }
+#endif
+    return r;
+}
 /* base (frame-0) tile for an obj_n, from the pack's BASETILE table. */
 static int obj_basetile(int on){
     return (g_basetile && on>=0 && on<1024) ? (g_basetile[on*2]|(g_basetile[on*2+1]<<8)) : 0;
@@ -4226,22 +4243,65 @@ static bool force_pass_at(int32_t x, int32_t y)
     while(lo<=hi){ int m=(lo+hi)>>1; if(g_force_idx[m]==idx) return true; if(g_force_idx[m]<idx) lo=m+1; else hi=m-1; }
     return false; }
 
-/* The incremental rebuild (2026-11-14; performance.md): one 32-bit sum per bucket of its live objects (place,
- * tile, kind, index) tells which 16 x 16 buckets changed since the last build; only those are redone. A full
- * rebuild costs 1.8 s on an 8 MHz ST (8,350 objects), and runs on every door, pickup, death and moongate hour. */
+/* The incremental rebuild (2026-11-14, 2026-12-26; performance.md): a 16-bit fingerprint per object (place and tile; 0 = not on
+ * the map) tells which objects changed since the last build; only the 16 x 16 buckets they were and are in are redone. A full
+ * rebuild costs 1.8 s on an 8 MHz ST (8,350 objects), and this runs on every door, pickup, death and moongate hour. (It used to be
+ * one sum per bucket: changes of two objects could cancel out in one, and it took another pass or two over all to find whose.) */
 /* the headless checks' per-object scratch (one pair, shared by the sequential SE test blocks: 4 MB TT margin) */
 static uint8_t  g_tst_al0[MAXWOBJ], g_tst_pl0[MAXWOBJ];
-static uint32_t g_bb_sum[OBKT*OBKT];                   /* per bucket: the sum of bb_term over its live objects */
-static int      g_bb_ok, g_bb_level=-1;               /* the sums hold for this level */
+static uint16_t g_bb_fp[MAXWOBJ]; static int32_t g_bb_n;   /* each object's fingerprint as last built, and how many there were */
+static int      g_bb_ok, g_bb_level=-1;               /* the fingerprints hold for this level */
 static uint16_t g_bb_fx[MAXFIELDS], g_bb_fy[MAXFIELDS]; static int g_bb_nf;   /* the energy fields last applied */
-/* built from 16-bit halves (a 32-bit shift by a variable or a large count is slow on the 68000): place and
- * tile in one half, kind and the tile's top bit in the other, both stirred by the index (one 16 x 16 mulu)
- * and turned by its low three bits, so two objects trading places rarely leave the sum as it was */
-static inline uint32_t bb_term(int32_t i, const wobj_t*o){
-    uint16_t hi=(uint16_t)(o->x ^ (uint16_t)(o->tile<<5)), lo=(uint16_t)(o->y ^ (uint16_t)((uint16_t)o->obj_n<<6) ^ (uint16_t)((o->tile&0x800)<<4));
-    uint32_t m=(((uint32_t)hi<<16)|lo) ^ ((uint32_t)(uint16_t)i*40503u);
-    unsigned r=(unsigned)i&7u; return (m<<r)|(m>>((32u-r)&31u)); }
+/* x in bits 0-9, y in 6-15, the tile twice, at 1 and at 9, and the kind: a step of one tile always turns bit 0 (x) or bit 6 (y, and
+ * never alone in a way a tile's bits could undo), whatever the frame does meanwhile */
+static inline uint16_t bb_fp(const wobj_t*o){ if(!o->alive) return 0; uint16_t v=(uint16_t)(o->x ^ (o->y<<6) ^ (o->tile<<1) ^ (o->tile<<9) ^ (uint16_t)o->obj_n); return v?v:0xffffu; }
 static inline int bb_bucket(int x,int y){ return ((y>>4)&(OBKT-1))*OBKT+((x>>4)&(OBKT-1)); }
+/* the next object from i on whose fingerprint is not g_bb_fp's (which takes the new one; *was gets the old), or n */
+static __attribute__((noinline)) int32_t bb_next_changed(int32_t i,int32_t n,uint16_t*was)
+{   if(i>=n) return n;
+#if defined(__m68k__)
+    _Static_assert(sizeof(wobj_t)==18 && __builtin_offsetof(wobj_t,alive)==15 && __builtin_offsetof(wobj_t,tile)==4 && __builtin_offsetof(wobj_t,obj_n)==6 && MAXWOBJ<65536,"the loop's layout");
+    const wobj_t*o=g_wobj+i; uint16_t*f=g_bb_fp+i, c=(uint16_t)(n-1-i), a, b;       /* 21 us an object at 8 MHz */
+    __asm__ volatile(
+    "0:\tmoveq #0,%[a]\n"
+    "\ttst.b 15(%[o])\n"
+    "\tbeq.s 1f\n"
+    "\tmove.w 2(%[o]),%[a]\n"
+    "\tlsl.w #6,%[a]\n"
+    "\tmove.w (%[o]),%[b]\n"
+    "\teor.w %[b],%[a]\n"
+    "\tmove.w 4(%[o]),%[b]\n"
+    "\tadd.w %[b],%[b]\n"
+    "\teor.w %[b],%[a]\n"
+    "\tlsl.w #8,%[b]\n"
+    "\teor.w %[b],%[a]\n"
+    "\tmove.w 6(%[o]),%[b]\n"
+    "\teor.w %[b],%[a]\n"
+    "\tbne.s 1f\n"
+    "\tmoveq #-1,%[a]\n"                           /* (0 is one that is not on the map) */
+    "1:\tcmp.w (%[f])+,%[a]\n"
+    "\tbne.s 2f\n"
+    "\tlea 18(%[o]),%[o]\n"
+    "\tdbra %[c],0b\n"
+    "2:\n"
+    : [o]"+a"(o), [f]"+a"(f), [c]"+d"(c), [a]"=&d"(a), [b]"=&d"(b) : : "cc","memory");
+    if(c==0xffff) return n;                          /* (dbra ran out: all the same) */
+    f--; *was=*f; *f=a; return (int32_t)(f-g_bb_fp);
+#else
+    for(;i<n;i++){ uint16_t v=bb_fp(&g_wobj[i]); if(v!=g_bb_fp[i]){ *was=g_bb_fp[i]; g_bb_fp[i]=v; return i; } }
+    return n;
+#endif
+}
+/* the bucket object i was indexed in: the one it is in now or one beside that, or else wherever the whole index has it; -1 = nowhere */
+static int bb_was_in(int i,int now,int nb)
+{   int bx=now%OBKT, by=now/OBKT;
+    for(int k=-1;k<9;k++){ int b=k<0?now:((by+k/3-1)&(nb-1))*OBKT+((bx+k%3-1)&(nb-1));
+        for(int p=g_obkt_start[b];p<g_obkt_start[b+1];p++) if(g_obkt_idx[p]==i) return b; }
+    int n=g_obkt_start[OBKT*OBKT], p=0; while(p<n && g_obkt_idx[p]!=i) p++;
+    if(p==n) return -1;
+    int lo=0, hi=OBKT*OBKT-1;                        /* the last bucket that starts at or before p (empty ones before it start there too) */
+    while(lo<hi){ int m=(lo+hi+1)>>1; if(g_obkt_start[m]<=p) lo=m; else hi=m-1; }
+    return lo; }
 static void build_blocked_full(void);
 static int  build_blocked_incr(void);
 #ifdef BBVERIFY
@@ -4304,7 +4364,8 @@ static void build_blocked_full(void)
      * objects come out in object order). */
     memset(g_obkt_start,0,sizeof g_obkt_start); memset(g_fgbkt_start,0,sizeof g_fgbkt_start);
     memset(g_lsbkt_start,0,sizeof g_lsbkt_start);
-    memset(g_bb_sum,0,sizeof g_bb_sum);
+    for(int32_t i=0;i<g_ow.nobjs;i++) g_bb_fp[i]=bb_fp(&g_wobj[i]);
+    g_bb_n=g_ow.nobjs;
     for(int32_t i=0;i<g_ow.nobjs;i++){ const wobj_t*o=&g_wobj[i];
         if(!o->alive) continue;
         int t=o->tile;
@@ -4329,7 +4390,6 @@ static void build_blocked_full(void)
                 g_force_idx[g_force_n++]=idx; }
         }
         int c=obj_class(o), b=bb_bucket(o->x,o->y);
-        g_bb_sum[b]+=bb_term(i,o);
         g_obkt_start[b]++;                                 /* counted in its own slot: the sums below make it the bucket's end */
         if(c&1) g_fgbkt_start[b]++;
         if(c&2) g_lsbkt_start[b]++;
@@ -4368,80 +4428,112 @@ static int bb_in_region(int cx,int cy){
 static void sb_clr(sparsebits_t*s,int x,int y){ unsigned p=s->page[SB_PAGE_OF(x,y)]; if(p) s->store[(int32_t)(p-1)*SB_PAGE_BYTES+SB_BYTE_OF(x,y)]&=(uint8_t)~(1u<<(x&7)); }
 static void bb_set_if(sparsebits_t*s,int x,int y){ if(bb_in_region(x,y)) sb_set(s,x,y); }
 /* returns 1 when done incrementally, 0 when the caller must rebuild in full (which needs no memory, so short of
- * pool this is only slower). Its scratch is kept small: the sums (16 KB) go once the changed buckets are listed,
- * the object list is sized to the touched buckets, and the three indexes are rebuilt one after another through
- * one buffer. */
+ * pool this is only slower). The changed buckets' objects come from the old index (those still there) and the changed
+ * objects (those that came); the three indexes are rebuilt one after another through one buffer. */
+#define BB_MAXC 96
 #define BB_MAXD 48
-/* rebuild one bucket index: kept runs copied a run at a time, each changed bucket's objects (grouped by bucket,
- * in index order: ord[ost[q]..ost[q+1]) for the q-th changed bucket, ascending) written in its place */
-static void bb_reindex(uint16_t*start,uint16_t*idx,int which,const uint8_t*dirty,const int16_t*dl,int nd,
+/* rebuild one bucket index: the runs between the changed buckets are kept (moved, when what comes before them grew or shrank),
+ * each changed bucket's objects (grouped by bucket, in index order: ord[ost[q]..ost[q+1]) for the q-th, ascending) written in its place */
+static void bb_reindex(uint16_t*start,uint16_t*idx,int which,const int16_t*dl,int nd,
                        const uint16_t*ord,const uint16_t*ost,const uint8_t*ocl,uint16_t*tmp)
-{   int32_t po=0, ro=0, rn=0; int q=0;
-    for(int b=0;b<OBKT*OBKT;b++){
-        int32_t s0=start[b], s1=start[b+1];               /* start[b+1] is still the old one: read before it is overwritten */
-        if(!dirty[b]){ start[b]=(uint16_t)(rn+(s0-ro)); continue; }
-        memcpy(tmp+rn,idx+ro,(size_t)(s0-ro)*2); po=rn+(s0-ro);
-        start[b]=(uint16_t)po;
-        while(q<nd && dl[q]<b) q++;                       /* dl ascending */
-        for(int k=ost[q];k<ost[q+1];k++) if(which==0 || (ocl[k]&which)) tmp[po++]=ord[k];
-        ro=s1; rn=po; }
-    { int32_t s1=start[OBKT*OBKT]; memcpy(tmp+rn,idx+ro,(size_t)(s1-ro)*2); po=rn+(s1-ro); }
-    start[OBKT*OBKT]=(uint16_t)po; memcpy(idx,tmp,(size_t)po*2); }
+{   int same=1;
+    for(int q=0;q<nd&&same;q++){ int b=dl[q], c=0; for(int k=ost[q];k<ost[q+1];k++) if(which==0||(ocl[k]&which)) c++; if(c!=start[b+1]-start[b]) same=0; }
+    if(same){                                            /* as many in each as before (a door, a lamp): in place */
+        for(int q=0;q<nd;q++){ int32_t p=start[dl[q]]; for(int k=ost[q];k<ost[q+1];k++) if(which==0||(ocl[k]&which)) idx[p++]=ord[k]; }
+        return; }
+    int32_t p0=start[dl[0]], ro=p0, po=p0; int b0=dl[0];      /* before the first changed bucket nothing moves */
+    for(int q=0;;q++){
+        int b=q<nd?dl[q]:OBKT*OBKT; int32_t s0=start[b], len=s0-ro; uint16_t by=(uint16_t)(po-ro);
+        if(by) for(uint16_t*p=start+b0,*e=start+b;p!=e;p++) *p=(uint16_t)(*p+by);
+        if(len){ memcpy(tmp+(po-p0),idx+ro,(size_t)len*2); po+=len; }
+        if(q==nd){ start[b]=(uint16_t)po; break; }
+        ro=start[b+1]; start[b]=(uint16_t)po; b0=b+1;
+        for(int k=ost[q];k<ost[q+1];k++) if(which==0||(ocl[k]&which)) tmp[po++-p0]=ord[k]; }
+    memcpy(idx+p0,tmp,(size_t)(po-p0)*2); }
 /* clear the 16 cells of an aligned run (x0 % 16 == 0): two bytes of one page row */
 static void sb_clr16(sparsebits_t*s,int x0,int y){ unsigned p=s->page[SB_PAGE_OF(x0,y)];
     if(p){ uint8_t*b=s->store+(int32_t)(p-1)*SB_PAGE_BYTES+SB_BYTE_OF(x0,y); b[0]=0; b[1]=0; } }
-/* an object's bucket, 0xffff when it is not on the map (worked out where it is needed: a list of them was 24 KB) */
-static inline unsigned bb_obj_bucket(int32_t i){ const wobj_t*o=&g_wobj[i]; return o->alive ? (unsigned)bb_bucket(o->x,o->y) : 0xffffu; }
+/* what object o marks among the region's blocking bits, as the full build: T-1 left, T-1/T-2 above, T-3 the corner */
+static void bb_mark(const wobj_t*o,int span)
+{   int t=o->tile; if(t>=2048) return;
+    if(g_tflags1[t]&0x02) bb_set_if(&g_blocked,o->x,o->y);
+    if(blocks_sight(t))   bb_set_if(&g_sightblk,o->x,o->y);
+    { int f2=g_tflags[t]&0xC0;
+      if(f2){ int tn=t, px[3], py[3], q=0;
+          if(f2&0x80){ px[q]=o->x-1; py[q]=o->y;   q++; }
+          if(f2&0x40){ px[q]=o->x;   py[q]=o->y-1; q++; }
+          if((f2&0xC0)==0xC0){ px[q]=o->x-1; py[q]=o->y-1; q++; }
+          for(int j=0;j<q;j++){ tn--; if(tn<0) break; int cx=px[j]&(span-1), cy=py[j]&(span-1);
+              if(g_tflags1[tn]&0x02) bb_set_if(&g_blocked,cx,cy);
+              if(blocks_sight(tn))   bb_set_if(&g_sightblk,cx,cy); } } } }
+/* and in the force list */
+static void bb_force(const wobj_t*o,int span)
+{   int t=o->tile; if(t>=2048) return;
+    int px[4], py[4], pt[4], q=0, f2=g_tflags[t]&0xC0, tn=t;
+    px[q]=o->x; py[q]=o->y; pt[q]=t; q++;
+    if(f2&0x80){ px[q]=o->x-1; py[q]=o->y;   pt[q]=--tn; q++; }
+    if(f2&0x40){ px[q]=o->x;   py[q]=o->y-1; pt[q]=--tn; q++; }
+    if((f2&0xC0)==0xC0){ px[q]=o->x-1; py[q]=o->y-1; pt[q]=--tn; q++; }
+    for(int j=0;j<q;j++){ int cx=px[j]&(span-1), cy=py[j]&(span-1);
+        if(pt[j]<0 || !(g_tflags3[pt[j]]&0x04) || g_force_n>=FORCE_MAX || !bb_in_region(cx,cy)) continue;
+        int32_t v=(int32_t)cy*1024+cx, lo=0, hi=g_force_n;       /* insert in order */
+        while(lo<hi){ int32_t md=(lo+hi)>>1; if(g_force_idx[md]<=v) lo=md+1; else hi=md; }
+        memmove(&g_force_idx[lo+1],&g_force_idx[lo],(size_t)(g_force_n-lo)*4); g_force_idx[lo]=v; g_force_n++;
+        { int32_t fb=(int32_t)(cy>>3)*(1024/8)+(cx>>3); g_force_blk[fb>>3]|=(uint8_t)(1u<<(fb&7)); } } }
 static int build_blocked_incr(void)
 {
     if(!g_bb_ok || g_bb_level!=g_cur_level || !g_cls_ready) return 0;
     if(g_blocked.npages+24>g_blocked.cap || g_sightblk.npages+24>g_sightblk.cap) return 0;   /* pages only grow here: tidy up in full */
     int32_t n=g_ow.nobjs; int span=(g_cur_level==0)?U6_SURFACE_TILES:256, nb=span>>4;
-    int16_t dl[BB_MAXD+1]; uint32_t ds[BB_MAXD]; int nd=0, over=0;
+    int16_t dl[BB_MAXD+1]; int nd=0, nch=0;
+    uint16_t ch[BB_MAXC]; int16_t cb[BB_MAXC];                         /* the objects that came into a bucket, and which */
     plat_mark wm=plat_chip_mark();
-    plat_mark wm2=plat_chip_mark();
-    {   uint32_t *sum=(uint32_t*)plat_alloc_chip(OBKT*OBKT*4u);
-        if(!sum){ plat_chip_reset(wm); return 0; }
-        memset(sum,0,OBKT*OBKT*4u);
-        const wobj_t*o=g_wobj;
-        for(int32_t i=0;i<n;i++,o++){ if(!o->alive) continue; sum[bb_bucket(o->x,o->y)]+=bb_term(i,o); }
-        for(int b=0;b<OBKT*OBKT;b++) if(sum[b]!=g_bb_sum[b]){ if(nd<BB_MAXD){ dl[nd]=(int16_t)b; ds[nd]=sum[b]; nd++; } else over=1; }
-        plat_chip_reset(wm2); }                                        /* the sums are listed: give their 16 KB back */
-    if(over){ plat_chip_reset(wm); return 0; }                         /* a level's worth: the full rebuild is as cheap */
+    uint8_t *dirty=(uint8_t*)plat_alloc_chip(OBKT*OBKT), *touch=(uint8_t*)plat_alloc_chip(OBKT*OBKT);
+    if(!dirty||!touch){ plat_chip_reset(wm); return 0; }
+    memset(dirty,0,OBKT*OBKT); memset(touch,0,OBKT*OBKT);
+#define BB_DIRTY(B) do{ int b__=(B); if(!dirty[b__]){ if(nd>=BB_MAXD){ plat_chip_reset(wm); return 0; } dirty[b__]=1; dl[nd++]=(int16_t)b__; } }while(0)
+    for(int32_t i=n;i<g_bb_n;i++) if(g_bb_fp[i]){ plat_chip_reset(wm); return 0; }     /* the list grew shorter: another map */
+    for(int32_t i=g_bb_n;i<n;i++) g_bb_fp[i]=0;
+    g_bb_n=n;
+    {   uint16_t was; int moved=0;
+        for(int32_t i=0;(i=bb_next_changed(i,n,&was))<n;i++){ const wobj_t*o=&g_wobj[i];
+            if(++moved>BB_MAXC){ plat_chip_reset(wm); return 0; }      /* a level's worth: the full rebuild is as cheap */
+            int now=o->alive?bb_bucket(o->x,o->y):-1, old=was?bb_was_in((int)i,now<0?0:now,nb):-1;
+            if(was && old<0){ plat_chip_reset(wm); return 0; }         /* (it was on the map and no index has it) */
+            if(old>=0) BB_DIRTY(old);
+            if(now>=0){ BB_DIRTY(now); if(now!=old){ ch[nch]=(uint16_t)i; cb[nch]=(int16_t)now; nch++; } } } }
     {   int nf=0, same=1; uint16_t fx[MAXFIELDS], fy[MAXFIELDS];       /* the energy fields: their buckets, old and new, if the set moved */
         for(int i=0;i<g_nfields;i++) if(g_fields[i].kind==3){ fx[nf]=g_fields[i].x; fy[nf]=g_fields[i].y; nf++; }
         if(nf!=g_bb_nf) same=0; else for(int i=0;i<nf;i++) if(fx[i]!=g_bb_fx[i]||fy[i]!=g_bb_fy[i]){ same=0; break; }
         if(!same){
-            for(int pass=0;pass<2;pass++){ int cnt=pass?nf:g_bb_nf;
-                for(int i=0;i<cnt;i++){ int b=pass?bb_bucket(fx[i],fy[i]):bb_bucket(g_bb_fx[i],g_bb_fy[i]), seen=0;
-                    for(int q=0;q<nd;q++) if(dl[q]==b){ seen=1; break; }
-                    if(!seen){ if(nd>=BB_MAXD){ plat_chip_reset(wm); return 0; } dl[nd]=(int16_t)b; ds[nd]=g_bb_sum[b]; nd++; } } }
+            for(int i=0;i<g_bb_nf;i++) BB_DIRTY(bb_bucket(g_bb_fx[i],g_bb_fy[i]));
+            for(int i=0;i<nf;i++) BB_DIRTY(bb_bucket(fx[i],fy[i]));
             g_bb_nf=nf; memcpy(g_bb_fx,fx,(size_t)nf*2); memcpy(g_bb_fy,fy,(size_t)nf*2); } }
+#undef BB_DIRTY
     if(nd==0){ plat_chip_reset(wm); return 1; }                        /* nothing on the map changed */
-    for(int i=1;i<nd;i++){ int16_t b=dl[i]; uint32_t v=ds[i]; int j=i;  /* the changed buckets in ascending order */
-        while(j>0 && dl[j-1]>b){ dl[j]=dl[j-1]; ds[j]=ds[j-1]; j--; } dl[j]=b; ds[j]=v; }
+    for(int i=1;i<nd;i++){ int16_t b=dl[i]; int j=i;                   /* the changed buckets in ascending order */
+        while(j>0 && dl[j-1]>b){ dl[j]=dl[j-1]; j--; } dl[j]=b; }
     dl[nd]=0x7fff;
-    uint8_t *dirty=(uint8_t*)plat_alloc_chip(OBKT*OBKT), *touch=(uint8_t*)plat_alloc_chip(OBKT*OBKT);
-    if(!dirty||!touch){ plat_chip_reset(wm); return 0; }
-    memset(dirty,0,OBKT*OBKT); memset(touch,0,OBKT*OBKT);
-    for(int q=0;q<nd;q++) dirty[dl[q]]=(uint8_t)(q+1);                /* 1 + its place in dl */
-    for(int q=0;q<nd;q++){ int bx=dl[q]%OBKT, by=dl[q]/OBKT;           /* the changed buckets and their eight neighbours */
-        for(int dy=-1;dy<=1;dy++) for(int dx=-1;dx<=1;dx++) touch[((by+dy+nb)%nb)*OBKT+((bx+dx+nb)%nb)]=1; }
-    int32_t nc=0, ndo=0;
-    for(int32_t i=0;i<n;i++){ unsigned b=bb_obj_bucket(i); if(b!=0xffff && touch[b]){ nc++; if(dirty[b]) ndo++; } }
-    uint16_t *col=(uint16_t*)plat_alloc_chip((uint32_t)nc*2u+2u);      /* the objects in touched buckets, in index order */
-    uint16_t *ord=(uint16_t*)plat_alloc_chip((uint32_t)ndo*2u+2u);     /* the changed buckets' objects, grouped by bucket */
-    uint8_t  *ocl=(uint8_t*)plat_alloc_chip((uint32_t)ndo+2u);
+    int16_t nbl[BB_MAXD*8]; int nn=0;                                  /* their unchanged neighbours */
+    for(int q=0;q<nd;q++){ int bx=dl[q]%OBKT, by=dl[q]/OBKT;
+        for(int dy=-1;dy<=1;dy++) for(int dx=-1;dx<=1;dx++){ int b=((by+dy)&(nb-1))*OBKT+((bx+dx)&(nb-1));
+            if(!dirty[b] && !touch[b]){ touch[b]=1; nbl[nn++]=(int16_t)b; } } }
+    /* the changed buckets' objects, bucket by bucket in index order */
+    int32_t cap=nch, ndo=0; for(int q=0;q<nd;q++) cap+=g_obkt_start[dl[q]+1]-g_obkt_start[dl[q]];
+    uint16_t *ord=(uint16_t*)plat_alloc_chip((uint32_t)cap*2u+2u);
+    uint8_t  *ocl=(uint8_t*)plat_alloc_chip((uint32_t)cap+2u);
     int32_t tmax=g_obkt_start[OBKT*OBKT];
-    uint16_t *tmp=(uint16_t*)plat_alloc_chip((uint32_t)(tmax+ndo+8)*2u);
-    if(!col||!ord||!ocl||!tmp){ plat_chip_reset(wm); return 0; }
+    uint16_t *tmp=(uint16_t*)plat_alloc_chip((uint32_t)(tmax+cap+8)*2u);
+    if(!ord||!ocl||!tmp || tmax+nch>MAXWOBJ){ plat_chip_reset(wm); return 0; }
     uint16_t ost[BB_MAXD+1];
-    {   uint16_t cnt[BB_MAXD]; memset(cnt,0,sizeof cnt);
-        nc=0; for(int32_t i=0;i<n;i++){ unsigned b=bb_obj_bucket(i); if(b==0xffff || !touch[b]) continue; col[nc++]=(uint16_t)i; if(dirty[b]) cnt[dirty[b]-1]++; }
-        ost[0]=0; for(int q=0;q<nd;q++) ost[q+1]=(uint16_t)(ost[q]+cnt[q]);
-        uint16_t at[BB_MAXD]; memcpy(at,ost,(size_t)nd*2);
-        for(int32_t k=0;k<nc;k++){ int i=col[k]; unsigned b=bb_obj_bucket(i); if(!dirty[b]) continue; int q=dirty[b]-1, j=at[q]++;
-            ord[j]=(uint16_t)i; ocl[j]=(uint8_t)obj_class(&g_wobj[i]); } }
+    for(int q=0;q<nd;q++){ int b=dl[q]; int32_t s0=ndo; ost[q]=(uint16_t)ndo;
+        for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int i=g_obkt_idx[k]; const wobj_t*o=&g_wobj[i]; if(o->alive && bb_bucket(o->x,o->y)==b) ord[ndo++]=(uint16_t)i; }
+        for(int c=0;c<nch;c++) if(cb[c]==b){ int32_t j=ndo++; while(j>s0 && ord[j-1]>ch[c]){ ord[j]=ord[j-1]; j--; } ord[j]=ch[c]; }
+        for(int32_t j=s0;j<ndo;j++) ocl[j]=(uint8_t)obj_class(&g_wobj[ord[j]]); }
+    ost[nd]=(uint16_t)ndo;
+    /* each object that can reach the region: the changed buckets' and their neighbours' */
+#define BB_EACH(F) do{ for(int32_t k_=0;k_<ndo;k_++) F(&g_wobj[ord[k_]],span); \
+        for(int n_=0;n_<nn;n_++){ int b_=nbl[n_]; for(int k_=g_obkt_start[b_];k_<g_obkt_start[b_+1];k_++) F(&g_wobj[g_obkt_idx[k_]],span); } }while(0)
     g_blocked_epoch++;                                                 /* the map changed: walkers search their routes again */
     g_bb_dirty=dirty; g_bb_span=span;
     /* 1. blocking bits: clear the region (the buckets 16 cells a row, their left and top strips a cell each),
@@ -4450,17 +4542,7 @@ static int build_blocked_incr(void)
         for(int y=y0;y<y0+16;y++){ sb_clr16(&g_blocked,x0,y); sb_clr16(&g_sightblk,x0,y);
             sb_clr(&g_blocked,(x0-1)&m,y); sb_clr(&g_sightblk,(x0-1)&m,y); }
         for(int x=x0-1;x<x0+16;x++){ int cx=x&m, cy=(y0-1)&m; sb_clr(&g_blocked,cx,cy); sb_clr(&g_sightblk,cx,cy); } }
-    for(int32_t k=0;k<nc;k++){ const wobj_t*o=&g_wobj[col[k]]; int t=o->tile; if(t>=2048) continue;
-        if(g_tflags1[t]&0x02) bb_set_if(&g_blocked,o->x,o->y);
-        if(blocks_sight(t))   bb_set_if(&g_sightblk,o->x,o->y);
-        { int f2=g_tflags[t]&0xC0;                                     /* as the full build: T-1 left, T-1/T-2 above, T-3 the corner */
-          if(f2){ int tn=t, px[3], py[3], q=0;
-              if(f2&0x80){ px[q]=o->x-1; py[q]=o->y;   q++; }
-              if(f2&0x40){ px[q]=o->x;   py[q]=o->y-1; q++; }
-              if((f2&0xC0)==0xC0){ px[q]=o->x-1; py[q]=o->y-1; q++; }
-              for(int j=0;j<q;j++){ tn--; if(tn<0) break; int cx=px[j]&(span-1), cy=py[j]&(span-1);
-                  if(g_tflags1[tn]&0x02) bb_set_if(&g_blocked,cx,cy);
-                  if(blocks_sight(tn))   bb_set_if(&g_sightblk,cx,cy); } } } }
+    BB_EACH(bb_mark);
     for(int i=0;i<g_nfields;i++) if(g_fields[i].kind==3) bb_set_if(&g_blocked,g_fields[i].x,g_fields[i].y);
     /* 2. the force list (sorted cell numbers) and its 8 x 8 block bits: drop the changed buckets' entries, add theirs */
     if(g_tflags3){ int w_=0;                                           /* the region as the blocking bits': a big object's */
@@ -4469,24 +4551,12 @@ static int build_blocked_incr(void)
         g_force_n=w_;
         memset(g_force_blk,0,sizeof g_force_blk);                       /* the block bits again from the whole list */
         for(int r=0;r<g_force_n;r++){ int32_t v=g_force_idx[r], fb=(v>>13)*(1024/8)+((v&1023)>>3); g_force_blk[fb>>3]|=(uint8_t)(1u<<(fb&7)); }
-        for(int32_t k=0;k<nc;k++){ const wobj_t*o=&g_wobj[col[k]]; int t=o->tile;
-            if(t>=2048) continue;
-            int px[4], py[4], pt[4], q=0, f2=g_tflags[t]&0xC0, tn=t;
-            px[q]=o->x; py[q]=o->y; pt[q]=t; q++;
-            if(f2&0x80){ px[q]=o->x-1; py[q]=o->y;   pt[q]=--tn; q++; }
-            if(f2&0x40){ px[q]=o->x;   py[q]=o->y-1; pt[q]=--tn; q++; }
-            if((f2&0xC0)==0xC0){ px[q]=o->x-1; py[q]=o->y-1; pt[q]=--tn; q++; }
-            for(int j=0;j<q;j++){ int cx=px[j]&(span-1), cy=py[j]&(span-1);
-                if(pt[j]<0 || !(g_tflags3[pt[j]]&0x04) || g_force_n>=FORCE_MAX || !bb_in_region(cx,cy)) continue;
-                int32_t v=(int32_t)cy*1024+cx, lo=0, hi=g_force_n;       /* insert in order */
-                while(lo<hi){ int32_t md=(lo+hi)>>1; if(g_force_idx[md]<=v) lo=md+1; else hi=md; }
-                memmove(&g_force_idx[lo+1],&g_force_idx[lo],(size_t)(g_force_n-lo)*4); g_force_idx[lo]=v; g_force_n++;
-                { int32_t fb=(int32_t)(cy>>3)*(1024/8)+(cx>>3); g_force_blk[fb>>3]|=(uint8_t)(1u<<(fb&7)); } } } }
+        BB_EACH(bb_force); }
+#undef BB_EACH
     /* 3. the three bucket indexes, one after another through the one buffer */
-    bb_reindex(g_obkt_start, g_obkt_idx, 0,dirty,dl,nd,ord,ost,ocl,tmp);
-    bb_reindex(g_fgbkt_start,g_fgbkt_idx,1,dirty,dl,nd,ord,ost,ocl,tmp);
-    bb_reindex(g_lsbkt_start,g_lsbkt_idx,2,dirty,dl,nd,ord,ost,ocl,tmp);
-    for(int q=0;q<nd;q++) g_bb_sum[dl[q]]=ds[q];
+    bb_reindex(g_obkt_start, g_obkt_idx, 0,dl,nd,ord,ost,ocl,tmp);
+    bb_reindex(g_fgbkt_start,g_fgbkt_idx,1,dl,nd,ord,ost,ocl,tmp);
+    bb_reindex(g_lsbkt_start,g_lsbkt_idx,2,dl,nd,ord,ost,ocl,tmp);
     plat_chip_reset(wm);
     return 1;
 }
@@ -4620,6 +4690,29 @@ static void md_view_berries(void)
 {   int a=use_actor(), b=0, c=0;
     if(a>=0&&a<16){ b=(g_md_berry[a][0]>>4)!=0; c=(g_md_berry[a][1]&0x0f)!=0; }
     if(b!=g_md_see_b||c!=g_md_see_c){ g_md_see_b=(uint8_t)b; g_md_see_c=(uint8_t)c; g_tmp_valid=0; g_dm_valid=0; } }
+#ifdef HAVE_RDR_PLANAR
+/* WHAT STANDS IN EACH CELL of the planar map over the static layer (actors, foreground, flashes, roofs). g_dr_h has a
+ * fingerprint a cell of the pictures drawn there, in order. An action in place that left the static layer alone (a combat turn
+ * recomposes after every actor's step and every blow) first only notes what would be drawn (g_dr_on), and then puts back and
+ * draws just the cells whose fingerprint is another one: a handful of some 40, and the frayed ring only if one of its own is
+ * among them. On an 8 MHz ST 100 ms a recompose became 40 (performance.md, 2026-12-26). */
+typedef struct { int32_t pk; int16_t tile; uint8_t cell, lc, kind, col; } dynrec_t;   /* kind 0 a tile, 1 outlined, 2 a roof, 3 keep the cell (g_fxs) */
+#define DYNREC_MAX 320
+#define DR_ODD 0xa5a5a5a5u                      /* a cell whose pixels were changed behind the notes: drawn anew next time */
+static dynrec_t g_dr[DYNREC_MAX]; static int g_dr_n, g_dr_on;
+static uint32_t g_dr_h[VT*VT], g_dr_nw[VT*VT], *g_dr_acc=g_dr_h;
+static uint8_t g_dr_all[VT*VT];                 /* every cell: the notes ran over */
+static uint16_t g_fxs[64];                      /* the hit flash's cell before it was drawn (below: g_fxs_ok) */
+static void dyn_cell_apply(const uint8_t*D);
+static void dyn_cell(int kind,int32_t pk,int tile,int lc,int col,const uint8_t*src,int vx,int vy)
+{   int c=vy*VT+vx;
+    if(kind!=3){ uint32_t h=g_dr_acc[c]^(uint32_t)pk; h+=(h<<3)+1; g_dr_acc[c]=(h<<16)|(h>>16); }
+    if(g_dr_on && g_dr_n>=DYNREC_MAX){ memset(g_dr_all,1,sizeof g_dr_all); dyn_cell_apply(g_dr_all); g_dr_on=0; }   /* no room: draw them, and the rest as it comes */
+    if(g_dr_on){ dynrec_t*r=&g_dr[g_dr_n++]; r->pk=pk; r->tile=(int16_t)tile; r->cell=(uint8_t)c; r->lc=(uint8_t)lc; r->kind=(uint8_t)kind; r->col=(uint8_t)col; return; }
+    if(kind==3) rdr_pcell_save(vx,vy,g_fxs); else rdr_pdyn_cell(pk,src,vx,vy); }
+static void outline_px(uint8_t*ol,int tile,int col,int Lc)
+{   const uint8_t*s=tile_px(tile); uint8_t v=g_predim?g_darklut[Lc>>4][col]:(uint8_t)col; for(int k=0;k<256;k++) ol[k]=s[k]?TILE_TRANSPARENT:v; }
+#endif
 /* MD's outlined thing (md_screen.md §2a): only the tile's colour-0 pixels (its black edging), in g_outline's colour,
  * lit as the cell is; everything else shows what is under it */
 static void draw_cell_outline(uint8_t*tmp,int T,int cvx,int cvy,int tile)
@@ -4634,7 +4727,7 @@ static void draw_cell_outline(uint8_t*tmp,int T,int cvx,int cvy,int tile)
 #ifdef HAVE_RDR_PLANAR
     if(g_predim && g_native_planar){ int32_t pk=0x20000000|((int32_t)col<<17)|((int32_t)tile<<4)|(Lc>>4);   /* (apart from dim_tile's and dim_tile_d's keys) */
         if(g_planar_static) rdr_pstatic_blit(pk,ol,cvx,cvy);
-        else if(!g_pd_dyngate || g_pd_dyngate[cvy*VT+cvx]) rdr_pdyn_cell(pk,ol,cvx,cvy); }
+        else if(!g_pd_dyngate || g_pd_dyngate[cvy*VT+cvx]) dyn_cell(1,pk,tile,Lc,col,ol,cvx,cvy); }
 #endif
     if((!g_predim || g_chunky_dyn) && !g_planar_static)
         for(int r=0;r<16;r++){ uint8_t*d=tmp+(cvy*16+r)*T+cvx*16; const uint8_t*o=ol+r*16;
@@ -4698,14 +4791,17 @@ static void draw_cell(uint8_t*tmp,int T,int cvx,int cvy,int tile,int pass)
     }
     if(g_predim){ int cc=cvy*VT+cvx;                       /* dim-at-draw: pre-dimmed variant for this cell */
         int Lc=g_predim_vis[cc]?g_predim_light[cc]:0;      /* full 0..255 cell light */
+#ifdef HAVE_RDR_PLANAR
+        int32_t pk = g_dim_dither ? (0x40000000|((int32_t)tile<<6)|(Lc>>2))   /* == dim_tile_d key */
+                                  : (((int32_t)tile<<4)|(Lc>>4));             /* == dim_tile key   */
+        if(g_dr_on && !g_planar_static){ dyn_cell(0,pk,tile,Lc,0,0,cvx,cvy); if(!g_chunky_dyn) return; }   /* noted; drawn if its cell changed */
+#endif
         src = g_dim_dither ? dim_tile_d(tile,Lc) : dim_tile(tile,Lc>>4);
 #ifdef HAVE_RDR_PLANAR
-        if(g_native_planar){                               /* blit this dimmed cell planar (masked) */
-            int32_t pk = g_dim_dither ? (0x40000000|((int32_t)tile<<6)|(Lc>>2))   /* == dim_tile_d key */
-                                      : (((int32_t)tile<<4)|(Lc>>4));             /* == dim_tile key   */
+        if(g_native_planar && !(g_dr_on && !g_planar_static)){   /* blit this dimmed cell planar (masked) */
             if(g_planar_static) rdr_pstatic_blit(pk, src, cvx, cvy); /* static objects -> g_pdimmed (4c) */
             else if(!g_pd_dyngate || g_pd_dyngate[cvy*VT+cvx]){      /* dynamic -> g_ptmp (idle: only dirty cells) */
-                                 rdr_pdyn_cell   (pk, src, cvx, cvy);
+                                 dyn_cell(0,pk,tile,Lc,0,src,cvx,cvy);
 #ifdef BENCH
                                  if(pass==1) g_fg_blit++;
 #endif
@@ -4725,6 +4821,18 @@ static void draw_cell(uint8_t*tmp,int T,int cvx,int cvy,int tile,int pass)
  * carry no size flags (the clock 699 is double-height, its pendulum frames 298/299 are not — read from
  * the frames, the clock face 698 was never drawn). Each tile is gated by its own Foreground flag via
  * `pass`. (docs/formats/tileflag.md, animdata.md §3b.) */
+#ifdef HAVE_RDR_PLANAR
+/* the notes' cells in the mask D: the static layer back into g_ptmp, and what stands on them drawn in the order noted */
+static void dyn_cell_apply(const uint8_t*D)
+{   rdr_ptmp_restore(D);
+    for(int i=0;i<g_dr_n;i++){ const dynrec_t*r=&g_dr[i]; if(!D[r->cell]) continue;
+        int vx=r->cell%VT, vy=r->cell/VT;
+        if(r->kind==3) rdr_pcell_save(vx,vy,g_fxs);
+        else if(r->kind==2) rdr_pdyn_cell(r->pk,g_rtiles+(int32_t)r->tile*256,vx,vy);
+        else if(r->kind==1){ uint8_t ol[256]; outline_px(ol,r->tile,r->col,r->lc); rdr_pdyn_cell(r->pk,ol,vx,vy); }
+        else rdr_pdyn_cell(r->pk, g_dim_dither?dim_tile_d(r->tile,r->lc):dim_tile(r->tile,r->lc>>4), vx,vy); }
+    g_dr_n=0; }
+#endif
 static void draw_multi(uint8_t*tmp,int T,int vx,int vy,int tile,int raw,int pass)
 {
     /* tileflags2 size bits — VERIFIED against Nuvie tile_manager.cpp:
@@ -5117,14 +5225,14 @@ static int     g_pd_has_anim;           /* any cell in g_pd_anim set -> keep g_v
 /* Persistent g_ptmp + native-planar idle (ST only). g_pd_light is the planar path's own last-light tracker
  * (the chunky path uses g_dm_light); the rest is the dynamic-dirty patch mask + the arm flag. */
 static uint8_t g_pd_light[VT*VT];
-static uint8_t g_dyn_anim[VT*VT];       /* 1 = cell covered by an animated ACTOR/AVATAR/FIELD (the dynamic layer) */
-static uint8_t g_pd_dyn[VT*VT];         /* per-frame dynamic patch set D = g_pd_dirty | g_dyn_anim (restore + gated redraw) */
+static uint8_t g_pd_dyn[VT*VT];         /* the cells of g_ptmp to put back and draw this frame: the static layer's (g_pd_dirty) and those whose notes changed */
+static int     g_pd_still;              /* and: an action in place, the static layer as it was but for the cells in g_pd_dirty (their light) */
 static int     g_pd_idle_patch;         /* set in predim_compose_static: this frame took the idle-incremental path */
 #endif
 /* Mark every view cell whose STATIC content animates, for the idle (dx=dy=0) incremental recompose: an
  * animated base tile (ANIMDATA) or the footprint of an animated object (objanim fire/flame OR an ANIMDATA
  * object tile). Over-marking is harmless (the cell just re-composites; pass-0 still gates foreground out);
- * under-marking would FREEZE an animation, so we mark the whole <=2x2 footprint of any animated object. */
+ * under-marking FREEZES an animation: each cell of a big object is asked for its own tile. */
 static void mark_anim_cells(const world_t*w,int32_t left,int32_t top){
     for(int vy=0;vy<VT;vy++)for(int vx=0;vx<VT;vx++){
         int t=world_tile(w,left+vx,top+vy);
@@ -5137,58 +5245,23 @@ static void mark_anim_cells(const world_t*w,int32_t left,int32_t top){
         for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){
             const wobj_t*o=&g_wobj[g_obkt_idx[k]]; if(!o->alive) continue;
             int on=o->obj_n, T=o->tile;
-            int anim=(on>=0&&on<1024&&g_objanim[on]) || (T>=0&&T<2048&&g_anim_idx[T]>=0);
-            if(!anim) continue;
+            int all=on>=0&&on<1024&&g_objanim[on], f=(T>=0&&T<2048)?g_tflags[T]:0, tn=T;
+#define ANIM_T(t) (all || ((t)>=0&&(t)<2048&&g_anim_idx[t]>=0))
+            if(!all && !(f&0xc0) && !ANIM_T(T)) continue;
             int vx=((int)o->x-(int)left)&(U6_SURFACE_TILES-1);
             int vy=((int)o->y-(int)top )&(U6_SURFACE_TILES-1);
-            int f=(T>=0&&T<2048)?g_tflags[T]:0;
-            for(int oy=(f&0x40)?vy-1:vy; oy<=vy; oy++)          /* <=2x2 footprint (dbl-w left, dbl-h up) */
-              for(int ox=(f&0x80)?vx-1:vx; ox<=vx; ox++)
-                if(ox>=0&&ox<VT&&oy>=0&&oy<VT) g_pd_anim[oy*VT+ox]=1;
+            if(all) f=0xc0;                                     /* (its size may be its frame's: all it can cover) */
+            /* a big thing's cells by their own tiles, as draw_multi has them: Martian Dreams' pump turns in its upper two alone */
+#define ANIM_C(t,X,Y) do{ int x_=(X), y_=(Y); if(ANIM_T(t) && x_>=0&&x_<VT&&y_>=0&&y_<VT) g_pd_anim[y_*VT+x_]=1; }while(0)
+            ANIM_C(T,vx,vy);
+            if(f&0x80){ tn--; ANIM_C(tn,vx-1,vy); }
+            if(f&0x40){ tn--; ANIM_C(tn,vx,vy-1); }
+            if((f&0xc0)==0xc0){ tn--; ANIM_C(tn,vx-1,vy-1); }
+#undef ANIM_C
+#undef ANIM_T
         }
         if(bx==bx1)break; } if(by==by1)break; }
 }
-#ifdef HAVE_RDR_PLANAR
-/* Persistent g_ptmp (idle): mark cells covered by an animated DYNAMIC element. The animated OBJECT
- * footprints (lower AND foreground) are ALREADY in g_pd_dirty (via mark_anim_cells over g_obkt), so this
- * only adds the dynamic elements NOT in g_obkt — actors, the avatar, and fields — whose drawn pixels cycle
- * with animation. On an idle tick these are position-FIXED (turn-based; g_idle_allow), so only ANIMDATA-
- * cycling frames change them. Over-marking is safe (an extra cell just restores+redraws to the same bytes);
- * a MISS would freeze/smear that element, so the whole <=2x2 footprint of an animated actor is marked. */
-static void mark_dyn_anim(const world_t*w,int32_t left,int32_t top){
-    (void)w;
-    for(int i=0;i<VT*VT;i++) g_dyn_anim[i]=0;
-    for(int i=0;i<g_nfields;i++){                               /* fields: single cell, anim_tile-resolved */
-        int ft=g_fields[i].tile; if(!(ft>=0&&ft<2048&&g_anim_idx[ft]>=0)) continue;
-        int vx=((int)g_fields[i].x-(int)left)&(U6_SURFACE_TILES-1);
-        int vy=((int)g_fields[i].y-(int)top )&(U6_SURFACE_TILES-1);
-        if(vx<VT&&vy<VT) g_dyn_anim[vy*VT+vx]=1;
-    }
-    for(int i=0;i<U6_MAX_ACTORS;i++){                           /* actors: draw_multi <=2x2 footprint */
-        if(i==1||g_ainvis[i]) continue;
-        int ax,ay; if(!actor_pos(i,&ax,&ay)) continue;
-        int base=npc_tile(i); if(!(base>=0&&base<2048&&g_anim_idx[base]>=0)) continue; /* only cycling actors change on idle */
-        int dt=anim_tile(base);                                  /* dblw/dblh come from the drawn (resolved) tile */
-        int vx=((int)ax-(int)left)&(U6_SURFACE_TILES-1);
-        int vy=((int)ay-(int)top )&(U6_SURFACE_TILES-1);
-        if(vx>VT||vy>VT) continue;
-        int f=(dt>=0&&dt<2048)?g_tflags[dt]:0;
-        for(int oy=(f&0x40)?vy-1:vy; oy<=vy; oy++)
-          for(int ox=(f&0x80)?vx-1:vx; ox<=vx; ox++)
-            if(ox>=0&&ox<VT&&oy>=0&&oy<VT) g_dyn_anim[oy*VT+ox]=1;
-    }
-    { int at;                                             /* avatar (or its vehicle stand-in) at view centre */
-      if(g_avatar_hide) at=0;
-      else if(g_avatar_ovr) at=g_avatar_ovr;
-      else if(HAS_MD && !g_wko.avatar) at=g_atile[1]!=0xffff?npc_tile(1):0;   /* MD: actor 1's own picture (the dream self's in a dream) */
-      else { int aon=g_wko.avatar; at=(aon&&g_basetile)?(g_basetile[aon*2]|(g_basetile[aon*2+1]<<8)):0; }
-      if(at>0&&at<2048&&g_anim_idx[at]>=0){                    /* anchor drawn RAW, but extras cycle -> over-mark safely */
-        int f=g_tflags[at];
-        for(int oy=(f&0x40)?VT/2-1:VT/2; oy<=VT/2; oy++)
-          for(int ox=(f&0x80)?VT/2-1:VT/2; ox<=VT/2; ox++) g_dyn_anim[oy*VT+ox]=1;
-      } }
-}
-#endif
 /* recompose ONE band of cells into the scrolled g_tmp_map. The cell clip makes the object
  * redraw byte-identical: every object's footprint cell that lands in the band is drawn (in
  * full index order), all other cells rejected — so multi-tile bleed INTO the band lands and
@@ -5363,29 +5436,69 @@ uint32_t g_ph1_actors, g_ph1_fg, g_ph1_nact;   /* ph1 split + in-view actor-draw
 #define SUB_T() ((void)0)
 #define SUB_ADD(acc) ((void)0)
 #endif
-#ifdef HAVE_RDR_PLANAR
-/* The static layer's fingerprint: everything build_static draws from in the view, bar the light (which the
- * incremental path compares per cell). Objects in the view's buckets in draw order (index, place, tile,
- * kind, count), the animation step, the view and the level. A combat turn recomposes after every actor's
- * move; a walking creature changes none of this, so the ST redraws only the cells whose light changed
- * instead of rebuilding the whole static map (docs/design/performance.md, 2026-11-14). */
-static uint32_t static_sig(const world_t*w){
-    int32_t left=VPX(w)-VT/2, top=VPY(w)-VT/2;
+/* WHAT LIES IN EACH CELL of the static layer: a fingerprint a cell of the objects drawn there, in drawing order (picture, kind,
+ * which part of a big one), bar the light (compared per cell) and the animation step (g_pd_anim's cells). The ground needs none:
+ * the pack's map is only read. The notes move along when the view scrolls, so an object that changed, came or went since the
+ * last frame (a door, a body, the raft under the party, a cart pushed while walking) shows in its cells, and just those are
+ * drawn again. (One fingerprint for the whole view, 2026-11-14, rebuilt all of it for one door, 0.3 s on an 8 MHz ST, and a
+ * scroll did not ask at all: a raft was left behind for a step.) */
+static uint32_t g_st_h[VT*VT], g_st_gs; static int g_st_ok;
+static uint32_t st_globals(const world_t*w){                /* what anim_tile, obj_tile and draw_view_objects read besides the objects */
     uint32_t h=2166136261u;
-#define SIGMIX(v) (h^=(uint32_t)(v), h+=h<<3, h=(h<<16)|(h>>16))   /* xor, *9, swap: no 32-bit multiply (a library call on the 68000) */
-    SIGMIX(w->px); SIGMIX(w->py); SIGMIX(w->level); SIGMIX(g_anim_ctr); SIGMIX(g_xray_turns>0);
+#define STMIX(v) (h^=(uint32_t)(v), h+=h<<3, h=(h<<16)|(h>>16))   /* xor, *9, swap: no 32-bit multiply (a library call on the 68000) */
+    STMIX(w->level); STMIX(g_xray_turns>0); STMIX(g_time_stop); STMIX(g_bell_ph);
+    if(IS_SE){ STMIX(g_se_staff_pic); STMIX(g_se_dev_pic); }
+    if(IS_MD){ STMIX(g_md_flash); STMIX(g_md_see_b); STMIX(g_md_see_c); }
+    return h; }
+static void st_notes(const world_t*w,uint32_t*nh){
+    int32_t left=VPX(w)-VT/2, top=VPY(w)-VT/2;
+    memset(nh,0,sizeof(uint32_t)*VT*VT);
     int bx0=((int)left>>4)&(OBKT-1), bx1=(((int)left+VT)>>4)&(OBKT-1);
     int by0=((int)top >>4)&(OBKT-1), by1=(((int)top +VT)>>4)&(OBKT-1);
     for(int by=by0;;by=(by+1)&(OBKT-1)){ for(int bx=bx0;;bx=(bx+1)&(OBKT-1)){ int b=by*OBKT+bx;
         for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ int i=g_obkt_idx[k]; const wobj_t*o=&g_wobj[i];
-            int32_t vx=((int32_t)o->x-left)&(U6_SURFACE_TILES-1), vy=((int32_t)o->y-top)&(U6_SURFACE_TILES-1);
-            if(vx>VT||vy>VT) continue;
-            SIGMIX(i); SIGMIX(o->alive); SIGMIX(((uint32_t)o->x<<16)|o->y); SIGMIX(((uint32_t)o->tile<<16)|(uint16_t)o->obj_n); SIGMIX(o->qty); }
+            int vx=((int)o->x-(int)left)&(U6_SURFACE_TILES-1), vy=((int)o->y-(int)top)&(U6_SURFACE_TILES-1);
+            if(vx>VT||vy>VT||!o->alive) continue;
+            uint32_t v=((uint32_t)o->tile<<16)|(uint16_t)o->obj_n; int f=o->tile<2048?g_tflags[o->tile]:0;
+            if(o->obj_n<1024 && g_objanim[o->obj_n]) f=0xc0;                     /* its size may be its frame's: all it can cover */
+            if(o->tile==TILE_SUNDIAL) v+=(uint32_t)g_hour<<12;                    /* (its shadow) */
+            if(IS_MD){ if(o->owned&WOBJ_INVIS) v^=0x8000u; if(g_md_see_b && md_status1(i)) v^=0x4000u; }
+#define STNOTE(X,Y) do{ int x_=(X), y_=(Y); if(x_>=0&&x_<VT&&y_>=0&&y_<VT){ uint32_t h=nh[y_*VT+x_]; STMIX(v); nh[y_*VT+x_]=h; } }while(0)
+            STNOTE(vx,vy);
+            if(f&0x80){ v+=0x400u; STNOTE(vx-1,vy); }
+            if(f&0x40){ v+=0x400u; STNOTE(vx,vy-1); }
+            if((f&0xc0)==0xc0){ v+=0x400u; STNOTE(vx-1,vy-1); }
+#undef STNOTE
+        }
         if(bx==bx1) break; } if(by==by1) break; }
-#undef SIGMIX
-    return h;
+#undef STMIX
 }
-static uint32_t g_pd_sig; static int g_pd_sig_ok;
+static void st_notes_shift(int dx,int dy){                  /* g_st_h along with a scroll; the band that comes in is unknown (it is drawn anyway) */
+    uint32_t t[VT*VT]; memcpy(t,g_st_h,sizeof t);
+    for(int vy=0,c=0;vy<VT;vy++) for(int vx=0;vx<VT;vx++,c++){ int x=vx+dx, y=vy+dy; g_st_h[c]=(x>=0&&x<VT&&y>=0&&y<VT)?t[y*VT+x]:0; } }
+/* the chunky layers (TT, Falcon, AGA, the cards) on a scroll: 1 = the objects still in view are as they were, so the shifted
+ * picture stands; 0 = one changed or moved with the party (a raft), so the layer is built anew. Notes the view either way. */
+static int st_scroll_same(const world_t*w,int dx,int dy,int scroll){
+    uint32_t nh[VT*VT], gs=st_globals(w); int same=g_st_ok && gs==g_st_gs;
+    st_notes(w,nh);
+    if(scroll && same){ st_notes_shift(dx,dy);
+        for(int vy=0,c=0;vy<VT&&same;vy++) for(int vx=0;vx<VT;vx++,c++) if(nh[c]!=g_st_h[c] && vx+dx>=0&&vx+dx<VT&&vy+dy>=0&&vy+dy<VT){ same=0; break; } }
+    memcpy(g_st_h,nh,sizeof nh); g_st_gs=gs; g_st_ok=1; return same; }
+#ifdef HAVE_RDR_PLANAR
+/* does anything in the view's ground or objects move? (as drawing them all would say: a tile whose animation stands still does not) */
+static int view_moves(const world_t*w){
+    int32_t left=VPX(w)-VT/2, top=VPY(w)-VT/2; int was=g_view_has_anim, r;
+    g_view_has_anim=0; mark_view_anim(w);
+    int bx0=((int)left>>4)&(OBKT-1), bx1=(((int)left+VT)>>4)&(OBKT-1), by0=((int)top >>4)&(OBKT-1), by1=(((int)top +VT)>>4)&(OBKT-1);
+    for(int by=by0;!g_view_has_anim;by=(by+1)&(OBKT-1)){ for(int bx=bx0;;bx=(bx+1)&(OBKT-1)){ int b=by*OBKT+bx;
+        for(int k=g_obkt_start[b];k<g_obkt_start[b+1];k++){ const wobj_t*o=&g_wobj[g_obkt_idx[k]]; if(!o->alive) continue;
+            int32_t vx=((int32_t)o->x-left)&(U6_SURFACE_TILES-1), vy=((int32_t)o->y-top)&(U6_SURFACE_TILES-1);
+            if(vx<=VT&&vy<=VT){ int f=g_tflags[o->tile&2047]; (void)obj_tile(o); if(f&0xc0) for(int e=1;e<=((f&0xc0)==0xc0?3:1);e++) (void)anim_tile((int)o->tile-e); } }
+        if(bx==bx1) break; } if(by==by1) break; }
+    r=g_view_has_anim; g_view_has_anim=was; return r; }
+static uint32_t g_pd_actr; static int g_pd_actr_ok;   /* the animation step g_pdimmed's animated cells show (not ok: some show an older one) */
+static int g_pd_acell_ok;                       /* g_pd_anim holds the view's animated ground and objects */
+static int g_pd_st_anim;                        /* there are some: the tick stays armed */
 #ifdef BENCH
 int g_still_hits, g_still_tries;
 #endif
@@ -5424,33 +5537,26 @@ static void predim_compose_static(const world_t*w,const uint8_t*light,int dither
      * NO chunky dim, NO c2p. Own dirty tracker g_pd_light so it never interferes with the chunky verify. */
     if(g_native_planar){
         g_planar_static=1; g_predim=1; g_predim_light=light; g_dim_dither=dither;
-        g_pd_idle_patch = (can_idle && g_pd_valid);        /* idle-incremental -> compose_map patches g_ptmp instead of a full copy */
-        if(!can_idle) g_pd_anim_valid=0;                  /* view changed -> the cached anim-cell set is stale */
-        int can_still=0;                                  /* an action that left the static layer as it was */
-        if(!can_idle){ uint32_t sg=static_sig(w);
-            can_still=(!can_scroll && g_tmp_valid && dx==0 && dy==0 && g_pd_valid && g_pd_sig_ok && sg==g_pd_sig);
-            g_pd_sig=sg; g_pd_sig_ok=1;
+        uint32_t gs=st_globals(w), nh[VT*VT]; uint8_t chg[VT*VT]; int any=0, still_anim=0;
+        int keep=g_pd_valid && g_st_ok && gs==g_st_gs && g_tmp_valid && dx>=-1&&dx<=1&&dy>=-1&&dy<=1;   /* else all of it anew */
+        int can_still=keep && !can_scroll && !can_idle;   /* an action in place */
+        g_pd_idle_patch = keep && can_idle; g_pd_still=can_still;   /* -> compose_map draws only the cells of g_ptmp that changed */
+        if(!can_idle){ st_notes(w,nh); if(keep && can_scroll) st_notes_shift(dx,dy);
+            if(keep) for(int i=0;i<VT*VT;i++) any|=(chg[i]=(uint8_t)(nh[i]!=g_st_h[i]));
+            memcpy(g_st_h,nh,sizeof nh); g_st_gs=gs; g_st_ok=1; }
+        else memset(chg,0,sizeof chg);                    /* (an animation tick, the crosshair: the objects are as they were) */
 #ifdef BENCH
-            g_still_tries++; g_still_hits+=can_still;
+        if(!can_idle){ g_still_tries++; g_still_hits+=can_still; }
 #endif
-            }
-        if((can_scroll||can_idle||can_still) && g_pd_valid){
+        if(!keep || can_scroll || any) g_pd_acell_ok=0;
+        if(can_still||g_pd_idle_patch){
+            if(!g_pd_acell_ok){ mark_anim_cells(w,VPX(w)-VT/2,VPY(w)-VT/2); g_pd_acell_ok=1; g_pd_st_anim=view_moves(w); }
+            still_anim=g_pd_st_anim && !(g_pd_actr_ok && g_pd_actr==g_anim_ctr); }
+        if(keep){
             int32_t left0=VPX(w)-VT/2, top0=VPY(w)-VT/2;
             SUB_T();
-            if(can_idle){
-                /* On an idle tick the view + objects are fixed, so WHICH cells animate is invariant — compute
-                 * mark_anim_cells once and reuse it across idle frames (mark_view_anim's whole-view anim_tile
-                 * pass is then redundant; g_pd_has_anim keeps the per-tick refresh armed). */
-                if(!g_pd_anim_valid){
-                    mark_anim_cells(w,left0,top0);
-                    mark_dyn_anim (w,left0,top0);   /* persistent g_ptmp: cache the animated actor/avatar/field mask too */
-                    g_pd_has_anim=0; for(int i=0;i<VT*VT;i++) if(g_pd_anim[i]){ g_pd_has_anim=1; break; }
-                    g_pd_anim_valid=1;
-                }
-                if(g_pd_has_anim) g_view_has_anim=1;
-            } else if(!can_still) {
-                mark_view_anim(w);
-            }                                              /* still: the view's animated cells are as last time */
+            if(can_scroll) mark_view_anim(w);
+            else g_view_has_anim|=g_pd_st_anim;            /* the view's animated cells are as last time */
             SUB_ADD(g_ph0_scroll);
             SUB_T(); if(can_scroll){ rdr_pstatic_shift(dx,dy); shift_buf(g_pd_light,VT,dx,dy); } SUB_ADD(g_ph0_shift);
             SUB_T();
@@ -5462,7 +5568,7 @@ static void predim_compose_static(const world_t*w,const uint8_t*light,int dither
             { int32_t left=left0, top=top0;
               for(int vy=0;vy<VT;vy++)for(int vx=0;vx<VT;vx++){ int cc=vy*VT+vx;
                   int d = in_lead_band(vx,vy,dx,dy) || light[cc]!=g_pd_light[cc]  /* revealed OR light changed */
-                        || (can_idle && g_pd_anim[cc]);                          /* OR animated (idle only) */
+                        || chg[cc] || (still_anim && g_pd_anim[cc]);             /* OR other objects there OR moved on to the next step */
                   g_pd_dirty[cc]=(uint8_t)d;
                   if(d){
                       fill_tiles(w,left,top,vx,vy,vx+1,vy+1);  /* dimmed base -> g_pdimmed */
@@ -5485,8 +5591,9 @@ static void predim_compose_static(const world_t*w,const uint8_t*light,int dither
                   g_pd_objgate=0; } }
               SUB_ADD(g_ph0_shift);
             }
+            if(!can_scroll || (g_pd_actr_ok && g_pd_actr!=g_anim_ctr)){ g_pd_actr_ok=!can_scroll; g_pd_actr=g_anim_ctr; }   /* (a scroll leaves the old step inside the view) */
         } else {                                               /* planar full rebuild -> g_pdimmed */
-            build_static(w);
+            build_static(w); g_pd_actr=g_anim_ctr; g_pd_actr_ok=1;
             for(int i=0;i<VT*VT;i++) g_pd_light[i]=light[i];
             g_pd_valid=1; g_pd_anim_valid=0;                   /* fresh view -> recompute the anim-cell set next idle */
         }
@@ -5497,6 +5604,7 @@ static void predim_compose_static(const world_t*w,const uint8_t*light,int dither
 #endif
     {
         if(!can_idle) g_pd_anim_valid=0;                       /* view changed -> the cached anim-cell set is stale */
+        if(!can_idle && !g_native_planar && !st_scroll_same(w,dx,dy,can_scroll)) can_scroll=0;   /* (the planar layer above has noted the view) */
         if(can_scroll && g_dm_valid && !g_tmp_stale){
             SUB_T(); scroll_static(w,dx,dy); mark_view_anim(w); SUB_ADD(g_ph0_scroll);
             SUB_T();
@@ -5562,6 +5670,7 @@ static void smooth_compose_static(const world_t*w,const uint8_t*light,const uint
     uint32_t subt;
 #endif
     if(!can_idle) g_pd_anim_valid=0;                           /* view changed -> the cached anim-cell set is stale */
+    if(!can_idle && !st_scroll_same(w,dx,dy,can_scroll)) can_scroll=0;
     if(can_scroll && g_dm_valid){
         SUB_T(); scroll_static(w,dx,dy); mark_view_anim(w); SUB_ADD(g_ph0_scroll);
         SUB_T();
@@ -5673,17 +5782,41 @@ static int g_xh_cell=-1;
 /* the hit flash's cell as the last compose had it before the flash went on (ST planar map): fx_clear
  * puts those 16x16 pixels back instead of recomposing the view. g_fxs_ok: saved and nothing drawn over the
  * flash afterwards (crosshair, moongate ghost, roof, the border's fray at the view's edge). */
-#ifdef HAVE_RDR_PLANAR
-static uint16_t g_fxs[64];
-#endif
 static int g_fxs_vx=-1, g_fxs_vy=-1, g_fxs_ok;
 static int xhair_cell(void)
 {   if(!VERB_CURSOR(g_pending_verb) || VERB_PACK()) return -1;
     { int cvx=VT/2+g_tcur_dx, cvy=VT/2+g_tcur_dy; return (cvx>=0&&cvx<VT&&cvy>=0&&cvy<VT) ? cvy*VT+cvx : -1; } }
 static void compose_map(const world_t*w);         /* (compose_map_i, and the date line kept) */
+#ifdef DRVERIFY
+static void compose_map_i(const world_t*w);
+static uint32_t g_drv_n, g_drv_bad; static uint16_t g_drv_shim;     /* (the spirits' random colour as this drawing began: the second one's too) */
+static void dbg_num(const char*label,int v);
+static void dr_verify(const world_t*w)
+{   static int in, g_drv_anim; static uint8_t snap[15488], ssn[15488]; extern const uint8_t *rdr_ptmp_peek(int32_t*), *rdr_pdimmed_peek(void); int32_t nb;
+    static uint8_t lt[VT*VT]; static uint32_t hh[VT*VT];
+    if(in || !g_pd_actr_ok) return;                  /* (a scroll may leave an older animation step inside the view) */
+    in=1; { const uint8_t*pp=rdr_ptmp_peek(&nb); uint16_t fx[64]; int vx=g_fxs_vx, vy=g_fxs_vy, ok=g_fxs_ok, ha=g_view_has_anim, ia=g_idle_allow, idle=g_pd_idle_patch, d=0;
+        uint16_t shim=g_shim; uint32_t lk=g_lkey; g_shim=g_drv_shim; memcpy(snap,pp,sizeof snap); memcpy(ssn,rdr_pdimmed_peek(),sizeof ssn); memcpy(fx,g_fxs,sizeof fx); memcpy(lt,g_pd_light,sizeof lt); memcpy(hh,g_dr_h,sizeof hh);
+        g_pd_valid=0; g_lkey_ok=0; g_idle_allow=0; compose_map_i(w); pp=rdr_ptmp_peek(&nb); g_idle_allow=ia; g_shim=shim;
+        int x0=g_mx0>>3, x1=g_mx1>>3;                                        /* (the part shown) */
+        for(int y=g_my0;y<g_my1;y++) for(int c=x0;c<x1;c++) for(int p=0;p<4;p++){ int32_t o=(int32_t)y*88+(c>>1)*8+p*2+(c&1); d+=(snap[o]!=pp[o]); }
+        if(ok && (!g_fxs_ok||vx!=g_fxs_vx||vy!=g_fxs_vy||memcmp(fx,g_fxs,sizeof fx))) d+=100000;   /* (not saved at all: fx_clear composes whole) */
+        if(ha!=g_view_has_anim){ g_drv_anim++; if(g_drv_anim<9){ dbg_num("DRVERIFY has_anim was=",ha); dbg_num("DRVERIFY    idle=",idle); } }
+        g_drv_n++; if(d){ g_drv_bad++; dbg_num("DRVERIFY MISMATCH bytes=",d); dbg_num("DRVERIFY    idle=",idle); dbg_num("DRVERIFY    light key same=",lk==g_lkey);
+            const uint8_t*sp=rdr_pdimmed_peek(); int k=0;
+            for(int cy=0;cy<VT;cy++) for(int cx=0;cx<VT;cx++){ int a=0,b=0,cc=cy*VT+cx; for(int r=0;r<16;r++) for(int q=0;q<8;q++){ int32_t o=(int32_t)(cy*16+r)*88+cx*8+q; a+=snap[o]!=pp[o]; b+=ssn[o]!=sp[o]; }
+                if((a||b) && k++<4){ dbg_num("DRVERIFY    cell x=",cx); dbg_num("DRVERIFY    cell y=",cy); dbg_num("DRVERIFY    bytes=",a); dbg_num("DRVERIFY    static bytes=",b); dbg_num("DRVERIFY    light was=",lt[cc]); dbg_num("DRVERIFY    light is=",g_pd_light[cc]);
+                    dbg_num("DRVERIFY    notes same=",hh[cc]==g_dr_h[cc]); dbg_num("DRVERIFY    ground=",world_tile(w,VPX(w)-VT/2+cx,VPY(w)-VT/2+cy)); dbg_num("DRVERIFY    anim cell=",g_pd_anim[cc]);
+                    { int ox=(int)(VPX(w)-VT/2+cx)&1023, oy=(int)(VPY(w)-VT/2+cy)&1023; for(int32_t q=0;q<g_ow.nobjs;q++){ const wobj_t*o=&g_wobj[q]; if(o->alive&&o->x>=ox&&o->x<=ox+1&&o->y>=oy&&o->y<=oy+1){ dbg_num("DRVERIFY      object ",(int)q); dbg_num("DRVERIFY        kind=",o->obj_n); dbg_num("DRVERIFY        tile=",o->tile); dbg_num("DRVERIFY        x=",o->x); dbg_num("DRVERIFY        y=",o->y); } } } } } }
+        if(!(g_drv_n&0x1fff)||d){ dbg_num("DRVERIFY frames=",(int)g_drv_n); dbg_num("DRVERIFY bad=",(int)g_drv_bad); } }
+    in=0; }
+#endif
 static void compose_map_i(const world_t*w)
 {
     KP(1);
+#ifdef DRVERIFY
+    g_drv_shim=g_shim;
+#endif
     static uint8_t tmp[TMP_T*TMP_T] __attribute__((aligned(2)));               /* 176x176 working buffer (static layer + dynamic) */
     const int T=TMP_T;
 #ifdef BENCH
@@ -5725,7 +5858,9 @@ static void compose_map_i(const world_t*w)
          * cached plight/pvis; every move/action recomputes (g_idle_allow=0). Object emitters resolve through
          * obj_tile (anim-aware), so a flickering-emission emitter *could* drift — the bench IDLE-LIGHT drift
          * check (fresh vs cached, verify pass only) guards that it does not. */
-        if(!g_idle_allow){
+        static uint16_t lpx=0xffff, lpy; static int llv;         /* the view the light was worked out for */
+        if(!g_idle_allow || !g_tmp_valid || w->px!=lpx || w->py!=lpy || (int)w->level!=llv){   /* (the crosshair closing on what moved the party: waking from a dream kept the dark) */
+            lpx=(uint16_t)w->px; lpy=(uint16_t)w->py; llv=(int)w->level;
             /* an action (a combat turn recomposes after each actor's step): reuse the last light+sight when
              * nothing it reads has changed (light_key; 2026-11-14) — ~100 ms a recompose on an 8 MHz ST */
             uint32_t lk=light_key(w); int same=(g_tmp_valid && g_lkey_ok && lk==g_lkey);
@@ -5765,25 +5900,19 @@ static void compose_map_i(const world_t*w)
         else             predim_compose_static(w,plight,g_dim_dither);
         SUB_T(); if(g_chunky_dyn) memcpy(tmp,g_dimmed_map,sizeof tmp); SUB_ADD(g_ph0_copy);   /* dimmed static -> compose buffer (skipped when planar-only) */
 #ifdef HAVE_RDR_PLANAR
-        /* planar g_ptmp = static layer. IDLE (persistent g_ptmp): g_ptmp already holds last frame's whole
-         * composite; instead of the full g_pdimmed->g_ptmp copy + a full ph1 redraw, restore ONLY the
-         * dynamic-dirty cells (D = static-changed g_pd_dirty | animated actor/avatar/field g_dyn_anim) and
-         * gate ph1 to D. Clean cells keep their persistent pixels (static + dynamic both unchanged). The
+        /* planar g_ptmp = static layer. The view as it was (persistent g_ptmp): g_ptmp already holds last frame's
+         * whole composite; instead of the full g_pdimmed->g_ptmp copy + a full ph1 redraw, ph1 only notes what it
+         * would draw (g_dr), and the cells of D = g_pd_dirty | those whose notes changed are put back and drawn
+         * (dyn_cell_apply). Clean cells keep their persistent pixels (static + dynamic both unchanged). The
          * INV2 verify still compares the whole g_ptmp to a full-rebuilt c2p(tmp), so a stale cell is caught. */
         SUB_T();
         if(g_native_planar){
-            if(g_pd_idle_patch){
-                /* g_dyn_anim (animated actor/avatar/field cells) is cached per idle-entry in predim_compose_static */
-                for(int i=0;i<VT*VT;i++) g_pd_dyn[i] = (uint8_t)(g_pd_dirty[i] | g_dyn_anim[i]);
-                { int c=xhair_cell(); if(c>=0) g_pd_dyn[c]=1; if(g_xh_cell>=0) g_pd_dyn[g_xh_cell]=1; }   /* the crosshair's new and old cells */
-                rdr_ptmp_restore(g_pd_dyn);          /* restore D cells g_pdimmed -> g_ptmp (partial) */
-                g_pd_dyngate = g_pd_dyn;              /* gate the ph1 planar redraw to D */
-#ifdef BENCH
-                { uint32_t n=0; for(int i=0;i<VT*VT;i++) n+=g_pd_dyn[i]; g_dyn_cells+=n; }
-#endif
+            if(g_pd_idle_patch||g_pd_still){          /* the view as it was: note first, then draw the cells that changed */
+                memset(g_dr_nw,0,sizeof g_dr_nw); g_dr_acc=g_dr_nw; g_dr_n=0; g_dr_on=1; g_pd_dyngate=0;
             } else {
-                rdr_pframe_begin();                  /* scroll/action/first: full copy, ungated ph1 */
+                rdr_pframe_begin();                  /* scroll/first: full copy, ungated ph1 */
                 g_pd_dyngate = 0;
+                memset(g_dr_h,0,sizeof g_dr_h); g_dr_acc=g_dr_h;
             }
         }
         SUB_ADD(g_ph0_copy);
@@ -5846,7 +5975,7 @@ static void compose_map_i(const world_t*w)
         if(fvx<VT&&fvy<VT){
 #ifdef HAVE_RDR_PLANAR
             if(g_native_planar && !g_fx_extra && fvx>0&&fvy>0&&fvx<VT-1&&fvy<VT-1 && (!g_pd_dyngate||g_pd_dyngate[fvy*VT+fvx])){
-                rdr_pcell_save((int)fvx,(int)fvy,g_fxs); g_fxs_vx=(int)fvx; g_fxs_vy=(int)fvy; g_fxs_ok=1; }
+                dyn_cell(3,0,0,0,0,0,(int)fvx,(int)fvy); g_fxs_vx=(int)fvx; g_fxs_vy=(int)fvy; g_fxs_ok=1; }
 #endif
             draw_cell(tmp,T,(int)fvx,(int)fvy,(int)g_fx_tile,-1); }   /* a cannonball / burst over everything (cannons.md §1) */
         for(int e=0;e<g_fx_extra;e++){ fvx=((int32_t)g_fx_ex[e]-left)&(U6_SURFACE_TILES-1); fvy=((int32_t)g_fx_ey[e]-top)&(U6_SURFACE_TILES-1); if(fvx<VT&&fvy<VT) draw_cell(tmp,T,(int)fvx,(int)fvy,(int)g_fx_tile,-1); } }
@@ -5886,17 +6015,29 @@ static void compose_map_i(const world_t*w)
             }
 #ifdef HAVE_RDR_PLANAR
             if(g_native_planar && (!g_pd_dyngate || g_pd_dyngate[vy*VT+vx]))
-                rdr_pdyn_cell(0x20000000|di, src, vx, vy); /* roof cell -> g_ptmp (planar, undimmed; idle: dirty cells only) */
+                dyn_cell(2,0x20000000|di,di,0,0,src,vx,vy); /* roof cell -> g_ptmp (planar, undimmed; idle: dirty cells only) */
 #endif
         }
     }
 #ifdef HAVE_RDR_PLANAR
+    int ring=!g_pd_dyngate;                          /* the whole frayed ring anew: a frame drawn whole */
+    if(g_native_planar && g_dr_acc==g_dr_nw){        /* the notes: which cells are not as they were? */
+        if(g_dr_on){ ring=0;
+            for(int vy=0,c=0;vy<VT;vy++) for(int vx=0;vx<VT;vx++,c++){
+                int dd=g_pd_dirty[c]||g_dr_nw[c]!=g_dr_h[c]||(vx==g_fxs_vx&&vy==g_fxs_vy); g_pd_dyn[c]=(uint8_t)dd;
+                if(dd && (vx==0||vy==0||vx>=VT-2||vy>=VT-2)) ring=1; }
+#ifdef BENCH
+            if(g_pd_idle_patch){ uint32_t n=0; for(int i=0;i<VT*VT;i++) n+=g_pd_dyn[i]; g_dyn_cells+=n; }
+#endif
+            dyn_cell_apply(g_pd_dyn); g_dr_on=0; g_pd_dyngate=g_pd_dyn; }
+        memcpy(g_dr_h,g_dr_nw,sizeof g_dr_h); g_dr_acc=g_dr_h; }
     /* the frayed border (draw_border_tiles' tiles 432-439), undimmed and last. draw_border_tiles puts its ring at
      * screen 16c, and the map's px 0..159 show at screen 8..167 (MAP_INSET), so each border tile covers map px
      * 16c-8..16c+7: half of a ring tile shows, over the map's edge. The planar map covers that half each frame
      * (3207605, July), so on the ST the fray goes into it; deb0de1 put it at 16c, 8 px in, which hid the right and
      * bottom ones (px 160+) and shifted the top and left. Gated by the cells its shown part covers. */
-    if(g_native_planar && IS_U6){ rdr_pframe_end();   /* (SE: SCREEN.LZC's frame, drawn in g_back, rules/se_screen.md §2) */
+    if(g_native_planar && IS_U6 && ring && !g_chunky_dyn) rdr_pfray_ring(0x70000000,fray_src);   /* the whole ring in one go (again over cells left as they were: the same) */
+    else if(g_native_planar && IS_U6 && g_chunky_dyn){ rdr_pframe_end();   /* (SE: SCREEN.LZC's frame, drawn in g_back, rules/se_screen.md §2) */
       for(int sy=0;sy<VT;sy++) for(int sx=0;sx<VT;sx++){
         int top_=sy==0, bot=sy==VT-1, lft=sx==0, rgt=sx==VT-1, t;
         if(!(top_||bot||lft||rgt)) continue;
@@ -5936,6 +6077,9 @@ static void compose_map_i(const world_t*w)
     if(predim){                                     /* DIM-AT-DRAW: tmp is already dimmed + fully composited */
 #ifdef HAVE_RDR_PLANAR
         if(g_native_planar) rdr_pframe_end();       /* Blitter: drain this frame's queued dynamic tile blits into g_ptmp */
+#ifdef DRVERIFY
+        if(g_native_planar) dr_verify(w);           /* PROF_X=-DDRVERIFY: the picture against one drawn whole */
+#endif
 #endif
 #if defined(BENCH) && defined(HAVE_RDR_ST)
         if(g_native_planar && g_planar_verify){ extern int rdr_pverify(const uint8_t*,int); /* INV2: g_ptmp == c2p(tmp) */
@@ -10818,7 +10962,6 @@ static void present_frame_i(void)
                                                               (the pointer comes off only where a write lands under it: rdr_st pcur_guard) */
       rdr_ppresent();                                      /* overlay the planar map over the stale g_back map */
       if(IS_SE) se_strip_take();               /* (the diff showed SE's strip) */
-      else rdr_present_rect_doubled(MAPX,MAPY+MAPSZ-10,MAPSZ,2,LH);   /* the planar map ends 2 rows into the date line */
       if(g_cw){ int ox,oy; cursor_pos(g_mx,g_my,&ox,&oy); rdr_pcursor_place(g_curpix,g_cw,g_ch,ox,oy);
                 g_cur_onx=ox; g_cur_ony=oy; }
       vsync_pump(); return; }
@@ -10848,7 +10991,6 @@ static void present_map(void)
   if(PLANAR_LIVE){                                        /* shifted planar copy of g_ptmp == c2p(map), 5.5x faster */
       rdr_ppresent();                                     /* redraw the map (the pointer comes off if it is over it) */
       if(IS_SE) se_strip_present();
-      else rdr_present_rect_doubled(MAPX,MAPY+MAPSZ-10,MAPSZ,2,LH);   /* the planar map ends 2 rows into the date line */
       if(g_cw){ int ox,oy; cursor_pos(g_mx,g_my,&ox,&oy); rdr_pcursor_place(g_curpix,g_cw,g_ch,ox,oy);
                 g_cur_onx=ox; g_cur_ony=oy; }
       return; }
@@ -11364,7 +11506,7 @@ static void party_strike(int att,int def,int wobj,int rolled){ g_act_cost=10;
 /* does (x,y) block a thrown/fired shot? (terrain or an object sight-blocker) */
 static int sight_blocked_at(const world_t*w,int x,int y){
     if(blocks_sight(world_tile(w,x,y))) return 1;
-    int idx=objworld_at(&g_ow,x,y);
+    int idx=obj_top_at(x,y);
     return (idx>=0 && blocks_sight(g_wobj[idx].tile)) ? 1 : 0;
 }
 
@@ -11372,12 +11514,33 @@ static int sight_blocked_at(const world_t*w,int x,int y){
 #define TILE_CANNONBALL 399
 #define TILE_EXPLOSION  382
 static int g_fx_last_dist;                      /* test hook: how far the last ball flew */
+#ifdef HAVE_RDR_PLANAR
+/* The next step of a flight (missile_fly): nothing in the view changes between two of them but the missile's own cell, so the
+ * cell it leaves gets its pixels back (g_fxs) and the one it comes to is saved and drawn on. A whole recompose a step cost an
+ * 8 MHz ST 0.12 s. 0: not here (a cell at the view's edge, under a roof, the crosshair or a moongate's ghost: composed whole). */
+static int g_fx_chain;
+static int fx_step(const world_t*w,int x,int y,int tile){
+    int vx=(x-(int)(VPX(w)-VT/2))&(U6_SURFACE_TILES-1), vy=(y-(int)(VPY(w)-VT/2))&(U6_SURFACE_TILES-1);
+    if(!g_fx_on || !g_native_planar || !g_fxs_ok || g_chunky_dyn || g_fx_extra || vx<1||vy<1||vx>=VT-1||vy>=VT-1) return 0;
+    if(g_xh_cell==vy*VT+vx || g_gw_ghost_lvl>0) return 0;
+    if(g_nroof>0 && roof_at((int)x&(U6_SURFACE_TILES-1),(int)y&(U6_SURFACE_TILES-1))>=0
+       && !tile_is_indoor((int)(w->px&(U6_SURFACE_TILES-1)),(int)(w->py&(U6_SURFACE_TILES-1)))) return 0;   /* (from inside no roof is drawn) */
+    rdr_pcell_restore(g_fxs_vx,g_fxs_vy,g_fxs); rdr_pcell_save(vx,vy,g_fxs); g_dr_h[g_fxs_vy*VT+g_fxs_vx]=g_dr_h[vy*VT+vx]=DR_ODD; g_fxs_vx=vx; g_fxs_vy=vy;
+    g_fx_tile=(uint16_t)tile; g_fx_x=x&(U6_SURFACE_TILES-1); g_fx_y=y&(U6_SURFACE_TILES-1);
+    g_predim=1; draw_cell(NULL,TMP_T,vx,vy,tile,-1); g_predim=0; rdr_pframe_end();
+    return 1; }
+#else
+#define g_fx_chain 0
+#define fx_step(w,x,y,tile) 0
+#endif
 /* show the one-tile overlay at (x,y) for `vbls` frames (a cannonball in flight, a burst) */
 static void fx_show(const world_t*w,int x,int y,int tile,int vbls){
     KP(16);
     if(tile==TILE_EXPLOSION) sfx_play(8,0);
-    g_fx_on=1; g_fx_tile=(uint16_t)tile; g_fx_x=x&(U6_SURFACE_TILES-1); g_fx_y=y&(U6_SURFACE_TILES-1);
-    compose_map(w); present_map();
+    if(!(g_fx_chain && fx_step(w,x,y,tile))){
+        g_fx_on=1; g_fx_tile=(uint16_t)tile; g_fx_x=x&(U6_SURFACE_TILES-1); g_fx_y=y&(U6_SURFACE_TILES-1);
+        compose_map(w); }
+    present_map();
     for(int i=0;i<vbls;i++) vsync_pump();
 }
 /* Clearing it: on the ST's planar map the flash's cell gets back the pixels saved just before the flash was
@@ -11388,7 +11551,7 @@ static int g_fxverify, g_fxv_diff, g_fxv_n;   /* prof build, FXVERIFY.REQ: each 
 #endif
 static void fx_clear(const world_t*w){ KP(17); if(!g_fx_on) return; g_fx_on=0;
 #ifdef HAVE_RDR_PLANAR
-    if(g_native_planar && g_fxs_ok){ rdr_pcell_restore(g_fxs_vx,g_fxs_vy,g_fxs); g_fxs_ok=0;
+    if(g_native_planar && g_fxs_ok){ rdr_pcell_restore(g_fxs_vx,g_fxs_vy,g_fxs); g_fxs_ok=0; g_dr_h[g_fxs_vy*VT+g_fxs_vx]=DR_ODD;
 #ifdef KEYPROF
         if(g_fxverify){ extern const uint8_t *rdr_ptmp_peek(int32_t*); int32_t nb; const uint8_t *pp=rdr_ptmp_peek(&nb);
             static uint8_t snap[32768]; if(nb<=(int32_t)sizeof snap){ memcpy(snap,pp,(size_t)nb);
@@ -11444,7 +11607,7 @@ static int g_fly_crystal;   /* MD's M60: the tiles 0x90-0x97 (crystal walls) los
 static int missile_boundary_at(const world_t*w,int x,int y){
     int t=world_tile(w,x,y);
     if((g_tflags[t]&0x20) && !(g_fly_crystal && t>=0x90 && t<=0x97)) return 1;
-    int idx=objworld_at(&g_ow,x,y); if(idx<0) return 0;
+    int idx=obj_top_at(x,y); if(idx<0) return 0;
     if(g_veh_kind) for(int k=0;k<3;k++) if(idx==g_veh_o[k]) return 0;
     t=g_wobj[idx].tile;
     return ((g_tflags[t]&0x20) && !(g_fly_crystal && t>=0x90 && t<=0x97)) ? 1 : 0;
@@ -11631,7 +11794,14 @@ static void missile_fly(const world_t*w,int sx,int sy,int tx,int ty,int mis,int*
         fx=cx; fy=cy;
         if(missile_boundary_at(w,cx,cy)) break;                      /* it stops at the boundary tile */
         if(mis){ int vx=(cx-(int)w->px)&M, vy=(cy-(int)w->py)&M; if(vx>512) vx-=1024; if(vy>512) vy-=1024;
-            if(vx>=-VT/2&&vx<=VT/2&&vy>=-VT/2&&vy<=VT/2){ sfx_play(g_spell_fx?16:5,steps); fx_show(w,cx,cy,mis,2); } } }
+            if(vx>=-VT/2&&vx<=VT/2&&vy>=-VT/2&&vy<=VT/2){ sfx_play(g_spell_fx?16:5,steps); fx_show(w,cx,cy,mis,2);
+#ifdef HAVE_RDR_PLANAR
+                g_fx_chain=1;                                        /* (the next step only moves it on) */
+#endif
+            } } }
+#ifdef HAVE_RDR_PLANAR
+    g_fx_chain=0;
+#endif
     g_fx_last_dist=steps;
     *lx=fx; *ly=fy; }
 /* the triple crossbow's three bolts fly together (combat.md §6c): lx,ly = where each ended */
@@ -11830,14 +12000,16 @@ static int align_of(int i)
     if(g_align_hostile[i]||g_hostile[i]) return g_achaos[i]?0x60:0x20;
     return g_achaos[i]?0x60:g_agood[i]?0x40:0; }
 static int md_waiting(int i);
+static int wt_other(int i)                                    /* wt_now of one who is not in the party */
+{   if(g_wt_force[i]) return g_wt_force[i]==WT_MOTIONLESS_FORCED?0:g_wt_force[i];
+    if(g_summon[i]) return 8;
+    if(g_sched_st[i]) return 0x83;
+    { int t=npc_worktype(i); return t>=0?t:g_wt0[i]; } }
 static int wt_now(int i)
 {   if(i==1) return 2;
     if(HAS_MD && md_waiting(i)) return 0;                     /* a member waiting while the Avatar dreams stands still (md_dream.md §1) */
     if(member(i)){ if(g_resting&&g_rest_guard>=0&&g_party[g_rest_guard].actor==i) return 0xc; if(g_solo_on) return 0; if(!g_combat_mode) return 1; if(g_aflee[i]) return 7; { int m=g_cmode[i]; return m<2||m>8?8:m; } }
-    if(g_wt_force[i]) return g_wt_force[i]==WT_MOTIONLESS_FORCED?0:g_wt_force[i];
-    if(g_summon[i]) return 8;
-    if(g_sched_st[i]) return 0x83;
-    { int t=npc_worktype(i); return t>=0?t:g_wt0[i]; } }
+    return wt_other(i); }
 static void pay(int i,int p)
 {   if(g_on.horse&&((i==1&&g_veh_kind==g_on.horse)||actor_objn(i)==g_on.horse)) p>>=1;
     if(IS_SE && i<16 && !g_combat_mode) p-=2;          /* SE's spend (0x14ebc): actors 0-15 pay 2 less out of combat (DS:0x2860) */
@@ -11857,7 +12029,9 @@ static int pick_foe(int i)
     KP(0);   int wt=wt_now(i), a=align_of(i), best=-1, x,y; long bd=0x7fff;
     int any=wt==9||wt==0x9a||wt==0x13||wt==7||wt==0x99;
     if(!actor_where(i,&x,&y)) return -1;
-    for(int j=1;j<U6_MAX_ACTORS;j++){ int ax,ay; if(j==i||g_atile[j]==0xffff||g_ahp[j]==0||!actor_where(j,&ax,&ay)) continue;
+    const uint8_t lvl=(uint8_t)g_cur_level;
+    for(int j=1;j<U6_MAX_ACTORS;j++){ int ax,ay; if(j==i||g_atile[j]==0xffff||g_ahp[j]==0) continue;
+        if(j==1){ if(!actor_where(1,&ax,&ay)) continue; } else { if(g_actz[j]!=lvl) continue; ax=g_actx[j]; ay=g_acty[j]; }   /* (actor_where, in line: a call for each of some 200) */
         { int dx=iabs_(ax-x), dy=iabs_(ay-y); if(dx>8||dy>8) continue;    /* the reach first: the tests below cost (an ST combat turn took seconds) */
         if(!can_target(i,j)) continue;
         if(!any){ int b=align_of(j);
@@ -11878,13 +12052,16 @@ static void geometry(void)
     for(int p=0;p<g_nparty;p++){ int a=g_party[p].actor, m=wt_now(a), x,y; if(m==5||m==6||!actor_where(a,&x,&y)) continue; n++; sx+=x; sy+=y; }
     if(n){ g_cgx=(int)((sx+g_nparty/2)/n); g_cgy=(int)((sy+g_nparty/2)/n); } else { g_cgx=px; g_cgy=py; }
     sx=sy=0; n=0;
-    for(int j=1;j<U6_MAX_ACTORS;j++){ int x,y; if(g_atile[j]==0xffff||g_ahp[j]==0||!(align_of(j)&0x20)||!actor_where(j,&x,&y)) continue;
-        { int dx=iabs_(x-px), dy=iabs_(y-py); if(wt_now(j)==7 && (dx>5||dy>5)) continue; if(dx>=24||dy>=24) continue; }
+    /* (the place first: whose side one is on and what it is about cost ten times that, and most of the town is out of reach) */
+    const uint8_t lvl=(uint8_t)g_cur_level; uint8_t mem[U6_MAX_ACTORS]; memset(mem,0,sizeof mem); mem[1]=1; for(int p=0;p<g_nparty;p++) mem[g_party[p].actor&(U6_MAX_ACTORS-1)]=1;
+    for(int j=1;j<U6_MAX_ACTORS;j++){ int x,y; if(g_atile[j]==0xffff||g_ahp[j]==0) continue;
+        if(j==1){ if(!actor_where(1,&x,&y)) continue; } else { if(g_actz[j]!=lvl) continue; x=g_actx[j]; y=g_acty[j]; }
+        { int dx=iabs_(x-px), dy=iabs_(y-py); if(dx>=24||dy>=24||!(align_of(j)&0x20)) continue; if((dx>5||dy>5) && wt_now(j)==7) continue; }
         n++; sx+=x; sy+=y; }
     g_foes=n; g_lin_hi=g_lin_lo=g_fo_first=g_fo_hi=g_fo_lo=-1;
     { static const int8_t FX[4]={0,1,0,-1}, FY[4]={-1,0,1,0}; int f=g_facing[1]&3;
       if(n){ g_ex=(int)((sx+n/2)/n); g_ey=(int)((sy+n/2)/n); int vx=g_ex-g_cgx, vy=g_ey-g_cgy; long hi=-0x7fffffffL, lo=0x7fffffffL, fh=0, fl=0;
-          for(int j=1;j<U6_MAX_ACTORS;j++){ int x,y,m; if(g_atile[j]==0xffff||g_ahp[j]==0) continue; m=wt_now(j); if(m!=2&&m!=3) continue; if(!actor_where(j,&x,&y)) continue;
+          for(int j=1;j<U6_MAX_ACTORS;j++){ int x,y,m; if(g_atile[j]==0xffff||g_ahp[j]==0||(j!=1&&g_actz[j]!=lvl)) continue; m=(mem[j]||HAS_MD)?wt_now(j):wt_other(j); if(m!=2&&m!=3) continue; if(!actor_where(j,&x,&y)) continue;
               long c=(long)(x-g_cgx)*vy-(long)(y-g_cgy)*vx;
               if(member(j)){ if(c>hi){ hi=c; g_lin_hi=j; } if(c<lo){ lo=c; g_lin_lo=j; } }
               else { if(g_fo_first<0) g_fo_first=j; if(c>fh){ fh=c; g_fo_hi=j; } if(c<fl){ fl=c; g_fo_lo=j; } } } }
@@ -16606,7 +16783,7 @@ static FD_VOL uint8_t g_fd_over;                 /* the fade has ended: the main
 static int g_fd_song=-1, g_fd_then=-1;           /* the song after the fade (-1: none) and the one queued behind it */
 static FD_VOL uint16_t g_psg_master=256;         /* the PSG's share of the master volume: a voice's volume is scaled by it */
 static int psg_vol_of(int v){
-    int32_t q = g_psgv[v].att / (3*256);
+    uint16_t q = (uint16_t)((uint16_t)(g_psgv[v].att >> 8) / 3u);   /* att/768: a 16-bit divide, not the library's (twice a voice a tick) */
     int vol = g_psgv[v].base - (int)q; if(vol<0) vol=0;
     return (!(HAS_SE||HAS_MD) || g_psg_master>=256) ? vol : (int)(((unsigned)vol*g_psg_master)>>8);
 }
@@ -24092,7 +24269,7 @@ int main(int argc, char **argv)
 #endif
     if(!IS_U6){ g_mo=0; g_mx0=SE_MAPX0; g_mx1=SE_MAPX1+1; g_my0=SE_MAPY0; g_my1=SE_MAPY1+1; }   /* SE's and MD's map window (rules/se_screen.md §2, md_screen.md §2) */
 #ifdef HAVE_RDR_PLANAR
-    rdr_planar_geom(g_mo,g_mx0,g_mx1,g_my0,g_my1);       /* the ST's planar map shows there too (native-planar-st.md §9) */
+    rdr_planar_geom(g_mo,g_mx0,g_mx1,g_my0,IS_U6?g_my1-2:g_my1);       /* the ST's planar map shows there too (native-planar-st.md §9), U6's down to the date line */
 #endif
     rules_select(IS_SE ? RULES_SE : IS_MD ? RULES_MD : RULES_U6);                    /* whose weapon, armour and creature tables (se_combat.md) */
     g_on = *g_gl->on;
@@ -30660,7 +30837,7 @@ int main(int argc, char **argv)
 #endif
         uint32_t tp1=plat_ticks_200hz();   /* present timer starts HERE (after the idle loop above) */
 #ifdef HAVE_RDR_ST
-        if(g_native_planar) for (int i=0;i<N;i++) rdr_ppresent();      /* shifted planar copy (no c2p) */
+        if(g_native_planar) for (int i=0;i<N;i++){ extern void rdr_ppresent_touch(void); rdr_ppresent_touch(); rdr_ppresent(); }      /* shifted planar copy (no c2p) */
         else
 #endif
         for (int i=0;i<N;i++) rdr_present_rect_doubled(MAPX,MAPY,MAPSZ,MAPSZ,LH); /* map window, doubled */

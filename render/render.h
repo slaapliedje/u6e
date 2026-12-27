@@ -158,6 +158,7 @@ void     rdr_pal_hold(void);            /* ST, OCS/ECS: the colours set from her
 int      rdr_pal_begin(void);           /* ST, OCS/ECS: before that picture's present: 1 = held (rdr_pal_commit ends it) */
 void     rdr_pal_commit(void);
 void     rdr_portrait_tail(int nb, const uint8_t *y0, const uint8_t *pal, const uint8_t *lut);    /* ST, OCS/ECS: the game's bands below the portrait */
+void     rdr_pfray_ring(int32_t key, const uint8_t *(*src)(int32_t key));   /* the whole ring of it at once: tile t's cache key is key|t, src its picture */
 void     rdr_pcell_save(int vx, int vy, uint16_t *buf);           /* ST: one 16x16 cell of the planar map (64 words) */
 void     rdr_pcell_restore(int vx, int vy, const uint16_t *buf);
 int      rdr_native_planar_ok(void);   /* 1 = ST map uses a single LUT (no band raster) -> planar OK */

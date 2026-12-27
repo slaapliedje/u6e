@@ -16,11 +16,14 @@ void objworld_init(objworld_t *o, wobj_t *objs, int nobjs, const uint8_t *gettab
 
 int objworld_at(const objworld_t *o, int x, int y)
 {
-    int found = -1;                       /* last match = topmost (drawn last) */
-    for (int i = 0; i < o->nobjs; i++)
-        if (o->objs[i].alive && o->objs[i].x == x && o->objs[i].y == y)
-            found = i;
-    return found;
+    /* last match = topmost (drawn last): from the back, and the place before the rest, as words (an 8 MHz ST
+     * goes through some 8,000 records here) */
+    const uint16_t ux = (uint16_t)x, uy = (uint16_t)y;
+    if ((int)ux != x || (int)uy != y) return -1;
+    for (const wobj_t *w = o->objs + o->nobjs; w-- != o->objs; )
+        if (w->x == ux && w->y == uy && w->alive)
+            return (int)(w - o->objs);
+    return -1;
 }
 
 int objworld_can_get(const objworld_t *o, uint16_t obj_n)

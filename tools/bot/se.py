@@ -67,6 +67,7 @@ def prepare(hd, tough, start=None):
     b = os.path.join(ROOT, 'build')
     prg = {'st': ('bot-se-st/gamest.prg', 'GAMEST.PRG'), 'tt': ('game.prg', 'GAME.PRG')}.get(MACHINE, ('bot-se/gamef.prg', 'GAMEF.PRG'))   # make bot-prg (bot-prg-st)
     if MACHINE in AMIGA: prg = ('bot-se-%s/amiga/U6E' % ('a68k' if MACHINE == 'a500' else 'amiga'), 'U6E')   # make bot-prg-amiga (-68k)
+    if os.environ.get('BOT_PRG'): prg = (os.path.abspath(os.environ['BOT_PRG']), prg[1])   # another build of it (one with checks compiled in)
     for src, dst in (('SE.PAK', 'U6.PAK'), ('SAVE.SE', 'SAVE.000'), prg) + ((('NEWDESK.INF', 'NEWDESK.INF'),) if MACHINE not in AMIGA else ()):
         shutil.copyfile(os.path.join(b, src), os.path.join(hd, dst))
     if MACHINE in AMIGA: os.chmod(os.path.join(hd, 'U6E'), 0o755)        # (a host folder mounted on an Amiga: the x bit is its 'e')

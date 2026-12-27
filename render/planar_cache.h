@@ -53,7 +53,7 @@ int  rdr_planar_take_dirty(void){ if (g_plut_look) planar_lut_check(); int d = g
  * bands only swap hardware palette REGISTERS per row (Timer-B), which is orthogonal to the framebuffer
  * indices the planar path writes. Native planar is OK iff the whole map region uses one LUT. */
 /* Where the planar map shows (rdr_planar_geom, the engine's g_mo / g_mx0.. g_my1): composite pixel (x,y) at
- * screen (x+ox, y+ox), its part [x0,x1) x [y0,y1). U6: ox 8, the 160 x 160 from the corner (the +8 shifted
+ * screen (x+ox, y+ox), its part [x0,x1) x [y0,y1). U6: ox 8, 160 x 158 from the corner, down to the date line (the +8 shifted
  * present below). SE: ox 0, x 8..167, y 16..159 (rules/se_screen.md §2): group-aligned, a plain copy. */
 static int g_pm_ox = 8, g_pm_x0 = 0, g_pm_x1 = 160, g_pm_y0 = 0, g_pm_y1 = 160;
 #define PMAP_TOP (g_pm_ox + g_pm_y0)
@@ -66,7 +66,7 @@ void rdr_planar_geom(int ox, int x0, int x1, int y0, int y1)
 {   if (ox != 0) ox = 8;                                   /* the two the present has: +8 shifted, or aligned */
     if (ox == g_pm_ox && x0 == g_pm_x0 && x1 == g_pm_x1 && y0 == g_pm_y0 && y1 == g_pm_y1) return;
     g_pm_ox = ox; g_pm_x0 = x0; g_pm_x1 = x1; g_pm_y0 = y0; g_pm_y1 = y1;
-    planar_mark_dirty(); planar_forget(); g_shadow_ok = 0; }     /* the tiles take the LUT of the map's first row */
+    planar_mark_dirty(); planar_forget(); g_shadow_ok = 0; g_pm_rows = 0xFFFF; }     /* the tiles take the LUT of the map's first row */
 int  rdr_native_planar_ok(void){
 #ifdef PLANAR_EXTRA_OK
     if (!(PLANAR_EXTRA_OK)) return 0;                      /* the includer's own condition (rdr_ecs.c: 16 colours) */
@@ -83,3 +83,11 @@ int  rdr_native_planar_ok(void){
 static uint16_t *g_pdimmed;                          /* incremental planar dimmed STATIC layer */
 static uint16_t *g_ptmp;                             /* per-frame planar composite (mirrors chunky tmp) */
 #define PMAP_BYTES ((size_t)PMAP_ROWS*PMAP_STRIDE_W*2)
+/* Which of its 11 rows of cells the screen does not show as g_ptmp has them (bit r: rows 16r..16r+15): whatever writes to
+ * g_ptmp or, in the ST's backend, to the map's part of the screen notes it here, and the present copies only those. */
+#define PM_ALL 0x7FFu
+static uint16_t g_pm_rows = PM_ALL;
+#ifdef BENCH
+void rdr_ppresent_touch(void) { g_pm_rows = PM_ALL; }   /* (the bench times whole copies) */
+#endif
+#define PM_ROW(r) (g_pm_rows |= (uint16_t)(1u << (r)))

@@ -133,8 +133,10 @@ static void c2p_part(uint8_t *set, int y, int g0, int gn, int b)
     c2pe_comb(g_back + (int32_t)y * AW + g0 * 16, g_comb + b * 256, set + (int32_t)y * PITCH + g0 * 2, gn,
               g_npl == 5 ? g_hi + b * 1024 : NULL);
 }
+static int g_pm_ox; static uint16_t g_pm_rows;      /* (below) the planar map's place, and the rows of it the planes do not show */
 static void c2p_row(uint8_t *set, int y, int g0, int gn)
 {
+    if (g0 <= 10 && (unsigned)(y - g_pm_ox) < 176u) g_pm_rows |= (uint16_t)(1u << ((unsigned)(y - g_pm_ox) >> 4));
     int b = g_row_b[y], g1 = g0 + gn;
     if (g_pl_n && y >= g_pl_y0 && y < g_pl_y0 + g_pl_n && g0 < g_pl_g1 && g1 > g_pl_g0) {
         int a = g0 > g_pl_g0 ? g0 : g_pl_g0, z = g1 < g_pl_g1 ? g1 : g_pl_g1;
@@ -622,8 +624,11 @@ static void ppresent_at(int dx, int dy)
 {
     uint8_t *set = g_set[target_set()];
     const int ox = g_pm_ox, x0 = g_pm_x0, x1 = g_pm_x1;
+    static const uint8_t *last;                 /* the plane set the last copy went to: g_pm_rows speaks of that one */
+    unsigned rows = (dx || dy || set != last || g_flip) ? PM_ALL : g_pm_rows;
+    last = set; g_pm_rows = (dx || dy) ? PM_ALL : 0;
     if (!dx && !dy && !(ox & 7) && !(x0 & 7) && !(x1 & 7)) {
-        for (int y = g_pm_y0; y < g_pm_y1; y++) prow(set, y + ox, y, x0 >> 3, x1 >> 3, (x0 + ox) >> 3);
+        for (int y = g_pm_y0; y < g_pm_y1; y++) if (rows >> (y >> 4) & 1) prow(set, y + ox, y, x0 >> 3, x1 >> 3, (x0 + ox) >> 3);
     } else {
         for (int y = g_pm_y0; y < g_pm_y1; y++)
             for (int X = (x0 + ox) & ~7; X < x1 + ox; X += 8) {
@@ -669,6 +674,7 @@ void rdr_pdissolve_end(int to_black)
         }
         st = (st & 1) ? (uint16_t)((st >> 1) ^ 0x6000u) : (uint16_t)(st >> 1);
     } while (st != 1);
+    g_pm_rows = PM_ALL;
     if (to_black) memcpy(g_set[g_vis], sv, (size_t)g_npl * PLANE_BYTES);
     else {                                              /* pixel (0,0) comes last */
         int32_t off = (int32_t)VY * PITCH + (VX >> 3); uint8_t m = (uint8_t)(0x80u >> (VX & 7));
@@ -853,6 +859,7 @@ void rdr_scroll_left16(const uint8_t *chunky, int cw, int lh, int pan_x)
                   g_npl == 5 ? g_hi + b * 1024 : NULL);
     }
     g_shadow_ok = 0;                                             /* the planes no longer show g_back */
+    g_pm_rows = PM_ALL;
 }
 
 void rdr_flip_begin(void) { if (g_set[1]) { g_flip = 1; g_shadow_ok = 0; } }

@@ -1080,4 +1080,48 @@ What it was, in order of size:
 5. **Closing.** The tiles converted for the planar map are kept when the game's LUT comes back as it was (`planar_lut_check`): 0.5 s.
 
 What is left of the 1.8 s: converting the rows that did change (0.35), the face (0.25), the script and face from the disk and unpacked (0.2), the map (0.2).
-A key that closes a talk also passes the turn; in the opening fight that turn alone takes 3 to 5 s.
+A key that closes a talk also passes the turn; in the opening fight that turn alone took 6 to 12 s (next section).
+
+## 2026-12-26: a fight turn in Ultima VI on an 8 MHz 68000
+
+The gargoyles of the opening, combat on (B), from the key to the next pass of the main loop: Hatari's cycle counter on an 8 MHz ST with 4 MB, the
+player's program, and the same keys on an emulated A500 (7 MHz, recorded, to the last line of text). In seconds:
+
+| key | ST before | ST now | A500 before | A500 now |
+|---|--:|--:|--:|--:|
+| Space, the first four passes | 11.5, 10.8, 11.9, 6.5 | 4.7, 4.0, 4.3, 2.3 | 13.0, 12.4, 13.6, 7.4 | 5.7, 5.0, 5.4, 2.9 |
+| A: the crosshair comes up | 0.67 | 0.36 | | |
+| Return: the blow | 5.5 | 1.9 | | |
+
+Of a 4.3 s pass 1.7 are the game's own pauses: a swing sounds for 0.15 s, as in DOS, and a missile stands two frames on a tile.
+
+What it was, in order of size:
+1. **A missile's way, 2.7 s.** `missile_boundary_at` asked for the top object of every tile it crossed, and `objworld_at` went through all 8,350
+   records for it (0.08 s). `obj_top_at` asks the bucket index. (`objworld_at` itself now looks from the back, the place first: half the time.)
+2. **The map's copy to the screen, 2.2 s.** It moves by 8 pixels, and merged words with shifts: 82 ms a map. Eight pixels are a byte of each plane, so
+   `movep` moves them as they are: 20 ms. And only the rows of cells that changed go out: `g_pm_rows`, noted by whatever writes to `g_ptmp` or, on
+   the ST, to the map's part of the screen. U6's planar map now ends at the date line, whose two rows no longer have to be put back over it.
+3. **The recompose after every step and blow, 2.2 s.** A missile's next step only puts back the cell it leaves and draws the one it comes to
+   (`fx_step`). For the rest, compose first notes what it would draw in each cell (`g_dr`), then puts back and draws the cells whose notes changed:
+   100 -> 45 ms. The frayed edge is one list of words (`rdr_pfray_ring`), 27 -> 10 ms, and is left alone when no cell of its own changed.
+4. **The static layer by cell.** One fingerprint for the view (`static_sig`) rebuilt all of it, 0.2-0.3 s, for one door, and after every animation
+   step, so once a key. Now each cell has its own (`st_notes`): only changed cells are drawn, and the animated ones when the step moved on.
+5. **`build_blocked`, 1.4 s when a moongate moves, a door opens, something dies.** Three passes over all objects became one: a 16-bit fingerprint an
+   object (`bb_next_changed`) names the changed ones, and the old index has the rest. 0.44 s.
+6. **The battle line and the foe search, 0.8 s.** `geometry` asks for the place before the side and the worktype.
+7. **The PSG's envelopes, 0.15 s of every 5.** Two 32-bit divides a voice a tick in the interrupt.
+
+**Wrong pictures this found, all older.** `-DDRVERIFY` (`make game-st-prof PROF_X=-DDRVERIFY`, or any ST build) compares every redraw with one drawn whole:
+- An object that moved while the view scrolled (the raft under the party) stayed a step behind, on every machine: a scroll shifted the layer and asked
+  nothing. The notes shift along now; the chunky backends (TT, Falcon, AGA, cards) draw such a step whole (`st_scroll_same`).
+- The Avatar kept his mid-stride picture when the crosshair came up, and when he walked into a wall.
+- Big objects of which only some parts move stood still: Martian Dreams' pump turns in its upper two tiles alone, and the tick only asked for the
+  lower right one, on every machine (`mark_anim_cells`).
+- The planar map was copied over the top two rows of the date line, which were put back a moment later: they flickered at every redraw.
+- When using something on oneself moved the party (waking from a dream), the redraw kept the old place's light: dark for a moment.
+
+**Proof.** The bot played U6 from the castle to the healer, the Savage Empire from Topuru to Nahuatla and the second half of Martian Dreams on the ST with
+`-DDRVERIFY -DTOPVERIFY -DBBVERIFY` compiled in: no redraw, no indexed lookup and no blocking map differed from the long way. (A first version kept a sum per
+bucket; `-DBBVERIFY` showed two halves of a raft cancelling out in it.) After each of
+120 keys in U6 on an ST (70 on a Mega STe), 70 in the Savage Empire and 49 in Martian Dreams the screen is the same 32,000 bytes as before but for the
+blinking cursor and the last two fixes, and the bot's reference run is unchanged: not one roll moved.

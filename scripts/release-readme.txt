@@ -41,11 +41,11 @@ INSTALL WITH THE PC INSTALLER (new)
   There is no Mac version yet. From the ST floppies, install by hand.
 
 UPGRADING
-  From 0.9.10: the games are the same, so there is nothing to do.
-  From 0.9.9: replace the programs in each game's folder. Nothing needs
-  converting again, and saved games carry on. (On an ST, converting
-  Ultima VI again also removes a green screen border from one scene of
-  the character creation.)
+  From 0.9.9, 0.9.10 or 0.9.11: replace the programs in each game's
+  folder. Nothing needs converting again, and saved games carry on. (On
+  an ST, if Ultima VI was converted by 0.9.9 or older, converting it
+  again also removes a green screen border from one scene of the
+  character creation.)
   From 0.9.8 or older: replace the programs and CONVERT.TOS, or run the
   PC installer again. Savage Empire and Martian Dreams must be converted
   once more: older versions made faulty data for them, and a new game
@@ -172,9 +172,10 @@ KNOWN LIMITS
 #A   - The Amiga version is a preview: tested in the Amiberry emulator
 #A     (A1200 and A500, Kickstart 3.2) and on a MiSTer as a 7 MHz 68000
 #A     with 1 MB of chip and 8 MB of fast RAM (Kickstart 3.1). On such a
-#A     68000, opening a talk in Ultima VI takes about 2 seconds.
-  - On a plain ST or STE, combat pauses briefly after each blow while the
-    map is redrawn.
+#A     68000, opening a talk in Ultima VI takes about 2 seconds, and a
+#A     turn in a fight with several foes 3 to 6.
+  - On a plain 8 MHz ST or STE, a turn in a fight with several foes takes
+    2 to 5 seconds.
   - A TT with 4 MB and no TT-RAM draws on one screen to save
     memory, so a cutscene can tear.
   - MagiC on a 4 MB ST leaves too little memory for the game: start

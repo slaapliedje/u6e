@@ -38,7 +38,7 @@ void rdr_pstatic_shift(int dx, int dy)
 }
 /* begin the frame's planar composite: g_ptmp = the static layer (mirrors memcpy(tmp,g_dimmed_map)). Any
  * queued STATIC blits (rdr_pstatic_blit -> g_pdimmed) are drained first so the copy sees the final layer. */
-void rdr_pframe_begin(void) { blitter_flush(); memcpy(g_ptmp, g_pdimmed, PMAP_BYTES); }
+void rdr_pframe_begin(void) { blitter_flush(); g_pm_rows = PM_ALL; memcpy(g_ptmp, g_pdimmed, PMAP_BYTES); }
 /* IDLE persistent-g_ptmp restore: instead of the whole-buffer copy above, refresh ONLY the cells flagged in
  * `dmask` (an 11x11 == PMAP_GROUPS-square view mask, index cy*11+cx) from the static layer g_pdimmed. Each
  * cell is 16 rows x 4 plane-words (group-aligned). The caller (compose_map, idle path) then redraws the
@@ -50,6 +50,7 @@ void rdr_ptmp_restore(const uint8_t *dmask)
     for (int cy = 0; cy < PMAP_ROWS/16; cy++)
       for (int cx = 0; cx < PMAP_GROUPS; cx++)
         if (dmask[cy*PMAP_GROUPS + cx]) {
+            PM_ROW(cy);
             for (int r = 0; r < 16; r++) {
                 int32_t off = (int32_t)(cy*16 + r)*PMAP_STRIDE_W + cx*4;
                 g_ptmp[off+0] = g_pdimmed[off+0]; g_ptmp[off+1] = g_pdimmed[off+1];
@@ -66,10 +67,11 @@ void rdr_pcell_save(int vx, int vy, uint16_t *buf)
 {   blitter_flush(); const uint16_t *s = g_ptmp + (int32_t)vy*16*PMAP_STRIDE_W + vx*4;
     for (int r = 0; r < 16; r++, s += PMAP_STRIDE_W, buf += 4){ buf[0]=s[0]; buf[1]=s[1]; buf[2]=s[2]; buf[3]=s[3]; } }
 void rdr_pcell_restore(int vx, int vy, const uint16_t *buf)
-{   blitter_flush(); uint16_t *d = g_ptmp + (int32_t)vy*16*PMAP_STRIDE_W + vx*4;
+{   blitter_flush(); PM_ROW(vy); uint16_t *d = g_ptmp + (int32_t)vy*16*PMAP_STRIDE_W + vx*4;
     for (int r = 0; r < 16; r++, d += PMAP_STRIDE_W, buf += 4){ d[0]=buf[0]; d[1]=buf[1]; d[2]=buf[2]; d[3]=buf[3]; } }
-#ifdef KEYPROF
+#if defined(KEYPROF) || defined(DRVERIFY)
 /* prof build: the persistent planar map, so a cheap recompose can be checked against a full one */
+const uint8_t *rdr_pdimmed_peek(void){ blitter_flush(); return (const uint8_t*)g_pdimmed; }
 const uint8_t *rdr_ptmp_peek(int32_t *bytes){ blitter_flush(); *bytes = PMAP_BYTES; return (const uint8_t*)g_ptmp; }
 #endif
 /* The window's frayed border over the map (gamedemo draw_border_tiles: tiles at screen 16c, which is map px 16c-8,
@@ -81,6 +83,7 @@ static fray_shift_t g_fray[8];
 void rdr_pfray_tile(int32_t key, const uint8_t *tile, int x, int y)
 {
     blitter_flush();
+    PM_ROW(y < 0 ? 0 : y >> 4); PM_ROW((y + 15) >> 4);
     int gx = x >> 4, r0 = y < 0 ? -y : 0, r1 = y + 16 > 160 ? 160 - y : 16;       /* x is 16c-8: gx >= -1 */
     if (x & 15) {                                       /* the 8-px shifted ones: from the pre-shifted copy */
         fray_shift_t *f = &g_fray[key & 7];
@@ -108,12 +111,49 @@ void rdr_pfray_tile(int32_t key, const uint8_t *tile, int x, int y)
         uint16_t *d = g_ptmp + (int32_t)(y+r)*PMAP_STRIDE_W + gx*4; const uint16_t *s = pt->planar + r*4;
         for (int p = 0; p < 4; p++) d[p] = (uint16_t)((d[p]&~m)|(s[p]&m)); }
 }
+/* The whole ring of them at once, for a frame composed in full (rdr_pfray_tile's 40 tiles, 0.7 ms each at 8 MHz): the words of
+ * g_ptmp it touches, each with what it keeps and the four planes to put there, listed once per LUT. Ring tile t (432-439: the
+ * corners, top, bottom and the sides) has the cache key key|t; its picture comes from src on a miss. */
+typedef struct { uint16_t off; uint32_t keep, p01, p23; } fray_word_t;       /* off: in words; keep: the mask's complement, twice */
+static fray_word_t g_fring[448];                     /* 8 rows of 10 groups at the top and at the bottom, one at each side of the rest */
+static int g_fring_n, g_fring_gen;
+static const planar_tile_t *fray_tile(int32_t key, const uint8_t *(*src)(int32_t key))
+{   const uint8_t *(*was)(int32_t) = g_psrc; g_psrc = src;
+    { const planar_tile_t *pt = rdr_planar_get(key, 0, PLANAR_LUT); g_psrc = was; return pt; } }
+void rdr_pfray_ring(int32_t key, const uint8_t *(*src)(int32_t key))
+{
+    blitter_flush();
+    if (g_plut_look) planar_lut_check();
+    if (g_fring_gen != g_fray_gen) {
+        static const uint8_t T[3][3] = { {0,1,2}, {6,8,7}, {3,4,5} };        /* 432 + : [top, middle, bottom][left, middle, right] */
+        g_fring_n = 0;
+        for (int y = 0; y < 160; y++) {
+            uint16_t m[10], p[10][4]; memset(m, 0, sizeof m); memset(p, 0, sizeof p);
+            int sy = (y + 8) >> 4, r = (y + 8) & 15, rw = sy == 0 ? 0 : sy == 10 ? 2 : 1;
+            for (int sx = 0; sx <= 10; sx++) {
+                int k = T[rw][sx == 0 ? 0 : sx == 10 ? 2 : 1]; if (k == 8) continue;
+                const planar_tile_t *pt = fray_tile(key | (432 + k), src);
+                uint16_t mk = pt->mask[r];
+                if (sx > 0)  { m[sx-1] |= (uint16_t)(mk >> 8); for (int q = 0; q < 4; q++) p[sx-1][q] |= (uint16_t)((pt->planar[r*4+q] & mk) >> 8); }
+                if (sx < 10) { m[sx]   |= (uint16_t)(mk << 8); for (int q = 0; q < 4; q++) p[sx][q]   |= (uint16_t)((pt->planar[r*4+q] & mk) << 8); } }
+            for (int g = 0; g < 10; g++) if (m[g] && g_fring_n < (int)(sizeof g_fring/sizeof g_fring[0])) {
+                fray_word_t *f = &g_fring[g_fring_n++]; uint32_t n = (uint16_t)~m[g];
+                f->off = (uint16_t)(y*PMAP_STRIDE_W + g*4); f->keep = (n << 16) | n;
+                f->p01 = ((uint32_t)p[g][0] << 16) | p[g][1]; f->p23 = ((uint32_t)p[g][2] << 16) | p[g][3]; } }
+        g_fring_gen = g_fray_gen;
+    }
+    const fray_word_t *f = g_fring;
+    for (int i = g_fring_n; i > 0; i--, f++) {
+        uint32_t *d = (uint32_t *)(void *)(g_ptmp + f->off), n = f->keep;
+        d[0] = (d[0] & n) | f->p01; d[1] = (d[1] & n) | f->p23; }
+}
 /* blit a dynamic cell (dimmed chunky tile, 255=transparent) into g_ptmp at view cell (vx,vy),
  * group-aligned, via the (tile,level) planar cache — mirrors draw_cell's masked chunky copy. With a
  * Blitter it enqueues the tile (drained by rdr_pframe_end via one Supexec); else it blits on the CPU. */
 void rdr_pdyn_cell(int32_t key, const uint8_t *dimmed_tile, int vx, int vy)
 {
     const planar_tile_t *pt = rdr_planar_get(key, dimmed_tile, PLANAR_LUT);   /* cache build: user mode */
+    PM_ROW(vy);
     if (g_has_blitter && g_blit_compose) blitter_enqueue(g_ptmp, PMAP_STRIDE_W, key, pt, vx*16, vy*16);
     else                                 rdr_blit_planar_masked(g_ptmp, PMAP_STRIDE_W, pt, vx*16, vy*16);
 }

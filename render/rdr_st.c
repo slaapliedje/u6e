@@ -761,8 +761,10 @@ static void c2p_run(const uint8_t *src, const uint8_t *lut, uint16_t *dst, int g
     if (lut == g_comb_of) c2p4_comb_asm(src, g_comb, dst, gn);
     else c2p4_lut_asm(src, lut, dst, gn);
 }
+static int g_pm_ox; static uint16_t g_pm_rows;      /* (below) the planar map's place, and the rows of it the screen does not show */
 static void c2p_seg(int y, const uint8_t *src, const uint8_t *lut, uint16_t *dst, int g0, int gn)
 {
+    if (g0 <= 10 && (unsigned)(y - g_pm_ox) < 176u) g_pm_rows |= (uint16_t)(1u << ((unsigned)(y - g_pm_ox) >> 4));
     int n = g_pl_n;
     if (n && y >= g_pl_y0 && y < g_pl_y0 + n && g0 < g_pl_g1 && g0 + gn > g_pl_g0) {
         int a = g0 > g_pl_g0 ? g0 : g_pl_g0, b = (g0 + gn < g_pl_g1) ? g0 + gn : g_pl_g1;
@@ -1100,6 +1102,7 @@ static uint8_t *g_ppresent_dst;                 /* screen base for the Blitter p
  * PBAND=4 rows (44 words ~ <1 line) the CPU regains the bus between bands and services the raster on time.
  * Skew is per-row, so banding rows is bit-exact vs the full blit. 160 = 40 bands x 4 rows exactly. */
 #define PBAND 4
+static int g_pb_y0 = 0, g_pb_y1 = 160;            /* the rows to copy */
 static long ppresent_blitter_super(void)
 {
     BLT_HOP = 2; BLT_OP = 3;                                   /* HOP=source, OP=src (replace) */
@@ -1108,11 +1111,11 @@ static long ppresent_blitter_super(void)
     BLT_SRC_XINC = 8; BLT_SRC_YINC = 16;                       /* src: 10 words/row, stride 88 B => 9*8+16 */
     BLT_DST_XINC = 8; BLT_DST_YINC = 80;                       /* dst: 11 words/row, stride 160 B => 10*8+80 */
     BLT_XCOUNT = 11;
-    for (int y = 0; y < 160; y += PBAND) {
+    for (int y = g_pb_y0; y < g_pb_y1; y += PBAND) {
         for (int p = 0; p < 4; p++) {                          /* one blit per bitplane per band */
             BLT_SRC_ADDR = (uint32_t)(uintptr_t)((uint8_t *)g_ptmp + (int32_t)y*(PMAP_STRIDE_W*2) + p*2);
             BLT_DST_ADDR = (uint32_t)(uintptr_t)(g_ppresent_dst + (int32_t)(8+y)*ST_ROWBYTES + p*2);
-            BLT_YCOUNT = PBAND;
+            BLT_YCOUNT = (uint16_t)(g_pb_y1 - y < PBAND ? g_pb_y1 - y : PBAND);
             blt_run();                                         /* short HOG: raster serviced between bands */
         }
     }
@@ -1126,6 +1129,7 @@ extern void ppresent_st_asm(const uint16_t *src, uint8_t *dst, long src_stride_b
 /* present (render.h): NO c2p, NO Vsync (caller batches). Uses the Blitter when present + enabled, else the
  * hand-asm CPU present. */
 static int pcur_ptmp(int put);                  /* (below) the pointer into / out of the planar map */
+static int g_pcur_x, g_pcur_y, g_pcur_h;        /* (below) where it is */
 /* the shown part of the planar map, composite pixel (x+dx, y+dy) at screen (x+ox, y+ox) (rdr_planar_geom), on
  * the CPU: SE's present (ox 0: group-aligned, so a plain word copy with the edge groups masked), and the
  * tremor's shaken view (rdr_ppresent_offset) for either layout. Composite pixels outside 0..175 read as 0. */
@@ -1150,13 +1154,13 @@ static void ppresent_generic(int dx, int dy)
     }
 }
 /* SE's layout unmoved (ox 0): each row a straight copy of its whole groups, the edge groups merged by mask */
-static void ppresent_aligned(void)
+static void ppresent_aligned(int ya, int yb)
 {
     const int sx0 = g_pm_x0, sx1 = g_pm_x1, s0 = sx0 >> 4, s1 = (sx1 - 1) >> 4;
     const uint16_t lm = (uint16_t)(0xFFFFu >> (sx0 & 15)), rm = (uint16_t)(0xFFFFu << (15 - ((sx1 - 1) & 15)));
     const int f0 = lm == 0xFFFF ? s0 : s0 + 1, f1 = rm == 0xFFFF ? s1 : s1 - 1;   /* the whole groups */
     const int nl = (f1 - f0 + 1) * 2;                                            /* longs (2 a group) */
-    for (int Y = g_pm_y0; Y < g_pm_y1; Y++) {
+    for (int Y = ya; Y < yb; Y++) {
         const uint16_t *sr = g_ptmp + (int32_t)Y*PMAP_STRIDE_W;
         uint16_t *dr = (uint16_t *)(g_screen + (int32_t)Y*ST_ROWBYTES);
         if (f0 != s0) { const uint16_t *a = sr + s0*4; uint16_t *d = dr + s0*4; uint16_t n = (uint16_t)~lm;
@@ -1170,16 +1174,27 @@ static void ppresent_aligned(void)
 static void rdr_ppresent_i(void)
 {
     blitter_flush();                            /* defensive: drain any pending dynamic blits into g_ptmp */
-    int pc = pcur_ptmp(1);                      /* a pointer over the map goes out with it: no frame without it */
-    if (g_pm_ox == 0) ppresent_aligned();      /* SE's layout: no shift */
-    else if (g_has_blitter && g_blit_present) { g_ppresent_dst = g_screen; (void)Supexec(ppresent_blitter_super); }
-    else ppresent_st_asm(g_ptmp, g_screen + 8*ST_ROWBYTES, PMAP_STRIDE_W*2, ST_ROWBYTES, 160);
+    unsigned rows = g_pm_rows & PM_ALL; g_pm_rows = 0;
+    int pc = 0;                                 /* a pointer over the map goes out with it: no frame without it */
+    if (g_pcur_x >= 0) { int a = (g_pcur_y - g_pm_ox) >> 4, b = (g_pcur_y + g_pcur_h - 1 - g_pm_ox) >> 4;
+        for (int r = a < 0 ? 0 : a; r <= b && r < 11; r++) if (rows >> r & 1) { pc = pcur_ptmp(1); break; } }
+    for (int r = 0; r < 11; r++) if (rows >> r & 1) {
+        int ya = r*16; while (r < 11 && (rows >> r & 1)) r++;
+        int yb = r*16;
+        if (ya < g_pm_y0) ya = g_pm_y0;
+        if (yb > g_pm_y1) yb = g_pm_y1;
+        if (ya >= yb) continue;
+        if (g_pm_ox == 0) ppresent_aligned(ya, yb);      /* SE's layout: no shift */
+        else if (g_has_blitter && g_blit_present) { g_ppresent_dst = g_screen; g_pb_y0 = ya; g_pb_y1 = yb; (void)Supexec(ppresent_blitter_super); }
+        else ppresent_st_asm(g_ptmp + (int32_t)ya*PMAP_STRIDE_W, g_screen + (int32_t)(8 + ya)*ST_ROWBYTES, PMAP_STRIDE_W*2, ST_ROWBYTES, yb - ya);
+    }
     if (pc) pcur_ptmp(0);
 }
 /* the planar map shown moved: screen pixel p shows composite pixel p + (dx, dy) (the tremor, se_sound_effects.md §5a) */
 static void rdr_ppresent_offset_i(int dx, int dy)
 {
     blitter_flush();
+    g_pm_rows = PM_ALL;                         /* (the unmoved map is not on the screen now) */
     int pc = pcur_ptmp(1);
     ppresent_generic(dx, dy);
     if (pc) pcur_ptmp(0);
@@ -1215,6 +1230,7 @@ static void rdr_pdissolve_end_i(int to_black)
         }
         st = (st & 1) ? (uint16_t)((st >> 1) ^ 0x6000u) : (uint16_t)(st >> 1);
     } while (st != 1);
+    g_pm_rows = PM_ALL;
     if (to_black) { memcpy(g_screen, g_screen2, 32000); }
     else { /* pixel (0,0) comes last */
         uint16_t m = (uint16_t)(1u << (15 - (VX & 15))); int32_t off = (int32_t)VY * ST_ROWBYTES + (VX >> 4) * 8;
@@ -1296,11 +1312,12 @@ static int pcur_ptmp_aligned(int put);
 static int pcur_ptmp(int put)
 {
     if (g_pm_ox == 0) return pcur_ptmp_aligned(put);
-    if (g_pcur_x < 0 || g_pcur_x >= 168 || g_pcur_x + g_pcur_w <= 8 || g_pcur_y >= 168 || g_pcur_y + g_pcur_h <= 8) return 0;
+    const int bot = 8 + g_pm_y1;
+    if (g_pcur_x < 0 || g_pcur_x >= 168 || g_pcur_x + g_pcur_w <= 8 || g_pcur_y >= bot || g_pcur_y + g_pcur_h <= 8) return 0;
     pcur_rows_t *R = &g_pc[g_pci];
     int s0 = g_pcur_x >> 4;
     for (int r = 0; r < g_pcur_h; r++) {
-        int py = g_pcur_y + r; if (py < 8 || py >= 168) continue;
+        int py = g_pcur_y + r; if (py < 8 || py >= bot) continue;
         uint16_t *trow = g_ptmp + (int32_t)(py - 8)*PMAP_STRIDE_W;
         for (int g = 0; g < g_pcur_g; g++) {
             int s = s0 + g; uint16_t m = R->m[r][g];
@@ -1728,6 +1745,7 @@ void rdr_scroll_left16(const uint8_t *chunky, int cw, int lh, int pan_x)
     int lastp = (ST_GROUPS - 1) * 16;            /* chunky px offset of that group (304)    */
     if (pan_x < 0) pan_x = 0;
     g_shadow_ok = 0;                             /* the screen no longer matches g_back */
+    g_pm_rows = PM_ALL;
     for (int y = 0; y < lh; y++) {
         uint16_t *r = (uint16_t *)(g_screen + (int32_t)y * ST_ROWBYTES);
         memmove(r, r + 4, (size_t)(ST_ROWBYTES - 8));       /* planar shift left one 4-word group */
@@ -1740,13 +1758,13 @@ void rdr_scroll_left16(const uint8_t *chunky, int cw, int lh, int pan_x)
  * second ST-RAM buffer can't be allocated (stays single-buffered). */
 static void rdr_flip_begin_i(void)
 {
-    if (g_screen2) { g_flip = 1; g_shadow_ok = 0; }   /* allocated in rdr_init (never lazily — see there) */
+    if (g_screen2) { g_flip = 1; g_shadow_ok = 0; g_pm_rows = PM_ALL; }   /* allocated in rdr_init (never lazily — see there) */
 }
 
 static void rdr_flip_end_i(void)
 {
     if (!g_flip) return;
-    g_flip = 0; g_shadow_ok = 0;
+    g_flip = 0; g_shadow_ok = 0; g_pm_rows = PM_ALL;
     if (g_vis != g_screen) memcpy(g_screen, g_vis, ST_SCREEN_BYTES);
     Setscreen(g_screen, g_screen, -1); Vsync();
     g_vis = g_screen;

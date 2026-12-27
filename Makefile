@@ -848,7 +848,7 @@ HYBRID_INC := -Iplatform -Irender -Iengine -Idataformats
 # U6E_RELEASE=1 (make release): the player's programs, without the headless test hooks (gamedemo.c TEST_REQ)
 # U6E_BOT=1 with it (make bot-prg): the bot's program, a release build that still reads the bot's three files
 # U6E_GAME=U6 (or SE, MD): a program that carries only that game (engine/ruleset.h HAS_*; the player's programs)
-REL_DEF := $(if $(U6E_RELEASE),-DU6E_RELEASE) $(if $(U6E_BOT),-DU6E_BOT) $(if $(U6E_GAME),-DU6E_ONLY_$(U6E_GAME))
+REL_DEF := $(PROF_X) $(if $(U6E_RELEASE),-DU6E_RELEASE) $(if $(U6E_BOT),-DU6E_BOT) $(if $(U6E_GAME),-DU6E_ONLY_$(U6E_GAME))
 define HYBRID_BUILD
 	@mkdir -p $(BUILD)/$(3)
 	@for s in $(2); do o=$(BUILD)/$(3)/`echo $$s | tr / _`.o; \
@@ -939,12 +939,13 @@ check-amiga: $(BUILD)/amiga/SELFTEST
 	sh tools/amiga/run.sh suite $(BUILD)/selftest-amiga $(BUILD)/amiga/SELFTEST - - - "RESULT:" 300
 	@cat $(BUILD)/selftest-amiga/console.txt; grep -q "RESULT: ALL PASS" $(BUILD)/selftest-amiga/console.txt
 .PHONY: check-amiga
+# (PROF_X: more flags. -DDRVERIFY checks every in-place map redraw against one drawn whole, -DTOPVERIFY the object index)
 # KEYPROF: the same ST game with a per-loop timer on the console (--conout 2): every loop pass over
 # 50 ms prints its total and the world turn / compose / present / build_blocked split (performance.md).
 $(BUILD)/gamestp.prg: $(GAME_SRC_ST)
 	@mkdir -p $(BUILD)/obj_stp
 	@for s in $^; do o=$(BUILD)/obj_stp/`echo $$s | tr / _`.o; \
-	  $(CC) -m68000 -std=gnu11 -O2 $(SMALL_68K) -Wall $(WSTYLE) -DHAVE_RDR_ST -DKEYPROF $(HYBRID_INC) -c $$s -o $$o || exit 1; done
+	  $(CC) -m68000 -std=gnu11 -O2 $(SMALL_68K) -Wall $(WSTYLE) -DHAVE_RDR_ST -DKEYPROF $(PROF_X) $(HYBRID_INC) -c $$s -o $$o || exit 1; done
 	$(CC) -m68000 -std=gnu11 -O2 -o $@ $(BUILD)/obj_stp/*.o
 game-st-prof: $(BUILD)/gamestp.prg
 
