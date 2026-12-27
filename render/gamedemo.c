@@ -4050,8 +4050,10 @@ static int obj_idx_at(int x,int y,int on){
     return -1;
 }
 /* objworld_at through the bucket index: the top object at (x,y), the last of its bucket there (the runs are in index order).
- * Good whenever build_blocked has run since the objects last changed, as after every action; a missile asks once a tile, and
- * going through all 8,350 records took an 8 MHz ST 0.08 s each time. */
+ * Good whenever build_blocked has run since the objects last changed, as after every action, but for what was made since: that
+ * stands at the end of the list, on top (Martian Dreams' sextelleger leaves things as it fights). A missile asks once a tile,
+ * and going through all 8,350 records took an 8 MHz ST 0.08 s each time. */
+static int32_t g_bb_n;                           /* (below: how many objects the index was built from) */
 #ifdef TOPVERIFY
 static uint32_t g_topv_n, g_topv_bad;
 static void dbg_num(const char*label,int v);
@@ -4059,7 +4061,8 @@ static void dbg_num(const char*label,int v);
 static int obj_top_at(int x,int y){
     x&=U6_SURFACE_TILES-1; y&=U6_SURFACE_TILES-1;
     int b=((y>>4)&(OBKT-1))*OBKT+((x>>4)&(OBKT-1)), r=-1;
-    for(int k=g_obkt_start[b+1];k-->g_obkt_start[b];){ int i=g_obkt_idx[k]; const wobj_t*o=&g_wobj[i];
+    for(int32_t i=g_ow.nobjs-1;i>=g_bb_n;i--){ const wobj_t*o=&g_wobj[i]; if(o->x==x && o->y==y && o->alive){ r=(int)i; break; } }
+    for(int k=g_obkt_start[b+1];r<0 && k-->g_obkt_start[b];){ int i=g_obkt_idx[k]; const wobj_t*o=&g_wobj[i];
         if(o->x==x && o->y==y && o->alive){ r=i; break; } }
 #ifdef TOPVERIFY                                 /* -DTOPVERIFY: held against the whole scan (the bot's segments) */
     { int t=objworld_at(&g_ow,x,y); g_topv_n++; if(t!=r){ g_topv_bad++; dbg_num("TOPVERIFY MISMATCH scan=",t); dbg_num("   index=",r); dbg_num("   x=",x); dbg_num("   y=",y); return t; } }
