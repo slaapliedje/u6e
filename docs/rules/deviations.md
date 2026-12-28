@@ -20,6 +20,7 @@ register is empty. What's left is listed by why it's left.
 | After the questions: her farewell with the name, the flask close up, then the Avatar over the hills (MONTAGE.SHP) under three pages | the same words over the gypsy's wagon |
 | The writing (panel, scroll, date, captions) is dark red (130,0,0) | black |
 | The party list: the figure at (176,24), facing the player, the next 16 below; the name at (200,32); the hit points on the row above it (y 24), ending at x 311 | the figure at (178,26), its back turned; name and hit points on one row, y 30 |
+| The map stands 8 pixels further left and up (the Avatar's tile at (80,80)): the parchment covers the outer half tiles on all four sides | the Avatar's tile at (88,88), the left and top tiles whole |
 | The sky strip (hills, sun and moons): x 176-311, its foot at y 21 | from x 184, 2 pixels higher |
 | The command icons at y 176-191 | at y 182 |
 | The tenth command icon: crossed swords at peace, a sheathed sword on blue in combat | one black picture |
