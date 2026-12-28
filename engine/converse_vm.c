@@ -473,7 +473,8 @@ void cvm_init(cvm_t*vm,const uint8_t*script,int32_t len,cvm_game_t*g,int npc,
 }
 
 void cvm_input(cvm_t*vm,const char*keyword){
-    int o=0; if(keyword) while(keyword[o]&&o<CVM_INPUT-1){ vm->input[o]=keyword[o]; o++; }
+    int o=0; if(keyword){ const char*k=keyword; while(*k==' ') k++; if(*k) keyword=k; }   /* leading spaces do not count (DOS: " bye" ends the talk) */
+    if(keyword) while(keyword[o]&&o<CVM_INPUT-1){ vm->input[o]=keyword[o]; o++; }
     vm->input[o]='\0';
     set_svar(vm, CVM_SVAR_INPUT, vm->input);   /* $Z = previous input (used by INDEXOF) */
     if(vm->input_mode==2){                      /* INPUT*: store into the declared var */

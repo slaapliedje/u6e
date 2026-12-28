@@ -60,6 +60,13 @@ nuvie_save.md) and rebuilds the LIVE state:
 All transient buffers (the file, the decode array, the remap table — ~415 KB for U6) come
 from a chip mark/reset region: zero permanent cost, fits the stock 4 MB tier's free pool.
 
+**Combat mode** (2026-12-27) is one of the saved globals: U6's objlist byte 0x1c69 (SE 0x1d69, MD 0x1d23). A new game's says 1 in all three.
+U6 keeps it: a new game **begins in combat** (seen in DOS: `b` at the first prompt says `Break off combat!`, and the companions fight the three
+gargoyles from the first turn), and a game saved in combat goes on in combat. SE and MD clear it after every load (SE 0x64fc, MD 0x22c33) and
+refuse to save in combat. u6e ignored the byte until then: the companions stood by, and a load kept whatever mode was on.
+u6e's own saves up to 0.9.12 all carry the new game's 1, whatever the mode was. They are known by the playing time in ScummVM's trailer
+(u32 seconds at +13), which u6e left at 0; it is written now, and a save that says 0 loads at peace.
+
 ## 1b. Where the template comes from (2026-09-29)
 
 `SAVE.000` is no longer a dev file copied from a ScummVM install: `make world` synthesizes

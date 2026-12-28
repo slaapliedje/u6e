@@ -250,10 +250,10 @@ stay in the transcript (the bot and the tests read it whole) and are not drawn. 
 2 starting SE's blue input line) take no column when a row is wrapped (fixed 2026-11-22: they took one, so a row
 with a keyword wrapped a column early).
 
-A script that ends without asking (the Fabozz head's, opened by the camera's flash, se_use.md §5e) leaves its
-talk up, its last page waiting, until the next key, which closes it and still acts. Only a talk open before
-that key closes: until 2026-12-04 the same Enter that U)sed the camera from the inventory display opened the
-head's talk and closed it at once, so its words were never seen.
+**The end of a talk** (seen in DOS, 2026-12-27). U6: when the script is done and its last page is out, the talk closes by itself.
+SE and MD print a blank row and `Press any key...`, whatever ended the talk (MD 0x5ac8d, no condition; SE has the same string), wait for a
+key, and the map comes back; the key does nothing else. In u6e those words end in a `*`, so the wait is an ordinary one, and the main
+loop closes a talk that neither asks nor waits. (Before, a finished talk stood until a key, which closed it and then acted: a turn passed.)
 
 ## 6e. Martian Dreams' talk driver (GAME.EXE, in an overlay)
 
@@ -336,7 +336,8 @@ acting member's berry count B (`sensitivity to the feelings of objects`, md_use.
    level 3, **you wake** (md_dream.md §8). Awake: in solo mode `Not while in solo mode!`, else `You aren't yet that
    insane.` (MD has no `Talking to yourself?`.)
 4. **Your mother** (391): her look name, then `No backtalk from you, young man!` (`young woman!` for a female Avatar).
-5. Anyone else: the name (the talk name once met, talk flag 0x01, else the look name), then the talk entry, which
+5. Anyone else: the name (the talk name once met, talk flag 0x01, else the look name; it goes to the next row when it does not fit
+   after `Talk-`, and two blank rows follow the talk), then the talk entry, which
    refuses with `Not while in solo mode!` when the solo member is not slot 0, and with `There is no response.` (a line
    before it) for the dead (status 0x10), the asleep (0x04), worktypes 0xa0, 0x1b and 0x07, and an actor with no
    script. SE's other refusals (a member not near, DS:0x205, talking to yourself) are not in MD's entry. Then the

@@ -54,6 +54,9 @@ back at each slip's site.
 | Difference | Where | What DOS does |
 |---|---|---|
 | On the hour, an actor far from the party whose schedule names that hour goes to the entry's place | md_ai.md §1b | Marks only actors whose DS:0x9cc4 word is set (read as: loaded near the party); a far one keeps its place and worktype (watched 2026-12-13: Yellin over 06:00) |
+| The talk's window: no blank row between the look line, the answers and `You say:`, and each question clears what stood before | message_scroll.md | Seen 2026-12-27: a blank row between them all; the last exchange stays above, moving up |
+| The scroll is blank during a talk | md_screen.md | Seen 2026-12-27: it stands, ending in `Talk-` and the name |
+| No blank row after a line that ends itself (`Pass!`) | message_scroll.md | Seen 2026-12-27: `Pass!` ends its line, then the prompt goes to a new one: a blank row; `Look-You see ...` does not end its line and has none |
 | A pushed thing never shares a tile with a person | md_vehicles.md §1c | A person of a kind with the creature table's flag 0x100 (2de5:1c6) lets it share; which kinds carry the flag was not read |
 
 (2026-12-11: the dream's party list, the capsule fall's quit and the ending's Avatar picture closed. 2026-12-13: a

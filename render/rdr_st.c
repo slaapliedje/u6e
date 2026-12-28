@@ -823,9 +823,13 @@ void rdr_present_rect(int x, int y, int w, int h);   /* (defined below) */
 /* hole: skip groups h0..h1-1 on rows y0..y1-1 (what the planar map overlay covers anyway) */
 static int g_pm_ox, g_pm_x0, g_pm_x1, g_pm_y0, g_pm_y1;   /* (below) the planar map's part of the screen: rdr_planar_geom */
 static int g_hole_stale;    /* a present left the backbuffer's map area unshown (the planar map covered it) */
+static void blitter_flush(void);
+/* The map's part begins and ends half way through a group: a present of groups 0 and 10 beside the hole brings g_back's stale
+ * pixels there with it, so the map's own go back over them row by row, not after the whole present (rdr_ecs.c pm_edge). */
+static void pm_edge(int y, int right);
 static void present_diff_hole(int y0, int y1, int h0, int h1)
 {
-    if (y1 > y0) g_hole_stale = 1;
+    if (y1 > y0) { g_hole_stale = 1; blitter_flush(); }           /* (g_ptmp is read below) */
     else if (g_hole_stale && g_shadow_ok && !g_flip) {      /* a whole-screen diff after the planar map: the screen there is */
         g_hole_stale = 0;                                    /* the planar map, not what the copy says, so show it all */
         int a = (g_pm_ox + g_pm_x0) >> 4, b = (g_pm_ox + g_pm_x1 + 15) >> 4;   /* (whole groups; its edges begin within one) */
@@ -835,7 +839,10 @@ static void present_diff_hole(int y0, int y1, int h0, int h1)
     if (!g_shadow || !g_shadow_ok || g_flip) {
         if (y1 > y0) {
             rdr_present_rect(0, 0, STW, y0); rdr_present_rect(0, y1, STW, STH - y1);
-            rdr_present_rect(0, y0, h0*16, y1 - y0); rdr_present_rect(h1*16, y0, STW - h1*16, y1 - y0);
+            for (int y = y0; y < y1; y++) {
+                rdr_present_rect(0, y, h0*16, 1); pm_edge(y, 0);
+                rdr_present_rect(h1*16, y, STW - h1*16, 1); pm_edge(y, 1);
+            }
         } else rdr_present_rect(0, 0, STW, STH);
         if (g_shadow && !g_flip) { memcpy(g_shadow, g_back, ST_BACK_BYTES); g_shadow_ok = 1; shadow_luts(); } return; }
     const uint8_t *a = g_back; uint8_t *b = g_shadow;
@@ -849,6 +856,7 @@ static void present_diff_hole(int y0, int y1, int h0, int h1)
                     if (qa[0] == qb[0] && qa[1] == qb[1] && qa[2] == qb[2] && qa[3] == qb[3]) break; g1++; }
                 pcur_guard(g*16, y, g1*16, y + 1);
                 c2p_seg(y, a + g*16, g_row_lut[y], (uint16_t *)(g_screen + (int32_t)y * ST_ROWBYTES) + g*4, g, g1 - g);
+                if (skip && g <= h1) pm_edge(y, part);
                 memcpy(b + g*16, a + g*16, (size_t)(g1 - g) * 16);
                 g = g1 + 1;                                       /* (group g1 is the end or was found equal) */
             } }
@@ -1170,6 +1178,13 @@ static void ppresent_aligned(int ya, int yb)
         if (f1 != s1) { const uint16_t *a = sr + s1*4; uint16_t *d = dr + s1*4; uint16_t n = (uint16_t)~rm;
             d[0]=(uint16_t)((d[0]&n)|(a[0]&rm)); d[1]=(uint16_t)((d[1]&n)|(a[1]&rm)); d[2]=(uint16_t)((d[2]&n)|(a[2]&rm)); d[3]=(uint16_t)((d[3]&n)|(a[3]&rm)); }
     }
+}
+static void pm_edge(int y, int right)          /* (above) x 8-15 or 160-167 of the map's row y, 4 planes */
+{
+    const uint8_t *s = (const uint8_t *)(g_ptmp + (int32_t)(y - g_pm_ox)*PMAP_STRIDE_W);
+    uint8_t *d = g_screen + (int32_t)y*ST_ROWBYTES;
+    if (right) { d += 80; s += g_pm_ox ? 9*8 + 1 : 80; } else { d += 1; s += g_pm_ox ? 0 : 1; }
+    for (int p = 0; p < 4; p++, d += 2, s += 2) *d = *s;
 }
 static void rdr_ppresent_i(void)
 {

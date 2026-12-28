@@ -227,11 +227,9 @@ on a slow-framing machine. `gg_steps()` returns the number of 25 ms steps elapse
 call (waiting the remainder on a fast machine, capped at 8 after a hitch); each loop applies
 that many steps, then draws once — so the scene lasts the same seconds on every Atari.
 
-> ⚠️ TRIGGER UNCERTAINTY (probable, not confirmed): In nuvie, `play()` (boot) shows **1A**,
-> and the **"Introduction" menu item** replays **1B** (the gargoyle scene). On the original
-> DOS release the gargoyle sacrifice is the *new-game* opening played after *Journey Onward*;
-> whether the "Introduction" menu item replays 1A or 1B on real DOS should be confirmed with a
-> DOSBox capture before we lock our menu wiring. The **text** for both is confirmed either way.
+> SETTLED in DOSBox, 2026-12-27: the program's start plays **1A**; the menu's **Introduction** plays **1B** (the
+> gargoyle scene); 1B plays again at the end of a creation, then the game starts. Esc anywhere in 1A or 1B ends
+> all of it, back to the menu (until then ours ended one scene).
 
 ---
 
@@ -256,9 +254,11 @@ that many steps, then draws once — so the scene lasts the same seconds on ever
 
 **Input model — BOTH keyboard and mouse:**
 - **Keyboard hotkeys:** the first letter selects directly (`i` `c` `t` `a` `j`).
-- **Keyboard navigation:** Up/Down move the highlight (index 0..4, clamped); **Enter**
-  activates the highlighted line.
-- **Mouse:** moving the pointer over a line highlights it (hit-test x∈(56,264), each line a
+- **Keyboard navigation:** Up/Down move the highlight (index 0..4, clamped; it starts on 0); **Enter**
+  activates the highlighted line. Space and Esc do nothing (DOSBox, 2026-12-27; ours took Esc for Journey Onward,
+  so one Esc too many at the introduction began a game without a character).
+- **Mouse:** *moving* the pointer over a line highlights it; at rest on a line it leaves the arrow keys alone
+  (seen; ours took the line back at every step, so the arrows did nothing while it lay there, as it does at the start) (hit-test x∈(56,264), each line a
   ~21px y-band from y≈86 down); **clicking** the line activates it. Selection is shown by the
   palette-brighten highlight described above (no cursor box; the text itself lights up).
 - The menu holds the title+subtitle+menu sprites visible throughout; selecting Introduction /

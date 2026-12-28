@@ -569,14 +569,35 @@ void sav_set_avatar_name(uint8_t *d, int32_t off, const char *name)
     for (; i < 14; i++) d[off + 0xf00 + i] = 0;
 }
 
-void sav_set_trailer_date(uint8_t *d, int32_t n, int year, int month, int day, int hour, int minute)
+/* the trailer's header (ScummVM's: "SVMCR", version, date u32, time u16, playing time u32 in seconds), 0 = none */
+static int32_t trailer_at(const uint8_t *d, int32_t n)
 {
-    if (n < 24) return;
+    if (n < 24) return 0;
     const uint8_t *e = d + n - 4;
     int32_t hp = (int32_t)(e[0] | (e[1] << 8) | ((uint32_t)e[2] << 16) | ((uint32_t)e[3] << 24));
-    if (hp <= 0 || hp + 13 > n - 4) return;
+    if (hp <= 0 || hp + 17 > n - 4) return 0;
+    const uint8_t *h = d + hp;
+    return (h[0] != 'S' || h[1] != 'V' || h[2] != 'M' || h[3] != 'C' || h[4] != 'R' || h[5] != 0) ? 0 : hp;
+}
+int32_t sav_get_playtime(const uint8_t *d, int32_t n)      /* seconds played, -1 without a trailer; u6e's saves up to 0.9.12 say 0 */
+{
+    int32_t hp = trailer_at(d, n);
+    if (!hp) return -1;
+    const uint8_t *h = d + hp + 13;
+    return (int32_t)(h[0] | (h[1] << 8) | ((uint32_t)h[2] << 16) | ((uint32_t)h[3] << 24));
+}
+void sav_set_playtime(uint8_t *d, int32_t n, int32_t s)
+{
+    int32_t hp = trailer_at(d, n);
+    if (!hp) return;
+    uint8_t *h = d + hp + 13;
+    h[0] = (uint8_t)s; h[1] = (uint8_t)(s >> 8); h[2] = (uint8_t)(s >> 16); h[3] = (uint8_t)(s >> 24);
+}
+void sav_set_trailer_date(uint8_t *d, int32_t n, int year, int month, int day, int hour, int minute)
+{
+    int32_t hp = trailer_at(d, n);
+    if (!hp) return;
     uint8_t *h = d + hp;
-    if (h[0] != 'S' || h[1] != 'V' || h[2] != 'M' || h[3] != 'C' || h[4] != 'R' || h[5] != 0) return;
     uint32_t date = ((uint32_t)(day & 0xff) << 24) | ((uint32_t)(month & 0xff) << 16) | (uint32_t)(year & 0xffff);
     h[7] = (uint8_t)date; h[8] = (uint8_t)(date >> 8); h[9] = (uint8_t)(date >> 16); h[10] = (uint8_t)(date >> 24);
     h[11] = (uint8_t)(minute & 0xff); h[12] = (uint8_t)(hour & 0xff);

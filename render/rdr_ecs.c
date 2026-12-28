@@ -768,6 +768,15 @@ static int target_set(void) { return (g_flip && g_set[1]) ? (g_vis ^ 1) : g_vis;
  * groups h0..h1-1 of rows y0..y1-1, which the planar map is presented over at once (as the ST's present_diff_hole) */
 void rdr_present_rect(int x, int y, int w, int h);   /* (defined below) */
 static int g_hole_stale;    /* a present left g_back's map area unshown (the planar map covered it) */
+/* The map's part begins and ends half way through a group: a present of groups 0 and 10 beside the hole brings g_back's stale
+ * pixels there with it, so the map's own go back over them row by row (after the whole present they stood as two strips
+ * for a tenth of a second on a 7 MHz Amiga; MiSTer, 2026-12-27). right: group 10's, else group 0's */
+static void pm_edge(uint8_t *set, int y, int right)
+{
+    int a = g_pm_x0 >> 3, b = (g_pm_x1 >> 3) - 1, c = (g_pm_x0 + g_pm_ox) >> 3;
+    if (right) prow(set, y, y - g_pm_ox, b, b + 1, c + b - a);
+    else prow(set, y, y - g_pm_ox, a, a + 1, c);
+}
 static void present_diff_hole(int y0, int y1, int h0, int h1)
 {
     if (y1 > y0) g_hole_stale = 1;
@@ -780,7 +789,10 @@ static void present_diff_hole(int y0, int y1, int h0, int h1)
     if (!g_shadow || !g_shadow_ok || g_flip) {
         if (y1 > y0) {
             rdr_present_rect(0, 0, AW, y0); rdr_present_rect(0, y1, AW, AH - y1);
-            rdr_present_rect(0, y0, h0 * 16, y1 - y0); rdr_present_rect(h1 * 16, y0, AW - h1 * 16, y1 - y0);
+            for (int y = y0; y < y1; y++) {
+                c2p_row(set, y, 0, h0); pm_edge(set, y, 0);
+                c2p_row(set, y, h1, AW / 16 - h1); pm_edge(set, y, 1);
+            }
         } else for (int y = 0; y < AH; y++) c2p_row(set, y, 0, AW / 16);
         if (g_shadow && !g_flip) { memcpy(g_shadow, g_back, AW * AH); g_shadow_ok = 1; }
         return;
@@ -798,6 +810,7 @@ static void present_diff_hole(int y0, int y1, int h0, int h1)
             while (g1 < AW / 16 && !(skip && g1 == h0)) { const uint32_t *qa = a + g1 * 4, *qc = c + g1 * 4;
                 if (qa[0] == qc[0] && qa[1] == qc[1] && qa[2] == qc[2] && qa[3] == qc[3]) break; g1++; }
             c2p_row(set, y, g, g1 - g);
+            if (skip && g <= h1) pm_edge(set, y, g == h1 ? 1 : 0);
             memcpy(c + g * 4, pa, (size_t)(g1 - g) * 16);
             g = g1;
         }

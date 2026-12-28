@@ -517,6 +517,8 @@ Unit test: `make combattest` (hit/damage distributions + weapon/range/armour tab
 
 ## 8. Combat modes, Solo and COMMAND (2026-11-04)
 
+A new game begins **in combat mode** (save_load.md §1, "Combat mode"; 2026-12-27).
+
 > Provenance: the U6 manual's "Begin/Break Off Combat" and keyboard list; READING GAME.EXE 4.5 (the status display, the
 > scheduler at $1ab7d, the worktype switch at $19c75 and its routines). Re-expressed, no code transcribed.
 

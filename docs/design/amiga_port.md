@@ -299,6 +299,12 @@ change as a whole exactly twice.
 **On the MiSTer** (Minimig core of 2026-12-05 as a 68000 at 7 MHz, ECS, 1 MB chip and 8 MB fast RAM, Kickstart 3.1, a 40 MB FFS image on its
 IDE port): all three games start, take a new character, play, talk, save and load. That was with the first of the three
 changes; the other two have been seen in Amiberry only. No sound was heard (a board without speakers).
+Again on 2026-12-27 with 0.9.12, from drawers the PC installer made: the same, and the face and talk changes are right there too. A turn in the
+opening fight took 3 to 4 seconds, a talk opened in about two. Shots taken once a second caught what no check looks for: two strips, 8 pixels wide,
+at the map's edges for a tenth of a second (black, or a talk's yellow). The map's part begins and ends half way through a 16-pixel group; when the
+whole screen had to be converted again, groups 0 and 10 came with the old pixels of the chunky buffer and the map was laid over them only at
+the end. `pm_edge` (render/rdr_ecs.c, and rdr_st.c) now puts the map's own pixels back row by row. The conversion itself came from a step taken with
+a message up, which ran a talk's end without a talk (SE and MD set the game's palette there): it does not any more.
 
 ## Pitfalls already found by OpenUA (keep)
 

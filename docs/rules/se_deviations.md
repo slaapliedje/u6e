@@ -88,7 +88,8 @@ DOS's effects go to whichever one driver CONFIG.SE names (rules/se_sound_effects
 | The tremor is rolled once per turn the party spends, and each of its frames is held 20 ms | se_sound_effects.md §5a | DOS rolls at each refresh of the view (about 50 call sites, no match in our engine) and shows the frames as fast as the view copies, about a frame on a period PC |
 
 ## Not yet as DOS (to build)
-None. (The song fades and the outlined actors were built 2026-12-11: formats/se_music.md §4.2, se_screen.md §2a.)
+The three rows of md_deviations.md found 2026-12-27 (the talk window's blank rows, the scroll during a talk, the row after `Pass!`): SE's
+GAME.EXE has the same words with the same line ends; not yet looked at in DOS SE. (The song fades and the outlined actors were built 2026-12-11: formats/se_music.md §4.2, se_screen.md §2a.)
 
 ## Waiting on other items
 None. (2026-12-12: the list here had gone stale. The rope and the hole in the ceiling (se_use.md §1, se_levels.md),

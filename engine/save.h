@@ -153,6 +153,8 @@ void sav_set_avatar_name(uint8_t *d, int32_t off, const char *name);
 /* Date-stamp the ScummVM extended-save trailer (if the buffer carries one: "SVMCR" at the
  * offset stored in the last u32; nuvie_save.md) so ScummVM's load menu shows when we saved. */
 void sav_set_trailer_date(uint8_t *d, int32_t n, int year, int month, int day, int hour, int minute);
+int32_t sav_get_playtime(const uint8_t *d, int32_t n);
+void sav_set_playtime(uint8_t *d, int32_t n, int32_t s);
 
 /* Write a full save buffer to `path` via the platform file layer.
  * Returns 0 on success, negative on error. */

@@ -1411,9 +1411,11 @@ static void intro_scroll16(const uint8_t*wf,int cw,int px){   /* incremental scr
 /* poll for an intro "advance" (nuvie: click OR key advances a page): returns 2 on Esc (skip the
  * whole intro), 1 on any key / mouse-button press (edge), 0 otherwise. */
 static int g_intro_mb;
+static int g_intro_esc;                /* Esc was pressed in this introduction: it ends there, wherever it stood (U.EXE; seen in DOSBox 2026-12-27) */
+static int intro_key(void){ int k=plat_input_raw(); if((k&0xFF)==0x1b) g_intro_esc=1; return k; }
 static int intro_advance(void)
 {
-    int key=plat_input_raw();
+    int key=intro_key();
     if(key && ((key>>8)&0xFF)==0x43){ music_cycle_pref(); return 0; }   /* F9: music source, not a page turn */
     if(key){ if((key&0xFF)==0x1b) return 2; return 1; }
     int mx,my,mb; plat_mouse(&mx,&my,&mb);
@@ -1574,7 +1576,7 @@ static void forest_reveal(void)
         int nx=-(int)((plat_ticks_200hz()-t0)/5); if(nx<-LW) nx=-LW;
         x=nx; g_sw_ovx=x; if(x<=-(LW/2)) g_sw_strk=0;          /* strike ends halfway (nuvie i>160)  */
         sw_frame();
-        if(plat_input_raw()){ x=-LW; }                        /* a keypress snaps to the doorway   */
+        if(intro_key()){ x=-LW; if(g_intro_esc) return; }     /* a keypress snaps to the doorway   */
       } }
     g_sw_ovx=-LW; g_sw_strk=0;
     if(g_sw_door>=0){
@@ -1584,7 +1586,7 @@ static void forest_reveal(void)
           while(d<68){                                        /* leaves slide apart onto the forest */
             int nd=(int)((plat_ticks_200hz()-t0)/10); if(nd>68) nd=68;
             d=nd; g_sw_door=d; sw_frame();
-            if(plat_input_raw()){ d=68; }
+            if(intro_key()){ d=68; if(g_intro_esc) return; }
           } }
         g_sw_door=68;
     }
@@ -1660,7 +1662,7 @@ static void stones_pickup(int s)
         blit_indexed(g_stn_hand,g_stn_hw,g_stn_hh,hx,hy);
         intro_present_rect(rx,ry,rw,rh);
         vsync_pump();
-        int a=plat_input_raw(); if(a){ if((a&0xFF)==0x1b) key=0x1b; break; }
+        int a=intro_key(); if(a){ if((a&0xFF)==0x1b) key=0x1b; break; }
     }
     /* stone picked up: swap to bg5 (obsidian gone), hold for input */
     if((key&0xFF)!=0x1b){
@@ -1718,8 +1720,9 @@ static void avatar_climax(int s)
             STAGE_SCENE(gy);
             blit_indexed(g_av_frame[i],g_av_w[i],g_av_h[i],g_av_ox[i]-2,g_av_oy[i]+0x12-3*i);
             cs=i+1; intro_crimson_cycle(palb,cs); rdr_present_doubled(LH); vsync_pump();
-            if(plat_input_raw()) break;
+            if(intro_key()) break;
         } }
+    if(!g_intro_esc)
     {   uint32_t t0=plat_ticks_200hz(); int last=-1, L=g_av_n-1, cbase=cs;   /* ...and dissolves as it enters */
         for(;;){
             int k=(int)((plat_ticks_200hz()-t0)/GATE_TICKS); if(k>86) k=86;
@@ -1733,7 +1736,7 @@ static void avatar_climax(int s)
         } }
     if(have_lc) rdr_set_lowcolor(g_intro[s].lc,g_intro[s].lc+48);   /* entry 25 back to grey (nuvie 0x74) */
     if(crim0) g_crim_lut=crim0;
-    {   /* the gate sinks back into the earth (intro_gate_move: nuvie's pace; the ST presents only what moved) */
+    if(!g_intro_esc){   /* the gate sinks back into the earth (intro_gate_move: nuvie's pace; the ST presents only what moved) */
         STAGE_SCENE(gy); rdr_present_doubled(LH);
         int st1=(rdr_active_backend()==0); if(st1) rdr_flip_end();
         g_gate_y=gy; intro_gate_move(s,0x5,0x64,1,pal,&r);
@@ -1838,7 +1841,7 @@ static int g_intro_start;   /* dev aid: INTRO.REQ byte '0'..'9' = first pack sce
 static void run_intro_body(void)
 {
     { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }  /* flush stale boot keys */
-    g_intro_mb=0;
+    g_intro_mb=0; g_intro_esc=0;
     fe_music("BOOTUP");                                          /* nuvie play(): bootup.m over the summoning */
     if(g_intro_logos){ g_intro_logos=0;                          /* boot: ORIGIN / Lord British logos first */
         if(logo_screens()==2){ rdr_set_palette(g_basepal,256);   /* Esc: skip the whole intro */
@@ -1954,7 +1957,7 @@ static void run_intro_body(void)
             if(cyc){ rdr_set_palette((uint8_t*)pal,256); rdr_flip_begin(); }   /* restore the un-rotated palette + double buffer */
             if(g_crim_lut) rdr_set_lowcolor(NULL,g_crim_lut);   /* (and the ST's LUT) */
         }
-        if((key&0xFF)==0x1b){ for(int k=8;k>=0;k--){ fe_fade(pal,k); } break; }
+        if((key&0xFF)==0x1b || g_intro_esc){ for(int k=8;k>=0;k--){ fe_fade(pal,k); } break; }
         if(panlen>0){                                             /* pan the room away */
             plat_mark wfm=plat_chip_mark(); uint8_t *wf=(uint8_t*)plat_alloc_chip(640*200);   /* transient: 128 KB of ST-RAM the stock Falcon needs back for gameplay (memory_streaming.md) */
             if(!wf) rdr_flip_begin();                             /* no 128 KB to spare (a 4 MB ST with accessories): on to the next scene unpanned; a break here ended the whole intro (forum, 2026-11-15) */
@@ -1972,19 +1975,20 @@ static void run_intro_body(void)
                 for(int px=16; px<=panlen; px+=16){               /* shift 16px + c2p the new edge column */
                     vsync_pump();                                      /* start the shift at vblank (limits tearing) */
                     intro_scroll16(wf, g_intro[s].w, px);
-                    if((key=plat_input_raw())) break; }
+                    if((key=intro_key())) break; }
                 BENCH_PHASE(-1);
             }
             rdr_flip_begin();                                     /* re-enter double-buffer for the next scene */
             }
             plat_chip_reset(wfm);                                 /* the pan buffer goes back to the pool */
         }
-        if(g_intro[s].type==2){ int st1=(rdr_active_backend()==0); if(st1) rdr_flip_end();   /* (as the ascent) */
+        if(g_intro[s].type==2 && !g_intro_esc){ int st1=(rdr_active_backend()==0); if(st1) rdr_flip_end();   /* (as the ascent) */
             avatar_climax(s); if(st1) rdr_flip_begin(); }         /* Avatar walks into the moongate + it sinks */
         g_crim_lut=NULL;
         for(int k=8;k>=0;k--){ fe_fade(pal,k); }      /* fade out */
-        if(s==0){ int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){(void)gk;} g_intro_mb=0;
+        if(s==0 && !g_intro_esc){ int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){(void)gk;} g_intro_mb=0;
             storm_scene(); }                                      /* window/storm scene after the living room */
+        if(g_intro_esc) break;
     }
     rdr_flip_end();                                              /* back to single-buffer video */
     rdr_set_palette(g_basepal,256);                               /* restore game/menu palette */
@@ -2527,11 +2531,11 @@ static int cc_name_entry(void)
     if(g_cc_np_len>0 && g_cc_np_len<(int)sizeof prompt){ memcpy(prompt,g_cc_np,(size_t)g_cc_np_len); prompt[g_cc_np_len]=0; }
     else { const char*fb="By what name shalt thou be called?"; int i=0; while(fb[i]){prompt[i]=fb[i];i++;} prompt[i]=0; }
     int len=0, ci=0; g_cc_name[0]=0; g_fe_pend=0;
+    int key=0;
     for(;;){
-        vel_page1(prompt,0,0,0);
-        int key;
-        while(!(key=fe_readkey())){ fe_cursor_track(); vsync_pump(); }
-        int ch=key&0xFF, sc=(key>>8)&0xFF;
+        if(!key) key=plat_input_raw();                       /* all that was typed while the page was drawn (fe_readkey drops a repeated key: "Anna" lost an n) */
+        if(!key){ vel_page1(prompt,0,0,0); while(!(key=plat_input_raw())){ fe_cursor_track(); vsync_pump(); } }
+        int ch=key&0xFF, sc=(key>>8)&0xFF; key=0;
         if(ch==0x1b) return 0;
         if((ch==8 || sc==0x4b) && len>0){ g_cc_name[--len]=0; ci = len ? (unsigned char)g_cc_name[len-1] : 0; }
         else if(ch==0x0d && len>0) break;
@@ -3491,7 +3495,7 @@ static void fe_leave_black(void)
 static int run_menu(void)
 {
     if(!g_menu_pix || g_menu_w<=0 || g_menu_w>320 || g_menu_h>200) return 4;   /* no/bad art -> play */
-    int sel=4, nopt=5, note=0;
+    int sel=0, nopt=5, note=0, pmx=-1, pmy=-1;               /* U.EXE starts on Introduction */
     int tx=(LW-g_title_w)/2, ty=12;
     int mw=g_menu_w, mx=(LW-mw)/2, my=ty+g_title_h+20;
     int rowh=g_menu_h/nopt;
@@ -3538,7 +3542,9 @@ static int run_menu(void)
         int mux,muy,mclick; fe_mouse(&mux,&muy,&mclick);
         int over=-1;
         if(mux>=mx && mux<mx+mw && muy>=my && muy<my+g_menu_h){
-            over=(rowh>0)?(muy-my)/rowh:0; if(over<0)over=0; if(over>=nopt)over=nopt-1; sel=over; }
+            over=(rowh>0)?(muy-my)/rowh:0; if(over<0)over=0; if(over>=nopt)over=nopt-1;
+            if((mux!=pmx||muy!=pmy) && pmx>=0) sel=over; }        /* only a pointer that moves takes the highlight: at rest on a line it leaves the arrow keys alone (U.EXE) */
+        pmx=mux; pmy=muy;
 
         int key=plat_input_raw();
         int act = (mclick && over>=0) ? over : -1;          /* option to activate this frame (or -1) */
@@ -3546,15 +3552,14 @@ static int run_menu(void)
             { int d; while((d=plat_input_raw())){ (void)d; } }   /* drain auto-repeat: one press = one action */
             int a=key&0xFF, sc=(key>>8)&0xFF; note=0;
             if(sc==0x43){ music_cycle_pref(); note=2; }      /* F9: cycle the music source (saved to MIDI.CFG) */
-            else if(sc==0x48) sel=(sel+nopt-1)%nopt;         /* up   */
-            else if(sc==0x50) sel=(sel+1)%nopt;              /* down */
+            else if(sc==0x48){ if(sel>0) sel--; }            /* up, down: they stop at the ends */
+            else if(sc==0x50){ if(sel<nopt-1) sel++; }
             else if(a=='i'||a=='I') act=0;                   /* first-letter hotkeys (spec §2) */
             else if(a=='c'||a=='C') act=1;
             else if(a=='t'||a=='T') act=2;
             else if(a=='a'||a=='A') act=3;
             else if(a=='j'||a=='J') act=4;
-            else if(a==0x1b)        act=4;                   /* Esc -> Journey Onward */
-            else if(a==0x0d||a==' ') act=sel;                /* Enter/Space -> highlighted */
+            else if(a==0x0d)        act=sel;                 /* Enter -> highlighted; Esc and Space do nothing (U.EXE: a second Esc at the intro began the game) */
         }
         if(act<0){ vsync_pump(); continue; }
 
@@ -3562,7 +3567,9 @@ static int run_menu(void)
         sel=act; note=0; fe_cursor_show(0); full=1;        /* sub-flows hide it (nuvie: selected_*()); a full redraw after */
         if(act==4){ fe_leave_black();
                     g_menu_journey=1; return 4; }    /* Journey Onward -> play (load SAVED.000 if present) */
-        else if(act==0) run_intro();                     /* Introduction -> cutscene, then back */
+        else if(act==0){                                 /* Introduction: the gargoyles' scene, as U.EXE (the living room's story plays at the start only) */
+            if(fe_group_load(FEG_CHARGEN,1)){ run_gargoyle(); fe_group_free(1); }
+            rdr_set_palette(g_basepal,256); if(g_fe_base_lc) rdr_set_lowcolor(g_fe_base_lc, g_fe_base_lc+48); }
         else if(act==1){ run_chargen(); if(g_cc_done){ fe_leave_black(); return 4; } }  /* Create -> new game */
         else if(act==2){ run_transfer(); if(g_cc_done) sel=4; }   /* Transfer -> back here, on Journey Onward */
         else run_acknowledgements();                     /* Acknowledgements -> pages, then back */
@@ -6732,7 +6739,8 @@ static int  msg_prompt_after(char*o,int n,int cap,int after)   /* after: text st
     if(!IS_U6){ n=mput(o,n,cap,nm); return mput(o,n,cap,">"); }
     if(after) n=mput(o,n,cap,"\n");
     n=mput(o,n,cap,nm); return mput(o,n,cap,":\n>"); }
-static int  msg_prompt(char*o,int n,int cap){ return msg_prompt_after(o,n,cap,g_mhist_n!=0); }
+static int  g_msg_bare, g_msg_hush;                       /* the words up now are no command's: no prompt before them; no prompt after them yet (a death) */
+static int  msg_prompt(char*o,int n,int cap){ return g_msg_bare?n:msg_prompt_after(o,n,cap,g_mhist_n!=0); }
 static void mhist_add(const char*e)
 {   int L=(int)strlen(e); if(L>(int)sizeof g_mhist-2) e+=L-((int)sizeof g_mhist-2), L=(int)sizeof g_mhist-2;
     while(g_mhist_n && g_mhist_n+1+L>(int)sizeof g_mhist-1){          /* the oldest rows go */
@@ -6752,7 +6760,7 @@ static void msg_track(const char*pp)
                     mput(g_mcbase,(int)strlen(g_mcbase),sizeof g_mcbase,g_mprev_pp);
             } else if(g_msh_len || g_mcbase[0]){                  /* the last command is done */
                 static char e[1700]; int n=msg_prompt(e,0,sizeof e); n=mput(e,n,sizeof e,g_mcbase); mput(e,n,sizeof e,g_mshadow);
-                mhist_add(e); g_mcbase[0]=0; }
+                mhist_add(e); g_mcbase[0]=0; g_msg_bare=0; }
         }
         g_msh_len=L; g_msh_sum=msg_sum(g_msg,L);
         { const char*t=g_msg+(L>(int)sizeof g_mshadow-1?L-((int)sizeof g_mshadow-1):0); mput(g_mshadow,0,sizeof g_mshadow,t); }
@@ -6762,7 +6770,7 @@ static void msg_track(const char*pp)
  * "Name:" ">Talk-who" and a blank row; each exchange's words join the history when the next starts */
 static void msg_commit(void)
 {   if(g_msh_len || g_mcbase[0]){ static char e[1700]; int n=msg_prompt(e,0,sizeof e); n=mput(e,n,sizeof e,g_mcbase); mput(e,n,sizeof e,g_mshadow); mhist_add(e); }
-    g_mcbase[0]=0; g_mshadow[0]=0; g_msh_len=0; g_msh_sum=msg_sum(g_msg,0); g_msg[0]=0; g_mprev_pend=0; g_mprev_pp[0]=0; }
+    g_msg_bare=0; g_mcbase[0]=0; g_mshadow[0]=0; g_msh_len=0; g_msh_sum=msg_sum(g_msg,0); g_msg[0]=0; g_mprev_pend=0; g_mprev_pp[0]=0; }
 static void talk_scroll_begin(const char*who)
 {   msg_commit();
     static char e[80]; int n=msg_prompt(e,0,sizeof e); n=mput(e,n,sizeof e,"Talk-"); mput(e,n,sizeof e,who);
@@ -6778,9 +6786,9 @@ static void talk_scroll_keep(void)                /* the words out so far join t
 static int msg_rows(const char*t,int cols,const char**st,int*ln,int max)
 {   int r=0;
     while(*t){ while(*t==' ') t++; if(!*t) break;
-        int n=0,last=-1,v=0,full=0; for(const char*q=t;*q&&*q!='\n';q++,n++){ if((unsigned char)*q<3) continue;   /* (the colour marks 1, 2 take no column) */
-            if(*q==' ') last=n; if(v>=cols){ full=1; break; } v++; }
-        int take=full?(last>=0?last:n):n; st[r%max]=t; ln[r%max]=take; r++;      /* a ring: the newest max rows */
+        int n=0,last=-1,v=0,full=0,hy=0; for(const char*q=t;*q&&*q!='\n';q++,n++){ if((unsigned char)*q<3) continue;   /* (the colour marks 1, 2 take no column) */
+            if(*q==' ') last=n; if(v>=cols){ full=1; break; } v++; if(*q=='-') hy=n+1; }
+        int take=full?(last>=0?last:hy?hy:n):n; st[r%max]=t;      /* (`Avatar>Talk-` and a name too long for the row: DOS prints the name as a word of its own) */ ln[r%max]=take; r++;      /* a ring: the newest max rows */
         t+=take; if(*t=='\n'){ t++; if(!*t){ st[r%max]=t; ln[r%max]=0; r++; } } }   /* a closing newline: the next row is empty */
     return r; }
 static void msg_box(uint8_t col)
@@ -6788,7 +6796,7 @@ static void msg_box(uint8_t col)
     msg_track(pp);
     int n=msg_prompt(g_mcur,0,sizeof g_mcur); n=mput(g_mcur,n,sizeof g_mcur,g_mcbase); n=mput(g_mcur,n,sizeof g_mcur,g_msg);
     if(pp && !(g_msg[0] && strstr(g_msg,pp))){ if(g_msg[0]) n=mput(g_mcur,n,sizeof g_mcur,"\n"); n=mput(g_mcur,n,sizeof g_mcur,pp); }
-    int busy=g_verb_pts||g_resting||g_gw||g_travel_active;   /* the turn's moves still to come: DOS shows the prompt after them */
+    int busy=g_verb_pts||g_resting||g_gw||g_travel_active||g_msg_hush;   /* the turn's moves still to come: DOS shows the prompt after them */
     if(!pp && !busy && (g_msg[0]||g_mcbase[0])){ n=mput(g_mcur,n,sizeof g_mcur,"\n"); n=msg_prompt_after(g_mcur,n,sizeof g_mcur,1); }   /* done: the next prompt */
     int cols=MSG_W/8, rows=MB_ROWS; enum { MR=64 }; const char*st[MR]; int ln[MR];
     {   int lim=pp?MSG_ROWS-2:MSG_ROWS, mr=g_msg[0]?msg_rows(g_msg,cols,st,ln,MR):0;      /* the page wait as before: on the words alone */
@@ -7312,12 +7320,12 @@ static void se_talk_plain(int id)
 /* MD: its scripts run on SE's interpreter (converse.md §6e); MD's own talk entry (0x5a712, converse.md "Talking in
  * MD" step 5): the solo member not in slot 0, the dead, the asleep and three worktypes get no answer. SE's other
  * refusals (a member not near, talking to yourself) are not in MD's entry. */
-static void se_talk(int id); static void se_talk_open(int id);
+static void se_talk(int id); static void se_talk_open(int id); static void talk_echo(int id);
 static void md_talk(int id)
 {   if(g_solo_on && g_solo_m>1){ msgcat(0,"Not while in solo mode!"); return; }
     if(id>=0 && id<U6_MAX_ACTORS){ int live=npc_live_worktype(id);
         if(g_adead[id] || g_asleep[id] || live==0xa0||live==0x1b||live==0x07){ msgcat(0,"\nThere is no response."); return; } }   /* (no script: se_talk_open) */
-    se_talk_open(id);
+    se_talk_open(id); if(g_talking) talk_echo(id);
 }
 
 /* SE's scripted events, EVENT n (0xD1; converse.md §6c) */
@@ -7371,7 +7379,7 @@ static void se_talk(int id)
         int live=npc_live_worktype(id);
         if(g_adead[id] || g_asleep[id] || live==WT_FIGHTBACK||live==0x13||live==0x07){ msgcat(0,"No response."); return; }   /* status flags, not HP (§6c) */
         if(id==use_actor_fwd()){ msgcat(0,"Talking to yourself?"); return; } }
-    se_talk_open(id);
+    se_talk_open(id); if(g_talking) talk_echo(id);
 }
 /* an actor's script out of the pack's CTSC section into g_script_buf; its length, 0 = none */
 static int32_t se_script(int id)
@@ -7427,6 +7435,18 @@ static void md_event(int n)
     default: if((n>=52&&n<=57)||(n>=101&&n<=111)||n==254) md_dream_event(n); break;           /* the dream's (md_dream.md §11) */
     }
 }
+/* SE and MD, a talk's end: "Press any key..." under a blank row and a wait, whatever ended it (MD 0x5ac8d; SE the same words) */
+static void talk_end_words(void)
+{   if(IS_U6 || !g_talking || g_await_input) return;
+    tappend((int)strlen(g_transcript),"\n\nPress any key...*"); g_tgen++; }
+/* T)alk's echo in the scroll: whom it is with (the talk's name once met or for a member, else what one sees), and the line's end (converse.md
+ * "Talking in MD" 5; seen in DOS 2026-12-27) */
+static void talk_echo(int id)
+{   char nm[40]; const char*t=0;
+    for(int p=0;p<g_nparty;p++) if(g_party[p].actor==id) t=g_party[p].name;
+    if(!t && id>=0 && id<256 && (g_cg.talk_flags[id]&1)) t=se_npc_str(id,0);
+    if(!t || !*t){ if(id<0||id>=U6_MAX_ACTORS||g_atile[id]==0xffff) return; obj_name(g_atile[id],nm,sizeof nm); t=nm; }
+    int n=msgcat(0,"Talk-"); n=msgcat(n,t); msgcat(n,"\n\n"); }
 /* the conversation itself, past who answers */
 static void se_talk_open(int id)
 { if(!HAS_SE && !HAS_MD) return;
@@ -7434,14 +7454,14 @@ static void se_talk_open(int id)
     int32_t got=se_script(id);
     if(got<=0){
         if(IS_MD){ msgcat(0,"\nThere is no response."); return; }      /* MD's talk entry (converse.md "Talking in MD" 5) */
-        if(!g_setsc_off){ se_talk_plain(id); g_talking=1; g_await_input=0; g_inlen=0; g_inbuf[0]=0; return; }
+        if(!g_setsc_off){ se_talk_plain(id); g_talking=1; g_await_input=0; g_inlen=0; g_inbuf[0]=0; talk_end_words(); return; }
         msgcat(0,"No response."); return; }
     g_cg.dialect=CVM_DIALECT_SE; g_cg.new_md=(uint8_t)(IS_MD!=0); g_cg.event=IS_MD?md_event:se_event; g_cg.per_ten=per_ten; g_cg.portrait_npc=-1;
     cvm_status st=talk_vm(id,got,1);
     if(g_cg.portrait_npc>=0) g_talk_face=g_cg.portrait_npc;
     g_talking=1;
     g_inlen=0; g_inbuf[0]=0;
-    g_await_input=(st==CVM_ASK);
+    g_await_input=(st==CVM_ASK); talk_end_words();
     if(g_game_over) end_talk();
 }
 
@@ -7536,7 +7556,8 @@ static void u6_talk(int id)
 /* close the conversation panel (BYE / walk away) */
 static void end_talk(void)
 { if(g_talking && TALK_SCROLL){ talk_scroll_keep(); g_transcript[0]=0; g_tgen++; }   /* U6: the talk stays in the scroll */
-  g_talking=0; g_await_input=0; g_inlen=0; g_inbuf[0]=0; conv_palette_leave();   /* ST: restore game palette */
+  int was=g_talking; g_talking=0; g_await_input=0; g_inlen=0; g_inbuf[0]=0;
+  if(was||IS_U6) conv_palette_leave();   /* ST: restore game palette (a step with a message up comes here too: SE's and MD's set it at once, and the whole screen was converted again) */
   md_talk_done(); }                                                                  /* MD: a flag set for this talk put back (md_use.md §3z) */
 
 /* feed the typed keyword/number to the paused VM and resume it. The transcript
@@ -7552,7 +7573,7 @@ static void submit_input(void)
     else { tl=tappend(tl,"> "); tl=tappend(tl,g_inbuf); tl=tappend(tl,"  "); }
     tappend(tl,cvm_text(&g_cv));
     g_inlen=0; g_inbuf[0]=0;
-    g_await_input=(st==CVM_ASK); talk_ask_gap();
+    g_await_input=(st==CVM_ASK); talk_ask_gap(); talk_end_words();
     sync_party_out(); if(!g_cg.inv_count) sync_inv_out(); sync_health_out(); sync_stats_out(); sync_worktype_out(); sync_carry_in();   /* a keyword may change the party, give/take items/gold, heal */
     if(g_cg.dialect==CVM_DIALECT_SE && g_cg.portrait_npc>=0) g_talk_face=g_cg.portrait_npc;   /* SE: the last PORTRAIT shown */
     if(g_game_over) end_talk();
@@ -15296,6 +15317,7 @@ static int save_commit(const world_t *w, const uint8_t *d, int32_t n, const uint
     {   plat_file f=plat_fcreate(SAVE_INDEX); if(f!=PLAT_BADFILE){ (void)plat_fwrite(f,g_save_idx,(int32_t)sizeof g_save_idx); plat_fclose(f); } }
     msgcat(0,"Game saved."); return 1;
 }
+static uint32_t g_play_t0;                 /* when this stretch of play began (a load or the last save): the save's playing time */
 static int do_save(const world_t *w)
 {
     solo_end((world_t*)w);
@@ -15388,6 +15410,7 @@ static int do_save(const world_t *w)
     { int dd,mm,yy; cur_date(w,&dd,&mm,&yy); sav_set_date(d, off+OL_GLOB, dd, mm, yy); }   /* the date the clock reached (moongates.md §1) */
     sav_set_rest_counter(d, off+OL_GLOB, g_rest_counter);                        /* hours until resting heals again (rest.md §4) */
     if(!OL_GLOB){                                                                /* U6's own fields */
+        d[off+0x1c69]=g_combat_mode?1:0;                                         /* U6 saves in combat too (save_load.md §3) */
     sav_set_keg_timer(d, off, g_keg_timer);                                      /* a burning fuse (usecode_use.md) */
     sav_set_timer(d, off, 13, g_storm);                                          /* the storm cloak's magical storm (equipment.md §8) */
     sav_set_timer(d, off, 1, g_infravision); sav_set_timer(d, off, 14, g_time_stop); sav_set_timer(d, off, 15, g_eclipse);   /* §5f */
@@ -15395,6 +15418,8 @@ static int do_save(const world_t *w)
     if(g_cc_done) sav_set_player(d, off, g_cg.avatar_sex, g_cc_portrait, g_cg.karma); }  /* created-avatar identity */
     { int yy, mo, dd, hh, mi; plat_date(&yy, &mo, &dd, &hh, &mi);
       sav_set_trailer_date(d, n, yy, mo, dd, hh, mi); }         /* ScummVM's load menu shows when */
+    { int32_t t=sav_get_playtime(d,n), s=(int32_t)((plat_ticks_200hz()-g_play_t0)/200u); if(t<0) t=0;
+      sav_set_playtime(d, n, t+s>0?t+s:1); g_play_t0=plat_ticks_200hz(); }      /* and how long was played */
     /* the FILE: every chunk minus the pooled actors' records + the party's inventory rebuilt from
      * the live model (§6) — consumption, spent gold and received items persist */
     {   static uint8_t party[PARTY_REC_MAX * 8]; int np = build_party_records(party), r = save_commit(w, d, n, party, np);
@@ -15755,19 +15780,26 @@ static void party_recall(world_t*w,int forget,int tx,int ty,int se){
         if(!actor_hostile(i) && npc_dest(i,&x,&y) && npc_at(w,x,y)<0){ g_actx[i]=(uint16_t)x; g_acty[i]=(uint16_t)y; } }
     sync_party_hp(); build_blocked(); moongates_update(w); if(!forget) view_dissolve(w,0); }
 /* the Avatar at 0 HP (combat.md §3d): Lord British's resurrection in the throne room */
-static void u6_avatar_death(world_t*w);
-static void avatar_death(world_t*w){ if(md_in_dream()){ md_dream_self_dies(w); return; } if(g_gl->avatar_death) g_gl->avatar_death(w); else g_game_over=1; }
+static void u6_avatar_death(world_t*w); static void death_words(const world_t*w,const char*t,int dark);
+static void avatar_death(world_t*w){ if(md_in_dream()){ md_dream_self_dies(w); return; } if(g_gl->avatar_death) g_gl->avatar_death(w); else g_game_over=1; g_msg_hush=0; }
+/* the leader has fallen: the words go under the blow's and onto the screen before it darkens (until 2026-12-27 the box was not drawn: the
+ * dark came without a word); dark: it is, so the box alone goes out. A long fight's words go up into the scroll first, or the box would page */
+static void death_words(const world_t*w,const char*t,int dark)
+{   const char*st[64]; int ln[64];
+    if(g_msg[0] && msg_rows(g_msg,MSG_W/8,st,ln,64)+msg_rows(t,MSG_W/8,st,ln,64)>MSG_ROWS){ msg_track(0); msg_commit(); g_msg_bare=1; t++; }   /* (the scroll's own line end) */
+    msgcat(msg_end(),t); g_msg_hush=1; draw_conversation(C_BLACK);
+    if(dark) rdr_present_rect_doubled(176,104,144,96,LH); else { draw_status(w,C_BLACK); present_frame(); } }
 static void u6_avatar_death(world_t*w)
 {
     music_stop_all();
-    msgcat(0,"An unending darkness engulfs thee..."); draw_status(w,C_BLACK); present_frame();
+    death_words(w,"\n\nAn unending darkness engulfs thee...",0);
     if(!g_bot&&!g_look_test){ static const int16_t F_[8]={300,281,300,250,281,222,250,250}; sfx_begin(); for(int k=0;k<8;k++){ sfx_tone(g_sfx_on&&!g_sound_off?F_[k]:0); for(int t=0;t<40;t++) sfx_wait(); } sfx_tone(0); sfx_end(); }
     view_dissolve(w,1);
     if(!g_bot&&!g_look_test){ uint32_t t0=plat_ticks_200hz(); while(plat_ticks_200hz()-t0<330u) vsync_pump(); }   /* 30 ticks of the old clock */
-    { int n=msg_tail(); msgcat(n,"A voice in the darkness intones, \"KAL LOR!\""); }
-    { int keep=0; while(g_msg[keep]) keep++;
-      for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[1][sl] && g_aready[1][sl]!=76) (void)equip_take_off(1,sl);   /* readied items back to the pack */
-      g_msg[keep]=0; }
+    death_words(w,"\n\nA voice in the darkness intones, \"KAL LOR!\"",1);
+    { char keep[160]; int n=0; while(g_msg[n] && n<(int)sizeof keep-1){ keep[n]=g_msg[n]; n++; } keep[n]=0;
+      for(int sl=0;sl<EQ_NSLOTS;sl++) if(g_aready[1][sl] && g_aready[1][sl]!=76) (void)equip_take_off(1,sl);   /* readied items back to the pack, */
+      n=0; do g_msg[n]=keep[n]; while(keep[n++]); }                        /* without a word: the voice's line stands ("Unready-sword" stood in its place) */
     lb_recall(w,1);
     if(g_cg.karma<98){ int k=g_cg.karma<0?0:g_cg.karma; g_aexp[1]=(uint16_t)(((uint32_t)g_aexp[1]*(uint32_t)k)/100u); }
     g_combat_mode=0; g_pending_verb=0; g_show_inv=0; if(g_talking) end_talk();
@@ -16220,6 +16252,7 @@ static int load_game(world_t *w)
     g_se_dev_pic=0; g_se_dev_dir=-1;
     int32_t ive = sav_inv_end(d, n);
     if(ol < 0 || so < 0 || se <= so || ive < 0){ plat_chip_reset(mk); msgcat(0,"Save file is damaged."); return 0; }
+    int old_u6e = sav_get_playtime(d, n) == 0; g_play_t0 = plat_ticks_200hz();   /* u6e's saves up to 0.9.12: their combat byte is the new game's, not theirs */
     /* the checked file becomes the SAVE TEMPLATE now, before the decoding below, and its copy is freed: a load
      * then needs room for the file OR a level's decode, not both (212 -> 143 KB on U6; a stock 4 MB TT has
      * 174 KB, memory_streaming.md "The boot check"). The next do_save patches this state, not the boot-time
@@ -16290,6 +16323,8 @@ static int load_game(world_t *w)
     g_armageddon = 0;
     for(int i = 0; i < U6_MAX_ACTORS; i++) g_torch_fuel[i] = 0;                 /* relit below from the readied records */
     if(!OL_GLOB){ g_cg.avatar_sex = d[ol + 0x1c71]; g_cg.karma = d[ol + 0x1bf9]; }
+    /* combat mode is a saved global: a game saved at peace is at peace (SE and MD refuse to save in combat, and MD clears it after a load, 0x22c33) */
+    g_combat_mode = !OL_GLOB && !old_u6e && d[ol + 0x1c69]; g_md_forced=0;
     if(d[ol + 0xf00]){ int o = 0;                                            /* player name (0xf00, <=13 + NUL) */
         while(o < 13 && d[ol + 0xf00 + o]){ g_avatar_name[o] = (char)d[ol + 0xf00 + o]; o++; }
         g_avatar_name[o] = 0; }
@@ -18569,7 +18604,7 @@ static void se_avatar_death(world_t*w)
 {
     se_fade_to(-1,90,-1);                                                     /* (0x27566): the song fades over 90; 11 below, then the place's song (the surface's 1) */
     if(g_se_rider[1]) (void)se_dismount(w,1);                     /* off the turtle where it fell, when there is shore */
-    msgcat(0,"\nOvercome by your wounds, you fall unconscious..... "); draw_status(w,C_BLACK); present_frame();
+    death_words(w,"\n\nOvercome by your wounds, you fall unconscious..... ",0);
     view_dissolve(w,1);
     if(g_veh_kind==237 && g_veh_o[0]>=0){ wobj_t*o=&g_wobj[g_veh_o[0]];   /* the raft stays where it was, beached */
         o->obj_n=233; o->tile=(uint16_t)(basetile(233)+3); if(o->dirty!=WOBJ_DIRTY_DROPPED) o->dirty=WOBJ_DIRTY_STATE; g_veh_o[0]=-1; }
@@ -19313,7 +19348,7 @@ static void md_wake(world_t*w,int mine)
 static void md_avatar_death(world_t*w)
 {   int mine=(g_cg.talk_flags[70]&0x08)!=0, n, md_cur=g_se_cur;
     se_fade_to(-1,90,-1); g_se_cur=md_cur;                              /* (2710:14a6 with 90: the song number stays) */
-    msgcat(0,"\nOvercome by your wounds, you fall unconscious..... "); draw_status(w,C_BLACK); present_frame();
+    death_words(w,"\n\nOvercome by your wounds, you fall unconscious..... ",0);
     view_dissolve(w,1);
     { int pl=md_place_song(w->level); se_song_then(11,pl); g_se_cur=pl; }   /* 11 at once, then the place's song, its number kept */
     if(!(g_cg.talk_flags[16]&0x10)){                                    /* the capsule's door not yet open: DOS quits to DOS (exit code 4), */
@@ -22898,7 +22933,7 @@ static int se_run_menu(int from_intro)
     int dis=from_intro;                                                    /* over the film's last frame: dissolved in (0x4ad5) */
     if(dis) se_lc_load(5); else se_lc(5,1);
     int last=0; for(int k=0;k<SAVE_SLOTS;k++) if(save_exists(k,0)) last=3;
-    int n=last?4:3, sel=0, dirty=1, pressed=-1;
+    int n=last?4:3, sel=0, dirty=1, pressed=-1, pmx=-1, pmy=-1;
     { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }
     rdr_set_palette(pal,256);
     /* Song 18 goes on from a film that ran to its end. After a skip the menu would be silent: 0x4a82 starts song 0 only
@@ -22913,7 +22948,8 @@ static int se_run_menu(int from_intro)
                 plat_chip_reset(mk); return pressed==1?1:3; } }
         int mux,muy,mclick,over=-1; fe_mouse(&mux,&muy,&mclick);
         for(int k=0;k<n;k++){ int w,h; if(u6shape_size(lib,len,FR[k],&w,&h) && mux>=85 && mux<85+w && muy>=Y[k] && muy<Y[k]+h) over=k; }
-        if(over>=0 && over!=sel){ sel=over; dirty=1; }
+        if(over>=0 && over!=sel && (mux!=pmx||muy!=pmy) && pmx>=0){ sel=over; dirty=1; }   /* (a pointer that moves, as U6's menu) */
+        pmx=mux; pmy=muy;
         int act=(mclick&&over>=0)?over:-1, key=plat_input_raw();
         if(key){ int a=key&0xFF, sc=(key>>8)&0xFF;
             if(sc==0x48){ sel=sel>0?sel-1:n-1; dirty=1; }
@@ -24697,6 +24733,7 @@ int main(int argc, char **argv)
                 if(g_savetmpl_len<=0){ g_savetmpl=NULL; g_savetmpl_len=0; }
                 else { int32_t ol_=sav_objlist_off(g_savetmpl,g_savetmpl_len); if(ol_>=0) actor_bytes_load(g_savetmpl+ol_); } } } }
     if(_meminfo){ plat_mem_info_t mi; plat_mem_get_info(&mi); dbg_num("MEM save template ok=", g_savetmpl!=0); dbg_num("MEM template size=", (int)plat_fsize_path("SAVE.000")); dbg_num("MEM free at template KB=", (int)((mi.chip_size-mi.chip_used)/1024)); mem_lowwater("MEM low-water at boot KB="); }
+    g_play_t0=plat_ticks_200hz();
     if(g_savetmpl){ g_objlist_off=sav_objlist_off(g_savetmpl,g_savetmpl_len);
         if(g_objlist_off<0) plat_con_puts("SAVE.000: cannot locate objlist\r\n");
         else { if(!g_load_book_present) memset(g_known,0,sizeof g_known);
@@ -24704,7 +24741,8 @@ int main(int argc, char **argv)
                talk_state_from_save(g_savetmpl, g_objlist_off);                 /* what NPCs already told us */
                wind_from_save(g_savetmpl, g_objlist_off);                       /* the wind (wind.md §1) */
                date_from_save(g_savetmpl, g_objlist_off);                       /* the game date (moongates.md §1) */
-               if(!OL_GLOB){ g_keg_timer=(uint8_t)(sav_get_keg_timer(g_savetmpl, g_objlist_off)&0xff); g_storm=(uint8_t)sav_get_timer(g_savetmpl, g_objlist_off, 13); }
+               if(!OL_GLOB){ g_keg_timer=(uint8_t)(sav_get_keg_timer(g_savetmpl, g_objlist_off)&0xff); g_storm=(uint8_t)sav_get_timer(g_savetmpl, g_objlist_off, 13);
+                   g_combat_mode=g_savetmpl[g_objlist_off+0x1c69]!=0; }                  /* a new game begins in combat (the gargoyles in the throne room; seen in DOS) */
                else { const uint8_t*ol_=g_savetmpl+g_objlist_off;                 /* SE: levels, rest counter and drinks from the starting objlist (the pack has none) */
                    for(int i=1;i<U6_MAX_ACTORS;i++) g_alevel[i]=(int8_t)(IS_SE&&ol_[0xff1+i]>8?8:ol_[0xff1+i]);
                    g_rest_counter=sav_get_rest_counter(g_savetmpl, g_objlist_off+OL_GLOB); g_alcohol=(uint8_t)sav_get_alcohol(g_savetmpl, g_objlist_off+OL_GLOB);
@@ -31033,6 +31071,10 @@ int main(int argc, char **argv)
         int rclick=(mbtn&2)&&!(prev_btn&2);          /* right: sets or runs the default command */
         prev_btn=mbtn; g_mx=mlx; g_my=mly;
         if (click && g_talking && talk_waiting()){ (void)talk_page_key(0x8f); click=0; draw_conversation(ink); present_frame(); }   /* a click is the wait's fourth key */
+        /* a talk whose script is done and whose last page is out closes by itself (U6: the words stay in the scroll, the next prompt follows;
+         * SE and MD: after "Press any key..." and its key). Until 2026-12-27 it stood until a key, which then also acted */
+        if (g_talking && !g_await_input && !g_scene && !talk_waiting()){ end_talk(); TALK_CLOSED();
+            compose_map(&w); draw_border_tiles(); draw_conversation(ink); draw_status(&w,ink); draw_command_bar(15); present_frame(); if(g_bot) bot_report(&w); }
         if (g_pend_talk && !g_talking && !g_scene && IS_SE){ int id=g_pend_talk; g_pend_talk=0;   /* the leader is spoken to (0xf79:0xe0) */
             se_talk_open(id); draw_conversation(ink); present_frame(); if(g_bot) bot_report(&w); }
         if (click && g_scene){ se_scene_key(); click=0; if(!g_scene){ compose_map(&w); draw_border_tiles(); draw_status(&w,ink); } draw_conversation(ink); present_frame(); }   /* a scene's page too */

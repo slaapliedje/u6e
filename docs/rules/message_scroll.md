@@ -36,7 +36,8 @@ The first prompt of a game has no blank row above it. The name is the leader's (
 The talk runs on in the message scroll, under the lines before it: `Test:`, `>Talk-Dupre`, a blank row, the
 look line (`You see` and the speaker's description, Dupre's ending on his armour), a blank row, the greeting, a
 blank row, `you say:` and the ankh. What is typed follows `you say:`; then a blank row and the answer, and so on.
-After `bye` the talk stays in the scroll and the next prompt follows it.
+After `bye` the answer stands in the scroll, the face goes at once and the next prompt follows (seen again 2026-12-27; until then ours
+kept the face up until a key, which then also acted). Spaces before the word do not count: ` bye` ends the talk.
 - The panel above: the sky strip stays; the face (56x64) has no frame, at y 24, centred (x 216), the name on
   the row under it (y 88). For a party member the face moves right (x 248) and the figure with its readied
   places stands left of it, the inventory's doll 8 px lower (figure at 0xc0,0x28).
@@ -47,6 +48,11 @@ After `bye` the talk stays in the scroll and the next prompt follows it.
 - A `*` inside the look line is not a wait (Dupre's `armor. *`: DOS's arrow is the page wait on the next row).
   A `*` right after a line break shows the arrow at the end of the line before (Nystul's `mage.` then `*`):
   DOS has not moved down yet.
+
+## 2c. The scroll at the Avatar's death (GAME.EXE's strings, 2026-12-27)
+A blank row under the last blow's words, `An unending darkness engulfs thee...`, then the view goes dark; dark, a blank row and
+`A voice in the darkness intones, "KAL LOR!"`; no prompt until the party stands in the throne room. (Ours drew none of it: the box was
+not presented, and `Unready-sword` had taken the words' place. SE's and MD's `Overcome by your wounds, ...` likewise.)
 
 ## 3. Our build
 - The words of the current command are kept as before (the bot and the tests read them); the box adds the

@@ -5,9 +5,26 @@ register is empty. What's left is listed by why it's left.
 
 > Provenance
 > - Derived from: reading GAME.EXE 4.5. The rule specs listed name the routines read.
-> - Last updated: 2026-11-21 (the Jaguar pad, an addition); 2026-11-18 (the pack pickers removed, as DOS); 2026-11-08 (the user keeps the foes' "casts" line as an addition); 2026-11-07 (conversation page waits found and built; the user fixes both DOS faults; stat limits settled); 2026-11-05 (turn order and worktypes, carried containers, deaths, spells, rest, M)ove, lighting; the user kept the additions and accepted the machine rows; the three open questions settled in DOS; the cast effect found and built)
+> - Last updated: 2026-12-27 (what DOS shows beside ours: a list to build); 2026-11-21 (the Jaguar pad, an addition); 2026-11-18 (the pack pickers removed, as DOS); 2026-11-08 (the user keeps the foes' "casts" line as an addition); 2026-11-07 (conversation page waits found and built; the user fixes both DOS faults; stat limits settled); 2026-11-05 (turn order and worktypes, carried containers, deaths, spells, rest, M)ove, lighting; the user kept the additions and accepted the machine rows; the three open questions settled in DOS; the cast effect found and built)
 
 ## Found, not yet built
+**Seen in DOS side by side, 2026-12-27** (U.EXE and GAME.EXE under DOSBox-X, 320x200, 256 colours). What acts was fixed the same day
+(the menu's keys, Esc in the introduction, combat from the first turn, the end of a talk, the words at a death); what shows is still ours:
+
+| What DOS shows | Ours |
+|---|---|
+| Title screen: the logo at (19,0), "The False Prophet" under it at (59,47), the menu at (49,83); both lines stay above the parchment (16,80) of the acknowledgements and the creation | the logo lower, no second line, the menu in another place |
+| The name is typed at the prompt's left with an underscore after it | no underscore |
+| Captions: justified to the parchment, the last line at the left; one line alone is centred; a short one has a smaller parchment ("Outside, a chill wind rises..."); the quotation marks of the speakers stand | every line centred, one parchment, no quotation marks |
+| The gypsy's pages hold two paragraphs; while she pours, the question stands | a paragraph a page; "The gypsy pours thy ..." (not DOS's words) |
+| After the questions: her farewell with the name, the flask close up, then the Avatar over the hills (MONTAGE.SHP) under three pages | the same words over the gypsy's wagon |
+| The writing (panel, scroll, date, captions) is dark red (130,0,0) | black |
+| The party list: the figure at (176,24), facing the player, the next 16 below; the name at (200,32); the hit points on the row above it (y 24), ending at x 311 | the figure at (178,26), its back turned; name and hit points on one row, y 30 |
+| The sky strip (hills, sun and moons): x 176-311, its foot at y 21 | from x 184, 2 pixels higher |
+| The command icons at y 176-191 | at y 182 |
+| The tenth command icon: crossed swords at peace, a sheathed sword on blue in combat | one black picture |
+| The scroll: a line for each thing that happens, a creature's name with a capital ("Gargoyle heavily wounded."); T)alk at nobody: "nothing!" | run together, small letters after the first; "No-one to talk to." |
+
 (The pack pickers, found 2026-11-18, were removed the same day at the user's call: a carried thing is picked in the
 inventory display, as DOS; equipment.md §5.)
 
