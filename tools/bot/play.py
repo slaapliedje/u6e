@@ -748,7 +748,7 @@ class Player:
             else: return self.key('ret', 'pick %s' % row.get('name', ''))
         self.issue('display', 'the crosshair never reached %r (k %d)' % (row.get('name'), k)); return None
 
-    DOLL = ((0xc8, 0x10), (0xb0, 0x18), (0xe0, 0x28), (0xe0, 0x18), (0xb0, 0x38), (0xb0, 0x28), (0xe0, 0x38), (0xc8, 0x40))
+    DOLL = ((0xc8, 0x10), (0xb0, 0x18), (0xe0, 0x18), (0xb0, 0x28), (0xe0, 0x28), (0xb0, 0x38), (0xe0, 0x38), (0xc8, 0x40))   # as DOS since 2026-12-29 (equipment.md §5)
     # the figure's places (@E slot order: head, neck, body, arm, arm2, hand, hand2, foot), SE's 8 px to the right
 
     MD_DOLL = ((208, 16), (184, 24), (232, 24), (184, 40), (232, 40), (184, 56), (232, 56), (208, 64))

@@ -7,7 +7,7 @@ A conversation's text reaches the bot at the end of the engine's status line, wh
 or three), so a long text can end a character or two sooner or later from one program to another. Two such
 texts are the same up to the shorter one; everything else must match exactly. Prints how many texts it let
 through that way; exit 0 = the same."""
-import json, sys
+import json, re, sys
 
 CUT = 600     # a text at least this long may have been cut by the line's end
 SLACK = 8     # by at most this many characters
@@ -17,6 +17,8 @@ def same(a, b, cut):
     if isinstance(a, dict): return a.keys() == b.keys() and all(same(a[k], b[k], cut) for k in a)
     if isinstance(a, list): return len(a) == len(b) and all(same(x, y, cut) for x, y in zip(a, b))
     if isinstance(a, str) and a != b:
+        a, b = (re.sub(r'[ |*]+', ' ', x).strip() for x in (a, b))       # line breaks and waits are layout, not words (2026-12-29)
+        if a == b: return True
         s, l = sorted((a, b), key=len)
         if len(s) >= CUT and l.startswith(s) and len(l) - len(s) <= SLACK:
             cut.append(len(s)); return True

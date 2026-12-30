@@ -39,15 +39,14 @@ blank row, `you say:` and the ankh. What is typed follows `you say:`; then a bla
 After `bye` the answer stands in the scroll, the face goes at once and the next prompt follows (seen again 2026-12-27; until then ours
 kept the face up until a key, which then also acted). Spaces before the word do not count: ` bye` ends the talk.
 - The panel above: the sky strip stays; the face (56x64) has no frame, at y 24, centred (x 216), the name on
-  the row under it (y 88). For a party member the face moves right (x 248) and the figure with its readied
-  places stands left of it, the inventory's doll 8 px lower (figure at 0xc0,0x28).
+  the row under it (y 88). For anyone who has something readied (Lord British too; seen 2026-12-29) the face moves right (x 248)
+  and the figure with the readied places stands left of it, the inventory's doll 8 px lower (figure at 0xc0,0x28).
 - The name is the one the script gives once the Avatar has met the speaker (talk flag 0) or for a party
   member; a stranger goes by its kind (`mage`, and `>Talk-mage`).
-- Page waits as converse.md §6d, the window's count 8 (two of it gone on `Talk-name` and the blank row, so
-  the first page shows 5 rows of the look line before the arrow), the box showing 10 rows.
-- A `*` inside the look line is not a wait (Dupre's `armor. *`: DOS's arrow is the page wait on the next row).
-  A `*` right after a line break shows the arrow at the end of the line before (Nystul's `mage.` then `*`):
-  DOS has not moved down yet.
+- Page waits as converse.md §6d, the window's count 10, its height (two of it gone on `Talk-name` and the blank row). (Until 2026-12-29
+  this said 8, from an arrow that was a `*`.)
+- A script's line breaks are printed: paragraphs with a blank row between. The look line of a companion is `...armor.` + line break + `*`:
+  the arrow stands on the row under it; Nystul's is `mage. ` + wait + line break: the arrow stands after the words.
 
 ## 2c. The scroll at the Avatar's death (GAME.EXE's strings, 2026-12-27)
 A blank row under the last blow's words, `An unending darkness engulfs thee...`, then the view goes dark; dark, a blank row and

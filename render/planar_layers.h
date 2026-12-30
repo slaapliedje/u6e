@@ -74,48 +74,22 @@ void rdr_pcell_restore(int vx, int vy, const uint16_t *buf)
 const uint8_t *rdr_pdimmed_peek(void){ blitter_flush(); return (const uint8_t*)g_pdimmed; }
 const uint8_t *rdr_ptmp_peek(int32_t *bytes){ blitter_flush(); *bytes = PMAP_BYTES; return (const uint8_t*)g_ptmp; }
 #endif
-/* The window's frayed border over the map (gamedemo draw_border_tiles: tiles at screen 16c, which is map px 16c-8,
- * since the map's px 0..159 show at screen 8..167). A masked blit at any x, y that are multiples of 8, clipped to
- * the shown 160 x 160; CPU, after the queued dynamic blits are drained so it lands on top of them. */
-/* the fray tiles shifted by 8 px once (per LUT): each row is a left and a right half-group, planes and mask */
-typedef struct { int32_t key; int gen; uint16_t hi[16][4], lo[16][4], mhi[16], mlo[16]; } fray_shift_t;
-static fray_shift_t g_fray[8];
+/* The window's frayed border over the map (gamedemo draw_border_tiles: tile 432-439 on each outer cell): a masked blit at
+ * the cell's own place, on the CPU, after the queued dynamic blits are drained so it lands on top of them. */
 void rdr_pfray_tile(int32_t key, const uint8_t *tile, int x, int y)
 {
     blitter_flush();
-    PM_ROW(y < 0 ? 0 : y >> 4); PM_ROW((y + 15) >> 4);
-    int gx = x >> 4, r0 = y < 0 ? -y : 0, r1 = y + 16 > 160 ? 160 - y : 16;       /* x is 16c-8: gx >= -1 */
-    if (x & 15) {                                       /* the 8-px shifted ones: from the pre-shifted copy */
-        fray_shift_t *f = &g_fray[key & 7];
-        if (f->key != key || f->gen != g_fray_gen) {
-            const planar_tile_t *pt = rdr_planar_get(key, tile, PLANAR_LUT);
-            for (int r = 0; r < 16; r++) {
-                f->mhi[r] = (uint16_t)(pt->mask[r] >> 8); f->mlo[r] = (uint16_t)(pt->mask[r] << 8);
-                for (int p = 0; p < 4; p++) { f->hi[r][p] = (uint16_t)(pt->planar[r*4+p] >> 8); f->lo[r][p] = (uint16_t)(pt->planar[r*4+p] << 8); } }
-            f->key = key; f->gen = g_fray_gen; }
-        int dohi = gx >= 0 && gx < 10, dolo = gx+1 >= 0 && gx+1 < 10;
-        for (int r = r0; r < r1; r++) {
-            uint16_t *d = g_ptmp + (int32_t)(y+r)*PMAP_STRIDE_W + gx*4;
-            uint16_t m = f->mhi[r];
-            if (dohi && m) { const uint16_t *s = f->hi[r]; uint16_t n = (uint16_t)~m;
-                d[0]=(uint16_t)((d[0]&n)|(s[0]&m)); d[1]=(uint16_t)((d[1]&n)|(s[1]&m)); d[2]=(uint16_t)((d[2]&n)|(s[2]&m)); d[3]=(uint16_t)((d[3]&n)|(s[3]&m)); }
-            m = f->mlo[r];
-            if (dolo && m) { const uint16_t *s = f->lo[r]; uint16_t n = (uint16_t)~m;
-                d[4]=(uint16_t)((d[4]&n)|(s[0]&m)); d[5]=(uint16_t)((d[5]&n)|(s[1]&m)); d[6]=(uint16_t)((d[6]&n)|(s[2]&m)); d[7]=(uint16_t)((d[7]&n)|(s[3]&m)); }
-        }
-        return;
-    }
-    if (gx < 0 || gx >= 10) return;                     /* a whole group (not used by the ring: kept for any x%16==0) */
+    PM_ROW(y >> 4);
     const planar_tile_t *pt = rdr_planar_get(key, tile, PLANAR_LUT);
-    for (int r = r0; r < r1; r++) { uint16_t m = pt->mask[r]; if (!m) continue;
-        uint16_t *d = g_ptmp + (int32_t)(y+r)*PMAP_STRIDE_W + gx*4; const uint16_t *s = pt->planar + r*4;
-        for (int p = 0; p < 4; p++) d[p] = (uint16_t)((d[p]&~m)|(s[p]&m)); }
+    for (int r = 0; r < 16; r++) { uint16_t m = pt->mask[r]; if (!m) continue;
+        uint16_t *d = g_ptmp + (int32_t)(y+r)*PMAP_STRIDE_W + (x >> 4)*4, n = (uint16_t)~m; const uint16_t *s = pt->planar + r*4;
+        for (int p = 0; p < 4; p++) d[p] = (uint16_t)((d[p]&n)|(s[p]&m)); }
 }
 /* The whole ring of them at once, for a frame composed in full (rdr_pfray_tile's 40 tiles, 0.7 ms each at 8 MHz): the words of
  * g_ptmp it touches, each with what it keeps and the four planes to put there, listed once per LUT. Ring tile t (432-439: the
  * corners, top, bottom and the sides) has the cache key key|t; its picture comes from src on a miss. */
 typedef struct { uint16_t off; uint32_t keep, p01, p23; } fray_word_t;       /* off: in words; keep: the mask's complement, twice */
-static fray_word_t g_fring[448];                     /* 8 rows of 10 groups at the top and at the bottom, one at each side of the rest */
+static fray_word_t g_fring[464];                     /* the shown rows 8-167: 11 groups in the first and last 8, one at each side of the rest */
 static int g_fring_n, g_fring_gen;
 static const planar_tile_t *fray_tile(int32_t key, const uint8_t *(*src)(int32_t key))
 {   const uint8_t *(*was)(int32_t) = g_psrc; g_psrc = src;
@@ -127,19 +101,15 @@ void rdr_pfray_ring(int32_t key, const uint8_t *(*src)(int32_t key))
     if (g_fring_gen != g_fray_gen) {
         static const uint8_t T[3][3] = { {0,1,2}, {6,8,7}, {3,4,5} };        /* 432 + : [top, middle, bottom][left, middle, right] */
         g_fring_n = 0;
-        for (int y = 0; y < 160; y++) {
-            uint16_t m[10], p[10][4]; memset(m, 0, sizeof m); memset(p, 0, sizeof p);
-            int sy = (y + 8) >> 4, r = (y + 8) & 15, rw = sy == 0 ? 0 : sy == 10 ? 2 : 1;
+        for (int y = 8; y < 168; y++) {
+            int sy = y >> 4, r = y & 15, rw = sy == 0 ? 0 : sy == 10 ? 2 : 1;
             for (int sx = 0; sx <= 10; sx++) {
                 int k = T[rw][sx == 0 ? 0 : sx == 10 ? 2 : 1]; if (k == 8) continue;
                 const planar_tile_t *pt = fray_tile(key | (432 + k), src);
-                uint16_t mk = pt->mask[r];
-                if (sx > 0)  { m[sx-1] |= (uint16_t)(mk >> 8); for (int q = 0; q < 4; q++) p[sx-1][q] |= (uint16_t)((pt->planar[r*4+q] & mk) >> 8); }
-                if (sx < 10) { m[sx]   |= (uint16_t)(mk << 8); for (int q = 0; q < 4; q++) p[sx][q]   |= (uint16_t)((pt->planar[r*4+q] & mk) << 8); } }
-            for (int g = 0; g < 10; g++) if (m[g] && g_fring_n < (int)(sizeof g_fring/sizeof g_fring[0])) {
-                fray_word_t *f = &g_fring[g_fring_n++]; uint32_t n = (uint16_t)~m[g];
-                f->off = (uint16_t)(y*PMAP_STRIDE_W + g*4); f->keep = (n << 16) | n;
-                f->p01 = ((uint32_t)p[g][0] << 16) | p[g][1]; f->p23 = ((uint32_t)p[g][2] << 16) | p[g][3]; } }
+                uint16_t mk = pt->mask[r]; if (!mk || g_fring_n >= (int)(sizeof g_fring/sizeof g_fring[0])) continue;
+                fray_word_t *f = &g_fring[g_fring_n++]; uint32_t n = (uint16_t)~mk; const uint16_t *s = pt->planar + r*4;
+                f->off = (uint16_t)(y*PMAP_STRIDE_W + sx*4); f->keep = (n << 16) | n;
+                f->p01 = ((uint32_t)(s[0] & mk) << 16) | (s[1] & mk); f->p23 = ((uint32_t)(s[2] & mk) << 16) | (s[3] & mk); } }
         g_fring_gen = g_fray_gen;
     }
     const fray_word_t *f = g_fring;

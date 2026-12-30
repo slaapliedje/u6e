@@ -240,7 +240,9 @@ Martian Dreams' GAME.EXE has no such loop; it is read with the rest of MD (se_md
   skull whose eyes blink. u6e steps the frame every 33 ticks of the 200 Hz clock, the pace of its
   tile animation: DOS's pace is whatever its loop takes, so there is no number to copy.
 
-The message scroll pages by the same rule (u6e: a page less one row, the arrow on the last row).
+**Which windows page** (2026-12-29): the flag (0x10 at the window's +8) is set at three places only: a conversation (0xebba), a book's
+or sign's text (0x1fea5) and L)ook (0x20308), and taken off at the next command's key (0x49f, 0x54d7). Everything else runs on:
+a fight's lines scroll past without a wait. (u6e waited at every long message until then; a page less one row, the arrow on the last row.)
 
 In u6e (render/gamedemo.c `talk_page_sync`/`talk_advance`/`talk_draw`): the count's height is 8, the typing
 row counting as a line. U6 shows the talk in the message box (10 rows, the older scroll above it; the first

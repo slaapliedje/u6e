@@ -317,7 +317,7 @@ static void print_text(cvm_t*vm,const uint8_t*s,int n){
         if(c=='\\'||c=='/'){ int show=(c=='/')?(last==1):(last!=1); i++;   /* plural / singular letters (§6e) */
             while(i<n&&s[i]>='a'&&s[i]<='z'){ if(show) outc(vm,(char)s[i]); i++; } continue; }
         if(c=='@'){ if(vm->g->kw_mark) outc(vm,'\x01'); i++; continue; }   /* a keyword follows: the game may colour it */
-        if(c==0x0a){ outc(vm,' '); i++; continue; }
+        if(c==0x0a){ outc(vm,vm->g->keep_nl?'\n':' '); i++; continue; }
         outc(vm,c); i++;
     }
     if(cap>=0 && cap<vm->outlen){ char*f=&vm->out[cap]; if(*f>='a'&&*f<='z') *f=(char)(*f-32); }

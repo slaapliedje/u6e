@@ -99,8 +99,8 @@ Two boxes inside the frame: **x 183-314, y 6-118** (top) and **x 183-314, y 126-
   readied places as gold rings round it (x 186-, y 17-77), the 4x4 pack grid of rings to its right; the
   weights `E:0/16s` and `I:0/32s` at y 80-94; the buttons (previous member, portrait, next member) and the
   combat mode box (`CMND`, `RANGE`, ...) at y 102-117.
-  Read from GAME.EXE: the readied places are U6's moved 8 px right (head 0xd0,0x10; neck 0xb8,0x18; the
-  arm places 0xe8,0x18 and 0xb8,0x38; body 0xe8,0x28; the hands 0xb8,0x28 and 0xe8,0x38; feet 0xd0,0x40), an
+  Read from GAME.EXE: the readied places are U6's moved 8 px right (head 0xd0,0x10; neck 0xb8,0x18; body
+  0xe8,0x18; the weapon 0xb8,0x28, the other hand 0xe8,0x28; rings 0xb8,0x38 and 0xe8,0x38; feet 0xd0,0x40: the table at 0xe973, read again 2026-12-29), an
   empty one ring 0x188, one a two-handed weapon blocks ring 0x187, a readied thing its tile on 0x189. The
   figure (0x29437) is 2x2 tiles like U6's: 0x194-0x197 for actors 1, 4 and 7, 0x198-0x19b for actors 6, 37
   and 48, 0x190-0x193 for everyone else. The buttons are tiles 0x180 (party), 0x181 (portrait), 0x183/0x184

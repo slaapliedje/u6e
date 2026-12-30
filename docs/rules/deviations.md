@@ -9,7 +9,9 @@ register is empty. What's left is listed by why it's left.
 
 ## Found, not yet built
 **Seen in DOS side by side, 2026-12-27** (U.EXE and GAME.EXE under DOSBox-X, 320x200, 256 colours). What acts was fixed the same day
-(the menu's keys, Esc in the introduction, combat from the first turn, the end of a talk, the words at a death); what shows is still ours:
+(the menu's keys, Esc in the introduction, combat from the first turn, the end of a talk, the words at a death). The main screen was rebuilt
+2026-12-29 (u6_screen.md: the map's place, walls beside the dark, sky, party list, displays, readied places, icons, colours, one line a message,
+paragraphs and page waits in talks, the figure beside a face); what is still ours is the front end and the pointer:
 
 | What DOS shows | Ours |
 |---|---|
@@ -18,14 +20,8 @@ register is empty. What's left is listed by why it's left.
 | Captions: justified to the parchment, the last line at the left; one line alone is centred; a short one has a smaller parchment ("Outside, a chill wind rises..."); the quotation marks of the speakers stand | every line centred, one parchment, no quotation marks |
 | The gypsy's pages hold two paragraphs; while she pours, the question stands | a paragraph a page; "The gypsy pours thy ..." (not DOS's words) |
 | After the questions: her farewell with the name, the flask close up, then the Avatar over the hills (MONTAGE.SHP) under three pages | the same words over the gypsy's wagon |
-| The writing (panel, scroll, date, captions) is dark red (130,0,0) | black |
-| The party list: the figure at (176,24), facing the player, the next 16 below; the name at (200,32); the hit points on the row above it (y 24), ending at x 311 | the figure at (178,26), its back turned; name and hit points on one row, y 30 |
-| The map stands 8 pixels further left and up (the Avatar's tile at (80,80)): the parchment covers the outer half tiles on all four sides | the Avatar's tile at (88,88), the left and top tiles whole |
-| The sky strip (hills, sun and moons): x 176-311, its foot at y 21 | from x 184, 2 pixels higher |
-| The command icons at y 176-191 | at y 182 |
-| The tenth command icon: crossed swords at peace, a sheathed sword on blue in combat | one black picture |
-| The scroll: a line for each thing that happens, a creature's name with a capital ("Gargoyle heavily wounded."); T)alk at nobody: "nothing!" | run together, small letters after the first; "No-one to talk to." |
-| (To look at in DOS, 2026-12-29:) several passed turns in a row: a prompt and `Pass!` for each? | one `Pass!`, however many turns pass: the scroll takes equal words for the same command |
+| The writing of the captions is dark red (130,0,0) | black in the introduction |
+| The mouse pointer: an arrow towards the pointer's side of the Avatar over the map, a small cross while a command waits for its target, the plain arrow over the panel (U6MCGA.PTR's ten) | always the plain arrow (the pack holds only that one) |
 
 (The pack pickers, found 2026-11-18, were removed the same day at the user's call: a carried thing is picked in the
 inventory display, as DOS; equipment.md §5.)

@@ -11,7 +11,7 @@ Tracked in: /docs/INDEX.md  ·  Milestone: M6
 >   confirmed against real TILEFLAG via tools/tflagprobe. Symptom + behaviour verified by
 >   rendering the user's save in ScummVM headless (xvfb + `scummvm -x N`) vs our engine.
 > - Confidence : model confirmed; some numbers (min-brightness, radii) to tune vs ScummVM.
-> - Last updated : 2026-11-13 (§9: line of sight read in DOS, replaces the reference's flood)
+> - Last updated : 2026-12-29 (§10: walls beside what is not seen); 2026-11-13 (§9: line of sight read in DOS, replaces the reference's flood)
 
 ## 1. The two independent effects (U6 combines both)
 1. **Visibility (line-of-sight)** — you only see tiles reachable from the avatar without
@@ -273,3 +273,29 @@ and sight slips between two walls that meet only at a corner. If sight does not 
 leader's own cell, the flood starts from the cells east and south of it instead (those that pass).
 
 **On screen.** A cell not seen is drawn black. The light flood (§8) uses the same test.
+
+## 10. Walls beside what is not seen (read in all three GAME.EXEs, 2026-12-29)
+Provenance: U6 image 0x9303-0x94c3, SE 0xa413-0xa5c6, MD 0x11ec0-0x120de; found when the map's outer half cells came into
+view (u6_screen.md §2) and DOS showed other pieces there; the U6 pieces compared with DOS's picture.
+
+While the view is built, each seen cell whose **map** tile has tileflags1 low four bits = 6 (a wall) may be drawn as another
+wall piece, so that no wall seems to go on into the dark:
+- `c` = which of the four neighbours are seen (§9's flood, which covers one cell round the view): north 8, east 4, south 2, west 1.
+  All four: the tile stays.
+- `w` = the tile's tileflags1 high four bits: where the wall goes, in the same bits.
+- If w has 4: unless the cell to the north holds a wall object, or its map tile is a wall (flag 0x04) with flag 0x20, w loses 8.
+  If w has 2: unless the cell to the west holds a wall object, or its map tile is a wall with flag 0x40, w loses 1.
+  (A wall object: its tile has tileflags1 0x04; a big one, tileflags2 0x40 / 0x80, marks the cell above / to the left too.)
+- U6 and SE: unless w is 7, 11 or more than 12, the tile stays if w is not c.
+- Then w = w and c, and the piece is `base + T[w]`:
+
+| | base | T[0..15] |
+|---|---|---|
+| U6 | the tile's high four bits, at least 0x90; for w 3 and 12: 0xEE + base/8 | 0 0 1 10 0 0 2 2 1 5 1 1 11 0 2 2 |
+| SE | tiles up to 0xA0: 0x120, others 0x110 | -1 -1 -1 5 -1 1 0 0 -1 2 3 3 4 1 0 -1 |
+| MD | 0xA0-0xA5: 0x150; 0xB0-0xB2: 0x160, but 0x150 unless south, east and south-east are seen; 0xE0-0xE5: 0x140; others stay | -1 -1 -1 2 -1 1 0 0 -1 4 3 3 5 4 0 -1 (-1: the tile stays) |
+
+  MD also asks, for "all four seen", that the south-east neighbour is seen; its map tiles 0x28-0x2D never change.
+- A cell that is seen but gets no light is drawn as tile 0x1BC (MD 0x10C), one not seen as 0xFF: all black.
+
+Only the drawing changes: what blocks a step, a missile or sight is still the map's tile.

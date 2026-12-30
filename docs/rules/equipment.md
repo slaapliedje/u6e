@@ -78,7 +78,7 @@ and check that one's coins, usecode_vm.md); SE and MD keep one gold pool, the le
 
 **Party display** (the default): the sky and the roster, five rows; `+` / `-` or the arrows at (168,24), (168,96) scroll a
 longer one. Health in red below 10, green if poisoned. A click on a figure opens that member's inventory, on the name its
-portrait. `F1-F8` show the Nth member's portrait, `F10` returns here, `*` flips portrait and inventory, `+` / `-` step
+portrait. `F1-F8` show the Nth member: the inventory from this display, else the kind of display that is up (seen 2026-12-29); `F10` returns here, `*` flips portrait and inventory, `+` / `-` step
 through members. `Tab` puts the crosshair in the display (arrows move it, Enter selects), and again back on the map. In the pack it
 moves a cell a step (DOS observed 2026-11-18); outside the pack DOS hops between the doll's slots and the buttons
 (down from the last pack row to the buttons, up from the left button to the doll's left slots): ours steps 16 px
@@ -92,8 +92,9 @@ menus too.) There is no inventory letter: `I`, like any letter with no command, 
 for i, k, x, y; no time passes). (We had kept an `I` key from the first builds; removed.)
 
 **Inventory** (all at x,y): the name centred on the top row; the figure, tiles 368-371, at (192,32); eight slots with the empty
-ring (tile 410): head (200,16), neck (176,24), weapon hand (224,24), first ring (176,40), body (224,40), other hand (176,56),
-second ring (224,56), feet (200,64); the member's sprite at (272,16); the pack, four across and three down from (248,32),
+ring (tile 410): head (200,16), neck (176,24), body (224,24), weapon hand (176,40), other hand (224,40), first ring (176,56),
+second ring (224,56), feet (200,64) (GAME.EXE's table at 0xdb81, seen 2026-12-29: until then ours had four of them elsewhere); a two-handed
+weapon puts tile 389 on the other hand's place; the member's kind standing, facing south, at (272,16) (u6_screen.md §4a); the pack, four across and three down from (248,32),
 an arrow glyph at column 8 of text rows 3 and 8 when more lies that way; `E:n/ms` (readied weight / strength) and `I:n/ms`
 (all carried / twice strength, stones) on text row 9; the buttons along y=88: previous (176; tile 387, not for the first),
 party (192; 384), portrait (208; 385), next (224; 388, not for the last), and for a companion the combat mode (240; 391) with its

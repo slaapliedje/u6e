@@ -2309,13 +2309,12 @@ def seg_probe(p, kw):
     p.log('  objects at (304,382): %s' % [o for o in p.g.objects()[0] if (o['x'], o['y']) == (304, 382)])
 
 def free_book_hand(p):
-    """the Avatar's other hand (176,56) holds what the book needs: open his inventory, the panel crosshair from the
+    """the Avatar's other hand (224,40) holds what the book needs: open his inventory, the panel crosshair from the
     first pack cell (248,32) to that slot, Enter takes it off (equipment.md §5: a selected readied thing comes off)"""
     p.idle(); p.key('f10', 'party view'); p.key('star', 'a portrait'); p.key('star', 'its inventory')   # (F1-F8 are the bot's reports)
     for _ in range(8): p.key('minus', 'back to the first member')          # the Avatar leads the roster
     st = p.key('tab', 'the panel')
-    for _ in range(5): p.key('left', 'to the slot')                    # a cell a step: 248 to 184, 32 to 64 (the slot at 176,56)
-    for _ in range(2): p.key('down', 'to the slot')
+    p.key('left', 'to the slot'); p.key('down', 'to the slot')          # a cell a step: 248 to 232, 32 to 48 (picked at +4: the slot at 224,40)
     st = p.key('ret', 'take it off'); p.log('  free the book hand: %r' % st['msg'][-50:])
     p.key('tab', 'back'); p.key('f10', 'party view'); p.idle()
     return 'Unready' in st['msg']
