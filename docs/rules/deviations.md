@@ -25,6 +25,7 @@ register is empty. What's left is listed by why it's left.
 | The command icons at y 176-191 | at y 182 |
 | The tenth command icon: crossed swords at peace, a sheathed sword on blue in combat | one black picture |
 | The scroll: a line for each thing that happens, a creature's name with a capital ("Gargoyle heavily wounded."); T)alk at nobody: "nothing!" | run together, small letters after the first; "No-one to talk to." |
+| (To look at in DOS, 2026-12-29:) several passed turns in a row: a prompt and `Pass!` for each? | one `Pass!`, however many turns pass: the scroll takes equal words for the same command |
 
 (The pack pickers, found 2026-11-18, were removed the same day at the user's call: a carried thing is picked in the
 inventory display, as DOS; equipment.md §5.)
