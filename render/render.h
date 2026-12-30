@@ -163,6 +163,19 @@ void     rdr_pcell_save(int vx, int vy, uint16_t *buf);           /* ST: one 16x
 void     rdr_pcell_restore(int vx, int vy, const uint16_t *buf);
 int      rdr_native_planar_ok(void);   /* 1 = ST map uses a single LUT (no band raster) -> planar OK */
 int      rdr_planar_take_dirty(void);  /* 1 (once) after a LUT change -> caller must rebuild the planar static */
+/* the front end's scenes in planes (planar_sprite.h): the stage's memory, a picture's size and convert, drawing it into the stage
+ * within cx0..cx1, cy0..cy1 (rdr_ps_opaque: one that covers the part, whole groups), and showing a part of the stage */
+void     rdr_ps_stage(uint16_t *mem);                          /* 32,000 bytes: 200 rows of 20 groups of 4 plane words */
+void     rdr_ps_lut(const uint8_t *lut);                       /* the 256 -> 16 table the converts and fills use */
+int32_t  rdr_ps_size(int w, int h, int opaque);
+void     rdr_ps_make(uint16_t *out, const uint8_t *pix, int stride, int w, int h, int opaque);
+void     rdr_ps_opaque(const uint16_t *p, int w, int h, int x, int y, int cx0, int cy0, int cx1, int cy1);
+void     rdr_ps_draw(const uint16_t *p, int w, int h, int x, int y, int cx0, int cy0, int cx1, int cy1);
+void     rdr_ps_small(const uint16_t *p, int h, int x, int y, int cx0, int cy0, int cx1, int cy1);   /* one with holes, at most 16 wide; cx0, cx1 whole groups */
+void     rdr_ps_fill(int x0, int y0, int x1, int y1, int col);
+void     rdr_ps_show(int x0, int y0, int x1, int y1);
+void     rdr_ps_dots(const uint16_t *pos, int n);              /* single pixels of the stage to the screen: n places (y*64+x) of a 64x64 tile, in every
+                                                                 tile of the screen, each row of tiles 23 further left */
 /* planar mouse cursor: drawn straight into the planar screen (save-under), for the native-planar path
  * where the present reads g_ptmp not the chunky backbuffer. curpix = w x h chunky, 255 = transparent. */
 void     rdr_pcursor_show(const uint8_t *curpix, int w, int h, int ox, int oy);

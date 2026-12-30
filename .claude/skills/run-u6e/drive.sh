@@ -111,9 +111,8 @@ cmd_scene(){
       --rest) combat="24"; shift 1;;       # PLAY (COMBAT.BIN mode 24: mana display + regen + R)est)
       --menu) menu=1; shift 1;;            # FRONT-END: show the title + main menu (shapes.md)
       --intro) intro=1; shift 1;;          # FRONT-END: play the intro cutscene directly (Phase 2)
-      --chargen)  # FRONT-END: character creation (Phase 3). Optional screen: n=name g=gender
-                  # p=portrait q=question s=summary N=apply-to-new-game (default 1 = full flow).
-                  if [[ "${2:-}" =~ ^[ngpqsNGW1]$ ]]; then chargen="$2"; shift 2; else chargen=1; shift 1; fi;;
+      --chargen)  # FRONT-END: the creation from the wood on. Optional: N = a sample character only, X = the gargoyles' scene
+                  if [[ "${2:-}" =~ ^[NX1]$ ]]; then chargen="$2"; shift 2; else chargen=1; shift 1; fi;;
       --vbls)     vbls="$2"; shift 2;;
       *) die "unknown scene option: $1";;
     esac
@@ -129,7 +128,7 @@ cmd_scene(){
   # auto-walk-and-save demo only runs behind SAVEDEMO.REQ, so the camera stays put.)
   rm -f "$BUILD/SAVEDEMO.REQ" "$BUILD/SAVED.000" "$BUILD/NPCWALK.BIN" "$BUILD/COMBAT.BIN" "$BUILD/MENU.REQ" "$BUILD/INTRO.REQ" "$BUILD/CHARGEN.REQ"
   if [ -n "$menu" ];  then printf 1 > "$BUILD/MENU.REQ";  echo ">> staged MENU.REQ (title/main menu)"; fi
-  if [ -n "$intro" ]; then printf 1 > "$BUILD/INTRO.REQ"; echo ">> staged INTRO.REQ (intro cutscene)"; fi
+  if [ -n "$intro" ]; then printf 0 > "$BUILD/INTRO.REQ"; echo ">> staged INTRO.REQ (intro cutscene)"; fi
   if [ -n "$chargen" ]; then printf %s "$chargen" > "$BUILD/CHARGEN.REQ"; echo ">> staged CHARGEN.REQ=$chargen (character creation)"; fi
   if [ -n "$walk" ];   then printf "$(printf '\\%03o' "$walk")" > "$BUILD/NPCWALK.BIN"; echo ">> staged NPCWALK.BIN = $walk turns"; fi
   if [ -n "$combat" ]; then printf "$(printf '\\%03o' "$combat")" > "$BUILD/COMBAT.BIN"; echo ">> staged COMBAT.BIN mode $combat"; fi

@@ -59,3 +59,11 @@ blue) in combat (0x1e97, 0x1ebb).
 Every message ends its line: a blow, a wound, a death each stand on a line of their own, and a creature's name begins with a
 capital there (the formats begin with a mark for it: `Gargoyle grazed.`). Each command gets its own prompt, two passed turns
 two `Pass!`. T)alk with no one there: `nothing!`. (message_scroll.md has the rest.)
+
+## 7. The pointer
+U6MCGA.PTR holds ten: 0 the plain arrow, 1 a small cross, 2..9 arrows to N, NE, E, SE, S, SW, W, NW. Which one stands (0x483b, 0x46a9):
+- **Over the map** (x and y 8..167): the cross while a command waits for its target. Else the way a step there would go, from the leader's cell, whose
+  middle is c = (88,88): within 24 pixels of c both ways, by the ring of cells around his own (dx < -8, -8..7, >= 8, the same for dy), the cross over himself.
+  Further away: straight (N, E, S, W) if one distance is at least twice the other (whole numbers: `big / small >= 2`), else the diagonal.
+- **Elsewhere**: the cross while a command waits, else the plain arrow.
+The front end has its own (INTRO.PTR's first, u6_front_end.md §5).

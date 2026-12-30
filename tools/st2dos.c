@@ -242,6 +242,7 @@ int main(int argc,char **argv){
     if(!swapped("BASETILE")||!swapped("ANIMDATA")||!swapped("SCHEDULE")) return 2;
     { uint8_t *b=slurp("BOOK.DAT",&n); if(!b) return 2; int idx=(int)rbe16(b); swap16s(b,idx); if(!spit("BOOK.DAT",b,n)) return 2; free(b); }
     if(!copy_as("INTRO.PTR","U6MCGA.PTR")) return 2;      /* the pointer, in the DOS layout */
+    if(!copy_as("INTRO.PTR","INTRO.PTR")) return 2;       /* (and the front end's, the same file) */
     for(int i=0;AS_IS[i];i++){ cv_tick(); if(!copy_as(AS_IS[i],AS_IS[i])){ printf("st2dos: %s not found\n",AS_IS[i]); return 2; } }
     if(!u_as_exe()||!end_as_exe()) return 2;
     { long en; uint8_t *ep=slurp("END.PRG",&en); static uint8_t lbm[12+8+768]; if(!ep) return 2;   /* the ending's palette, as DOS keeps it */

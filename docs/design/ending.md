@@ -1,12 +1,13 @@
 # The ending cutscene (U6) — the Codex, the two kings and the lenses
 
 Games: Ultima VI only (SE/MD have their own endings — later).
-Implemented by: /render gamedemo.c (`run_ending` + the ES_ sprite compositor, `fe_bind_end`),
+Implemented by: /render u6_end.h (`run_ending`, with u6_front.h's calls) and gamedemo.c (`fe_bind_end`),
 /tools mkworld.c (the FES_END front-end section: assets + text extracted from the user's files),
 dataformats/fepack.h (section id). Triggered by the vortex cube (docs/rules/usecode_use.md).
 
 > Provenance
-> - Derived from : READING the U6 script in Nuvie's `ultima.dat` (`u6/ending.lua`: the sprite
+> - Derived from : since 2026-12-30 the DOS program END.EXE itself (§3, §4: read for its behaviour, and a recording of it running, DOSBox-X at
+>   6000 cycles). Before that: READING the U6 script in Nuvie's `ultima.dat` (`u6/ending.lua`: the sprite
 >   list, placements, clips, beats, music cues, fades and the elapsed-time wording) and the
 >   reference's canvas/sprite primitives — to understand the choreography; re-expressed. The
 >   user's own END.SHP (13 shapes, sizes via tools/shapedump), ENDPAL.LBM (ILBM CMAP) and
@@ -16,9 +17,8 @@ dataformats/fepack.h (section id). Triggered by the vortex cube (docs/rules/usec
 >   memory_streaming.md (U6FE.PAK sections).
 > - Tools        : build/shapedump, python on ENDPAL.LBM / END.EXE (string survey).
 > - Validated by  : ENDING.REQ headless captures on emulated TT + the stock 4 MB Falcon (§6).
-> - Confidence   : confirmed for the sequence and placements (from the reference); the text's
->   exact line layout and the elapsed-time arithmetic are probable (END.EXE not disassembled).
-> - Last updated : 2026-10-27
+> - Confidence   : confirmed (code and pictures agree). On a TT every page has DOS's pixels, but for the stars.
+> - Last updated : 2026-12-30
 
 ## 0. Clean-room rules for this scene
 
@@ -48,7 +48,6 @@ dataformats/fepack.h (section id). Triggered by the vortex cube (docs/rules/usec
 | END.SHP 5 / 6 | the blue (concave) lens / the red (convex) lens on the floor | 36×52 at (73,87) / 24×54 at (218,87) |
 | END.SHP 10 / 11 / 12 | the big / small / medium parchment scrolls | 318×65 / 318×35 / 318×48 |
 | ENDPAL.LBM | the scene palette (ILBM CMAP, 256 × 8-bit RGB → 6-bit in the pack); entries 16..31 are the gate's red ramp that rotates | 768 B |
-| star window | OUR OWN: 48 twinkling stars in the 107×84 window at (106,0), three brightness tiers picked from the palette (the reference draws its own procedural star field too) | — |
 
 Music: `brit.m` as the scene opens, `gargoyle.m` when the second gate rises, `end.m` when the
 book opens (the music manager's BRIT / GARGOYLE / END songs).
@@ -62,70 +61,78 @@ Resident machines bind it with the rest of the front-end; streamed machines (4 M
 demand when the ending starts, together with the front-end font and scroll sections. Absent or
 unloadable → the engine's plain notice ("The Codex has vanished!" — our own words).
 
-## 3. Draw order and clips (per frame, back to front)
+## 3. The picture
 
-bg 7 → stars (clip 106..213 × 0..84) → Codex 1 → Codex open 2 → see-through wall 0 → wall 4 →
-gate 3 (clip y<126) → tableau A 8 (clip x 0..160, later 160..320) → tableau B 9 (clip 0..160,
-later 0..320) → blue lens 5 → red lens 6 → the scroll + its text lines.
+Back to front: the window's wall (4, or 0 when it is open, over black) at (106,0) with the book on it; the chamber (7), whose hole they fill; the gate (3), seen
+down to row 125, in its half of the screen (left up to x 160, right from 160); from the gargoyles on the right half of 8, later of 9; the red lens (6) at (218,87)
+until the king holds it (so it stands before the gargoyles); the left half of 8 with the blue lens (5) at (73,87), later the left half of 9; the parchment.
 
-Text: the proportional front-end font (U6.SET; a page runs to ~320 characters inside a 65-px
-scroll, so the original cannot be using the 8×8 font), colour 0x3e, 8-px line pitch, left margin
-7 px inside the scroll; single-line pages centred. END.EXE stores each page as source-code
-fragments (the splits are NOT display lines): the page is the JOINED paragraph, re-wrapped to the
-scroll's 296 px at display — as the reference prints it. Scroll placement per page (from the
-reference): big at (1,133), medium at (1,151), small at (0,160) (or (0,152) for pages 8 and 11);
-first-line offsets 13/12/8/9 px as listed in the code's page table.
+**Text** by u6_front_end.md §1, ink 0x3E on paper 0x31, the window 304 wide from x 8. END.EXE's strings are source splits: a page is all of its strings
+one after the other.
 
-## 4. The beats (input-advanced; every animation skippable, Esc aborts)
+| Page | Parchment, place | Text at | |
+|---|---|---|---|
+| 1, 4, 7, 10 | 11 at (0,160) | (8,174) | C |
+| 2, 13, 14, 15 | 10 at (1,133) | (8,146) | J |
+| 3, 6, 12 | 12 at (1,151) | (8,163) | J |
+| 5, 9 | 10 at (1,133) | (8,142) | J |
+| 8 | 11 at (0,152) | (8,162) | J |
+| 11 | 11 at (0,152) | (8,162) | C |
+| the congratulations | 10 at (1,68), on black | (8,77) | C |
 
-| # | beat | animation | page (opening words, chars) | music |
-|---|---|---|---|---|
-| 1 | fade in; the gate rises at x=9 | 1 px / 25 ms, palette 16..31 rotates every 5th step | "A glowing portal …" (40) small scroll | brit |
-| 2 | Lord British and Nystul appear (tableau A, left) | rotate | "From its crimson depths …" (4 lines) big | |
-| 3 | the gate sinks and vanishes | rotate | "\"Thou didst have just cause …" (2) medium | |
-| 4 | | | "\"WHAT HAST THOU DONE …" (1) small | |
-| 5 | | | "You pick up the concave lens …" (5) big | |
-| 6 | the blue lens is gone; tableau A hidden (its clip moves to the right half); tableau B (left) shown | | (page 5 stays) | |
-| 7 | the wall dissolves to the star window, the Codex dissolves in | dither dissolve, stars twinkle | "As Lord British holds the glass …" (3) medium | |
-| 8 | | twinkle | "Yet the book remains closed." (1) small | |
-| 9 | the second gate rises at x=230 | rotate + twinkle | "And waves of heat shimmer …" (2) small at y=152 | gargoyle |
-| 10 | the gargoyles appear (tableau A, right half) | rotate + twinkle | "King Draxinusom of the Gargoyles …" (6) big | |
-| 11 | the gate sinks and vanishes | rotate + twinkle | "\"Thy time hath come, Thief …" (1) small | |
-| 12 | | twinkle | "Quickly you reach down …" (1) small at y=152 | |
-| 13 | | twinkle | "…and you press it into the hand …" (3) medium | |
-| 14 | tableau A hidden, tableau B full width, the red lens gone | twinkle | "At your urging, King Draxinusom …" (4) big | |
-| 15 | the open Codex dissolves in over the closed one | twinkle | "The ancient book opens …" (4) big | end |
-| 16 | | twinkle | "…and when its wisdom is gleaned …" (4) big | |
-| 17 | the scroll goes; the open Codex dissolves out; the wall dissolves back; the stars go | | — | |
-| 18 | fade to black, then the congratulations scroll fades in at (1,68) | | the congratulations text from END.EXE (title line, the completion line with the elapsed time spliced in, the closing line; wrapped) | |
+**The stars**: 64, each with a colour of its own out of 224..239. Each tick of the 18.2 Hz clock each flies away from (56,47), the middle of the window: `(|dx| >> 4) + 1`
+pixels across, the same down. One that leaves the window (113x94) comes again anywhere in it. They are drawn only where the picture has colour 0, that is in the open wall.
 
-Afterwards a key ends the game: the engine returns to the desktop (the original's END.EXE
-returned to DOS).
+**The gate's reds** (16..31) turn one place every second tick, as long as there is a gate (until "Quickly you reach down").
 
-**Elapsed time**: from the game's start date 7-04-0161 (moongates.md §1) to the current date in
-the U6 calendar (28-day months, 12-month years): years, months and days spelled with the number
-words (≤29) or digits; "Prophet, in two months, three days." — one line, or two when it does not
-fit the scroll. (The reference reckons with 365/30-day years/months; the original's arithmetic
-is unknown — probable.)
+## 4. The beats
 
-## 5. u6e deviations
+Any key or button goes on (Esc is a key like the others). A key while a gate moves ends that: it is up, or gone, and the next page comes. Nothing stops the
+window's changes, and keys pressed meanwhile do not count.
 
-- The reference's alpha fades (wall ↔ stars, the Codex in/out, the final scroll) are 4×4
-  ordered-dither dissolves of 16 levels over ~2 s (8-bit indexed targets have no alpha).
-- The star window is our own (the reference's is procedural too, not an asset).
-- First-line offsets follow the reference's page table; the wrapped line count per page is
-  whatever the proportional font yields (the reference's own wrapping differs by a few pixels).
-- On the ST (static 16-colour LUT) the gate's palette rotation is a no-op, as in the other scenes.
+| # | what comes | page | music |
+|---|---|---|---|
+| 1 | all fades in with the page; the gate rises at x 9 from y 125 to -12, 137 pixels in 2 s | "A glowing portal" | BRIT |
+| 2 | Lord British and Nystul (8, left) before the gate | "From its crimson depths" | |
+| 3 | the gate sinks, and is gone | "Thou didst have just cause" | |
+| 4, 5 | | "WHAT HAST THOU DONE", "You pick up the concave lens" | |
+| 6 | they hold the lens (9, left). At once the wall opens on the stars pixel by pixel in an irregular order (7 s), then the closed book comes the same way (3 s) | "As Lord British holds the glass" | |
+| 7 | | "Yet the book remains closed." | |
+| 8 | the second gate rises at x 230 | "And waves of heat" | GARGOYLE |
+| 9 | the king of the gargoyles (8, right) before it | "King Draxinusom" | |
+| 10 | the gate sinks, and is gone | "Thy time hath come" | |
+| 11, 12 | | "Quickly you reach down", "...and you press it" | |
+| 13 | he holds the red lens (9, right) | "At your urging" | |
+| 14 | the open book comes over the closed one (3 s) | "The ancient book opens" | END |
+| 15 | | "...and when its wisdom" | |
+| 16 | no page; the book goes (1.5 s), then the wall closes (8 s) | | |
+| 17 | all fades out; on black the congratulations fade in | the congratulations | |
+
+Then a key ends the game (DOS: back to the prompt; ours: the desktop).
+
+**The congratulations**: `CONGRATULATIONS`, a line break, the "completed" string, "in ", then the years, months and days that are not 0, in words up to twenty-nine
+("one year, two months," line break "and three days"; "zero days" if all are 0), a full stop, a line break, the "Report" string.
+
+**The time** is counted by GAME.EXE (0x16ce) from 7-04-0161, each unit by itself. Two slips: a month too few borrows **13** months from the year, and a day too few borrows
+nothing (the test compares an unsigned byte with 0), so END.EXE prints whatever stands before its number words. Ours counts days, 28 to the month and 12 months to
+the year, as meant.
+
+## 5. u6e
+
+- On 16 colours the reds stand still, and the gate's rings with them: turning them takes four slots of their own, which this colourful scene needs.
+- The window is presented by groups of 16 pixels where a star moved, whole while it changes.
 
 ## 6. Test hook
 
-`ENDING.REQ` byte = the beat to HOLD at ('1'..'9', 'a'..'i' = 10..18): the game jumps straight to
+`ENDING.REQ` byte = the beat to HOLD at ('1'..'9', 'a'..'h' = 10..17; '0' = played by keys): the game jumps straight to
 the ending (as if the cube had fired), auto-advances every earlier beat (animations run to their
 end), then holds that beat for a capture. Console prints `END hold beat=`, `END assets=`
 (13 shapes + 45 lines bound), `END streamed=` (a 4 MB machine's on-demand load succeeded).
 
 ## Status
-VERIFIED 2026-10-27. ENDING.REQ holds on emulated TT (beats 1, 7, 10, 15, 18) and the stock 4 MB
+Rebuilt 2026-12-30 from END.EXE and compared with DOS page by page on a TT; played on an ST.
+
+History, 2026-10-27: ENDING.REQ holds on emulated TT (beats 1, 7, 10, 15, 18) and the stock 4 MB
 Falcon (beats 1, 10, 18): the chamber with the risen gate, both lenses and the first line on the
 small scroll; Lord British and Nystul with the concave lens, the wall dissolved to the star window
 with the closed Codex; the second gate risen behind King Draxinusom and his attendants with the

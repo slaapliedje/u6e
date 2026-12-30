@@ -18,7 +18,7 @@ result is: **name, gender, portrait, and Str/Dex/Int**. (Per-game: U6 only.)
 ## The 8 virtues (index 0..7, the U6 order)
 `0 Honesty, 1 Compassion, 2 Valor, 3 Justice, 4 Sacrifice, 5 Honor, 6 Spirituality, 7 Humility`
 
-## Flow (nuvie create_character)
+## Flow (nuvie create_character; what the screens show and which keys count: u6_front_end.md §7)
 1. **Name** entry (≤13 chars).
 2. **Gender** M/F.
 3. **Virtue tournament** — single-elimination bracket of the 8 virtues:
@@ -166,5 +166,6 @@ the poured virtue colours). Remaining = polish only (gypsy setup/closing narrati
     CHARGEN.REQ 'P' (single-hue blue churn) + 'q' (4-hue confetti mix, animated). Colour count grows as
     the tournament proceeds, so the mix richens toward the end.
   - TODO polish: authentic gypsy setup/closing narration from U.EXE (needs clean-room extraction).
-  - Headless capture hook: CHARGEN.REQ byte selects a sub-screen (n/g/p/q/s/G/W/P/D), 'N' applies a
-    sample character to the new game, default '1' = full flow. 'q'/'G'/'W'/'P'/'D' set the scene palette first.
+  - 2026-12-30: all of it was rebuilt from U.EXE (rules/u6_front_end.md, render/u6_front.h); what is above is history.
+    Capture hook now: CHARGEN.REQ 'N' = a sample character for the new game, 'X' = the gargoyles' scene, else everything
+    from the wood on with that character, pages turning by themselves. `make bench-front-end` times it.

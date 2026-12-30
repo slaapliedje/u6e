@@ -205,6 +205,7 @@ Per move (scroll compose + present 49 ms): **interior ~149 ms (~6.7 fps), outdoo
   uniform-light flag + 1-tile delta, validated by an auto-walk AVI diff.
 
 ## 2026-07-11 — INTRO cutscene is slow: compose AND present, ~equally (measured)
+(The opening program was rewritten 2026-12-30, see there; `make bench-intro` is `make bench-front-end` now.)
 `make bench-intro` runs the living-room scene (0) through the REAL `run_intro` and reports
 per-frame cost, split HOLD vs PAN × {compose (`draw_intro_frame`), c2p+double, output
 (letterbox clear + flip/Vsync)}. Timing is BENCH-only, coarse 200Hz boundaries (the c2p/output
@@ -1125,3 +1126,28 @@ What it was, in order of size:
 bucket; `-DBBVERIFY` showed two halves of a raft cancelling out in it.) After each of
 120 keys in U6 on an ST (70 on a Mega STe), 70 in the Savage Empire and 49 in Martian Dreams the screen is the same 32,000 bytes as before but for the
 blinking cursor and the last two fixes, and the bot's reference run is unchanged: not one roll moved.
+
+## 2026-12-30: Ultima VI's opening program
+
+It was rewritten from U.EXE (rules/u6_front_end.md), every scene composed by part. Its motions go by the clock at DOS's pace, so a slow machine draws them in fewer
+steps; how many is the measure. `make bench-front-end` prints it (one line a motion: times drawn, milliseconds each). Milliseconds a drawing:
+
+| | ST, pixels | ST, planes | TT, every pixel tested | TT, by runs |
+|---|--:|--:|--:|--:|
+| the living room's pan (320 pixels in 5 s) | 896 | 268 | 149 | 148 |
+| the storm behind the window | 1,400-1,780 | 160-340 | 133-149 | 100-116 |
+| its pan to the door | 1,966 | 641 | 227 | 199 |
+| the stones: the scene going up | 826 | 252 | 150 | 135 |
+| the Avatar walks into the gate | 756 | 344 | 116 | 116 |
+| a bottle poured (a pose lasts 170) | | 300 | | 83 |
+| the gargoyles' hordes come | 113 | 57 | 19 | 17 |
+| the friends come and go | 550-700 | 124-196 | 68-112 | 63-70 |
+| the dissolves of the whole screen | 1,800-2,100 | 128 | 222-270 | 150 |
+
+Two things did it:
+1. **No pixel is asked whether it is transparent.** Most of the scenes' pictures are large and mostly empty (the storm's window, frame and glass, is two of
+   320x200 and 201x177), and testing each byte was most of a frame. Each picture's opaque runs are found once and copied (`fc_runs`), on every machine.
+2. **On an ST and a 68000 Amiga no pixel is converted twice** (native-planar-st.md §11): the pictures are kept in planes and put together in planes. The
+   dissolves copy only the pixels whose turn it is, by masks.
+
+An A500 takes about 1.7 times the ST's time. The pan of the living room had been a cheat until now, 16 pixels at a time with no caption and no depth.

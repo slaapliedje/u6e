@@ -53,6 +53,8 @@ else:                            ; ENCODED block: n pixels via sub-runs
 Pixel value 255 = transparent (left as the background fill).
 
 ## Use in the engine
+- Since 2026-12-30 all ten ship in the block "U6PT" (after U6WN): `[u8 n] n x [u8 w][u8 h][u8 hotx][u8 hoty][w*h]`; which one
+  stands when is rules/u6_screen.md §7.
 - /tools (mkworld) decompresses U6MCGA.PTR, opens it as a 4-byte library, decodes
   item 0 (the arrow) to a flat width×height 8-bit bitmap + hot spot, and ships
   `[u8 w][u8 h][u8 hotx][u8 hoty][w*h pixels]` in the world pack. The runtime

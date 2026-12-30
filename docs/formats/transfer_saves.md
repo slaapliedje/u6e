@@ -83,12 +83,9 @@ karma.
 
 ## 4. Screens
 
-1. Prompt, title TRANSFER A CHARACTER, on the parchment.
-2. Review, on the parchment: columns "Ultima IV" or "Ultima V" against "Ultima VI", rows Name,
-   Sex, Class, Str, Dex, Int, Magic, Exp, Level. Live portrait at (195,118). Bottom row of
-   buttons at y = 174: Sex (x 28), Portrait (x 95), Continue (x 154), Exit (x 221).
-3. Continue returns to the title menu with the character kept. No gypsy, and no sacrifice opening:
-   those are the ceremony of Create a Character. Journey Onward then starts the game with them.
+The rule is [u6_front_end.md §8](../rules/u6_front_end.md): the prompt with a button for each drive, the two characters side by
+side (New Name, New Sex, Continue, Abort), then the face page of the creation. After it comes no gypsy, but the gargoyles' scene
+(unless it was watched from the menu), and the game starts with the character. (Until 2026-12-30 ours went back to the title menu.)
 
 The original refuses to create or transfer over a game in progress. We don't, in either case: the
 new character only replaces a saved game when the player saves.

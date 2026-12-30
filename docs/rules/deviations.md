@@ -5,23 +5,19 @@ register is empty. What's left is listed by why it's left.
 
 > Provenance
 > - Derived from: reading GAME.EXE 4.5. The rule specs listed name the routines read.
-> - Last updated: 2026-12-27 (what DOS shows beside ours: a list to build); 2026-11-21 (the Jaguar pad, an addition); 2026-11-18 (the pack pickers removed, as DOS); 2026-11-08 (the user keeps the foes' "casts" line as an addition); 2026-11-07 (conversation page waits found and built; the user fixes both DOS faults; stat limits settled); 2026-11-05 (turn order and worktypes, carried containers, deaths, spells, rest, M)ove, lighting; the user kept the additions and accepted the machine rows; the three open questions settled in DOS; the cast effect found and built)
+> - Last updated: 2026-12-30 (that list built: opening, ending, pointers); 2026-12-27 (what DOS shows beside ours: a list to build); 2026-11-21 (the Jaguar pad, an addition); 2026-11-18 (the pack pickers removed, as DOS); 2026-11-08 (the user keeps the foes' "casts" line as an addition); 2026-11-07 (conversation page waits found and built; the user fixes both DOS faults; stat limits settled); 2026-11-05 (turn order and worktypes, carried containers, deaths, spells, rest, M)ove, lighting; the user kept the additions and accepted the machine rows; the three open questions settled in DOS; the cast effect found and built)
 
 ## Found, not yet built
-**Seen in DOS side by side, 2026-12-27** (U.EXE and GAME.EXE under DOSBox-X, 320x200, 256 colours). What acts was fixed the same day
-(the menu's keys, Esc in the introduction, combat from the first turn, the end of a talk, the words at a death). The main screen was rebuilt
-2026-12-29 (u6_screen.md: the map's place, walls beside the dark, sky, party list, displays, readied places, icons, colours, one line a message,
-paragraphs and page waits in talks, the figure beside a face); what is still ours is the front end and the pointer:
+**Seen in DOS side by side, 2026-12-27** (U.EXE and GAME.EXE under DOSBox-X, 320x200, 256 colours): all of it is as in DOS now. What acts was
+fixed the same day (the menu's keys, Esc in the introduction, combat from the first turn, the end of a talk, the words at a death), the main
+screen on 2026-12-29 (u6_screen.md), the opening program on 2026-12-30 (u6_front_end.md: title, captions, introduction, creation, transfer, the
+gargoyles' scene) and the ending (design/ending.md), and with them the ten pointers (u6_screen.md §7). On the TT every page that stands still has DOS's pixels. What is left:
 
 | What DOS shows | Ours |
 |---|---|
-| Title screen: the logo at (19,0), "The False Prophet" under it at (59,47), the menu at (49,83); both lines stay above the parchment (16,80) of the acknowledgements and the creation | the logo lower, no second line, the menu in another place |
-| The name is typed at the prompt's left with an underscore after it | no underscore |
-| Captions: justified to the parchment, the last line at the left; one line alone is centred; a short one has a smaller parchment ("Outside, a chill wind rises..."); the quotation marks of the speakers stand | every line centred, one parchment, no quotation marks |
-| The gypsy's pages hold two paragraphs; while she pours, the question stands | a paragraph a page; "The gypsy pours thy ..." (not DOS's words) |
-| After the questions: her farewell with the name, the flask close up, then the Avatar over the hills (MONTAGE.SHP) under three pages | the same words over the gypsy's wagon |
-| The writing of the captions is dark red (130,0,0) | black in the introduction |
-| The mouse pointer: an arrow towards the pointer's side of the Avatar over the map, a small cross while a command waits for its target, the plain arrow over the panel (U6MCGA.PTR's ten) | always the plain arrow (the pack holds only that one) |
+| The pointer is cut off at the screen's edges | in the game it is moved in, to stand whole on the screen (the front end cuts it) |
+| Transfer a Character has a button for each of A to K | one for each drive there is |
+| The gate's rings turn in the gargoyles' scene and in the ending | they stand still on 16 colours (an ST, a 68000 Amiga); the introduction's gate turns there too |
 
 (The pack pickers, found 2026-11-18, were removed the same day at the user's call: a carried thing is picked in the
 inventory display, as DOS; equipment.md §5.)
@@ -34,6 +30,7 @@ rand(0..spell) < 16): it matches combat.md §7b.
 | Difference | Where | DOS's fault |
 |---|---|---|
 | Help or the Avatar's death aboard a vessel leaves the vessel behind | combat.md §3d | DOS leaves the Avatar's figure a ship in the castle |
+| The time taken in the congratulations counts 28 days to a month and 12 months to a year | design/ending.md §4 | DOS borrows 13 months, and no days at all, so an early day of the month prints rubbish |
 | The Covetous switch (quality 113) finds its doorway of quality 0 | usecode_use.md (Levers) | DOS has no such rule, so its data can't open that door, and the way is blocked |
 
 ## Kept by the user's choice (2026-11-05): things added to the original

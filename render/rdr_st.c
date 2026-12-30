@@ -1067,6 +1067,7 @@ static bool planar_alloc(void)
 }
 
 #include "planar_layers.h"
+#include "planar_sprite.h"
 /* present CORE (CPU): shifted planar block-copy of g_ptmp's visible 160x160 span into `scr`'s map region
  * at the +8-px MAP_INSET — writes screen px 8..167 (border cols 0..7 / 168.. preserved). Per screen group
  * g the +8 shift splits each src group across two:
@@ -1769,6 +1770,32 @@ void rdr_scroll_left16(const uint8_t *chunky, int cw, int lh, int pan_x)
     }
 }
 
+/* the stage's part x0..x1 (whole groups), y0..y1 on the screen; all of it while flipping, on the hidden one, then shown */
+static void rdr_ps_show_i(int x0, int y0, int x1, int y1)
+{
+    if (g_flip) {
+        uint8_t *dst = g_vis == g_screen ? g_screen2 : g_screen;
+        memcpy(dst, g_ps, ST_SCREEN_BYTES); g_shadow_ok = 0;
+        Setscreen(dst, dst, -1); Vsync(); g_vis = dst; return; }
+    pcur_guard(x0, y0, x1, y1);
+    int g0 = x0 >> 4, n = ((x1 + 15) >> 4) - g0;
+    for (int y = y0; y < y1; y++) memcpy(g_screen + (int32_t)y * ST_ROWBYTES + g0 * 8, g_ps + ((int32_t)y * PS_G + g0) * 4, (size_t)n * 8);
+    g_shadow_ok = 0; g_pm_rows = PM_ALL;                      /* (the screen no longer shows g_back) */
+}
+static void rdr_ps_dots_i(const uint16_t *pos, int n)
+{
+    static uint16_t mk[64][4];                               /* which pixels of a row of tiles, 16 at a time */
+    for (int t = 0; t * 64 < STH; t++) {
+        ps_dot_masks(mk, pos, n, t * 23);
+        for (int r = 0; r < 64 && t * 64 + r < STH; r++) {
+            const uint16_t *s = g_ps + (t * 64 + r) * PS_G * 4; uint16_t *d = scr_grp(t * 64 + r, 0);
+            for (int g = 0; g < 4; g++, s += 4, d += 4) { uint32_t m = mk[r][g]; if (!m) continue;
+                m |= m << 16; const uint32_t *sl = (const uint32_t *)s; uint32_t *dl = (uint32_t *)d;
+                for (int k = 0; k < PS_G / 4; k++, sl += 6, dl += 6) { *dl ^= (*dl ^ *sl++) & m; dl++; *dl ^= (*dl ^ *sl++) & m; dl++; } }
+        }
+    }
+    g_shadow_ok = 0; g_pm_rows = PM_ALL;
+}
 /* Enter double-buffered (tear-free) mode for full-screen animation (the intro). No-op if a
  * second ST-RAM buffer can't be allocated (stays single-buffered). */
 static void rdr_flip_begin_i(void)
@@ -1797,6 +1824,8 @@ void rdr_test_hscroll(int v) { (void)v; }
 
 /* ---- the public screen writers: each counted in g_scr_busy (the VBL pointer keeps off meanwhile) ---- */
 void rdr_present(void) { SCR_IN; rdr_present_i(); SCR_OUT; }
+void rdr_ps_show(int x0, int y0, int x1, int y1) { SCR_IN; rdr_ps_show_i(x0, y0, x1, y1); SCR_OUT; }
+void rdr_ps_dots(const uint16_t *pos, int n) { SCR_IN; rdr_ps_dots_i(pos, n); SCR_OUT; }
 void rdr_present_diff(void) { SCR_IN; rdr_present_diff_i(); SCR_OUT; }
 void rdr_present_diff_pmap(void) { SCR_IN; rdr_present_diff_pmap_i(); SCR_OUT; }
 void rdr_present_rect(int x, int y, int w, int h) { SCR_IN; rdr_present_rect_i(x, y, w, h); SCR_OUT; }

@@ -68,7 +68,7 @@ AUTO_PRG := c:\\$(notdir $(SELFTEST_PRG))
 # common Hatari invocation: mount build/ as C:, autostart the .PRG
 HATARI_COMMON = --harddrive $(BUILD) --auto '$(AUTO_PRG)'
 
-.PHONY: check-se-scripts check-md-scripts check-md-use check-se-use all clean run run-st run-ste run-tt run-falcon shot check check-st check-tt trace dftest mapdump objrender convspike convtest enginetest savetest wtrun pack rdemo run-rdemo bench bench-intro m3 world world-svm gamedata game run-game m5 m5-svm uipreview portdump bmpdump npcsheet convvm cvmtest npcsched convkw refshot save-roundtrip save-check save-engine m6-anim m6-npc convert check-se-talk objfind bot-smoke
+.PHONY: check-se-scripts check-md-scripts check-md-use check-se-use all clean run run-st run-ste run-tt run-falcon shot check check-st check-tt trace dftest mapdump objrender convspike convtest enginetest savetest wtrun pack rdemo run-rdemo bench bench-front-end m3 world world-svm gamedata game run-game m5 m5-svm uipreview portdump bmpdump npcsheet convvm cvmtest npcsched convkw refshot save-roundtrip save-check save-engine m6-anim m6-npc convert check-se-talk objfind bot-smoke
 
 all: $(SELFTEST_PRG)
 
@@ -671,24 +671,12 @@ sbench: $(BUILD)/bench.prg
 	done
 	@rm -f $(BUILD)/SBENCH.REQ
 
-# ---- INTRO render-cost bench: run the living-room scene (0) through the REAL run_intro and
-# report per-frame cost split HOLD vs PAN x compose/c2p+double/output. BENCH.BIN = 8 big-endian
-# u32: HOLD{compose,c2p,out,frames} PAN{compose,c2p,out,frames}. (Hatari --run-vbls is flaky at
-# self-terminating here, so bound wall-clock with timeout -s KILL; BENCH.BIN is written by the
-# program before it returns, so a hard kill after it completes is fine.)
-bench-intro: world $(BUILD)/bench.prg
-	rm -f $(BUILD)/BENCH.BIN
-	printf 1 > $(BUILD)/IBENCH.REQ
-	timeout -s KILL 120 env SDL_RENDER_DRIVER=software $(HL) $(HATARI) --machine tt --ttram 4 --addr24 off --monitor vga \
-	          --tos '$(TOS_TT)' --harddrive $(BUILD) --auto 'c:\bench.prg' \
-	          --fast-boot on --fast-forward on --run-vbls 6000 </dev/null >/dev/null 2>&1 || true
-	-pkill -9 hatari 2>/dev/null; rm -f $(BUILD)/IBENCH.REQ
-	@od -An -tu4 --endian=big -w80 $(BUILD)/BENCH.BIN 2>/dev/null | awk '{hn=$$4; pn=$$8; \
-	  if(hn>0){ printf "HOLD (n=%d): compose %.1f  c2p+dbl %.1f  output %.1f  => %.1f ms/frame (%.1f fps)\n", \
-	    hn, $$1*5.0/hn, $$2*5.0/hn, $$3*5.0/hn, ($$1+$$2+$$3)*5.0/hn, 1000.0/(($$1+$$2+$$3)*5.0/hn+0.001) } \
-	  if(pn>0){ printf "PAN  (n=%d): compose %.1f  c2p+dbl %.1f  output %.1f  => %.1f ms/frame (%.1f fps)\n", \
-	    pn, $$5*5.0/pn, $$6*5.0/pn, $$7*5.0/pn, ($$5+$$6+$$7)*5.0/pn, 1000.0/(($$5+$$6+$$7)*5.0/pn+0.001) } \
-	  if(hn==0&&pn==0) print "no BENCH.BIN (intro bench did not complete — raise --run-vbls?)" }' || echo "no BENCH.BIN"
+# ---- the opening program's motions timed (tools/fe_bench.sh, render/u6_front.h FEPROF) on a 4 MB ST and TT. About 10 minutes.
+.PHONY: bench-front-end
+bench-front-end: world
+	$(MAKE) BUILD=$(BUILD)/fep U6E_GAME=U6 PROF_X=-DFEPROF game game-st
+	tools/fe_bench.sh $(BUILD) st
+	tools/fe_bench.sh $(BUILD) tt
 
 # ---- M5 game demo: a walkable world on the TT --------------------------------
 # Default start = the CANONICAL U6 NEW GAME: the pristine OBJLIST puts the Avatar at
@@ -866,6 +854,12 @@ endef
 # emit an FPU register save (fmovem fp0-fp1) in its prologue — an illegal
 # instruction on a stock FPU-less TT/Falcon. -m68000 has no FPU so the ISR saves
 # only d0-d1/a0-a1. Safe because the whole engine is FPU-free (no FP state to keep).
+
+# These C files are compiled with these inside them: a newer one makes the file newer too (the build rules take $^ as their sources)
+render/gamedemo.c: render/u6_front.h render/u6_end.h render/portlines.h
+	@touch $@
+render/rdr_st.c render/rdr_ecs.c: render/planar_tile.h render/planar_cache.h render/planar_layers.h render/planar_sprite.h
+	@touch $@
 
 # UNIFIED flagship (M8): ONE binary that links every backend and picks it at runtime from the
 # hardware detection (render.c: EdDI cookie -> vcard/VDI, else _VDO -> Falcon/TT/ST). Covers the whole
@@ -1389,23 +1383,6 @@ shot-ste-conv: gamedata-st $(BUILD)/gamest.prg
 	rm -f $(BUILD)/CONVPAL.BIN
 	@echo "wrote $(BUILD)/gamest_ste_conv.png (STE conversation portrait, 4-bit palette)"
 
-# M7 PER-SCENE palette check (chargen): drive the streamed front-end to a gypsy-parlour chargen
-# sub-screen so the ST activates that scene's OWN 16-colour palette (build_scene_lc, quantized from
-# PALETTES.INT 5 weighted by the scene's pixels) instead of the terrain-16. GYPSY_REQ picks the
-# frame: 'G' clean lead-in (raw scene), 'P' held mid-pour, 'q' a virtue question. The chargen hook
-# draws once then blocks on input, so the AVI's final frame holds the scene under its palette.
-GYPSY_REQ ?= G
-shot-st-gypsy: gamedata-st $(BUILD)/gamest.prg
-	rm -f $(BUILD)/gamest.avi $(BUILD)/gamest_gypsy.png
-	printf '$(GYPSY_REQ)' > $(BUILD)/CHARGEN.REQ            # one byte selects the gypsy chargen sub-screen
-	-$(HL) $(HATARI) --machine st --memsize 4 --monitor rgb --conout 2 \
-	          --tos '$(TOS_ST)' --harddrive $(BUILD) --auto 'c:\gamest.prg' \
-	          --fast-forward on --run-vbls 6000 \
-	          --avirecord --avi-vcodec png --avi-file $(BUILD)/gamest.avi 2>/dev/null
-	-ffmpeg -y -i $(BUILD)/gamest.avi -update 1 $(BUILD)/gamest_gypsy.png 2>/dev/null
-	rm -f $(BUILD)/CHARGEN.REQ
-	@echo "wrote $(BUILD)/gamest_gypsy.png (gypsy chargen scene under its per-scene U6FE palette)"
-
 # M7 COLOUR-CYCLING proof (ST): the throne-room braziers are the ONLY U6PAL 224-231 pixels; on the
 # 16-colour shifter their flame pixels map to the reserved cycle slots (U6WZ), which the engine
 # rotates each tick via rdr_lowcolor_cycle (no tile redraw). Capture the AVI, extract two frames at
@@ -1468,21 +1445,6 @@ status: gamedata $(BUILD)/game.prg
 	-ffmpeg -y -i $(BUILD)/game.avi -update 1 $(BUILD)/status_screen.png 2>/dev/null
 	rm -f $(BUILD)/CHARGEN.REQ $(BUILD)/STATUS.REQ
 	@echo "wrote $(BUILD)/status_screen.png (Avatar status view: portrait + gender + stats)"
-
-# GYPSY POUR CHOREOGRAPHY validation (character_creation.md 3c): the full pixel-faithful port of
-# nuvie's gypsy_vial_anim. CHARGEN.REQ byte selects the frame: 'P' = held mid-pour (arm tips a vial
-# over the jar), 'q' = 8 vials at distinct drain levels + jar, 'D' = 3 full pours (vial 3->0, jar 0->3).
-.PHONY: gypsy-pour
-gypsy-pour: gamedata $(BUILD)/game.prg
-	rm -f $(BUILD)/game.avi $(BUILD)/pour_frame.png $(BUILD)/SAVEDEMO.REQ
-	printf P > $(BUILD)/CHARGEN.REQ                 # held mid-pour frame (P); use q or D for the others
-	-$(HL) $(HATARI) --machine tt --ttram 4 --addr24 off --monitor vga \
-	          --tos '$(TOS_TT)' --harddrive $(BUILD) --auto 'c:\game.prg' \
-	          --fast-boot on --fast-forward on --run-vbls 4000 \
-	          --avirecord --avi-vcodec png --avi-file $(BUILD)/game.avi 2>/dev/null
-	-ffmpeg -y -i $(BUILD)/game.avi -update 1 $(BUILD)/pour_frame.png 2>/dev/null
-	rm -f $(BUILD)/CHARGEN.REQ
-	@echo "wrote $(BUILD)/pour_frame.png (gypsy mid-pour: arm tips a vial over the jar)"
 
 # READABLE TEXT validation (docs/formats/strings.md): READ.BIN byte 0 = find the first readable
 # world object (sign/book/plaque) and open its BOOK.DAT text; byte>0 = show entry (byte-1) directly.

@@ -69,6 +69,12 @@
 #define UIY0 0                 /* compose at the top; present scales 2x (TT)   */
 #define BORD 8
 #define VT   11                /* 11x11 tile map window (U6's MapWindow size)  */
+/* The 68000 builds compile this file with -Os: their 4 MB machines need the ~250 KB it saves (forum,
+ * 2026-11-15: a Mega STe with an accessory could no longer hold the save template). The code that sets the
+ * speed of play keeps -O2 between OPT_HOT_BEGIN and OPT_HOT_END: pathing, drawing the map, the combat search. */
+#define OPT_HOT_BEGIN _Pragma("GCC push_options") _Pragma("GCC optimize(\"O2\")")
+#define OPT_HOT_END   _Pragma("GCC pop_options")
+
 #define MAPX 0                 /* map window top-left (its frayed border tiles */
 #define MAPY 0                 /*   form the edge; panel sits to its right)    */
 #define MAPSZ (VT*16)          /* 176: full 11x11 window, avatar centred       */
@@ -544,6 +550,7 @@ enum { LIB_CONVA=0, LIB_CONVB, LIB_PORTA, LIB_PORTB, LIB_N };
 static lib_t   g_lib[LIB_N] = {{"CONVERSE.A"},{"CONVERSE.B"},{"PORTRAIT.A"},{"PORTRAIT.B"}};
 static uint8_t g_lib_bounce[LIB_BOUNCE];
 static int     g_libs_resident;            /* 1 = all four libraries resident, 0 = on demand */
+static plat_mark g_libs_mark;               /* the chip pool before them: the ending takes it from there on when it needs the room */
 static int     g_libs_ok;                  /* all four opened (resident or indexed) */
 static int            g_countA;            /* CONVERSE.A entry count (NPC split)  */
 static int            g_talking;           /* 1 = a conversation is on screen     */
@@ -665,14 +672,16 @@ static const uint8_t *g_roofmap;              /* g_nroof x {u32 pos=y*1024+x BE,
 static int            g_nroof;
 /* front-end art (U6WU): MAINMENU / TITLES shape-0 bitmaps, 8-bit indexed, point into the pak. */
 static const uint8_t *g_menu_pix;  static int g_menu_w, g_menu_h;
-static const uint8_t *g_title_pix; static int g_title_w, g_title_h;
-static const uint8_t *g_menu_lc;   /* per-scene ST 16 + 256->16 LUT for the title screen (into the pak) */
+static const uint8_t *g_title_pix; static int g_title_w, g_title_h;      /* the logo */
+static const uint8_t *g_sub_pix; static int g_sub_w, g_sub_h;            /* "The False Prophet" under it */
+static const uint8_t *g_title_lc, *g_menu_lc;                            /* 16-colour screens: the logo rows' 16 + LUT, the menu's (into the pak) */
 /* intro cutscene scenes (U6WV): point into the pak (front-end Phase 2). type 0 = static
- * 320x200 hold; type 1 = horizontal pan (w-wide panorama scrolls 1x, fg foreground 2x). */
+ * 320x200 hold; type 1 = the living room (w-wide panorama pans 1x, fg = the Avatar in the chair 2x, a field behind the window). */
 #define INTRO_MAX 16
 static struct { const uint8_t *pix, *fg, *pal, *lc; int w, h, type; } g_intro[INTRO_MAX];
 static int g_nintro;
-static const uint8_t *g_scroll; static int g_scroll_w, g_scroll_h;  /* narration parchment (BLOCKS.SHP) */
+static const uint8_t *g_lrf; static int g_lrf_w, g_lrf_h, g_lrw_x0, g_lrw_y0, g_lrw_x1, g_lrw_y1, g_lrfg_w, g_lrfg_h, g_lrfg_x, g_lrfg_y;   /* the living room's field, the window's box, the figure's size and place */
+static const uint8_t *g_sheet[4]; static int g_sheet_w[4], g_sheet_h[4];  /* the narration parchments (BLOCKS.SHP 0..3; 3 comes with the gypsy) */
 /* living-room TV (nuvie display_tv program interpreter, intro_sequence.md §1): sprite set INTRO_1 16..68
  * (image 0..52) placed by per-image offsets in the 57x37 screen at (g_tv_bx,g_tv_by); the finger on
  * the remote (shape 14) shows only during static. */
@@ -683,13 +692,14 @@ static const uint8_t *g_tvi[TV_NIMG]; static int g_tvi_w[TV_NIMG], g_tvi_h[TV_NI
 static int g_tv_bx, g_tv_by;
 static const uint8_t *g_finger; static int g_fing_w, g_fing_h, g_fing_x, g_fing_y;
 static const uint8_t *g_digit[11]; static int g_dig_w[11], g_dig_h[11], g_clk_x, g_clk_y, g_ndigit;  /* LED clock */
-static const uint8_t *g_gate, *g_cover; static int g_gate_w,g_gh,g_gx, g_cvw,g_cvh,g_cvx,g_cvy, g_gate_y, g_gate_jx;  /* moongate rise (+x jitter for the shake) */
+static const uint8_t *g_gate, *g_cover; static int g_gate_w,g_gh,g_gx, g_cvw,g_cvh,g_cvx,g_cvy;  /* the moongate and the ground before it */
 #define GATE_CLIP_Y 0x66   /* nuvie stones_sequence: the moon_gate sprite is clipped to rows 0..0x65 — it is only ever
                             * seen ABOVE the ground line, which is what makes it "ascend from the earth"; the ground
                             * cover strip (shape 4 @ 0x5e,0x66) then redraws the band the gate's foot would cross. */
 static const uint8_t *g_cc_port[12]; static int g_cc_pw, g_cc_ph, g_cc_nport;  /* MONTAGE.SHP 0..11: chargen portraits (6 female @0..5, 6 male @6..11) */
 static uint8_t g_cc_face[56*64]; static int g_cc_face_ok;   /* the CHOSEN face, copied out of the front-end art (which may be freed before play) */
-static const uint8_t *g_vel[5]; static int g_vel_w[5], g_vel_h[5], g_vel_n; static const uint8_t *g_vel_lc;  /* VELLUM1: 0 parchment, 1 Sex, 2 Portrait, 3 Continue, 4 Exit */
+#define VEL_N 18
+static const uint8_t *g_vel[VEL_N]; static int g_vel_w[VEL_N], g_vel_h[VEL_N]; static const uint8_t *g_vel_lc;  /* VELLUM1: the parchment and its buttons (u6_front.h VB_*) */
 static const uint8_t *g_fset;                /* U6.SET front-end font: [256 w][256*8 u16 rows]; NULL -> U6.CH trimmed */
 static const uint8_t *g_logo_pal, *g_logo_rle[2]; static int g_logo_w[2], g_logo_h[2]; static int32_t g_logo_n[2];   /* boot logos (RLE) */
 static const char *g_cc_qtext[28]; static int g_cc_qlen[28], g_cc_nq;          /* gypsy question prose, extracted from U.EXE into the pack (canonical order; NOT NUL-terminated) */
@@ -708,26 +718,16 @@ static const char *g_ftxt[CC_TXT_MAX];  static int g_ftxt_len[CC_TXT_MAX],  g_nf
 static const char *g_garg[CC_GARG_MAX]; static int g_garg_len[CC_GARG_MAX], g_ngarg;      /* §1B gargoyle-sacrifice opening */
 #define BOOK_MAX 256
 static const char *g_book[BOOK_MAX]; static int g_booklen[BOOK_MAX], g_nbook;   /* BOOK.DAT readable text (signs/books/plaques), indexed by object quality-1 (docs/formats/strings.md) */
-static const uint8_t *g_gyp_scene, *g_gyp_pal, *g_gyp_scroll;                   /* gypsy "casting" bg (PALETTES.INT 5, bg only) + tall question parchment */
-static int g_gyp_w, g_gyp_h, g_gscroll_w, g_gscroll_h;
+static const uint8_t *g_gyp_scene, *g_gyp_pal;                                   /* the gypsy's wagon (PALETTES.INT 5) */
+static const uint8_t *g_pal6, *g_lc_flask, *g_lc_hills;                          /* PALETTES.INT 6 for the flask and the hills (GYPSY.SHP 198, 199), a 16 for each */
+static int g_gyp_w, g_gyp_h;
 /* RAW GYPSY.SHP shape table (nuvie image_load_all): the engine composites the casting scene AND
  * runs nuvie's exact pour animation (create_character gypsy_vial_anim) from these shapes by number. */
 #define NGSH 200
 static const uint8_t *g_gsh[NGSH]; static int g_gsh_w[NGSH], g_gsh_h[NGSH], g_ngsh;
 static int g_vial_lvl[8];                 /* current level of each virtue vial (start 3=FULL; DRAINS into the jar) */
-static int g_jar_lvl;                     /* central jar level 0..7 (fills 1 per pour, nuvie drain-model) */
-/* transient sprites during a pour (shape index, absolute x,y; shape<0 = hidden). arm+hand lift the
- * winning vial and tip it over the jar; pour = the stream; vl = that vial's liquid following the hand. */
-static int g_arm_sh=-1, g_arm_x, g_arm_y, g_hand_sh=-1, g_hand_x, g_hand_y;
-static int g_pour_sh=-1, g_pour_x, g_pour_y, g_vl_sh=-1, g_vl_x, g_vl_y;
-static int g_pour_vial=-1;                /* vial whose glass is hidden (carried by the hand) mid-pour */
-/* JAR BUBBLES (nuvie image_bubble_effect): as virtues pour in, the jar liquid churns — every 4th
- * update, each non-transparent liquid pixel is re-randomised to one of the poured virtues' colours.
- * We speckle a WORKING COPY (g_jarbub) so the shared pack shape is never mutated. */
-static uint8_t g_flask_col[8]; static int g_nflask;       /* accumulated per-virtue liquid colours (palette-5 idx) */
-static int g_bubble_ctr;                                  /* fire the effect when this hits 0, then reset to 3 */
-static uint8_t g_jarbub[96*96]; static int g_jarbub_w, g_jarbub_h, g_jarbub_lvl=-1;  /* speckled jar-liquid copy */
-static rng_t g_bubrng;                                    /* dedicated RNG for the bubble speckle */
+static uint8_t g_flask_col[8]; static int g_nflask;       /* the colours poured into the jar so far (palette 5) */
+static rng_t g_bubrng;                                    /* its noise */
 static const uint8_t *g_woods, *g_woods_pal;  static int g_woods_w, g_woods_h;  /* forest-path lead-in panorama (PALETTES.INT 4) */
 /* storm-window intro scene (INTRO_2.SHP, PALETTES.INT 2): baked window scene + lightning frames */
 static const uint8_t *g_storm_pal;
@@ -740,7 +740,7 @@ enum { SWL_SKY, SWL_GROUND, SWL_TREES, SWL_CLOUD, SWL_CLOUD2, SWL_CLOUD3, SWL_RA
        SWL_FRAME, SWL_GLASS, SWL_GLASSF, SWL_DOORL, SWL_DOORR, SWL_N };
 static const uint8_t *g_swl[SWL_N]; static int g_swl_w[SWL_N], g_swl_h[SWL_N];
 /* stones obsidian-pickup (INTRO_3.SHP): the hand rises to grab the obsidian; bg5 = stone gone */
-static const uint8_t *g_stn_hand, *g_stn_obs, *g_stn_bg5; static int g_stn_hw,g_stn_hh, g_stn_ow,g_stn_oh, g_stn_b5w,g_stn_b5h;
+static const uint8_t *g_stn_hand, *g_stn_obs; static int g_stn_hw,g_stn_hh, g_stn_ow,g_stn_oh;
 static const uint8_t *g_stn_clutch; static int g_stn_cw, g_stn_ch;   /* the hand lifting the stone to the eye (INTRO_3 6) */
 static const uint8_t *g_av_frame[20]; static int g_av_w[20], g_av_h[20], g_av_ox[20], g_av_oy[20], g_av_n;   /* Avatar-into-gate walk frames (INTRO_3 7..26), each cropped to its bbox + (ox,oy) offset */
 /* §1B gargoyle-sacrifice scene (chargen_authentic.md §1B.1): raw INTRO.SHP shape table +
@@ -748,7 +748,7 @@ static const uint8_t *g_av_frame[20]; static int g_av_w[20], g_av_h[20], g_av_ox
 #define GG_NSH 13
 static const uint8_t *g_gg_pal, *g_gg_lc;
 static const uint8_t *g_gg[GG_NSH]; static int g_gg_w[GG_NSH], g_gg_h[GG_NSH], g_ngg;
-static const uint8_t *g_gg_scroll[2]; static int g_gg_scw[2], g_gg_sch[2];
+static const uint8_t *g_gg_star; static int g_gg_nstar;     /* 200 x [u16 x][u8 y][u8 colour]: the stars that twinkle */
 /* dense roof-tile index at (x,y), or -1 if not roofed. Binary-searches the sorted map. */
 static int roof_at(int x,int y){
     int32_t key=(int32_t)y*1024+x; int lo=0, hi=g_nroof-1;
@@ -916,6 +916,7 @@ static int            g_cc_xfer, g_cc_xexp, g_cc_xlevel, g_cc_xhp;   /* ...and a
 /* mouse cursor (decoded from U6MCGA.PTR) + save-under */
 #define CURMAX 64
 static uint8_t        g_curpix[CURMAX*CURMAX]; static int g_cw,g_ch,g_chx,g_chy;
+static const uint8_t *g_curset[10]; static int g_ncurset;   /* U6's ten pointers in the pack, each [w][h][hotx][hoty][pixels] (u6_screen.md §6) */
 static uint8_t        g_cursave[CURMAX*CURMAX]; static int g_csx=-1,g_csy;
 static int            g_mx,g_my;            /* logical cursor position (0..319,0..199) */
 
@@ -1033,28 +1034,6 @@ static void ptext(int x,int y,const char*s,uint8_t col){
         if(c!=' '){ const uint8_t*g=g_font+(int)c*8;
             for(int gy=0;gy<8;gy++){ uint8_t b=g[gy]; for(int gx=0;gx<8;gx++) if(b&(0x80>>gx)) ui_px(x+gx,y+gy,col); } }
         x+=pglyph_w(c); } }
-/* word-wrap (s,len — not NUL-term) to lines whose PROPORTIONAL width <= maxpx, centered, from y by
- * dy. draw=0 => just count and return the line count; draw=1 => render + return y past the last. */
-static int pwrap(const char*s,int len,int y,int maxpx,int dy,uint8_t col,int draw){
-    int i=0, lines=0;
-    while(i<len){
-        while(i<len && s[i]==' ') i++;
-        if(i>=len) break;
-        int cut=len, w=0, lastsp=-1, e=i;
-        for(; e<len; e++){
-            if(s[e]==' ') lastsp=e;
-            w += pglyph_w((unsigned char)s[e]);
-            if(w>maxpx){ cut=(lastsp>i)?lastsp:e; break; }
-        }
-        if(e>=len) cut=len;
-        if(draw){ char buf[96]; int bl=0; for(int k=i;k<cut && bl<95;k++) buf[bl++]=s[k]; buf[bl]=0;
-            ptext((LW-ptextw(buf))/2, y, buf, col); }
-        y+=dy; lines++;
-        i=(cut>i?cut:i+1);
-    }
-    return draw ? y : (lines?lines:1);
-}
-
 /* ---- regions ------------------------------------------------------------- */
 static void blit_paper(void)                       /* PAPER.BMP -> backbuffer */
 { for(int y=0;y<LH;y++) memcpy(ROW(y), g_paper+(int32_t)y*LW, LW); }
@@ -1088,13 +1067,6 @@ static void clear_bb(uint8_t col){ for(int y=0;y<LH;y++){ uint8_t*d=ROW(y); for(
 
 /* blit a W*H indexed image OPAQUELY (all pixels, incl. index 0) at (dx,dy) — for a
  * full-screen intro scene whose own palette defines the background colour. */
-static void blit_opaque(const uint8_t*pix,int iw,int ih,int dx,int dy)
-{ if(dx<=0 && dx+iw>=LW){                                   /* spans the screen's width (a scene): a row copy, not a test per pixel */
-    for(int y=0;y<ih;y++){ int py=dy+y; if((unsigned)py>=(unsigned)LH) continue; memcpy(ROW(py),pix+(int32_t)y*iw-dx,LW); }
-    return; }
-  for(int y=0;y<ih;y++){ int py=dy+y; if((unsigned)py>=(unsigned)LH) continue;
-    const uint8_t*s=pix+(int32_t)y*iw; uint8_t*d=ROW(py);
-    for(int x=0;x<iw;x++){ int px=dx+x; if((unsigned)px>=(unsigned)LW) continue; d[px]=s[x]; } } }
 /* opaque blit clipped to [cx0,cx1)x[cy0,cy1): row memcpy of the visible span (fast path for the
  * 100%-covered layers — sky, ground — when only part of the scene is being recomposed) */
 static void blit_opaque_clip(const uint8_t*pix,int iw,int ih,int dx,int dy,int cx0,int cy0,int cx1,int cy1)
@@ -1103,13 +1075,8 @@ static void blit_opaque_clip(const uint8_t*pix,int iw,int ih,int dx,int dy,int c
   int y0=dy>cy0?dy:cy0, y1=(dy+ih<cy1)?dy+ih:cy1;
   for(int y=y0;y<y1;y++) memcpy(ROW(y)+x0, pix+(int32_t)(y-dy)*iw+(x0-dx), (size_t)(x1-x0)); }
 
-/* Intro narration PAGES (nuvie intro.lua): each scene holds 1-2 pages; an input (space/click)
- * advances a page while the scene animates. These are OUR paraphrases matching the original's
- * page structure; the authentic text is extracted from U.EXE at build time (Phase 4). */
-/* Intro narration = 15 pages, EXTRACTED from the user's own U.EXE into the pack at build time
- * (clean-room; the copyrighted text is never committed) and re-wrapped to 320px here. If U.EXE was
- * absent the pack ships 0 pages and we fall back to OUR paraphrase below (our own words, safe to
- * ship). Page order: living(0..2) storm(3..6) forest(7) stones(8..9) moongate(10..14). */
+/* The story's 15 pages come from the user's own U.EXE by way of the pack (never committed). If U.EXE was absent the pack
+ * has none and our own paraphrase below stands in. Order: living room 0..2, storm 3..7, stones 8..9, gate 10..14. */
 #define INTRO_NPAGES 15
 static const char *g_intro_text[INTRO_NPAGES];    /* -> pack bytes (NOT NUL-term) or g_intro_fb */
 static int         g_intro_tlen[INTRO_NPAGES];
@@ -1131,13 +1098,6 @@ static const char *g_intro_fb[INTRO_NPAGES]={     /* fallback paraphrase (our wo
     "The red gate shudders and starts to sink back into the earth.",
     "There is no time to think. You step through.",
 };
-static int g_intro_page;                          /* current page WITHIN the scene (0-based) */
-#define INTRO_NCAP 3
-/* g_intro[] caption scenes -> base index into the 15-page list + page count. Storm(3..6) and
- * forest(7) are drawn by their own functions (storm_scene/forest_reveal), not g_intro[] scenes. */
-static const int g_intro_base[INTRO_NCAP]  ={ 0, 8, 10 };   /* living, stones, moongate */
-static const int g_intro_npages[INTRO_NCAP]={ 3, 2,  5 };
-static void intro_caption_page(int gp);           /* fwd: parchment + page gp (def after draw_wrapped) */
 
 /* Frame wait that also KEEPS THE MUSIC STREAMING. The DMA-sound ring (platdma: 32 KB ST-RAM,
  * ~2.6 s at 12517 Hz, hardware-looped) is refilled by plat_dma_music_pump() — GEMDOS file I/O, so
@@ -1153,2035 +1113,12 @@ static void music_cycle_pref(void);        /* fwd: F1 music-source cycle (music 
 static void music_stones(void); static void music_resume_area(int level); static void music_update_area(int level);   /* fwd: R)est and the midnight gate (st_music.md §5) */
 static const char *music_pref_label(void); /* fwd: its label */
 
-/* set the scene palette scaled by num/8 (0=black .. 8=full) — for fade in/out. */
-static void intro_fade(const uint8_t*pal,int num)
-{ uint8_t p[768]; for(int i=0;i<768;i++){ int v=(int)pal[i]*num/8; p[i]=(uint8_t)(v>63?63:v); }
-  rdr_set_palette(p,256); }
-/* one fade step + frame wait. On backends whose palette is a present-time LUT (Falcon truecolor:
- * rdr_palette_deferred) the new palette only shows once the frame is re-presented — without this
- * the real Falcon showed hard cuts instead of fades. */
-static void fe_fade(const uint8_t*pal,int num)
-{ intro_fade(pal,num); if(rdr_palette_deferred()) rdr_present_doubled(LH); vsync_pump(); }
-
-/* crimson moongate glow: rotate palette entries 144..159 by `shift` (nuvie stones_rotate_palette
- * cycles the crimson ramp so the gate pulses). Sets the whole palette from `basepal` + the rotate. */
-/* The 16-colour shifter can't rotate the 256 entries, so its LUT's ramp entries turn instead: the converter gave
- * the ramp slots of its own (build_scene_lc_r), and entry 144+i takes the slot of 144+((i+shift)&15), as the
- * palette does. g_crim_lut = the gate scene's base LUT while it is up on the ST (NULL elsewhere). */
-static const uint8_t *g_crim_lut;
-static void intro_crimson_cycle(const uint8_t*basepal,int shift)
-{ uint8_t p[768]; memcpy(p,basepal,768);
-  for(int i=0;i<16;i++){ int src=144+((i+shift)&15);
-    p[(144+i)*3]=basepal[src*3]; p[(144+i)*3+1]=basepal[src*3+1]; p[(144+i)*3+2]=basepal[src*3+2]; }
-  rdr_set_palette(p,256);
-  if(g_crim_lut){ uint8_t l[256]; memcpy(l,g_crim_lut,256);
-    for(int i=0;i<16;i++) l[144+i]=g_crim_lut[144+((i+shift)&15)];
-    rdr_set_lowcolor(NULL,l); } }
-
-/* Which layers draw_intro_frame emits, so the static hold can split the frame into a
- * compose-once background and a per-frame animation overlay (dirty-rect). IF_BG omits the
- * TV mouth + LED clock (the only animated bits); IF_ANIM draws ONLY those over a restored
- * background; IF_FULL (default, e.g. the pan) draws everything. */
-enum { IF_FULL=0, IF_BG=1, IF_ANIM=2 };
-static int g_hold_part = IF_FULL;
-
-/* TV channel cycler (nuvie tv-program loop): the living-room TV flips between the news anchor
- * (channel 0 = base + talking mouth), the shipped alt-channels, and generated static ("changing
- * channels"). Time-based off the 200Hz clock, so it's loop-rate independent. */
-/* ---- TV PROGRAM INTERPRETER (nuvie display_tv; spec + tables: intro_sequence.md §1) ----
- * One step per 50 ms: run the current program's bytecode until an end-of-step op, collecting up
- * to 5 sprites (image, x, y) or "static". Programs play 3,4,5,6,7,1,2,... (interpreter starts on
- * program 3). Ops: <0x80 draw image; 80 n loop start; 81 loop end (repeat while count>0), ends
- * step; 82 static + finger, ends step; 83 endless road (two scrolling stripes 0x22 + 0x21); 84 n
- * a1..an random pick; 86 news image; 87 pick news image; 88 pledge (every 4th step, 37/38 alternate
- * every 16); 89 random 50..52; 8A end step; 8B rotate palette 224..228. */
-/* The programs and offset tables are the original's data: read from the user's U.EXE at build time
- * (intro_sequence.md §1b, the "tv" block) and copied in by itbl_bind. Missing => every program
- * has length 0 and the TV shows only static. */
-static uint8_t  TVP[7][80];
-static int      TVP_LEN[7];
-static uint8_t  TV_XOFF[55], TV_YOFF[55];
-static uint8_t  TV_NEWS[9];
-static struct { int prog,pos,loop_pos,loop_cnt,news,pledge_ctr,pledge_img,road;
-                int nspr; struct { int img,x,y; } spr[5]; int stat; int palrot; } g_tvs;
-static rng_t g_tv_rng;
-static void tv_reset(void){ rng_seed(&g_tv_rng, 0x5107u ^ plat_ticks_200hz());
-    g_tvs.prog=2; g_tvs.pos=0; g_tvs.loop_pos=0; g_tvs.loop_cnt=0; g_tvs.news=0; g_tvs.pledge_ctr=0; g_tvs.pledge_img=37; g_tvs.road=0xe;
-    g_tvs.nspr=0; g_tvs.stat=0; g_tvs.palrot=0; }
-static int tv_rand(int lo,int hi){ return lo+(int)rng_range(&g_tv_rng,(uint32_t)(hi-lo+1)); }
-static void tv_spr(int img){ if(g_tvs.nspr<5){ g_tvs.spr[g_tvs.nspr].img=img; g_tvs.spr[g_tvs.nspr].x=img<55?TV_XOFF[img]:0; g_tvs.spr[g_tvs.nspr].y=img<55?TV_YOFF[img]:0; g_tvs.nspr++; } }
-static void tv_step(void)
-{
-    g_tvs.nspr=0; g_tvs.stat=0;
-    for(int guard=0; guard<64; guard++){
-        const uint8_t *P=TVP[g_tvs.prog]; int L=TVP_LEN[g_tvs.prog];
-        int item = (g_tvs.pos<L) ? P[g_tvs.pos] : 0x8A;
-        int done=0;
-        if(item<0x80) tv_spr(item);
-        else if(item==0x82){ g_tvs.stat=1; done=1; }
-        else if(item==0x80){ g_tvs.pos++; g_tvs.loop_cnt=(g_tvs.pos<L)?P[g_tvs.pos]:0; g_tvs.loop_pos=g_tvs.pos; }
-        else if(item==0x81){ if(g_tvs.loop_cnt>0){ g_tvs.pos=g_tvs.loop_pos; g_tvs.loop_cnt--; } done=1; }
-        else if(item==0x83){ if(--g_tvs.road==0) g_tvs.road=0xe;
-            TV_YOFF[0x22]=(uint8_t)(0x15-g_tvs.road); tv_spr(0x22);
-            TV_YOFF[0x22]=(uint8_t)(0x24-g_tvs.road); tv_spr(0x22); tv_spr(0x21); }
-        else if(item==0x84){ int n=(g_tvs.pos+1<L)?P[g_tvs.pos+1]:1; int k=tv_rand(1,n);
-            int pick=(g_tvs.pos+1+k<L)?P[g_tvs.pos+1+k]:0; tv_spr(pick); g_tvs.pos+=1+n; }
-        else if(item==0x86) tv_spr(g_tvs.news);
-        else if(item==0x87) g_tvs.news=TV_NEWS[tv_rand(0,8)];
-        else if(item==0x88){ g_tvs.pledge_ctr++; if(g_tvs.pledge_ctr%4==0) tv_spr(g_tvs.pledge_img);
-            if(g_tvs.pledge_ctr==16){ g_tvs.pledge_img=(g_tvs.pledge_img==37)?38:37; g_tvs.pledge_ctr=0; } }
-        else if(item==0x89) tv_spr(tv_rand(50,52));
-        else if(item==0x8A) done=1;
-        else if(item==0x8B) g_tvs.palrot++;
-        g_tvs.pos++;
-        if(g_tvs.pos>=L){ g_tvs.prog++; g_tvs.pos=0; if(g_tvs.prog>=7) g_tvs.prog=0; }
-        if(done) break;
-    }
-}
-static void tv_draw(int scroll);   /* fwd */
-static void draw_tv_static(int x,int y,int w,int h)
-{
-    for(int yy=0;yy<h;yy++){ int py=y+yy; if((unsigned)py>=(unsigned)LH) continue; uint8_t*d=ROW(py);
-        for(int xx=0;xx<w;xx++){ int px=x+xx; if((unsigned)px>=(unsigned)LW) continue;
-            uint32_t r=rng_range(&g_tv_rng,4); d[px]=(uint8_t)(r==0?15:(r==1?25:0)); } }
-}
-/* draw the current TV step (sprites clipped to the 57x37 screen, or static) + the finger on the
- * remote during static, at the panorama scroll offset (screen x = base - scroll; the finger rides
- * the 2x foreground) */
-static void tv_draw(int scroll)
-{
-    int tx=g_tv_bx-scroll, ty=g_tv_by;
-    if(g_tvs.stat) draw_tv_static(tx,ty,TV_W,TV_H);
-    else for(int i=0;i<g_tvs.nspr;i++){ int im=g_tvs.spr[i].img; if(im<0||im>=g_tv_nimg||!g_tvi[im]) continue;
-        blit_indexed_clip(g_tvi[im],g_tvi_w[im],g_tvi_h[im],tx+g_tvs.spr[i].x,ty+g_tvs.spr[i].y,tx,ty,tx+TV_W,ty+TV_H); }
-    if(g_tvs.stat && g_finger) blit_indexed(g_finger,g_fing_w,g_fing_h,g_fing_x-2*scroll,g_fing_y);
-}
-
-/* draw one intro frame at horizontal pan offset `scroll`: type 1 pans the wide panorama
- * at 1x and the transparent foreground at 2x (parallax); type 0 is a centred still. Adds
- * the narration caption (dark strip idx 254 + white idx 255 text) when show_cap. */
-static void draw_intro_frame(int s,int scroll,int show_cap)
-{
-    int bg = (g_hold_part != IF_ANIM), anim = (g_hold_part != IF_BG);   /* layer gates */
-    if(g_intro[s].type==1){                                                        /* PAN scene (living room) */
-        if(bg) blit_opaque(g_intro[s].pix,g_intro[s].w,g_intro[s].h,-scroll,0);     /* room 1x */
-        if(anim && g_tv_nimg>0) tv_draw(scroll);                                  /* TV screen: program sprites / static */
-        if(anim && g_ndigit>=11){                                                  /* live LED clock (ticks) */
-            int total=4*60+2+(int)(plat_ticks_200hz()/200);                        /* 4:02 (original), +1 min/sec */
-            int h12=(total/60)%12; if(h12==0) h12=12; int mm=total%60;
-            int dg[4]={ h12>=10?1:10, h12%10, mm/10, mm%10 };                       /* 10 = blank */
-            static const int DX[4]={0,4,0xa,0xe};
-            for(int c=0;c<4;c++){ int v=dg[c]; if(v>=0&&v<g_ndigit&&g_digit[v])
-                blit_indexed(g_digit[v],g_dig_w[v],g_dig_h[v],g_clk_x+DX[c]-scroll,g_clk_y); } }
-        if(bg && g_intro[s].fg) blit_indexed(g_intro[s].fg,LW,g_intro[s].h,-2*scroll,0);  /* avatar 2x */
-    } else if(g_intro[s].pix){
-        blit_opaque(g_intro[s].pix,g_intro[s].w,g_intro[s].h,(LW-g_intro[s].w)/2,(LH-g_intro[s].h)/2);
-        if(g_intro[s].type==2 && g_gate){                                  /* moongate rises from the stones */
-            blit_indexed_clip(g_gate,g_gate_w,g_gh,g_gx+g_gate_jx,g_gate_y,0,0,LW,GATE_CLIP_Y);   /* only ABOVE the ground line */
-            if(g_cover) blit_indexed(g_cover,g_cvw,g_cvh,g_cvx,g_cvy); }    /* ground cover drawn OVER it */
-    } else clear_bb(254);
-    if(show_cap && bg && s<INTRO_NCAP){
-        int pg = g_intro_page; if(pg<0) pg=0;
-        intro_caption_page(g_intro_base[s]+pg); }                      /* parchment + U.EXE narration */
-}
-
-/* one step of the moongate's rise: only the gate's rectangle (and the ground cover's) is redrawn and presented,
- * from the scene picture up; the parchment below is left alone. A whole-scene redraw and present a step took
- * 0.4 s on an 8 MHz ST (2026-11-14). XBIOS Vsync (#37) paces it, as the full present did. */
-static int g_gate_prev_y=-1;                     /* the gate's top at the last step (-1 = none): a sinking gate's old rows are redrawn too */
-static void intro_gate_step(int s)
-{
-    int ox=(LW-g_intro[s].w)/2, oy=(LH-g_intro[s].h)/2, cap=g_scroll_h>0?LH-g_scroll_h:LH-34;
-    int x0=g_gx, x1=g_gx+g_gate_w+2, y0=g_gate_y, y1=GATE_CLIP_Y;   /* +2: the shake moves it right by up to 1 */
-    if(g_gate_prev_y>=0 && g_gate_prev_y<y0) y0=g_gate_prev_y;
-    g_gate_prev_y=g_gate_y;
-    if(g_cover){ if(g_cvx<x0) x0=g_cvx; if(g_cvx+g_cvw>x1) x1=g_cvx+g_cvw; if(g_cvy<y0) y0=g_cvy; if(g_cvy+g_cvh>y1) y1=g_cvy+g_cvh; }
-    if(x0<0) x0=0; if(y0<0) y0=0; if(x1>LW) x1=LW; if(y1>cap) y1=cap;
-    if(x1<=x0||y1<=y0) return;
-    blit_opaque_clip(g_intro[s].pix,g_intro[s].w,g_intro[s].h,ox,oy,x0,y0,x1,y1);
-    blit_indexed_clip(g_gate,g_gate_w,g_gh,g_gx+g_gate_jx,g_gate_y,x0,y0,x1,y1<GATE_CLIP_Y?y1:GATE_CLIP_Y);
-    if(g_cover) blit_indexed_clip(g_cover,g_cvw,g_cvh,g_cvx,g_cvy,x0,y0,x1,y1);
-    rdr_present_rect_doubled(x0,y0,x1-x0,y1-y0,LH);
-    vsync_pump();
-}
-
-/* The gate rises or sinks between two heights at nuvie's pace, one pixel per 25 ms update (stones_sequence:
- * 0x64 -> 5 and back, a canvas_update each), whatever the machine: each step draws where the gate should be
- * by now, so a slow ST shows fewer, longer steps and a fast one never runs ahead. The original ST took 5.8 s
- * for the rise; nuvie's pace gives 2.4 s (performance.md 2026-11-14). shake: the sink's jitter (x +0..1,
- * y +0..2) with the crimson ramp turning every 5th update, as nuvie's stones_rotate_palette does. */
-#define GATE_TICKS 5                             /* 25 ms in 200 Hz ticks */
-static void intro_gate_move(int s,int from,int to,int shake,const uint8_t*cycpal,rng_t*r)
-{
-    uint32_t t0=plat_ticks_200hz(); int dir=to>from?1:-1, last=-999;
-    g_gate_prev_y=-1;
-    for(;;){
-        int k=(int)((plat_ticks_200hz()-t0)/GATE_TICKS), y=from+dir*k;
-        if(dir>0 ? y>to : y<to) y=to;
-        if(y==last){ vsync_pump(); continue; }
-        last=y;
-        if(shake && r){ g_gate_jx=(int)rng_range(r,2); g_gate_y=y+(int)rng_range(r,3); } else { g_gate_jx=0; g_gate_y=y; }
-        if(cycpal) intro_crimson_cycle(cycpal,k/5);
-        intro_gate_step(s);
-        if(y==to) break;
-    }
-    g_gate_jx=0; g_gate_prev_y=-1;
-}
-
-/* save/restore a rectangle of the chunky backbuffer (for the dirty-rect hold: snapshot the
- * clean animation box once, restore it before drawing each new mouth/clock frame). */
-static void save_rect(uint8_t*buf,int rx,int ry,int rw,int rh){
-    for(int y=0;y<rh;y++) memcpy(buf+(int32_t)y*rw, ROW(ry+y)+rx, (size_t)rw); }
-static void restore_rect(const uint8_t*buf,int rx,int ry,int rw,int rh){
-    for(int y=0;y<rh;y++) memcpy(ROW(ry+y)+rx, buf+(int32_t)y*rw, (size_t)rw); }
-
-/* blit into an arbitrary-stride chunky buffer (opaque or FE_TRANSP-keyed). */
-static void blit_buf(uint8_t*buf,int bw,int bh,const uint8_t*pix,int iw,int ih,int dx,int dy,int opaque)
-{ for(int y=0;y<ih;y++){ int py=dy+y; if((unsigned)py>=(unsigned)bh) continue;
-    const uint8_t*s=pix+(int32_t)y*iw; uint8_t*d=buf+(int32_t)py*bw;
-    for(int x=0;x<iw;x++){ int px=dx+x; if((unsigned)px>=(unsigned)bw) continue;
-        uint8_t v=s[x]; if(opaque||v!=FE_TRANSP) d[px]=v; } } }
-
-/* Bake the whole WIDE living-room frame (panorama + TV anchor + clock + avatar, NO caption)
- * into a w x h chunky buffer for the hardware scroll. Everything at its base (1x) position;
- * the hardware pans it as a unit. (The parchment scroll shows only during the hold.) */
-static void compose_wide(int s, uint8_t*wf)
-{
-    int w=g_intro[s].w, h=g_intro[s].h;
-    memcpy(wf, g_intro[s].pix, (size_t)w*h);                          /* panorama (opaque) */
-    if(g_tv_nimg>0){                                                       /* the TV's current step (frozen for the pan) */
-        if(g_tvs.stat){ for(int y=0;y<TV_H;y++) for(int x=0;x<TV_W;x++){ uint32_t r=rng_range(&g_tv_rng,4);
-                            if(g_tv_by+y<h && g_tv_bx+x<w) wf[(g_tv_by+y)*w+g_tv_bx+x]=(uint8_t)(r==0?15:(r==1?25:0)); } }
-        else for(int i=0;i<g_tvs.nspr;i++){ int im=g_tvs.spr[i].img; if(im<0||im>=g_tv_nimg||!g_tvi[im]) continue;
-            /* clip to the screen rect by hand (blit_buf has no clip) */
-            for(int y=0;y<g_tvi_h[im];y++){ int py=g_tv_by+g_tvs.spr[i].y+y; if(py<g_tv_by||py>=g_tv_by+TV_H||py>=h) continue;
-                for(int x=0;x<g_tvi_w[im];x++){ int px=g_tv_bx+g_tvs.spr[i].x+x; if(px<g_tv_bx||px>=g_tv_bx+TV_W||px>=w) continue;
-                    uint8_t v=g_tvi[im][y*g_tvi_w[im]+x]; if(v!=FE_TRANSP) wf[py*w+px]=v; } } } }
-    if(g_ndigit>=11){ int total=4*60+2+(int)(plat_ticks_200hz()/200);
-        int h12=(total/60)%12; if(h12==0)h12=12; int mm=total%60;
-        int dg[4]={h12>=10?1:10,h12%10,mm/10,mm%10}; static const int DX[4]={0,4,0xa,0xe};
-        for(int c=0;c<4;c++){ int vv=dg[c]; if(vv>=0&&vv<g_ndigit&&g_digit[vv])
-            blit_buf(wf,w,h,g_digit[vv],g_dig_w[vv],g_dig_h[vv],g_clk_x+DX[c],g_clk_y,0); } }
-    if(g_intro[s].fg) blit_buf(wf,w,h,g_intro[s].fg,LW,h,0,0,0);       /* avatar (transparent) */
-}
-
-/* Intro render-cost instrumentation (BENCH only): per-phase [HOLD|PAN] x per-bucket
- * [compose|c2p+double|output] 200Hz ticks + frame counts. g_iphase gates attribution
- * (-1 = untracked: fades, initial draws, moongate rise). The compose bucket wraps
- * draw_intro_frame; the c2p/output split comes from the backend (rdr_bench_present) so the
- * hot c2p loop isn't perturbed by per-row timing. See docs/design/performance.md. */
-#ifdef BENCH
-enum { IPH_HOLD=0, IPH_PAN=1, IPB_COMPOSE=0, IPB_C2P=1, IPB_OUT=2 };
-static uint32_t g_iph[2][3]; static uint32_t g_iph_n[2]; static int g_iphase = -1;
-extern void rdr_bench_present(uint32_t*, uint32_t*);
-#define BENCH_PHASE(p) (g_iphase=(p))
-static void intro_compose(int s,int scroll,int cap){
-    if(g_iphase<0){ draw_intro_frame(s,scroll,cap); return; }
-    uint32_t t=plat_ticks_200hz(); draw_intro_frame(s,scroll,cap);
-    g_iph[g_iphase][IPB_COMPOSE]+=plat_ticks_200hz()-t;
-}
-static void intro_present(void){
-    if(g_iphase<0){ rdr_present_doubled(LH); return; }
-    uint32_t c0,o0,c1,o1; rdr_bench_present(&c0,&o0);
-    rdr_present_doubled(LH);
-    rdr_bench_present(&c1,&o1);
-    g_iph[g_iphase][IPB_C2P]+=c1-c0; g_iph[g_iphase][IPB_OUT]+=o1-o0; g_iph_n[g_iphase]++;
-}
-static void intro_present_rect(int x,int y,int w,int h){   /* dirty-rect present (hold) */
-    if(g_iphase<0){ rdr_present_rect_doubled(x,y,w,h,LH); return; }
-    uint32_t c0,o0,c1,o1; rdr_bench_present(&c0,&o0);
-    rdr_present_rect_doubled(x,y,w,h,LH);
-    rdr_bench_present(&c1,&o1);
-    g_iph[g_iphase][IPB_C2P]+=c1-c0; g_iph[g_iphase][IPB_OUT]+=o1-o0; g_iph_n[g_iphase]++;
-}
-static void intro_scroll16(const uint8_t*wf,int cw,int px){   /* incremental scroll step (pan) */
-    if(g_iphase<0){ rdr_scroll_left16(wf,cw,LH,px); return; }
-    uint32_t t=plat_ticks_200hz(); rdr_scroll_left16(wf,cw,LH,px);
-    g_iph[g_iphase][IPB_C2P]+=plat_ticks_200hz()-t; g_iph_n[g_iphase]++;   /* shift+edge c2p */
-}
-#else
-#define BENCH_PHASE(p)              ((void)0)
-#define intro_compose(s,scroll,cap) draw_intro_frame((s),(scroll),(cap))
-#define intro_present()             rdr_present_doubled(LH)
-#define intro_present_rect(x,y,w,h) rdr_present_rect_doubled((x),(y),(w),(h),LH)
-#define intro_scroll16(wf,cw,px)    rdr_scroll_left16((wf),(cw),LH,(px))
-#endif
-
-/* INTRO CUTSCENE (front-end Phase 2): each scene carries its OWN palette (the intro uses
- * PALETTES.INT, not the game palette). The living room is a horizontal PAN (nuvie
- * scroll_lounge: room 1x, avatar/remote foreground 2x); the others are stills. Scenes
- * fade in, hold ~6s (or until a key) with the real narration, then transition out (pan or
- * fade). Esc ends it. The game palette is restored on exit. */
-/* poll for an intro "advance" (nuvie: click OR key advances a page): returns 2 on Esc (skip the
- * whole intro), 1 on any key / mouse-button press (edge), 0 otherwise. */
-static int g_intro_mb;
-static int g_intro_esc;                /* Esc was pressed in this introduction: it ends there, wherever it stood (U.EXE; seen in DOSBox 2026-12-27) */
-static int intro_key(void){ int k=plat_input_raw(); if((k&0xFF)==0x1b) g_intro_esc=1; return k; }
-static int intro_advance(void)
-{
-    int key=intro_key();
-    if(key && ((key>>8)&0xFF)==0x43){ music_cycle_pref(); return 0; }   /* F9: music source, not a page turn */
-    if(key){ if((key&0xFF)==0x1b) return 2; return 1; }
-    int mx,my,mb; plat_mouse(&mx,&my,&mb);
-    int adv = (mb && !g_intro_mb); g_intro_mb=mb;
-    return adv ? 1 : 0;
-}
-#define PAGE_MAXTICKS (10*200)   /* auto-advance a page after ~10s of no input (attract/headless) */
+static const uint8_t g_black16[48];   /* 16-colour screens: all black, shown while a new scene is drawn so the last one never shows in its colours */
 static void fe_music(const char *base);   /* fwd: front-end music cue (defined with the M10 music manager) */
-
-/* STORM WINDOW scene (nuvie window_sequence + display_window, INTRO_2.SHP / PALETTES.INT 2): a
- * curtained window onto a stormy pine forest, ANIMATED IN LAYERS every 50 ms step (nuvie runs
- * display_window once per two 25 ms canvas updates):
- *   sky -> two copies of the big cloud bank (img 0) scrolling right 1 px/step, wrapping at 320,
- *   + 5 small clouds (imgs 2/3) drifting +2 px/step (re-spawned off the left edge when they leave)
- *   -> a LIGHTNING bolt (imgs 11-18, random position, jittering 0..3 px, lasting 1..4 steps, one in
- *   7 chance to start) drawn BEHIND the ground and trees (so it flashes among the treetops)
- *   -> ground (@76) -> trees -> the big STRIKE (imgs 19-23 @158,114, from the 3rd page, its image
- *   re-rolled every other step) -> up to 100 RAIN drops (imgs 4-7, +2 x +8 y per step, spawned at
- *   an accelerating rate, recycled from the top when they leave) -> the window frame (28) -> the
- *   glass (26, or 27 = white flash for 1..5 steps, 1-in-6 per step or while the strike is up) ->
- *   the door leaves (24/25) once the pan brings them in -> the caption. Palette entries
- *   0x58/0x5a/0x5c (the ground highlights) turn bright blue on a flash (1 in 4 while a bolt is up,
- *   always while the strike is up) — "the lightning lights up the ground". Real-Falcon report
- *   2026-08-16: our first cut had no clouds/rain, a whole-scene brighten, and the bolt in front of
- *   the trees. 4 input-advanced pages, then the DOORWAY reveal. Narration = U.EXE pages 3..7. */
-/* Scene LAYOUT state, so one composer serves the window pages, the pan and the doorway:
- *   g_sw_ovx   x of the window frame+glass: 0 = in place, -320 = panned off left
- *   g_sw_door  door-leaf spread (0 = leaves at the frame edges, >0 = sliding apart), <0 = no leaves
- *   g_sw_cap   caption page (U.EXE 3..7) or -1 for none
- *   g_sw_strk  1 = the big strike is visible (page 3 on, until halfway through the pan) */
-static int g_sw_ovx, g_sw_door=-1, g_sw_cap=-1, g_sw_strk;
-#define DOOR_L_X 320      /* nuvie: door_left  starts at x=320 (trails the frame's right edge)   */
-#define DOOR_R_X 573      /* nuvie: door_right starts at x=573 -> lands at 253 after the 320 pan */
-/* animation state (nuvie g_window_tbl) */
-static struct {
-    int cloud_x;                      /* big cloud bank scroll (0..319) */
-    int cl_x[5], cl_y[5], cl_img[5];  /* small clouds (img = SWL_CLOUD2/3) */
-    int lcnt, limg, lx, ly;           /* lightning: steps left, bolt index, base position */
-    int strike_img;                   /* which of the 5 strike images */
-    int flash;                        /* window-glass white flash steps left */
-    int drops, rain_delay;            /* rain spawn ramp */
-    struct { int16_t x, y; int8_t img, vis; } rain[101];
-    int pal_bright;                   /* ground highlights currently lit */
-    int glass_flash;                  /* glass 27 (1) or 26 (0) this step */
-} g_sw;
-static rng_t g_sw_rng;
-static int sw_rand(int lo,int hi){ return lo + (int)rng_range(&g_sw_rng,(uint32_t)(hi-lo+1)); }   /* nuvie math.random(lo,hi) */
-/* compose clip (the whole screen, or just the window panes while only they change) */
-static int g_sw_cx0, g_sw_cy0, g_sw_cx1=LW, g_sw_cy1=LH;
-static void sw_blit(int L,int x,int y){ if(g_swl[L]) blit_indexed_clip(g_swl[L],g_swl_w[L],g_swl_h[L],x,y,g_sw_cx0,g_sw_cy0,g_sw_cx1,g_sw_cy1); }
-static void sw_blit_opq(int L,int x,int y){ if(g_swl[L]) blit_opaque_clip(g_swl[L],g_swl_w[L],g_swl_h[L],x,y,g_sw_cx0,g_sw_cy0,g_sw_cx1,g_sw_cy1); }
-#define PANE_X0 57            /* the glass (INTRO_2 26/27) at (57,0), 201x177: everything that animates on the */
-#define PANE_Y0 0             /* window pages shows through it; the frame around it is static            */
-#define PANE_X1 (57+201)
-#define PANE_Y1 177
-static void sw_reset(void)
-{
-    rng_seed(&g_sw_rng, 0x570fu ^ plat_ticks_200hz());
-    g_sw.cloud_x=-400;                                        /* nuvie: the bank starts off-screen left */
-    for(int i=0;i<5;i++){ g_sw.cl_img[i]=sw_rand(2,3)==2?SWL_CLOUD2:SWL_CLOUD3; g_sw.cl_x[i]=sw_rand(0,320)-260; g_sw.cl_y[i]=sw_rand(0,30); }
-    g_sw.lcnt=0; g_sw.limg=0; g_sw.strike_img=sw_rand(0,4); g_sw.flash=0; g_sw.drops=0; g_sw.rain_delay=20;
-    for(int i=0;i<101;i++){ g_sw.rain[i].vis=0; g_sw.rain[i].img=(int8_t)sw_rand(0,3); g_sw.rain[i].x=(int16_t)sw_rand(0,320); g_sw.rain[i].y=(int16_t)sw_rand(0,200); }
-    g_sw.pal_bright=-1; g_sw.glass_flash=0;
-}
-/* apply the ground-highlight palette (0x58/0x5a/0x5c bright blue vs the storm greens) */
-static void sw_palette(int bright)
-{
-    if(bright==g_sw.pal_bright) return;
-    uint8_t p[768]; memcpy(p,g_storm_pal,768);
-    if(bright){ static const uint8_t B[3]={16,37,63}; for(int k=0;k<3;k++) memcpy(p+(0x58+2*k)*3,B,3); }
-    else { static const uint8_t G[9]={8,41,32, 5,35,29, 3,29,26}; for(int k=0;k<3;k++) memcpy(p+(0x58+2*k)*3,G+3*k,3); }
-    rdr_set_palette(p,256); g_sw.pal_bright=bright;
-}
-/* one 50 ms animation step (nuvie display_window) */
-static void sw_step(void)
-{
-    for(int i=0;i<5;i++){ if(g_sw.cl_x[i]>320){ g_sw.cl_x[i]=sw_rand(0,320)-320; g_sw.cl_y[i]=sw_rand(0,30); } g_sw.cl_x[i]+=2; }
-    if(++g_sw.cloud_x==320) g_sw.cloud_x=0;
-    if(sw_rand(0,6)==0 && g_sw.lcnt==0){ g_sw.lcnt=sw_rand(1,4); g_sw.limg=sw_rand(0,g_storm_nbolt-1); g_sw.lx=sw_rand(-5,320); g_sw.ly=sw_rand(-5,200); }
-    int bright = (g_sw.lcnt>0 && sw_rand(0,3)==0) || g_sw_strk;
-    if(sw_rand(0,1)==0) g_sw.strike_img=sw_rand(0,g_storm_nstr>0?g_storm_nstr-1:0);
-    if(g_sw.flash>0){ g_sw.flash--; }
-    else if(sw_rand(0,5)==0 || g_sw_strk){ g_sw.glass_flash=1; g_sw.flash=sw_rand(1,5); }
-    else g_sw.glass_flash=0;
-    if(g_sw.drops<100 && sw_rand(0,g_sw.rain_delay)==0){
-        g_sw.rain_delay-=2; if(g_sw.rain_delay<1) g_sw.rain_delay=1;
-        int i=g_sw.drops; g_sw.rain[i].vis=1; g_sw.rain[i].img=(int8_t)sw_rand(0,3); g_sw.rain[i].y=-4; g_sw.rain[i].x=(int16_t)sw_rand(0,320); g_sw.drops=i+1; }
-    for(int i=0;i<=g_sw.drops && i<101;i++){
-        if(g_sw.rain[i].vis){ g_sw.rain[i].x+=2; g_sw.rain[i].y+=8; if(g_sw.rain[i].x>320||g_sw.rain[i].y>200) g_sw.rain[i].vis=0; }
-        else { g_sw.rain[i].vis=1; g_sw.rain[i].img=(int8_t)sw_rand(0,3); g_sw.rain[i].y=-4; g_sw.rain[i].x=(int16_t)sw_rand(0,320); } }
-    if(g_sw.lcnt>0) g_sw.lcnt--;
-    sw_palette(bright);
-}
-/* Compose the current layout + animation state into the backbuffer (nuvie's sprite order). */
-static void storm_compose(void)
-{
-    sw_blit_opq(SWL_SKY,0,0);
-    sw_blit(SWL_CLOUD,g_sw.cloud_x,-5); sw_blit(SWL_CLOUD,g_sw.cloud_x-320,-5);
-    for(int i=0;i<5;i++) sw_blit(g_sw.cl_img[i],g_sw.cl_x[i],g_sw.cl_y[i]);
-    if(g_sw.lcnt>0 && g_storm_nbolt>0){ int b=g_sw.limg; if(b<0||b>=g_storm_nbolt) b=0;   /* hotspot-relative (nuvie) */
-        blit_indexed_clip(g_storm_bolt[b],g_storm_boltw[b],g_storm_bolth[b],g_sw.lx+sw_rand(0,3)-g_storm_bolthx[b],g_sw.ly+sw_rand(0,3)-g_storm_bolthy[b],g_sw_cx0,g_sw_cy0,g_sw_cx1,g_sw_cy1); }
-    sw_blit_opq(SWL_GROUND,0,76);
-    sw_blit(SWL_TREES,0,0);
-    if(g_sw_strk && g_storm_nstr>0){ int k=g_sw.strike_img; if(k<0||k>=g_storm_nstr) k=0;   /* (158,114) = ground point */
-        blit_indexed_clip(g_storm_str[k],g_storm_strw[k],g_storm_strh[k],g_storm_sx-g_storm_strhx[k],g_storm_sy-g_storm_strhy[k],g_sw_cx0,g_sw_cy0,g_sw_cx1,g_sw_cy1); }
-    for(int i=0;i<=g_sw.drops && i<101;i++) if(g_sw.rain[i].vis) sw_blit(SWL_RAIN0+g_sw.rain[i].img,g_sw.rain[i].x,g_sw.rain[i].y);
-    if(g_sw_ovx > -LW){
-        sw_blit(SWL_FRAME,g_sw_ovx,0);
-        sw_blit(g_sw.glass_flash?SWL_GLASSF:SWL_GLASS,g_sw_ovx+57,0); }
-    if(g_sw_door>=0 && g_swl[SWL_DOORL]){                    /* the doorway's two leaves */
-        sw_blit(SWL_DOORL,g_sw_ovx+DOOR_L_X-g_sw_door,0);
-        sw_blit(SWL_DOORR,g_sw_ovx+DOOR_R_X+g_sw_door,0); }
-    if(g_sw_cap>=0 && g_sw_cy1 > LH-g_scroll_h) intro_caption_page(g_sw_cap);   /* storm narration = U.EXE pages 3..7 (whenever the clip reaches the parchment: its torn top edge shows the scene) */
-}
-static void storm_compose_full(void){ g_sw_cx0=0; g_sw_cy0=0; g_sw_cx1=LW; g_sw_cy1=LH; storm_compose(); }
-/* Draw one animated frame: apply the 50 ms steps that have elapsed (at least one; capped so a
- * hitch doesn't warp), compose, present. Same wall-clock pace on every Atari. */
-static uint32_t g_sw_tlast; static int g_sw_fullnext=1;   /* next frame must be a full compose+present */
-static void sw_frame(void)
-{
-    uint32_t now;
-    while((now=plat_ticks_200hz())-g_sw_tlast < 10) vsync_pump();
-    int n=(int)((now-g_sw_tlast)/10); if(n>6){ n=6; g_sw_tlast=now; } else g_sw_tlast+=(uint32_t)n*10;
-    while(n-->0) sw_step();
-    /* On the window pages (frame in place, no leaves) everything that moves shows through the panes:
-     * recompose and present ONLY the pane rect (stock-Falcon budget: this halves the per-step cost;
-     * the surrounding frame + the caption are static until a page/layout change forces a full frame). */
-    if(!g_sw_fullnext && g_sw_ovx==0 && g_sw_door<0){
-        g_sw_cx0=PANE_X0&~15; g_sw_cy0=PANE_Y0; g_sw_cx1=(PANE_X1+15)&~15; g_sw_cy1=PANE_Y1;
-        storm_compose(); rdr_present_rect_doubled(g_sw_cx0,g_sw_cy0,g_sw_cx1-g_sw_cx0,g_sw_cy1-g_sw_cy0,LH); vsync_pump();
-    } else { storm_compose_full(); rdr_present_doubled(LH); g_sw_fullnext=0; }
-}
-/* Hold the current layout for input (or PAGE_MAXTICKS) while the storm animates.
- * Returns 2 on Esc, 1 on advance, 0 timeout. */
-static int storm_hold(void)
-{
-    uint32_t t0=plat_ticks_200hz(); g_sw_fullnext=1;         /* new caption/layout: full frame first */
-    for(;;){
-        sw_frame();
-        int a=intro_advance(); if(a) return a;
-        if((uint32_t)(plat_ticks_200hz()-t0)>=PAGE_MAXTICKS) return 0;
-    }
-}
-/* DOORWAY REVEAL (nuvie window_sequence tail @706-760): on the "Lightning among the stones!" page
- * the view PANS 320 px left off the window — frame + glass slide away and the two door LEAVES
- * (INTRO_2 24/25) trail them — so it lands on the house's doorway: leaves at the screen edges,
- * the storm forest between them (the strike goes out halfway through the pan; nuvie i>160). Hold
- * for input. Then the leaves slide apart (68 px each) onto the clear forest, and the "you bolt from
- * your house ... to the stones" narration (U.EXE page 7) holds over it. Nuvie paces 2 px per 50 ms
- * step (8 s pan) and 1 px per step for the leaves (3.4 s); we place them by wall clock at exactly
- * that pace however many frames the machine draws. Any key snaps a motion to its end. */
-static void forest_reveal(void)
-{
-    if(!g_swl[SWL_FRAME]) return;
-    g_sw_cap=6; g_sw_door=(g_swl[SWL_DOORL]?0:-1);
-    { uint32_t t0=plat_ticks_200hz(); int x=0;
-      while(x>-LW){                                           /* the pan: window off left, leaves trail */
-        int nx=-(int)((plat_ticks_200hz()-t0)/5); if(nx<-LW) nx=-LW;
-        x=nx; g_sw_ovx=x; if(x<=-(LW/2)) g_sw_strk=0;          /* strike ends halfway (nuvie i>160)  */
-        sw_frame();
-        if(intro_key()){ x=-LW; if(g_intro_esc) return; }     /* a keypress snaps to the doorway   */
-      } }
-    g_sw_ovx=-LW; g_sw_strk=0;
-    if(g_sw_door>=0){
-        if(storm_hold()==2) return;                           /* at the doorway, caption still up  */
-        g_sw_cap=-1;                                          /* nuvie: scroll hidden for the opening */
-        { uint32_t t0=plat_ticks_200hz(); int d=0;
-          while(d<68){                                        /* leaves slide apart onto the forest */
-            int nd=(int)((plat_ticks_200hz()-t0)/10); if(nd>68) nd=68;
-            d=nd; g_sw_door=d; sw_frame();
-            if(intro_key()){ d=68; if(g_intro_esc) return; }
-          } }
-        g_sw_door=68;
-    }
-    g_sw_cap=7;                                               /* "...to the stones" over the clear forest */
-    (void)storm_hold();
-}
-static const uint8_t g_black16[48];   /* ST: an all-black 16, shown while a new scene is drawn so the last one never shows in its colours */
-static void storm_scene(void)
-{
-    if(!g_swl[SWL_SKY] || !g_swl[SWL_GROUND] || !g_swl[SWL_TREES]) return;
-    sw_reset();
-    g_sw_ovx=0; g_sw_door=-1; g_sw_strk=0; g_sw_cap=3;
-    /* nuvie: 20 silent animation steps before the first caption, under the fade-in */
-    g_sw_tlast=plat_ticks_200hz();
-    for(int i=0;i<20;i++) sw_step();
-    storm_compose_full();                                     /* fade in on the animating storm, */
-    if(g_storm_lc) rdr_set_lowcolor(g_black16,g_storm_lc+48); /* (ST: in the dark until lit below) */
-    rdr_present_doubled(LH);                                  /* presented while the palette is still black */
-    for(int k=0;k<=8;k++){ fe_fade(g_storm_pal,k); }
-    rdr_flip_end();                                           /* single buffer: the pane-rect presents hit the visible screen */
-    g_sw_fullnext=1;
-    rdr_set_palette((uint8_t*)g_storm_pal,256), rdr_set_lowcolor(g_storm_lc,NULL);
-    g_sw.pal_bright=-1;                                       /* re-assert the highlight state next step */
-    g_sw_tlast=plat_ticks_200hz();
-    int esc=0;
-    for(int page=0; page<3; page++){                          /* window pages 0..2 (U.EXE 3..5) */
-        g_sw_cap=3+page; g_sw_strk=(page>=2);                 /* the big strike from page 3 */
-        int a=storm_hold(); if(a==2){ esc=1; break; }
-    }
-    if(!esc) forest_reveal();                                 /* page 3 pans to the doorway -> doors -> page 7 */
-    for(int k=8;k>=0;k--){ fe_fade(g_storm_pal,k); }
-    rdr_flip_begin();                                         /* back to the double buffer for the next scene */
-}
-
-/* blit the narration parchment + scene `s` page `pg` (U.EXE narration, word-wrapped). */
-static void intro_draw_caption(int s,int pg)
-{
-    if(s>=0 && s<INTRO_NCAP && pg>=0) intro_caption_page(g_intro_base[s]+pg);
-}
-
-/* STONES obsidian-pickup (nuvie stones_sequence): page 0 glimpse the obsidian (INTRO_3 img 3 @
- * 150,100) on the stones bg; page 1 "Wondering, you pick it up...." — the hand (img 1) rises from
- * y=0xc7 to 0x54 to grab it (dirty-rect the hand column), then the stone is gone (bg img 5).
- * Replaces the generic hold for the stones scene. Input/auto-advanced like every page. */
-/* the intro's two save-under buffers (41.6 KB) borrow the tile-dimming cache, idle before play: the cache is
- * marked empty so it refills when the map is first drawn (a 4 MB TT has only tens of KB to spare) */
-static uint8_t *intro_scratch(int32_t off);
-static void stones_pickup(int s)
-{
-    const uint8_t *bg=g_intro[s].pix;
-    uint8_t *pbg=intro_scratch(0);                   /* clean bg+obsidian of the hand column (160*160) */
-    int hx=0xbd, hy0=0xc7, hy1=0x54, ox=0x96, oy=0x64;
-    int rx=hx&~15, rw=((hx+g_stn_hw+15)&~15)-rx; if(rx+rw>LW) rw=LW-rx;
-    int ry=hy1, rh=LH-ry; if((int32_t)rw*rh>(int32_t)160*160) rh=(int)(160*160/(rw?rw:1));
-    int key=0;
-    /* --- page 0: glimpse the obsidian --- */
-    g_intro_page=0;
-    blit_opaque(bg,g_intro[s].w,g_intro[s].h,0,0);
-    blit_indexed(g_stn_obs,g_stn_ow,g_stn_oh,ox,oy);
-    intro_draw_caption(s,0); rdr_present_doubled(LH);
-    { uint32_t t0=plat_ticks_200hz();
-      for(;;){ vsync_pump(); int a=intro_advance(); if(a){ if(a==2) return; break; }
-        if((uint32_t)(plat_ticks_200hz()-t0)>=PAGE_MAXTICKS) break; } }
-    /* --- page 1: the hand rises to pick it up --- */
-    g_intro_page=1;
-    blit_opaque(bg,g_intro[s].w,g_intro[s].h,0,0);
-    blit_indexed(g_stn_obs,g_stn_ow,g_stn_oh,ox,oy);
-    intro_draw_caption(s,1);
-    save_rect(pbg,rx,ry,rw,rh);                       /* clean column (bg+obsidian, no hand) */
-    rdr_present_doubled(LH); rdr_flip_end();          /* single-buffer for the hand dirty-rect */
-    for(int hy=hy0; hy>=hy1; hy-=2){                  /* hand rises into the circle */
-        restore_rect(pbg,rx,ry,rw,rh);
-        blit_indexed(g_stn_hand,g_stn_hw,g_stn_hh,hx,hy);
-        intro_present_rect(rx,ry,rw,rh);
-        vsync_pump();
-        int a=intro_key(); if(a){ if((a&0xFF)==0x1b) key=0x1b; break; }
-    }
-    /* stone picked up: swap to bg5 (obsidian gone), hold for input */
-    if((key&0xFF)!=0x1b){
-        blit_opaque(g_stn_bg5,g_stn_b5w,g_stn_b5h,0,0); intro_draw_caption(s,1);
-        rdr_present_doubled(LH);
-        uint32_t t0=plat_ticks_200hz();
-        for(;;){ vsync_pump(); int a=intro_advance(); if(a) break;
-            if((uint32_t)(plat_ticks_200hz()-t0)>=PAGE_MAXTICKS) break; }
-    }
-    rdr_flip_begin();                                 /* back to double-buffer for the fade/next scene */
-}
-
-/* dither-blit: draw `pix` but only pixels an ordered 4x4 Bayer pattern passes (keep 16=full,
- * 0=none) — a cheap dissolve. FE_TRANSP transparent. */
-static void blit_dither(const uint8_t*pix,int iw,int ih,int dx,int dy,int keep)
-{ static const int BAY[16]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
-  for(int y=0;y<ih;y++){ int py=dy+y; if((unsigned)py>=(unsigned)LH) continue;
-    const uint8_t*s=pix+(int32_t)y*iw; uint8_t*d=ROW(py);
-    for(int x=0;x<iw;x++){ int px=dx+x; if((unsigned)px>=(unsigned)LW) continue;
-      uint8_t v=s[x]; if(v!=FE_TRANSP && BAY[((y&3)<<2)|(x&3)]<keep) d[px]=v; } } }
-
-/* AVATAR-into-gate climax (nuvie stones_sequence tail): the Avatar walks up into the risen
- * crimson moongate (the "figure"), dissolves as it enters, then the gate sinks back. Full
- * presents in flip mode (tear-free); the crimson ramp keeps cycling + the gate jitters. */
-static void avatar_climax(int s)
-{
-    if(g_av_n<=0 || !g_gate || !g_intro[s].pix) return;
-    const uint8_t *bg=g_intro[s].pix, *pal=g_intro[s].pal;
-    int gy=0x5, cs=0; rng_t r; rng_seed(&r,0x4adau ^ plat_ticks_200hz());
-    /* The walking figure (INTRO_3 frames 7..26) is drawn entirely in palette index 25, which the
-     * stones palette holds as a mid grey — and nuvie sets that entry to BLACK for the walk + the
-     * dissolve, restoring the grey afterwards (stones_sequence: canvas_set_palette_entry(0x19,0,0,0)
-     * ... (0x74,0x74,0x74)). So the Avatar enters the gate as a black silhouette, not a grey one
-     * (real-Falcon report 2026-08-15). palb = the scene palette with 25 blacked; on the 16-colour
-     * shifter the same effect = LUT index 25 -> the scene's darkest slot for the duration. */
-    uint8_t palb[768]; memcpy(palb,pal,768); palb[25*3]=palb[25*3+1]=palb[25*3+2]=0;
-    uint8_t lutb[256]; int have_lc=(g_intro[s].lc!=0);
-    if(have_lc){ const uint8_t *p16=g_intro[s].lc; int dk=0, dv=999;
-        for(int c=0;c<16;c++){ int v=p16[c*3]+p16[c*3+1]+p16[c*3+2]; if(v<dv){ dv=v; dk=c; } }
-        memcpy(lutb,g_intro[s].lc+48,256); lutb[25]=(uint8_t)dk; rdr_set_lowcolor(g_intro[s].lc,lutb); }
-    const uint8_t *crim0=g_crim_lut; if(crim0) g_crim_lut=lutb;   /* the rings turn over the black-figure LUT meanwhile */
-    #define STAGE_SCENE(gyv) do{ blit_opaque(bg,g_intro[s].w,g_intro[s].h,0,0); \
-        blit_indexed_clip(g_gate,g_gate_w,g_gh,g_gx+(int)rng_range(&r,2),(gyv)+(int)rng_range(&r,3),0,0,LW,GATE_CLIP_Y); \
-        if(g_cover) blit_indexed(g_cover,g_cvw,g_cvh,g_cvx,g_cvy); }while(0)
-    /* Paced by the 200 Hz clock at nuvie's rate (one canvas update = 25 ms = GATE_TICKS): each walk
-     * frame holds 5 updates (125 ms, 20 frames = 2.5 s), the crimson ramp turns once per 5 updates, and
-     * the dissolve takes opacity 255 -> 0 in steps of 3 per update (86 updates = 2.15 s). A slow machine
-     * shows fewer steps, never a slower walk. Any key ends the walk early (as before). */
-    {   uint32_t t0=plat_ticks_200hz(); int last=-1;
-        for(;;){
-            int k=(int)((plat_ticks_200hz()-t0)/GATE_TICKS), i=k/5;
-            if(i>=g_av_n) break;
-            if(i==last){ vsync_pump(); continue; }
-            last=i;
-            STAGE_SCENE(gy);
-            blit_indexed(g_av_frame[i],g_av_w[i],g_av_h[i],g_av_ox[i]-2,g_av_oy[i]+0x12-3*i);
-            cs=i+1; intro_crimson_cycle(palb,cs); rdr_present_doubled(LH); vsync_pump();
-            if(intro_key()) break;
-        } }
-    if(!g_intro_esc)
-    {   uint32_t t0=plat_ticks_200hz(); int last=-1, L=g_av_n-1, cbase=cs;   /* ...and dissolves as it enters */
-        for(;;){
-            int k=(int)((plat_ticks_200hz()-t0)/GATE_TICKS); if(k>86) k=86;
-            int op=255-3*k, keep=(op+15)/16;           /* opacity -> Bayer cells kept of 16 */
-            if(keep==last){ vsync_pump(); continue; }
-            last=keep;
-            STAGE_SCENE(gy);
-            if(keep>0) blit_dither(g_av_frame[L],g_av_w[L],g_av_h[L],g_av_ox[L]-2,g_av_oy[L]+0x12-3*L,keep);
-            cs=cbase+k/5; intro_crimson_cycle(palb,cs); rdr_present_doubled(LH); vsync_pump();
-            if(keep==0) break;
-        } }
-    if(have_lc) rdr_set_lowcolor(g_intro[s].lc,g_intro[s].lc+48);   /* entry 25 back to grey (nuvie 0x74) */
-    if(crim0) g_crim_lut=crim0;
-    if(!g_intro_esc){   /* the gate sinks back into the earth (intro_gate_move: nuvie's pace; the ST presents only what moved) */
-        STAGE_SCENE(gy); rdr_present_doubled(LH);
-        int st1=(rdr_active_backend()==0); if(st1) rdr_flip_end();
-        g_gate_y=gy; intro_gate_move(s,0x5,0x64,1,pal,&r);
-        if(st1) rdr_flip_begin(); }
-    #undef STAGE_SCENE
-    rdr_set_palette((uint8_t*)pal,256);               /* un-rotate before the scene's fade-out */
-}
-
-/* BOOT LOGOS (nuvie play(): "ORIGIN Presents" then "A Lord British Production" — INTRO_1.SHP 0x45/0x46
- * — each faded in and out under PALETTES.INT 0 before the summoning story; missing from our intro
- * until the real-Falcon report of 2026-08-16). Time-based fades: nuvie steps opacity 0..255 by 3
- * per 25 ms update = ~2.1 s each way; we step the palette 0..32 over the same 2.1 s (re-presenting
- * on LUT backends). Any key skips to the next logo / the story; Esc (return 2) skips the whole intro.
- * Boot only — the menu's Introduction replay goes straight to the story, as nuvie's does. */
-static void logo_unrle(int k)
-{
-    const uint8_t *r=g_logo_rle[k]; int32_t n=g_logo_n[k]; int w=g_logo_w[k], h=g_logo_h[k];
-    if(!r || w<=0 || h<=0){ clear_bb(0); return; }
-    int x=0,y=0;
-    for(int32_t i=0;i+1<n && y<h;i+=2){ int run=r[i]; uint8_t v=r[i+1];
-        while(run-->0 && y<h){ if(x<LW && y<LH) ROW(y)[x]=v; if(++x>=w){ x=0; y++; } } }
-}
-static void logo_fade(const uint8_t *pal, int dir)         /* dir +1 = in, -1 = out; ~2.1 s (430 ticks) */
-{
-    uint32_t t0=plat_ticks_200hz(); int last=-1;
-    for(;;){ uint32_t e=plat_ticks_200hz()-t0; if(e>430) e=430;
-        int lvl=(int)(e*32/430); if(dir<0) lvl=32-lvl;
-        if(lvl!=last){ uint8_t p[768]; for(int i=0;i<768;i++){ int v=(int)pal[i]*lvl/32; p[i]=(uint8_t)(v>63?63:v); }
-            rdr_set_palette(p,256); if(rdr_palette_deferred()) rdr_present_doubled(LH); last=lvl; }
-        vsync_pump();
-        if(e>=430) break; }
-}
-static int logo_screens(void)                                /* returns 2 on Esc (skip the intro), else 0 */
-{
-    if(!g_logo_pal || !g_logo_rle[0] || !g_logo_rle[1]) return 0;
-    if(g_fe_base_lc) rdr_set_lowcolor(g_fe_base_lc, g_fe_base_lc+48);
-    { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }
-    for(int k=0;k<2;k++){
-        intro_fade(g_logo_pal,0);                             /* black */
-        logo_unrle(k); rdr_present_doubled(LH);
-        int skip=0;
-        { uint32_t t0=plat_ticks_200hz(); int last=-1;         /* fade in, key-skippable */
-          for(;;){ uint32_t e=plat_ticks_200hz()-t0; if(e>430) e=430; int lvl=(int)(e*32/430);
-            if(lvl!=last){ uint8_t p[768]; for(int i=0;i<768;i++){ int v=(int)g_logo_pal[i]*lvl/32; p[i]=(uint8_t)(v>63?63:v); }
-                rdr_set_palette(p,256); if(rdr_palette_deferred()) rdr_present_doubled(LH); last=lvl; }
-            vsync_pump(); int a=intro_advance(); if(a==2) return 2; if(a){ skip=1; break; }
-            if(e>=430) break; } }
-        if(!skip){ uint32_t t0=plat_ticks_200hz();              /* hold a moment at full, then fade out */
-          for(;;){ vsync_pump(); int a=intro_advance(); if(a==2) return 2; if(a) break;
-            if(plat_ticks_200hz()-t0>=60) break; } }
-        logo_fade(g_logo_pal,-1);
-    }
-    return 0;
-}
-
-/* "CLUTCH THE STONE" beat (nuvie stones_sequence @911-955, moongate page 1): the hand holding the obsidian (INTRO_3 shape 6) rises from
- * y=0xc7 to 0x44 at x=0x9b while the whole scene — bg, ground cover, gate — scrolls UP 65 px (1 px per
- * 25 ms step; the hand 2 px), the caption holds on the scrolled scene with the crimson pulse, then
- * everything comes back down. Draw order: bg, cover, hand, gate (nuvie sprite order). Wall-clock
- * stepped; any key skips a motion. Returns 2 on Esc, else 0. */
-static void clutch_frame(int s,int sy,int hy,int cap)
-{
-    blit_opaque(g_intro[s].pix,g_intro[s].w,g_intro[s].h,0,-sy);
-    for(int y=LH-sy;y<LH;y++) if(y>=0) memset(ROW(y),0,LW);                     /* rows scrolled in: black */
-    if(g_cover) blit_indexed(g_cover,g_cvw,g_cvh,g_cvx,g_cvy-sy);
-    blit_indexed(g_stn_clutch,g_stn_cw,g_stn_ch,0x9b,hy);
-    if(g_gate) blit_indexed_clip(g_gate,g_gate_w,g_gh,g_gx,5-sy,0,0,LW,GATE_CLIP_Y);
-    if(cap) intro_caption_page(g_intro_base[s]+1);
-}
-static int clutch_beat(int s,const uint8_t *pal)
-{
-    int cs=0, cf=0;
-    for(int dir=0; dir<2; dir++){                                               /* 0 = rise, 1 = descend */
-        uint32_t t0=plat_ticks_200hz(); int i=0;
-        rdr_flip_begin();                                                       /* the whole scene moves: draw each step off screen, show it at the frame boundary (single-screen presents tore on the ST) */
-        while(i<66){
-            int ni=(int)((plat_ticks_200hz()-t0)/5); if(ni>66) ni=66;
-            if(ni==i){ vsync_pump(); continue; }
-            for(int k=i;k<ni;k++) if(++cf>=5){ cf=0; intro_crimson_cycle(pal,++cs); }
-            i=ni; int sy=dir?66-i:i, hy=0xc7-2*sy;
-            clutch_frame(s,sy,hy,0); rdr_present_doubled(LH);
-            int a=intro_advance(); if(a==2){ rdr_flip_end(); return 2; } if(a) i=66;
-        }
-        rdr_flip_end();                                                          /* single screen again: the caller's gate-rect presents hit the visible one */
-        if(dir==0){                                                              /* hold the memory page, scrolled up */
-            clutch_frame(s,65,0xc7-130,1); rdr_present_doubled(LH);
-            uint32_t th=plat_ticks_200hz(), ts=th;
-            for(;;){ vsync_pump();
-                uint32_t now=plat_ticks_200hz(); int nst=(int)((now-ts)/5); if(nst>8){ nst=8; ts=now; } else ts+=(uint32_t)nst*5;
-                for(int k=0;k<nst;k++) if(++cf>=5){ cf=0; intro_crimson_cycle(pal,++cs); }
-                int a=intro_advance(); if(a==2) return 2; if(a) break;
-                if((uint32_t)(now-th)>=PAGE_MAXTICKS) break; }
-        }
-    }
-    clutch_frame(s,0,0xc7,0);                                                    /* hand gone below: plain scene */
-    return 0;
-}
-
-static int g_intro_logos;   /* boot: play the ORIGIN / Lord British logos before the story */
-static int g_intro_start;   /* dev aid: INTRO.REQ byte '0'..'9' = first pack scene to play (0 = the whole intro);
-                             * 's' = the storm-window/doorway scene alone (capture aid, -1 => not that) */
-static void run_intro_body(void)
-{
-    { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }  /* flush stale boot keys */
-    g_intro_mb=0; g_intro_esc=0;
-    fe_music("BOOTUP");                                          /* nuvie play(): bootup.m over the summoning */
-    if(g_intro_logos){ g_intro_logos=0;                          /* boot: ORIGIN / Lord British logos first */
-        if(logo_screens()==2){ rdr_set_palette(g_basepal,256);   /* Esc: skip the whole intro */
-            if(g_fe_base_lc) rdr_set_lowcolor(g_fe_base_lc, g_fe_base_lc+48); return; } }
-    rdr_flip_begin();                                            /* tear-free double buffer */
-    if(g_intro_start<0){ storm_scene(); rdr_flip_end(); rdr_set_palette(g_basepal,256);   /* INTRO.REQ 's' */
-        if(g_fe_base_lc) rdr_set_lowcolor(g_fe_base_lc, g_fe_base_lc+48); return; }
-    for(int s=(g_intro_start<g_nintro?g_intro_start:0);s<g_nintro;s++){
-        const uint8_t *pal=g_intro[s].pal;
-        if(g_intro[s].lc) rdr_set_lowcolor(g_black16, g_intro[s].lc+48);   /* ST: black while the scene is drawn (g_black16) */
-        int panlen = (g_intro[s].type==1) ? (g_intro[s].w - LW) : 0;   /* 640-320 = 320 px (pan only) */
-        if(g_intro[s].type==2) g_gate_y=0x64;                     /* gate starts hidden in the earth */
-        g_intro_page=0;
-        draw_intro_frame(s,0,1); rdr_present_doubled(LH);
-        if(g_intro[s].lc) rdr_set_lowcolor(g_intro[s].lc, NULL);   /* ST: this scene's own 16 (no-op on TT), now that it is on screen */
-        g_crim_lut = (g_intro[s].type==2 && g_intro[s].lc && LC_SCREEN()) ? g_intro[s].lc+48 : NULL;   /* ST: the gate's rings turn in the LUT */
-        for(int k=0;k<=8;k++){ fe_fade(pal,k); }      /* fade in */
-        if(g_intro[s].type==2 && g_gate){                         /* the moongate ASCENDS (nuvie 0x64->0x5) */
-            int st1=(rdr_active_backend()==0); if(st1) rdr_flip_end();   /* ST: one screen, so each step presents only what moved (a full flip a step took 1.2 s at 8 MHz) */
-            intro_gate_move(s,0x64,0x5,0,NULL,NULL);
-            if(st1) rdr_flip_begin();
-            g_gate_y=0x5; }
-        int key=0;
-        int animated = (g_intro[s].type==1 && g_tv_nimg>0 && g_ndigit>=11);
-        if(animated) tv_reset();
-        int npages = (s<INTRO_NCAP) ? g_intro_npages[s] : 1;
-        if(animated){
-            /* PAGE-DRIVEN, input-advanced hold. The TV/clock box is dirty-rect animated (fast);
-             * a page change does one full recompose+present (its new caption). Single-buffer for
-             * the whole scene so the rect present hits the visible screen. (intro_sequence.md) */
-            /* bbox of the clock cells + the TV screen + the finger on the remote (shows on static) */
-            int fx0=g_finger?g_fing_x:g_tv_bx, fx1=g_finger?g_fing_x+g_fing_w:g_tv_bx, fy0=g_finger?g_fing_y:g_tv_by, fy1=g_finger?g_fing_y+g_fing_h:g_tv_by;
-            int bx0=(g_clk_x<g_tv_bx?g_clk_x:g_tv_bx); if(fx0<bx0) bx0=fx0;
-            int bx1=((g_clk_x+0x12)>(g_tv_bx+TV_W)?(g_clk_x+0x12):(g_tv_bx+TV_W)); if(fx1>bx1) bx1=fx1;
-            int by0=(g_clk_y<g_tv_by?g_clk_y:g_tv_by); if(fy0<by0) by0=fy0;
-            int by1=((g_clk_y+8)>(g_tv_by+TV_H)?(g_clk_y+8):(g_tv_by+TV_H)); if(fy1>by1) by1=fy1;
-            int rx=bx0&~15, rw=((bx1+15)&~15)-rx;                 /* align x/w to 16px (c2p groups) */
-            if(rx+rw>LW) rw=LW-rx;
-            int ry=by0, rh=by1-by0; if(ry+rh>LH) rh=LH-ry;
-            uint8_t *holdbg=intro_scratch(160*160);               /* clean bg of the box, 160*100 (typ ~144x84 with the finger) */
-            if((int32_t)rw*rh > (int32_t)160*100) rh=(int)(160*100/(rw?rw:1));
-            rdr_flip_end();                                       /* single-buffer: rect present -> visible */
-            for(int page=0; page<npages && (key&0xFF)!=0x1b; page++){
-                g_intro_page=page;
-                g_hold_part=IF_BG;  draw_intro_frame(s,0,1); g_hold_part=IF_FULL;   /* bg incl this page's caption */
-                save_rect(holdbg, rx,ry,rw,rh);                   /* snapshot the clean animation box */
-                g_hold_part=IF_ANIM; draw_intro_frame(s,0,1); g_hold_part=IF_FULL; /* initial TV over bg */
-                rdr_present_doubled(LH);                          /* full present of this page */
-                BENCH_PHASE(IPH_HOLD);
-                int last_min=-1; uint32_t t0=plat_ticks_200hz(), tvt=t0;
-                for(;;){
-                    uint32_t now=plat_ticks_200hz();
-                    int minute=(int)(now/200);
-                    int stepped=0;                                /* TV: one program step per 50 ms (nuvie) */
-                    while(now-tvt>=10){ tv_step(); tvt+=10; stepped=1; if(now-tvt>200){ tvt=now; break; } }
-                    if(stepped && g_tvs.palrot){ g_tvs.palrot=0;  /* op 8B: rotate palette 224..228 (intestines) */
-                        static uint8_t rp[768]; static int rot=0; memcpy(rp,pal,768); rot=(rot+1)%5;
-                        for(int k=0;k<5;k++){ int src=224+((k+rot)%5); memcpy(rp+(224+k)*3,pal+src*3,3); }
-                        rdr_set_palette(rp,256); }
-                    if(stepped || minute!=last_min){
-                        restore_rect(holdbg, rx,ry,rw,rh);
-#ifdef BENCH
-                        uint32_t tc=plat_ticks_200hz();
-#endif
-                        g_hold_part=IF_ANIM; draw_intro_frame(s,0,1); g_hold_part=IF_FULL;
-#ifdef BENCH
-                        g_iph[IPH_HOLD][IPB_COMPOSE]+=plat_ticks_200hz()-tc;
-#endif
-                        intro_present_rect(rx,ry,rw,rh);
-                        last_min=minute;
-                    }
-                    vsync_pump();
-                    int a=intro_advance(); if(a){ key=(a==2)?0x1b:0; break; }
-                    if((uint32_t)(now-t0) >= PAGE_MAXTICKS) break;   /* auto-advance */
-                }
-                BENCH_PHASE(-1);
-            }
-            /* stay SINGLE-buffer: the incremental pan below writes the visible screen directly */
-        } else if(g_intro[s].type==0 && g_stn_hand){
-            stones_pickup(s);                          /* stones: glimpse the obsidian + hand picks it up */
-        } else {
-            /* static scene (moongate): one present per page, input-advanced. The moongate (type 2)
-             * PULSES: rotate the crimson ramp (144..159) every 5th 25 ms step (nuvie stones_rotate_
-             * palette), and on the last two pages ("Abruptly, the portal quivers..." / "Desperation
-             * makes the decision...") it SHAKES: nuvie stones_shake_moongate jitters the gate to
-             * x 0x7c+rand(0,1), y 5+rand(0,3) every step (real-Falcon/ScummVM comparison 2026-08-16:
-             * "the red gate shimmers/shakes once it's up"). Dirty-rect: recompose + present the gate's
-             * rect only; single-buffer so the rect presents hit the visible screen. */
-            int cyc = (g_intro[s].type==2);
-            if(cyc) rdr_flip_end();
-            rng_t sr; rng_seed(&sr, 0x6a7eu ^ plat_ticks_200hz());
-            for(int page=0; page<npages && (key&0xFF)!=0x1b; page++){
-                g_intro_page=page;
-                if(cyc && page==1 && g_stn_clutch){                       /* "clutch the stone" beat (nuvie @911-955) */
-                    int r=clutch_beat(s,pal); if(r==2){ key=0x1b; break; }
-                    continue; }
-                int shake = cyc && g_gate && page>=npages-2;
-                g_gate_jx=0; g_gate_y=cyc?5:g_gate_y;
-                intro_compose(s,0,1); intro_present();
-                uint32_t t0=plat_ticks_200hz(), ts=t0; int cf=0, cs=0;
-                for(;;){ vsync_pump();
-                    uint32_t now=plat_ticks_200hz(); int nst=(int)((now-ts)/5); if(nst>8){ nst=8; ts=now; } else ts+=(uint32_t)nst*5;
-                    int paldirty=0;
-                    for(int k=0;k<nst && cyc;k++){ if(++cf>=5){ cf=0; intro_crimson_cycle(pal,++cs); paldirty=1; }
-                        if(shake){ g_gate_jx=(int)rng_range(&sr,2); g_gate_y=5+(int)rng_range(&sr,4); } }
-                    if(nst>0 && (shake || (paldirty && (rdr_palette_deferred() || g_crim_lut) && g_gate))){   /* gate rect: shake and/or LUT re-present */
-                        if(shake) intro_compose(s,0,1);                                        /* bg + jittered gate + cover (+caption) */
-                        rdr_present_rect_doubled(g_gx&~15, 5, ((g_gate_w+(g_gx&15)+1+15)&~15), g_gh+3, LH); }
-                    int a=intro_advance(); if(a){ key=(a==2)?0x1b:0; break; }
-                    if((uint32_t)(now-t0) >= PAGE_MAXTICKS) break; }
-            }
-            g_gate_jx=0; if(cyc) g_gate_y=5;
-            if(cyc){ rdr_set_palette((uint8_t*)pal,256); rdr_flip_begin(); }   /* restore the un-rotated palette + double buffer */
-            if(g_crim_lut) rdr_set_lowcolor(NULL,g_crim_lut);   /* (and the ST's LUT) */
-        }
-        if((key&0xFF)==0x1b || g_intro_esc){ for(int k=8;k>=0;k--){ fe_fade(pal,k); } break; }
-        if(panlen>0){                                             /* pan the room away */
-            plat_mark wfm=plat_chip_mark(); uint8_t *wf=(uint8_t*)plat_alloc_chip(640*200);   /* transient: 128 KB of ST-RAM the stock Falcon needs back for gameplay (memory_streaming.md) */
-            if(!wf) rdr_flip_begin();                             /* no 128 KB to spare (a 4 MB ST with accessories): on to the next scene unpanned; a break here ended the whole intro (forum, 2026-11-15) */
-            else {
-            compose_wide(s, wf);                                  /* bake the whole frame once (1x, no parallax) */
-            if(scroll_begin(wf, g_intro[s].w, g_intro[s].h)){     /* HARDWARE fine-scroll pan (Falcon/STe, later) */
-                for(int sx=0; sx<=panlen; sx+=2) scroll_pan(sx);  /* base+$FF8265, VBL-committed */
-                draw_intro_frame(s,panlen,1); rdr_present_doubled(LH);  /* prep g_screen = final */
-                scroll_end();                                     /* video back to g_screen */
-            } else {                                              /* INCREMENTAL CPU scroll (TT/Falcon) */
-                for(int y=0;y<g_intro[s].h;y++)                   /* baseline: window wf[0..320] (pan_x=0) */
-                    memcpy(ROW(y), wf+(int32_t)y*g_intro[s].w, LW);
-                rdr_present_doubled(LH);                          /* one full present of the start of the pan */
-                BENCH_PHASE(IPH_PAN);
-                for(int px=16; px<=panlen; px+=16){               /* shift 16px + c2p the new edge column */
-                    vsync_pump();                                      /* start the shift at vblank (limits tearing) */
-                    intro_scroll16(wf, g_intro[s].w, px);
-                    if((key=intro_key())) break; }
-                BENCH_PHASE(-1);
-            }
-            rdr_flip_begin();                                     /* re-enter double-buffer for the next scene */
-            }
-            plat_chip_reset(wfm);                                 /* the pan buffer goes back to the pool */
-        }
-        if(g_intro[s].type==2 && !g_intro_esc){ int st1=(rdr_active_backend()==0); if(st1) rdr_flip_end();   /* (as the ascent) */
-            avatar_climax(s); if(st1) rdr_flip_begin(); }         /* Avatar walks into the moongate + it sinks */
-        g_crim_lut=NULL;
-        for(int k=8;k>=0;k--){ fe_fade(pal,k); }      /* fade out */
-        if(s==0 && !g_intro_esc){ int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){(void)gk;} g_intro_mb=0;
-            storm_scene(); }                                      /* window/storm scene after the living room */
-        if(g_intro_esc) break;
-    }
-    rdr_flip_end();                                              /* back to single-buffer video */
-    rdr_set_palette(g_basepal,256);                               /* restore game/menu palette */
-    if(g_fe_base_lc) rdr_set_lowcolor(g_fe_base_lc, g_fe_base_lc+48);  /* ST: back to the base 16 */
-}
-
-/* The intro needs the INTRO section group (scenes, TV, gate, storm, stones, climax, logos) on top of
- * the COMMON group: stream it in for the run (no-op when the pack is resident) and release it after —
- * ~1 MB that must not stay resident on a 4 MB machine. (memory_streaming.md) */
-static int g_intro_bench1;   /* BENCH: run scene 0 only (set after the group is bound, so it survives streaming) */
-static void run_intro(void)
-{
-    if(!fe_group_load(FEG_INTRO,1)) return;
-    int save=g_nintro; if(g_intro_bench1 && g_nintro>1) g_nintro=1;
-    run_intro_body();
-    g_nintro=save;
-    fe_group_free(1);
-}
-
-/* ---- CHARACTER CREATION (docs/rules/character_creation.md) --------------------------------
- * The gypsy's virtue tournament: 8 virtues, single-elimination (4->2->1 = 7 questions). Each
- * question pits two virtues; the chosen one wins and adjusts Str/Dex/Int. NOTE: the question
- * PROMPTS here are our OWN generic wording — the authentic U.EXE texts + gypsy visuals are a
- * later phase. Output: name, gender, portrait, Str/Dex/Int for a new game. */
-static const char *const CC_VIRTUE[8] = {
-    "Honesty","Compassion","Valor","Justice","Sacrifice","Honor","Spirituality","Humility" };
-static const uint8_t CC_ADJ[8][3] = {   /* +Str,+Dex,+Int per WINNING virtue (spec table) */
-    {0,0,2},{0,2,0},{2,0,0},{0,1,1},{1,1,0},{1,0,1},{1,1,1},{0,0,0} };
-
-static char g_cc_name[16]; static int g_cc_gender, g_cc_portrait, g_cc_str, g_cc_dex, g_cc_int, g_cc_virtue;
-
-/* 0-based question index for a virtue pair — canonical U6 order, A = lower-indexed virtue,
- * B = higher. 28 questions = C(8,2); the block runs Honesty|* , then Compassion|* , ... */
-static int cc_question_index(int va,int vb){
-    int lo=va<vb?va:vb, hi=va<vb?vb:va;
-    return lo*7 - lo*(lo-1)/2 + (hi-lo) - 1;
-}
-
-/* draw text (ptr,len — NOT NUL-terminated) word-wrapped to <=maxc chars/line, each line
- * centered, from y downward by dy. Returns the y past the last line. (Question prose is
- * pre-flowed; we re-wrap it for our 320px screen.) */
-static int draw_wrapped(const char*s,int len,int y,int maxc,int dy,uint8_t col){
-    int i=0;
-    while(i<len){
-        while(i<len && s[i]==' ') i++;                 /* trim leading spaces */
-        if(i>=len) break;
-        int e=i, lastsp=-1;
-        while(e<len && (e-i)<maxc){ if(s[e]==' ') lastsp=e; e++; }
-        int cut = (e>=len) ? len : (lastsp>i ? lastsp : e);   /* break at last space, else hard */
-        char buf[48]; int bl=0; for(int k=i;k<cut && bl<47;k++) buf[bl++]=s[k]; buf[bl]=0;
-        ui_text((LW-ui_textw(buf))/2, y, buf, col);
-        y+=dy; i=(cut>i?cut:i+1);
-    }
-    return y;
-}
-/* draw the narration parchment + intro page `gp` (U.EXE text or paraphrase fallback), PROPORTIONALLY
- * word-wrapped to the parchment width and VERTICALLY CENTERED. gp indexes the 15-page list. */
-static void intro_caption_page(int gp){
-    int sy = g_scroll_h>0 ? LH-g_scroll_h : LH-34;                 /* parchment at the bottom */
-    if(g_scroll) blit_indexed(g_scroll,g_scroll_w,g_scroll_h,(LW-g_scroll_w)/2,sy);
-    else for(int y=LH-34;y<LH-1;y++){ uint8_t*d=ROW(y); for(int xx=0;xx<LW;xx++) d[xx]=254; }
-    if(gp<0 || gp>=INTRO_NPAGES || !g_intro_text[gp]) return;
-    int ph = g_scroll_h>0 ? g_scroll_h : 34;                       /* parchment height */
-    int maxpx = (g_scroll_w>40 ? g_scroll_w-24 : 288);             /* usable width (inside torn edges) */
-    int nl = pwrap(g_intro_text[gp], g_intro_tlen[gp], 0, maxpx, 0, 0, 0);
-    int dy = (ph-8)/(nl>0?nl:1); if(dy>9) dy=9; if(dy<7) dy=7;      /* comfy spacing, tighten if needed */
-    int ty = sy + (ph - nl*dy)/2 + 1; if(ty < sy+2) ty = sy+2;      /* vertically center the text block */
-    pwrap(g_intro_text[gp], g_intro_tlen[gp], ty, maxpx, dy, 62, 1);  /* ink 0x3e */
-}
-
-/* --- gypsy casting scene + nuvie's exact pour animation (create_character gypsy_vial_anim) ----- */
-
-/* blit GYPSY.SHP raw shape `sh` (255 transparent) at absolute (x,y). */
-static void gblit(int sh,int x,int y){
-    if(sh<0 || sh>=g_ngsh || !g_gsh[sh] || g_gsh_w[sh]<=0) return;
-    blit_indexed(g_gsh[sh], g_gsh_w[sh], g_gsh_h[sh], x, y);
-}
-
-/* --- jar bubbles (nuvie image_bubble_effect / image_bubble_effect_add_color) --- */
-
-/* accumulate a poured virtue's liquid colour into the bubble palette (max 8, per nuvie). */
-static void bubble_add_color(int col){ if(g_nflask<8) g_flask_col[g_nflask++]=(uint8_t)col; }
-
-/* re-randomise the jar liquid: every non-transparent pixel of a WORKING COPY (g_jarbub) becomes a
- * random one of the accumulated virtue colours — the churning "essence". Refresh the copy from the
- * pack shape (silhouette) when the level changes. Never mutates the shared g_gsh[] pack data. */
-static void bubble_effect(void){
-    if(g_nflask<=0 || g_jar_lvl<1) return;
-    int sh=8+g_jar_lvl; if(sh<0 || sh>=g_ngsh || !g_gsh[sh]) return;
-    if(g_jarbub_lvl!=g_jar_lvl){                                  /* new level -> re-copy the liquid silhouette */
-        int nb=g_gsh_w[sh]*g_gsh_h[sh]; if(nb>(int)sizeof g_jarbub) nb=(int)sizeof g_jarbub;
-        for(int i=0;i<nb;i++) g_jarbub[i]=g_gsh[sh][i];
-        g_jarbub_w=g_gsh_w[sh]; g_jarbub_h=g_gsh_h[sh]; g_jarbub_lvl=g_jar_lvl;
-    }
-    int n=g_jarbub_w*g_jarbub_h; if(n>(int)sizeof g_jarbub) n=(int)sizeof g_jarbub;
-    for(int i=0;i<n;i++) if(g_jarbub[i]!=0) g_jarbub[i]=g_flask_col[rng_range(&g_bubrng,(uint32_t)g_nflask)];
-}
-
-/* nuvie gypsy_update_bubbles: fire the effect every 4th call (counter 0 -> effect + reset to 3). */
-static void gypsy_update_bubbles(void){
-    if(g_jar_lvl<1 || g_nflask<=0) return;
-    if(g_bubble_ctr==0){ bubble_effect(); g_bubble_ctr=3; } else g_bubble_ctr--;
-}
-
-/* vial geometry (nuvie sprite positions; glass y=66, liquid y=77). vial_liquid shape at level L
- * (1..3) = 0x42 + GV_IMG_OFF[v] + (L-3) (GV_IMG_OFF = the full/level-3 set). */
-/* These and the pour/arm/hand tables below are the original's choreography data, read from the
- * user's U.EXE at build time (intro_sequence.md §1b, the "gypsy" block) and copied in by itbl_bind;
- * g_itbl_gyp = 0 (block missing) => the casting scene leaves the vials and the pour out. */
-static int g_itbl_gyp;
-static int16_t GV_VIAL_X[8], GV_IMG_OFF[8];
-static int16_t GT_HOFF[8], GT_VCOL[8], GT_VLIQ[96], GT_VLHX[96], GT_VLHY[12];
-static int16_t GT_ARMX[8], GT_HX[4][8], GT_HAND[5][8], GT_ARM[3][8];
-static int16_t GT_POUR_IMG[24], GT_POUR_X[24], GT_POUR_Y[3];
-
-/* composite the casting scene: bg -> jar liquid (behind glass) -> jar glass -> each vial's
- * liquid+glass at its current level (the vial being poured is hidden, carried by the hand) ->
- * the pour transient sprites (arm, hand, the lifted vial's liquid, the pour stream). */
-static void draw_gypsy_scene(void){
-    blit_opaque(g_gyp_scene,g_gyp_w,g_gyp_h,0,0);
-    /* Z-ORDER matches nuvie create_character (sprites drawn in creation order): the gypsy reaches
-     * from ACROSS the table, so the ARM and the POUR stream sit BEHIND the jar + vials; the HAND
-     * sits between the vial liquids and the vial glasses; the vial glasses are frontmost. (Was:
-     * arm/hand/pour drawn last, i.e. in front of the flasks — the reported bug.) */
-    if(g_arm_sh>=0)  gblit(g_arm_sh, g_arm_x, g_arm_y);          /* arm: behind jar + vials */
-    if(g_pour_sh>=0) gblit(g_pour_sh, g_pour_x, g_pour_y);       /* pour stream: also behind   */
-    if(g_jar_lvl>0){                                             /* jar_liquid = shape 8+level, rises y-1/level */
-        if(g_nflask>0 && g_jarbub_lvl==g_jar_lvl)                /* churning "essence": the speckled working copy */
-            blit_indexed(g_jarbub, g_jarbub_w, g_jarbub_h, 146, 0x53 - g_jar_lvl);
-        else gblit(8+g_jar_lvl, 146, 0x53 - g_jar_lvl);
-    }
-    gblit(16, 142, 56);                                          /* jar glass */
-    for(int v=0; v<8 && g_itbl_gyp; v++){                        /* vial LIQUIDS (behind the hand) */
-        if(v==g_pour_vial) continue;                            /* the lifted vial's liquid is g_vl_sh */
-        int L=g_vial_lvl[v];
-        if(L>0) gblit(0x42 + GV_IMG_OFF[v] + (L-3), GV_VIAL_X[v]+3, 77);
-    }
-    if(g_vl_sh>=0)   gblit(g_vl_sh, g_vl_x, g_vl_y);            /* the lifted vial's liquid, following the hand */
-    if(g_hand_sh>=0) gblit(g_hand_sh, g_hand_x, g_hand_y);      /* hand: over the liquids, under the glasses */
-    for(int v=0; v<8 && g_itbl_gyp; v++){                        /* vial GLASSES (frontmost) */
-        if(v==g_pour_vial) continue;                            /* glass hidden while lifted */
-        gblit(v<4?20:23, GV_VIAL_X[v], 66);                     /* vial glass (20 left / 23 right) */
-    }
-}
-
-/* nuvie gypsy_start_pouring: show the pour stream for (vial,level) + advance the jar one level. */
-static void gypsy_start_pour(int vial,int level){
-    if(level>=1 && level<=3){
-        int idx=(3-level)*8 + vial, img=GT_POUR_IMG[idx];
-        img += (vial>=6)?9:0x42;                 /* nuvie: vial_num>6 (1-based) => 0-based vials 6,7 */
-        g_pour_sh=img; g_pour_y=GT_POUR_Y[3-level]-20; g_pour_x=GT_POUR_X[idx];
-    }
-    if(g_jar_lvl<7) g_jar_lvl++;                  /* the essence accumulates in the central jar */
-    { bubble_add_color(GT_VCOL[vial]);                                 /* the virtue's liquid colour */ g_bubble_ctr=0; }            /* start bubbling with this virtue's hue */
-}
-static void gypsy_stop_pour(void){ g_pour_sh=-1; }
-
-/* nuvie gypsy_vial_anim_liquid: position the poured vial's liquid sprite to follow the hand. */
-static void gvl_liquid(int img_num,int vial,int level,int hand_x,int hand_y){
-    if(level==3) level=2;
-    if(level<=0){ g_vl_sh=-1; return; }
-    if(img_num==0xf) return;
-    int si=0;
-    if(img_num>0xf){
-        if(img_num==0x12) si=1;
-        else if(img_num>0x12){ if(img_num==0x25) return; if(img_num==0x2e) si=2; }
-        else { if(img_num==0x10) si=2; else if(img_num==0x11) si=0; }
-    } else { int t=img_num-9; if(t==0) si=0; else if(t==1) si=1; else if(t>=2&&t<=5) si=3; }
-    int img_offset=(vial>=6 && si!=3)?9:0x42;
-    if(level>0 && level<3){
-        g_vl_sh = GT_VLIQ[(level-1)*8 + si*24 + vial] + img_offset;
-        g_vl_y = hand_y + GT_VLHY[si*3 + level - 1] - 20;
-        g_vl_x = hand_x + GT_VLHX[si*24 + (level-1)*8 + vial] + GT_HOFF[vial];
-    }
-}
-
-/* draw one animation sub-frame (scene + question parchment + caption) and present it. */
-static void gypsy_anim_frame(const char*cap){
-    gypsy_update_bubbles();                              /* churn the jar essence as it fills */
-    draw_gypsy_scene();
-    blit_indexed(g_gyp_scroll,g_gscroll_w,g_gscroll_h,0,120);
-    if(cap) ui_text((LW-ui_textw(cap))/2, 150, cap, 0x3e);
-    rdr_present_doubled(LH); vsync_pump();
-}
-
-/* nuvie gypsy_vial_anim(vial): the 17-frame arm/hand choreography — reach to the winning virtue's
- * vial, lift it, tip it over the central jar (the pour stream flows, the jar rises + the vial drains
- * one level), then set it back. `vial` (0..7) = the virtue that won this question. */
-static void gypsy_pour(int vial){
-    const int16_t *vx=GV_VIAL_X, *armx=GT_ARMX, *hx4=GT_HOFF;
-    const int16_t *arm0=GT_ARM[0], *arm1=GT_ARM[1], *arm2=GT_ARM[2];
-    const int16_t *h0=GT_HAND[0], *h1=GT_HAND[1], *h2=GT_HAND[2], *h3=GT_HAND[3], *h4=GT_HAND[4];
-    const int16_t *hx0=GT_HX[0], *hx1=GT_HX[1], *hx2=GT_HX[2], *hx3=GT_HX[3];
-    if(vial<0||vial>7) return;
-    char cap[48]; { const char*a="The gypsy pours thy "; int n=0; for(const char*p=a;*p;p++) cap[n++]=*p;
-        const char*vn=CC_VIRTUE[vial]; for(const char*p=vn;*p;p++) cap[n++]=*p; cap[n++]='.'; cap[n]=0; }
-    if(!g_gyp_scene || !g_itbl_gyp){ if(g_vial_lvl[vial]>0) g_vial_lvl[vial]--; if(g_jar_lvl<7) g_jar_lvl++; return; }
-    g_pour_vial=vial;
-    int hnum=0xf;
-    for(int idx=0; idx<=16; idx++){
-        int upd=1;
-        if(idx==0){ hnum=0xf; upd=0; }
-        else if(idx==1||idx==15){ g_arm_sh=1+arm0[vial]; g_arm_x=vx[vial]-6; g_arm_y=21;
-            hnum=h0[vial]; g_hand_sh=9+hnum; g_hand_x=vx[vial]; g_hand_y=66; }
-        else if(idx==2||idx==14){ g_arm_sh=1+arm1[vial]; g_arm_x=vx[vial]-6; g_arm_y=21;
-            hnum=h0[vial]; g_hand_sh=9+hnum; g_hand_x=vx[vial]; g_hand_y=29; }
-        else if(idx==3||idx==13){ g_arm_sh=1+arm1[vial]; g_arm_x=vx[vial]-6; g_arm_y=21;
-            hnum=h1[vial]; g_hand_sh=9+hnum; g_hand_x=hx0[vial]; g_hand_y=25; }
-        else if(idx==4||idx==12){ g_arm_sh=1+arm2[vial]; g_arm_x=armx[vial]; g_arm_y=21;
-            hnum=h1[vial]; g_hand_sh=9+hnum; g_hand_x=hx1[vial]; g_hand_y=20; }
-        else if(idx==5||idx==11){ g_arm_sh=1+arm2[vial]; g_arm_x=armx[vial]; g_arm_y=21;
-            hnum=h2[vial]; g_hand_sh=9+hnum; g_hand_x=hx1[vial]; g_hand_y=20;
-            if(idx==11){ g_vial_lvl[vial]--; if(g_vial_lvl[vial]==2) gypsy_stop_pour(); }
-            if(g_vial_lvl[vial]==3) gypsy_start_pour(vial,g_vial_lvl[vial]); }
-        else if(idx==6||idx==10){ if(g_vial_lvl[vial]>2) upd=0;
-            g_arm_sh=1+arm2[vial]; g_arm_x=armx[vial]; g_arm_y=21;
-            hnum=h3[vial]; g_hand_sh=9+hnum; g_hand_x=hx2[vial]; g_hand_y=21;
-            if(g_vial_lvl[vial]==2){ if(idx==6) gypsy_start_pour(vial,g_vial_lvl[vial]); else gypsy_stop_pour(); } }
-        else if(idx>=7 && idx<=9){ if(g_vial_lvl[vial]>1) upd=0;
-            g_arm_sh=1+arm2[vial]; g_arm_x=armx[vial]; g_arm_y=21;
-            hnum=h4[vial]; g_hand_sh=9+hnum; g_hand_x=hx3[vial]; g_hand_y=13;
-            if(g_vial_lvl[vial]==1){ if(idx==7){ gypsy_start_pour(vial,g_vial_lvl[vial]); g_vl_sh=-1; }
-                                     else if(idx==9) gypsy_stop_pour(); } }
-        /* idx 16: no pose change — the set-down pose (15) simply holds one more beat, as in nuvie.
-         * (Bug fixed 2026-08-16, real-Falcon report: idx 16 fell into the 7..9 branch, so on a vial
-         * at level <= 1 the hand popped back over the jar in the pouring pose after setting the
-         * vial down — "a couple of frames with the bottle in her hand before she places it again".) */
-        if(upd){
-            gvl_liquid(hnum, vial, g_vial_lvl[vial], g_hand_x - hx4[vial], g_hand_y+20);
-            for(int j=0;j<2;j++) gypsy_anim_frame(cap);      /* ~2 sub-frames/idx (nuvie does 8, for bubbles) */
-        }
-    }
-    g_arm_sh=g_hand_sh=g_pour_sh=g_vl_sh=-1; g_pour_vial=-1;   /* the vial glass reappears at its new level */
-}
-
-static void fe_mouse(int *ux, int *uy, int *click);   /* fwd: front-end mouse (defined after fe_getkey) */
-static void fe_cursor_blit(void);                     /* fwd: front-end pointer overlay (defined with fe_mouse) */
-
-/* Front-end proportional text with nuvie's image_print layout rule (ScriptCutscene::print_text):
- * words are filled greedily onto a line while (line px + word px + space) <= `width`, measured
- * from `startx`; a FULL line is JUSTIFIED (the slack split evenly between its words), the LAST
- * line is left-aligned; each line advances 8 px. (x,y) = the pen start of the first line.
- * Text is (ptr,len), NOT NUL-terminated. Returns the y of the last line. */
-static int fe_print(const char *s,int len,int startx,int width,int x,int y,uint8_t col)
-{
-    int spw = pglyph_w((unsigned char)' ');
-    int i=0;
-    while(i<len){
-        while(i<len && s[i]==' ') i++;
-        if(i>=len) break;
-        /* collect the words of this line */
-        int wstart[24], wlen[24], wpx[24], nw=0, linepx=(x-startx);
-        int e=i;
-        while(e<len && nw<24){
-            int b=e; while(e<len && s[e]!=' ') e++;
-            int px=0; for(int k=b;k<e;k++) px+=pglyph_w((unsigned char)s[k]);
-            if(nw>0 && linepx+px+spw>width) { e=b; break; }   /* doesn't fit: line ends before it */
-            wstart[nw]=b; wlen[nw]=e-b; wpx[nw]=px; nw++; linepx+=px+spw;
-            while(e<len && s[e]==' ') e++;
-        }
-        int last = (e>=len);
-        int gap = spw;
-        if(!last && nw>1){ int used=0; for(int k=0;k<nw;k++) used+=wpx[k];
-            gap = (width-(x-startx)-used)/(nw-1); if(gap<spw) gap=spw; }   /* justify a full line */
-        int px=x;
-        for(int k=0;k<nw;k++){ char buf[64]; int bl=wlen[k]; if(bl>63) bl=63;
-            memcpy(buf,s+wstart[k],(size_t)bl); buf[bl]=0;
-            ptext(px,y,buf,col); px+=wpx[k]+gap; }
-        if(last) break;
-        y+=8; i=e;
-    }
-    return y;
-}
-
-/* nuvie create_character: before showing the pointer over the gypsy scene it sets palette entries
- * 19 -> (200,200,200) and 27 -> (68,68,68) ("fix mouse cursor") — the U6 arrow's grey pixels use
- * those two indices, which PALETTES.INT 5 gives other colours. Same patch here (6-bit levels). */
-static void cc_pointer_palette(void)
-{
-    static uint8_t pal[768]; memcpy(pal,g_gyp_pal,768);
-    pal[19*3]=pal[19*3+1]=pal[19*3+2]=50;      /* 200/4 */
-    pal[27*3]=pal[27*3+1]=pal[27*3+2]=17;      /*  68/4 */
-    rdr_set_palette(pal,256);
-}
-
-/* A/B choice buttons at the tall parchment's lower-right (spec §3f): GYPSY.SHP shape 7 (A) at
- * (279,174), shape 8 (B) at (296,174), with a 2px underline (palette 248) beneath the selected one.
- * Falls back to plain "A"/"B" glyphs if the button art is absent. Mouse rects match: A x278..295,
- * B x296..313, y173..190. */
-static void cc_draw_ab(int sel)
-{
-    const int ax=279, bx=296, y=174;
-    if(7<g_ngsh && g_gsh[7] && g_gsh_w[7]>0){
-        gblit(7,ax,y); gblit(8,bx,y);
-        int sx=sel?bx:ax, sw=g_gsh_w[sel?8:7], uy=y+g_gsh_h[sel?8:7];
-        if(uy+1<LH) for(int t=0;t<sw && sx+t<LW;t++){ ROW(uy)[sx+t]=248; ROW(uy+1)[sx+t]=248; }
-    } else {
-        ui_text(ax,y,"A",sel==0?14:24); ui_text(bx,y,"B",sel==1?14:24);
-    }
-}
-
-/* one A/B virtue question. Shows the gypsy's REAL prose (extracted from U.EXE) when present —
- * the A) / B) choices are inline in the text — else a generic prompt with the two virtue
- * names. A) is always the lower-indexed virtue, B) the higher. Returns the WINNING virtue. */
-static int cc_ask(int qnum, int va, int vb)
-{
-    int lo=va<vb?va:vb, hi=va<vb?vb:va;
-    int qi=cc_question_index(va,vb);
-    int have=(qi>=0 && qi<g_cc_nq);
-    int sel=0;                                                    /* 0 = A (lo), 1 = B (hi) */
-    (void)qnum;                                                   /* no "Question N of 7" counter — the original has none */
-    for(;;){
-        gypsy_update_bubbles();                                   /* churn the jar essence while the player reads (once it is filling) */
-        if(g_gyp_scene){                                          /* authentic gypsy "casting" scene */
-            draw_gypsy_scene();                                  /* gypsy + table + 8 vials at their current levels */
-            blit_indexed(g_gyp_scroll,g_gscroll_w,g_gscroll_h,0,120);   /* question parchment (torn edges transparent) */
-            /* prose exactly as nuvie image_print(scroll, q, 7, 303, 8, 9): proportional font, left-aligned
-             * at x=8, greedy word-fill to a 303px line from x=7 (full lines justified), 8px advance, first
-             * line y=120+9. The last (short, unjustified) line clears the A/B buttons at (279..313,174+). */
-            if(have) fe_print(g_cc_qtext[qi], g_cc_qlen[qi], 7, 303, 8, 129, 0x3e);
-            else ui_text((LW-ui_textw("Which path guides thee?"))/2, 150, "Which path guides thee?", 0x3e);
-            cc_draw_ab(sel);                                      /* A/B buttons, lower-right, on top */
-            fe_cursor_blit();                                     /* nuvie: pointer visible for the A/B choice */
-        } else {                                                  /* fallback: plain text on black */
-            clear_bb(0);
-            ui_text((LW-ui_textw("The Gypsy's Questions"))/2, 8, "The Gypsy's Questions", 15);
-            if(have){
-                draw_wrapped(g_cc_qtext[qi], g_cc_qlen[qi], 46, 38, 12, 15);
-                ui_text(LW/2-52, 168, "[ A ]", sel==0?14:33);
-                ui_text(LW/2+12, 168, "[ B ]", sel==1?14:33);
-                ui_text((LW-ui_textw("A / B  or  <  >  + Enter"))/2, 188, "A / B  or  <  >  + Enter", 24);
-            } else {
-                ui_text((LW-ui_textw("Which path guides thee?"))/2, 80, "Which path guides thee?", 15);
-                char a[24], b[24]; int n;
-                n=0; a[n++]='A'; a[n++]=')'; a[n++]=' '; for(const char*p=CC_VIRTUE[lo];*p;p++) a[n++]=*p; a[n]=0;
-                n=0; b[n++]='B'; b[n++]=')'; b[n++]=' '; for(const char*p=CC_VIRTUE[hi];*p;p++) b[n++]=*p; b[n]=0;
-                ui_text((LW-ui_textw(a))/2, 108, a, sel==0?14:33);
-                ui_text((LW-ui_textw(b))/2, 128, b, sel==1?14:33);
-                ui_text((LW-ui_textw("(A / B, or arrows + Enter)"))/2, 168, "(A / B, or arrows + Enter)", 24);
-            }
-        }
-        rdr_present_doubled(LH);
-        /* MOUSE: hover the A/B button rects to select, click to choose (spec §3f: keyboard AND mouse) */
-        int mux,muy,mclick; fe_mouse(&mux,&muy,&mclick);
-        if(muy>=173 && muy<=190){ if(mux>=278&&mux<296) sel=0; else if(mux>=296&&mux<=313) sel=1; }
-        if(mclick && muy>=173 && muy<=190){ if(mux>=278&&mux<296) return lo; if(mux>=296&&mux<=313) return hi; }
-        int key=plat_input_raw();
-        if(!key){ vsync_pump(); continue; }                            /* idle: re-present so the jar bubbles animate */
-        { int d; while((d=plat_input_raw())){ (void)d; } }        /* drain auto-repeat backlog: one press = one choice */
-        int ch=key&0xFF, sc=(key>>8)&0xFF;
-        if(ch=='a'||ch=='A') return lo;
-        if(ch=='b'||ch=='B') return hi;
-        if(sc==0x4b||sc==0x48) sel=0;                             /* left/up  -> A */
-        else if(sc==0x4d||sc==0x50) sel=1;                        /* right/down -> B */
-        else if(ch==0x0d||ch==' ') return sel==0?lo:hi;
-    }
-}
-
-/* Front-end key read for menus/character-creation: wait until the keyboard is QUIET (no char
- * for two frames — i.e. the previous key was released and the OS auto-repeat backlog has
- * drained), THEN block for a fresh press. On real hardware the fast movement auto-repeat
- * (Kbrate, tuned for smooth walking) queues many chars during a slow full-screen present, so a
- * single tap used to "jump through" several options / questions. This makes every menu and
- * chargen choice exactly one-press-one-action, independent of the repeat rate. */
-#define FE_KEY_CLICK 0x10000   /* fe_getkey(): a mouse-button press (edge); ASCII/scancode bytes = 0 */
-static int fe_click_edge(void);   /* fwd: 1 on the frame a mouse button goes down (defined with fe_mouse) */
-static void fe_cursor_track(void);   /* fwd: re-present the pointer if it moved (visible screens only) */
-static int fe_getkey(void)
-{
-    int k;
-    /* Wait until the keyboard has been QUIET for ~120 ms (key released + any auto-repeat
-     * backlog drained) BEFORE accepting a new press. Time-based (200 Hz clock) so it reliably
-     * spans the repeat interval regardless of the refresh rate — a frame count could exit in
-     * the gap BETWEEN two repeats and re-fire (the residual double-press seen on real HW). */
-    uint32_t quiet = plat_ticks_200hz();
-    for(;;){
-        if(plat_input_raw()) quiet = plat_ticks_200hz();           /* saw a char -> restart the timer */
-        else if(plat_ticks_200hz() - quiet >= 24) break;           /* 24/200 s = 120 ms of silence   */
-        (void)fe_click_edge();                                     /* keep the click edge state fresh */
-        fe_cursor_track(); vsync_pump();
-    }
-    /* then block for a fresh keystroke — OR a mouse click (nuvie wait_for_input(): input_poll()
-     * returns for a button press too, so every "any input" page also advances on a click). */
-    for(;;){ if((k = plat_input_raw())){
-            if(((k>>8)&0xFF)==0x43){ music_cycle_pref(); continue; }   /* F9: music source (not "any key") */
-            return k; }
-        if(fe_click_edge()) return FE_KEY_CLICK;
-        fe_cursor_track(); vsync_pump(); }
-}
-
-/* Front-end mouse: line-A cursor position mapped to UI (320x200) coords + an EDGE-triggered click
- * (*click = 1 only on the frame a button goes down, so a held button fires once). The renderer sets
- * rdr_ui_yoff/yscale to undo its present transform (Falcon VGA letterbox, TT 2x-doubling). */
-static int g_fe_mb;
-static void fe_mouse(int *ux, int *uy, int *click)
-{
-    int px, py, b; plat_mouse(&px, &py, &b);
-    int lx = px, ly = py - rdr_ui_yoff; if(rdr_ui_yscale > 1) ly /= rdr_ui_yscale;
-    if(lx < 0) lx = 0; if(lx >= LW) lx = LW-1;
-    if(ly < 0) ly = 0; if(ly >= LH) ly = LH-1;
-    *ux = lx; *uy = ly; *click = (b && !g_fe_mb); g_fe_mb = b;
-}
-static int fe_click_edge(void){ int x,y,c; fe_mouse(&x,&y,&c); return c; }
-static void fe_mouse_xy(int *ux, int *uy)             /* position only — does NOT touch the click edge */
-{
-    int px, py, b; plat_mouse(&px, &py, &b);
-    int lx = px, ly = py - rdr_ui_yoff; if(rdr_ui_yscale > 1) ly /= rdr_ui_yscale;
-    if(lx < 0) lx = 0; if(lx >= LW) lx = LW-1;
-    if(ly < 0) ly = 0; if(ly >= LH) ly = LH-1;
-    *ux = lx; *uy = ly;
-}
-
-/* Front-end MOUSE POINTER (the U6 arrow from U6MCGA.PTR, same sprite as in-game). Nuvie shows it on
- * the main menu and during the gypsy's A/B questions ONLY (mouse_cursor_visible(true) there; hidden
- * for the intro and the rest of character creation) — same here. Screens that redraw every frame
- * call fe_cursor_blit() right before their present; screens blocked in fe_getkey() get live
- * tracking via fe_cursor_track(), which re-presents just the pointer's old+new rectangle. */
-static int g_fe_cursor;                       /* pointer visible on the current front-end screen */
-static int g_fe_cur_x=-1, g_fe_cur_y=-1;      /* logical position it was last drawn at (-1 = none) */
-static void fe_cursor_blit(void)
-{
-    if(!g_fe_cursor || !g_cw) return;
-    int ux,uy; fe_mouse_xy(&ux,&uy);              /* position only (the caller polls the click itself) */
-    blit_indexed(g_curpix,g_cw,g_ch,ux-g_chx,uy-g_chy);   /* 255 = transparent, like every FE sprite */
-    g_fe_cur_x=ux; g_fe_cur_y=uy;
-}
-static void fe_cursor_draw(int force);
-static void fe_cursor_track(void){ fe_cursor_draw(0); }
-/* force = 1: present the pointer even where it hasn't moved (the screen under it was redrawn) */
-static void fe_cursor_draw(int force)
-{
-    if(!g_fe_cursor || !g_cw) return;
-    int ux,uy; fe_mouse_xy(&ux,&uy);
-    if(!force && ux==g_fe_cur_x && uy==g_fe_cur_y) return;      /* not moved: nothing to do */
-    /* the backbuffer still holds the presented screen (minus the pointer, which the redraw-
-     * per-frame screens blit last): save-under, draw, present the union rect, restore. */
-    static uint8_t save[CURMAX*CURMAX];
-    int ox=ux-g_chx, oy=uy-g_chy; if(ox<0)ox=0; if(oy<0)oy=0;
-    if(ox+g_cw>LW)ox=LW-g_cw; if(oy+g_ch>LH)oy=LH-g_ch;
-    for(int y=0;y<g_ch;y++) memcpy(save+y*g_cw, ROW(oy+y)+ox, (size_t)g_cw);
-    blit_indexed(g_curpix,g_cw,g_ch,ox,oy);
-    int rx0=ox, ry0=oy, rx1=ox+g_cw, ry1=oy+g_ch;
-    if(g_fe_cur_x>=0){ int px0=g_fe_cur_x-g_chx, py0=g_fe_cur_y-g_chy;   /* old pointer rect */
-        if(px0<0)px0=0; if(py0<0)py0=0; if(px0+g_cw>LW)px0=LW-g_cw; if(py0+g_ch>LH)py0=LH-g_ch;
-        if(px0<rx0)rx0=px0; if(py0<ry0)ry0=py0; if(px0+g_cw>rx1)rx1=px0+g_cw; if(py0+g_ch>ry1)ry1=py0+g_ch; }
-    rdr_present_rect_doubled(rx0,ry0,rx1-rx0,ry1-ry0,LH);
-    for(int y=0;y<g_ch;y++) memcpy(ROW(oy+y)+ox, save+y*g_cw, (size_t)g_cw);
-    g_fe_cur_x=ux; g_fe_cur_y=uy;
-}
-static void fe_cursor_show(int on){ g_fe_cursor=on; g_fe_cur_x=g_fe_cur_y=-1; }
-
-/* Substitute "%s" -> the created name into a NUL-terminated display buffer; returns length.
- * (The flask outro's opening line addresses the Avatar by name: "...worthy %s,...".) */
-static int cc_subst(char *out, int cap, const char *s, int len)
-{
-    int o=0;
-    for(int i=0;i<len && o<cap-1;i++){
-        if(s[i]=='%' && i+1<len && s[i+1]=='s'){
-            const char *nm = g_cc_name[0] ? g_cc_name : "Avatar";
-            for(int k=0; nm[k] && o<cap-1; k++) out[o++]=nm[k];
-            i++; continue;
-        }
-        out[o++]=s[i];
-    }
-    out[o]=0; return o;
-}
-
-/* One ceremony narration page: parchment scroll `sc` at (sx,sy) over the CURRENT backbuffer, the
- * page text (s,len) proportionally wrapped + vertically centred on it (parchment ink 0x3e), then
- * present and wait for a keypress (input-advanced, as the original — the player reads at their own
- * pace). %s in the text is replaced by the created name. Caller draws the background first. */
-static int fe_scroll_page(const uint8_t *sc, int scw, int sch, int sx, int sy, const char *s, int len)
-{
-    char buf[CG_TXT_LEN]; int bl = cc_subst(buf, sizeof buf, s, len);
-    if(sc && scw>0 && sch>0) blit_indexed(sc, scw, sch, sx, sy);
-    int maxpx = (scw>40 ? scw-24 : 288);                     /* usable width inside the torn edges */
-    int nl = pwrap(buf, bl, 0, maxpx, 0, 0, 0);              /* count lines (no draw) */
-    int ph = (sch>0 ? sch : 34);
-    int dy = (ph-8)/(nl>0?nl:1); if(dy>9) dy=9; if(dy<7) dy=7;
-    int ty = sy + (ph - nl*dy)/2 + 1; if(ty < sy+2) ty = sy+2;
-    pwrap(buf, bl, ty, maxpx, dy, 62, 1);                    /* draw, ink 0x3e */
-    rdr_present_doubled(LH);
-    return fe_getkey();                                      /* the advancing key (Esc lets callers skip) */
-}
-
-/* ---- CHARGEN VELLUM SCREENS (nuvie create_character; chargen_authentic.md §3a-3c) ------------
- * The name / gender / portrait screens are the "Ultima VI" title logo (still up from the main
- * menu) over the VELLUM1 parchment (284x118 at 16,80), text in the U6.SET font, ink 0x48 (nuvie's
- * U6 default text colour), the menu palette; the pointer stays visible (the menu leaves it on;
- * nuvie hides it only after Continue). Screen 1: "By what name shalt thou be called?" at parchment
- * (36,24); the name is typed at (52,120), then centred (16 + (284-w)/2) once entered; "And art thou
- * Male, or Female?" at parchment (52,56) with the chosen M/F letter at (154,152). Screen 2: a fresh
- * parchment, the name centred at y=89 over a rule (parchment x 14..277, y 19), the four VELLUM1
- * label buttons — Sex (94,112) / Portrait (62,129) / Continue (86,146) / Exit (80,163) — the
- * MONTAGE face at (195,118) and a 2px underline (palette 248) under the active button.
- * Real-Falcon feedback 2026-08-15: our first cut drew these as text-only screens of our own
- * wording ("Character Creation", "Choose Thy Likeness"...) — replaced by the original art/layout.
- * Esc anywhere / Exit = abort back to the menu (the functions return 0). */
-#define VEL_X 16
-#define VEL_Y 80
-#define VEL_INK 0x48
-static void vel_base(void)                       /* title logo + blank parchment (menu palette) */
-{
-    clear_bb(0);
-    if(g_vel_lc) rdr_set_lowcolor(g_vel_lc,g_vel_lc+48);
-    if(g_title_pix) blit_indexed(g_title_pix,g_title_w,g_title_h,(LW-g_title_w)/2,12);
-    if(g_vel[0]) blit_indexed(g_vel[0],g_vel_w[0],g_vel_h[0],VEL_X,VEL_Y);
-}
-/* Front-end key read for TYPING: one event per press even under the fast walking auto-repeat
- * (a slow present lets a held key queue several repeats), WITHOUT dropping a quick different key:
- * identical repeats behind the read key are drained; the first different key is kept pending. */
-static int g_fe_pend;
-static int fe_readkey(void)
-{
-    int k=g_fe_pend; g_fe_pend=0;
-    if(!k) k=plat_input_raw();
-    if(!k) return 0;
-    for(;;){ int d=plat_input_raw(); if(!d) break;
-        if((d&0xFFFF)!=(k&0xFFFF)){ g_fe_pend=d; break; } }     /* different key: keep it */
-    return k;
-}
-static int cc_name_ok(int ch){                   /* nuvie g_keycode_tbl: letters digits space ' , - . */
-    return (ch>='A'&&ch<='Z')||(ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch==' '||ch=='\''||ch==','||ch=='-'||ch=='.'; }
-static void vel_page1(const char *prompt, int name_centred, const char *gprompt, int gletter)
-{
-    vel_base();
-    ptext(VEL_X+36, VEL_Y+24, prompt, VEL_INK);
-    int nx = name_centred ? VEL_X + (284 - ptextw(g_cc_name))/2 : 0x34;
-    ptext(nx, 0x78, g_cc_name, VEL_INK);
-    if(gprompt) ptext(VEL_X+52, VEL_Y+56, gprompt, VEL_INK);
-    if(gletter){ char l[2]={(char)gletter,0}; ptext(154,152,l,VEL_INK); }
-    fe_cursor_blit(); rdr_present_doubled(LH);
-}
-/* name entry (nuvie collect_name_string): type up to 13 chars; Backspace/Left delete; Up/Down turn
- * the last letter through the wheel ' ' 0..9 A..Z a..z (an empty name gets 'A' / 'Z'); Right appends
- * 'a'; Enter (non-empty) confirms; Esc aborts. Returns 1 / 0 (abort). */
-static int cc_name_entry(void)
-{
-    char prompt[80];                                             /* real U.EXE prompt, else paraphrase */
-    if(g_cc_np_len>0 && g_cc_np_len<(int)sizeof prompt){ memcpy(prompt,g_cc_np,(size_t)g_cc_np_len); prompt[g_cc_np_len]=0; }
-    else { const char*fb="By what name shalt thou be called?"; int i=0; while(fb[i]){prompt[i]=fb[i];i++;} prompt[i]=0; }
-    int len=0, ci=0; g_cc_name[0]=0; g_fe_pend=0;
-    int key=0;
-    for(;;){
-        if(!key) key=plat_input_raw();                       /* all that was typed while the page was drawn (fe_readkey drops a repeated key: "Anna" lost an n) */
-        if(!key){ vel_page1(prompt,0,0,0); while(!(key=plat_input_raw())){ fe_cursor_track(); vsync_pump(); } }
-        int ch=key&0xFF, sc=(key>>8)&0xFF; key=0;
-        if(ch==0x1b) return 0;
-        if((ch==8 || sc==0x4b) && len>0){ g_cc_name[--len]=0; ci = len ? (unsigned char)g_cc_name[len-1] : 0; }
-        else if(ch==0x0d && len>0) break;
-        else if(cc_name_ok(ch) && len<13){ g_cc_name[len++]=(char)ch; g_cc_name[len]=0; ci=ch; }
-        else if(sc==0x48 || sc==0x50){                            /* up / down: the letter wheel */
-            if(sc==0x48){
-                if(ci==0) ci = len>0 ? 'a' : 'A';
-                else if(ci<=32) ci=48; else if(ci>=57&&ci<65) ci=65; else if(ci>=90&&ci<97) ci=97;
-                else if(ci>=122) ci=32; else ci++;
-            } else {
-                if(ci==0) ci = len>0 ? 'z' : 'Z';
-                else if(ci==65) ci=57; else if(ci==97) ci=90; else if(ci<=32) ci=122;
-                else if(ci<=48) ci=32; else ci--;
-            }
-            if(len>0) len--;
-            if(len<13){ g_cc_name[len++]=(char)ci; g_cc_name[len]=0; }
-        }
-        else if(sc==0x4d && len<13){ ci='a'; g_cc_name[len++]='a'; g_cc_name[len]=0; }   /* right: append 'a' */
-    }
-    return 1;
-}
-
-/* gender prompt (same parchment, under the centred name): M/F pick directly; Up/Down toggle the
- * shown letter and Enter confirms; Esc aborts. Fills g_cc_gender (1 = male, 0 = female). */
-static int cc_gender(void)
-{
-    char prompt[80], gp[80];
-    if(g_cc_np_len>0 && g_cc_np_len<(int)sizeof prompt){ memcpy(prompt,g_cc_np,(size_t)g_cc_np_len); prompt[g_cc_np_len]=0; }
-    else { const char*fb="By what name shalt thou be called?"; int i=0; while(fb[i]){prompt[i]=fb[i];i++;} prompt[i]=0; }
-    if(g_cc_gp_len>0 && g_cc_gp_len<(int)sizeof gp){ memcpy(gp,g_cc_gp,(size_t)g_cc_gp_len); gp[g_cc_gp_len]=0; }
-    else { const char*fb="And art thou Male, or Female?"; int i=0; while(fb[i]){gp[i]=fb[i];i++;} gp[i]=0; }
-    int gender=0, letter=0; g_fe_pend=0;
-    for(;;){
-        vel_page1(prompt,1,gp,letter);
-        int key;
-        while(!(key=fe_readkey())){ fe_cursor_track(); vsync_pump(); }
-        int ch=key&0xFF, sc=(key>>8)&0xFF;
-        if(ch==0x1b) return 0;
-        if(ch=='m'||ch=='M'){ g_cc_gender=1; return 1; }
-        if(ch=='f'||ch=='F'){ g_cc_gender=0; return 1; }
-        if(sc==0x48||sc==0x50){ gender=!gender; letter = gender ? 'M' : 'F'; }
-        else if(ch==0x0d && letter){ g_cc_gender=gender; return 1; }
-    }
-}
-
-/* portrait + gender picker (nuvie create_character screen 2): the live MONTAGE face with the four
- * VELLUM1 label buttons — Sex (toggle gender: this is where you can change your mind), Portrait
- * (cycle the six faces of that gender), Continue, Exit — Up/Down move the underline + Enter, hotkeys
- * S/P/C, Esc = Exit, or click a label (nuvie's mouse rects). Fills g_cc_portrait (and possibly
- * g_cc_gender); returns 1 on Continue, 0 on Exit/Esc (abort to the menu). */
-static int cc_portrait(void)
-{
-    static const int BX[4]={94,62,86,80}, BY[4]={112,129,146,163};      /* nuvie sprite positions */
-    if(g_cc_nport<12){ g_cc_portrait=0; return 1; }         /* no montage shipped -> skip */
-    int p=g_cc_portrait; if(p<0||p>5) p=0;
-    int btn=0; g_fe_pend=0;                                 /* nuvie: the Sex button starts highlighted */
-    for(;;){
-        vel_base();
-        int nx = VEL_X + (284 - ptextw(g_cc_name))/2;
-        ptext(nx, 0x59, g_cc_name, VEL_INK);
-        for(int x=VEL_X+14; x<=VEL_X+277; x++) ui_px(x, VEL_Y+19, VEL_INK);      /* rule under the name */
-        for(int i=0;i<4;i++) if(g_vel[i+1]) blit_indexed(g_vel[i+1],g_vel_w[i+1],g_vel_h[i+1],BX[i],BY[i]);
-        int idx=g_cc_gender*6 + p; if(idx<0)idx=0; if(idx>=g_cc_nport)idx=g_cc_nport-1;
-        blit_opaque(g_cc_port[idx], g_cc_pw, g_cc_ph, 195, 118);              /* live portrait */
-        { int w=g_vel[btn+1]?g_vel_w[btn+1]:60, uy=BY[btn]+14;                  /* 2px underline, palette 248 */
-          for(int t=0;t<w && BX[btn]+t<LW;t++){ ROW(uy)[BX[btn]+t]=248; ROW(uy+1)[BX[btn]+t]=248; } }
-        fe_cursor_blit();
-        rdr_present_doubled(LH);
-
-        int mux,muy,mclick; fe_mouse(&mux,&muy,&mclick);   /* nuvie's click rects (x<152) */
-        int act=-1;
-        if(mclick && mux<152){
-            if(mux>93 && muy>111 && muy<128) act=0;
-            else if(mux>61 && muy>128 && muy<145) act=1;
-            else if(mux>85 && muy>145 && muy<162) act=2;
-            else if(mux>79 && muy>162 && muy<179) act=3; }
-        int key=fe_readkey();
-        if(key){ int ch=key&0xFF, sc=(key>>8)&0xFF;
-            if(sc==0x48 && btn>0) btn--;                        /* up   */
-            else if(sc==0x50 && btn<3) btn++;                   /* down */
-            else if(ch=='s'||ch=='S') act=0;                    /* hotkeys */
-            else if(ch=='p'||ch=='P') act=1;
-            else if(ch=='c'||ch=='C') act=2;
-            else if(ch==0x1b)        act=3;                     /* Esc -> Exit */
-            else if(ch==0x0d)        act=btn;
-        }
-        if(act<0){ vsync_pump(); continue; }
-        if(act==0) g_cc_gender=!g_cc_gender;                    /* Sex: re-pick gender */
-        else if(act==1) p=(p+1)%6;                             /* Portrait: cycle the six faces */
-        else if(act==2){ g_cc_portrait=p; return 1; }          /* Continue */
-        else return 0;                                          /* Exit: back to the menu */
-    }
-}
-
-/* final summary: name, dominant virtue, and the rolled Str/Dex/Int (all from g_cc_*). */
-static void cc_summary(void)
-{
-    if(!g_cc_name[0]){ const char*d="Avatar"; int i=0; while(d[i]){g_cc_name[i]=d[i];i++;} g_cc_name[i]=0; }
-    for(;;){
-        clear_bb(0);
-        ui_text((LW-ui_textw("Thy Character"))/2, 30, "Thy Character", 15);
-        char line[40];
-        int n=0; for(const char*p=g_cc_name;*p;p++) line[n++]=*p;
-        const char*t=", the "; for(const char*p=t;*p;p++) line[n++]=*p;
-        for(const char*p=CC_VIRTUE[g_cc_virtue];*p;p++) line[n++]=*p; line[n]=0;
-        ui_text((LW-ui_textw(line))/2, 70, line, 14);
-        char s[24]; s[0]='S';s[1]='t';s[2]='r';s[3]=' '; n=4; { int x=g_cc_str; if(x>=10)s[n++]=(char)('0'+x/10); s[n++]=(char)('0'+x%10);} s[n]=0;
-        char dxs[24]; dxs[0]='D';dxs[1]='e';dxs[2]='x';dxs[3]=' '; n=4; { int x=g_cc_dex; if(x>=10)dxs[n++]=(char)('0'+x/10); dxs[n++]=(char)('0'+x%10);} dxs[n]=0;
-        char is[24]; is[0]='I';is[1]='n';is[2]='t';is[3]=' '; n=4; { int x=g_cc_int; if(x>=10)is[n++]=(char)('0'+x/10); is[n++]=(char)('0'+x%10);} is[n]=0;
-        ui_text(90,110,s,33); ui_text(90,130,dxs,33); ui_text(90,150,is,33);
-        ui_text((LW-ui_textw("Press any key"))/2, 182, "Press any key", 24);
-        rdr_present_doubled(LH);
-        (void)fe_getkey();
-        break;
-    }
-}
-
-/* forest-path lead-in (authentic, PALETTES.INT 4): the gypsy's "Welcome, O Seeker!" greets thee on
- * the narration scroll, THEN the woods pan reveals her wagon, THEN the approach narration — each page
- * held until a keypress (input-advanced, as the original). U.EXE text via g_appr[]; paraphrase if absent. */
-static void cc_woods_intro(void)
-{
-    if(!g_woods) return;
-    int panlen = g_woods_w - LW; if(panlen<0) panlen=0;
-    int scw=g_scroll_w, sch=g_scroll_h, sx=(LW-scw)/2, sy=(sch>0?LH-sch:LH-34);
-    if(g_nappr>0){
-        blit_opaque(g_woods,g_woods_w,g_woods_h,0,0);                    /* page 1: "Welcome, O Seeker!" */
-        fe_scroll_page(g_scroll,scw,sch,sx,sy,g_appr[0],g_appr_len[0]);
-        for(int s=0;s<=panlen;s+=2){                                     /* pan to the wagon (skippable) */
-            blit_opaque(g_woods,g_woods_w,g_woods_h,-s,0); rdr_present_doubled(LH);
-            if(plat_input_raw()) break; }
-        for(int k=1;k<g_nappr;k++){                                      /* the rest of the approach prose */
-            blit_opaque(g_woods,g_woods_w,g_woods_h,-panlen,0);
-            fe_scroll_page(g_scroll,scw,sch,sx,sy,g_appr[k],g_appr_len[k]); }
-        return;
-    }
-    /* fallback (no extracted text): pan + own-worded caption */
-    const char*cap="A path winds to a gypsy's wagon...";
-    for(int s=0;s<=panlen;s+=2){ blit_opaque(g_woods,g_woods_w,g_woods_h,-s,0);
-        ui_text((LW-ui_textw(cap))/2, 182, cap, 15); rdr_present_doubled(LH);
-        if(plat_input_raw()) break; }
-    blit_opaque(g_woods,g_woods_w,g_woods_h,-panlen,0);
-    ui_text((LW-ui_textw(cap))/2, 182, cap, 15);
-    rdr_present_doubled(LH); (void)fe_getkey();
-}
-
-/* Entering the wagon — the gypsy's greeting (authentic, PALETTES.INT 5): the casting scene with all
- * eight vials FULL, and the greeting read a page at a time on the tall parchment (the gypsy's
- * welcome through to the start of the casting). U.EXE text via g_greet[]. */
-static void cc_gypsy_intro(void)
-{
-    if(!g_gyp_scene) return;
-    for(int i=0;i<8;i++) g_vial_lvl[i]=3; g_jar_lvl=0;    /* vials start FULL (level 3); the gypsy DRAINS them into the jar (nuvie) */
-    g_arm_sh=g_hand_sh=g_pour_sh=g_vl_sh=-1; g_pour_vial=-1;
-    g_nflask=0; g_bubble_ctr=0; g_jarbub_lvl=-1; rng_seed(&g_bubrng, 0x6b0bb1e ^ plat_ticks_200hz());  /* reset jar bubbles */
-    if(g_ngreet>0){
-        for(int k=0;k<g_ngreet;k++){
-            draw_gypsy_scene();
-            fe_scroll_page(g_gyp_scroll,g_gscroll_w,g_gscroll_h,0,120,g_greet[k],g_greet_len[k]); }
-        return;
-    }
-    /* fallback (no extracted text): own-worded lead-in */
-    draw_gypsy_scene();
-    blit_indexed(g_gyp_scroll,g_gscroll_w,g_gscroll_h,0,120);
-    ui_text((LW-ui_textw("The gypsy bids thee sit at her table."))/2, 138, "The gypsy bids thee sit at her table.", 0x3e);
-    ui_text((LW-ui_textw("Eight vials of glowing virtue await."))/2, 150, "Eight vials of glowing virtue await.", 0x3e);
-    rdr_present_doubled(LH); (void)fe_getkey();
-}
-
-/* §1B GARGOYLE-SACRIFICE opening — the new-game cinematic that bridges the gypsy's flask/sleep outro
- * into Britannia (the companions drag the Avatar through a collapsing moongate). Full animated
- * INTRO.SHP scene per docs/design/chargen_authentic.md §1B.1: a fixed-draw-order sprite list is
- * composited per frame (the altar AFTER the Avatar lays the Avatar "on" it); the hordes sway and
- * the moongate's ring palette (232..239) rotates during text holds; every walk/rise/fall animation
- * is input-skippable and Esc aborts the scene. Falls back to the plain text-over-black pager when
- * the pack lacks the INTRO.SHP shapes (missing user data). */
-enum { GS_BG, GS_GATE, GS_HL, GS_HR, GS_PBODY, GS_PHEAD, GS_IOLO, GS_SHAM, GS_DUPRE,
-       GS_AVATAR, GS_ALTAR, GS_ROPES, GS_N };
-typedef struct { int shp, x, y, vis; } ggs_t;
-static ggs_t g_ggs[GS_N];             /* the sprite list (what the NEXT frame should show)     */
-static ggs_t g_ggp[GS_N];             /* as last DRAWN (dirty-rect reference)                 */
-static int g_gg_valid;                /* backbuffer holds a composed frame                     */
-static int g_gg_paldirty;             /* palette rotated since the last present                */
-static const char *g_gg_capS; static int g_gg_capL, g_gg_capW, g_gg_capX, g_gg_capY;   /* caption as last drawn */
-static int g_gg_lidx, g_gg_ridx;      /* horde sway phases (0..11), left/right out of phase */
-static int g_gg_cyc, g_gg_cf;         /* moongate palette-cycle step + frame divider */
-static rng_t g_gg_rng;
-typedef struct { int x0,y0,x1,y1; } rect_t;   /* half-open, empty when x1<=x0 || y1<=y0 */
-static void rect_add(rect_t*r,int x0,int y0,int x1,int y1)
-{ if(x0<0)x0=0; if(y0<0)y0=0; if(x1>LW)x1=LW; if(y1>LH)y1=LH;
-  if(x1<=x0||y1<=y0) return;
-  if(r->x1<=r->x0||r->y1<=r->y0){ r->x0=x0;r->y0=y0;r->x1=x1;r->y1=y1; return; }
-  if(x0<r->x0)r->x0=x0; if(y0<r->y0)r->y0=y0; if(x1>r->x1)r->x1=x1; if(y1>r->y1)r->y1=y1; }
-
-/* rotate the moongate ring colours (palette 232..239) by `shift` over the scene palette
- * (same CLUT-rotation trick as intro_crimson_cycle; no-op visually on the ST's static LUT). */
-static void gg_gate_cycle(int shift)
-{ uint8_t p[768]; memcpy(p,g_gg_pal,768);
-  for(int i=0;i<8;i++){ int src=232+((i+shift)&7);
-    p[(232+i)*3]=g_gg_pal[src*3]; p[(232+i)*3+1]=g_gg_pal[src*3+1]; p[(232+i)*3+2]=g_gg_pal[src*3+2]; }
-  rdr_set_palette(p,256); g_gg_paldirty=1; }
-
-/* hordes sway: 12-phase +-3px x-wobble, each side ~3/4 likely to advance a phase per frame
- * (spec §1B.1). Returns 1 if either horde moved (caller recomposes). */
-static const int8_t GG_SWAY[12] = {1,1,1,-1,-1,-1,-1,-1,-1,1,1,1};
-static int gg_sway(void)
-{ int moved=0;
-  if(rng_range(&g_gg_rng,4)){ g_gg_lidx=(g_gg_lidx+1)%12; g_ggs[GS_HL].x+=GG_SWAY[g_gg_lidx]; moved=1; }
-  if(rng_range(&g_gg_rng,4)){ g_gg_ridx=(g_gg_ridx+1)%12; g_ggs[GS_HR].x+=GG_SWAY[g_gg_ridx]; moved=1; }
-  return moved; }
-
-/* composite the visible sprites in draw order into the backbuffer, restricted to rect r
- * (uncovered = transparent, over black — a shape's own index-0 pixels stay opaque black). */
-static void gg_compose_rect(rect_t r)
-{ if(r.x0<0)r.x0=0; if(r.y0<0)r.y0=0; if(r.x1>LW)r.x1=LW; if(r.y1>LH)r.y1=LH;
-  if(r.x1<=r.x0||r.y1<=r.y0) return;
-  for(int y=r.y0;y<r.y1;y++) memset(ROW(y)+r.x0,0,(size_t)(r.x1-r.x0));
-  for(int i=0;i<GS_N;i++){ int sh=g_ggs[i].shp;
-    if(!g_ggs[i].vis || sh<0 || sh>=g_ngg || !g_gg[sh]) continue;
-    blit_indexed_clip(g_gg[sh], g_gg_w[sh], g_gg_h[sh], g_ggs[i].x, g_ggs[i].y, r.x0,r.y0,r.x1,r.y1); } }
-
-/* which narration scroll: 0 small / 1 short from the pack; 2 = the shared medium g_scroll at
- * (px,py). Falls back to the shared scroll at the bottom when the pack lacks the small ones. */
-static const uint8_t *gg_scroll_sel(int which,int *scw,int *sch,int *px,int *py)
-{ if(which<2 && g_gg_scroll[which]){ *scw=g_gg_scw[which]; *sch=g_gg_sch[which]; return g_gg_scroll[which]; }
-  *scw=g_scroll_w; *sch=g_scroll_h;
-  if(which<2){ *px=(LW-*scw)/2; *py=(*sch>0?LH-*sch:LH-34); }
-  return g_scroll; }
-
-/* draw narration text on scroll `which` at (px,py) over the current backbuffer, the scroll clipped
- * to r (the text lines are redrawn whole — outside r they land on identical pixels). Same layout
- * rules as fe_scroll_page. */
-static void gg_caption_clip(int which,int px,int py,const char*s,int len,rect_t r)
-{ int scw,sch; const uint8_t *sc=gg_scroll_sel(which,&scw,&sch,&px,&py);
-  if(!sc||scw<=0||sch<=0||!s) return;
-  char buf[CG_TXT_LEN]; int bl=cc_subst(buf,sizeof buf,s,len);
-  blit_indexed_clip(sc,scw,sch,px,py,r.x0,r.y0,r.x1,r.y1);
-  int maxpx=(scw>40?scw-24:288);
-  int nl=pwrap(buf,bl,0,maxpx,0,0,0);
-  int dy=(sch-8)/(nl>0?nl:1); if(dy>9)dy=9; if(dy<7)dy=7;
-  int ty=py+(sch-nl*dy)/2+1; if(ty<py+2)ty=py+2;
-  pwrap(buf,bl,ty,maxpx,dy,62,1); }
-static void gg_caption(int which,int px,int py,const char*s,int len)
-{ rect_t r={0,0,LW,LH}; gg_caption_clip(which,px,py,s,len,r); }
-
-/* INCREMENTAL frame: draw + present only what changed since the last frame — the union of the
- * old+new rects of every sprite whose (shape,x,y,vis) moved, a caption that appeared/moved/
- * vanished, and (on deferred-palette backends) the moongate's rect after a ring-colour cycle.
- * `full` (or no valid frame yet) recomposes + presents the whole screen. Returns 1 if it
- * presented (the caller then needn't Vsync — a full present already did; rects do below).
- * This is what makes the scene playable on a 16 MHz Falcon: a full recomposite+present was
- * ~200 ms per step; a moving horde/companion touches ~15-25% of the screen. */
-static int gg_frame(const char*s,int len,int which,int px,int py,int full)
-{
-    rect_t r={0,0,0,0};
-    if(full || !g_gg_valid) r=(rect_t){0,0,LW,LH};
-    else {
-        for(int i=0;i<GS_N;i++){
-            const ggs_t *n=&g_ggs[i], *o=&g_ggp[i];
-            if(n->shp==o->shp && n->x==o->x && n->y==o->y && n->vis==o->vis) continue;
-            if(o->vis && o->shp>=0 && o->shp<g_ngg) rect_add(&r,o->x,o->y,o->x+g_gg_w[o->shp],o->y+g_gg_h[o->shp]);
-            if(n->vis && n->shp>=0 && n->shp<g_ngg) rect_add(&r,n->x,n->y,n->x+g_gg_w[n->shp],n->y+g_gg_h[n->shp]); }
-        if(s!=g_gg_capS || len!=g_gg_capL || which!=g_gg_capW || px!=g_gg_capX || py!=g_gg_capY){
-            int scw,sch,cx,cy;
-            if(g_gg_capS){ cx=g_gg_capX; cy=g_gg_capY; if(gg_scroll_sel(g_gg_capW,&scw,&sch,&cx,&cy)) rect_add(&r,cx,cy,cx+scw,cy+sch); }
-            if(s){ cx=px; cy=py; if(gg_scroll_sel(which,&scw,&sch,&cx,&cy)) rect_add(&r,cx,cy,cx+scw,cy+sch); } }
-        if(g_gg_paldirty && rdr_palette_deferred() && g_ggs[GS_GATE].vis){   /* LUT palette: re-present the gate */
-            const ggs_t *g=&g_ggs[GS_GATE]; rect_add(&r,g->x,g->y,g->x+g_gg_w[g->shp],g->y+g_gg_h[g->shp]); }
-    }
-    g_gg_paldirty=0;
-    if(r.x1<=r.x0||r.y1<=r.y0) return 0;                          /* nothing changed */
-    r.x0&=~15; r.x1=(r.x1+15)&~15; if(r.x1>LW)r.x1=LW;            /* rect presents work in 16-px groups */
-    gg_compose_rect(r);
-    if(s) gg_caption_clip(which,px,py,s,len,r);
-    if(r.x0==0&&r.y0==0&&r.x1==LW&&r.y1==LH) rdr_present_doubled(LH);   /* full (includes the Vsync) */
-    else { rdr_present_rect_doubled(r.x0,r.y0,r.x1-r.x0,r.y1-r.y0,LH); vsync_pump(); }
-    for(int i=0;i<GS_N;i++) g_ggp[i]=g_ggs[i];
-    g_gg_capS=s; g_gg_capL=len; g_gg_capW=which; g_gg_capX=px; g_gg_capY=py;
-    g_gg_valid=1;
-    return 1;
-}
-
-/* reset the sprite list to the scene-opening state (spec §1B.1 placements) + the sway/cycle
- * phases. Shared by run_gargoyle and the headless tableau capture hooks. */
-static void gg_reset(void)
-{
-    static const ggs_t GG0[GS_N] = {
-        [GS_BG]    ={6,   0,  0,1}, [GS_GATE]  ={7, 120,120,0},
-        [GS_HL]    ={3, -84,109,1}, [GS_HR]    ={4, 326,199,1},
-        [GS_PBODY] ={8, 213,141,0}, [GS_PHEAD] ={11,291,155,0},
-        [GS_IOLO]  ={1, 168,202,0}, [GS_SHAM]  ={2,  68,122,0},
-        [GS_DUPRE] ={0, -32,122,0}, [GS_AVATAR]={9,  49, 68,0},
-        [GS_ALTAR] ={5,   0,112,1}, [GS_ROPES] ={12,210,132,0} };
-    for(int i=0;i<GS_N;i++){ g_ggs[i].shp=GG0[i].shp; g_ggs[i].x=GG0[i].x;
-                             g_ggs[i].y=GG0[i].y; g_ggs[i].vis=GG0[i].vis; }
-    rng_seed(&g_gg_rng, 0x9a4960 ^ plat_ticks_200hz());
-    g_gg_lidx=0; g_gg_ridx=5; g_gg_cyc=0; g_gg_cf=0;               /* sway phases out of step */
-    g_gg_valid=0; g_gg_paldirty=0; g_gg_capS=0; g_gg_capL=g_gg_capW=g_gg_capX=g_gg_capY=0;
-}
-
-/* TIME-BASED animation stepping (real-Falcon feedback 2026-08-16: the rescue half of the scene
- * "seemed slow"). Nuvie advances every motion by one step per 25 ms canvas update; we used to
- * advance one step per PRESENTED FRAME, so on a machine whose frame takes 60-100 ms the vault /
- * pull-back / gate-sink beats crawled at a third of the original pace. gg_steps() returns how many
- * 25 ms steps have elapsed since the last call (waiting out the remainder of a step on a fast
- * machine so nothing runs FASTER than the original either; capped at 8 so a hitch doesn't warp),
- * and each loop applies that many steps before it draws. Same wall-clock pace on every Atari. */
-#define GGF_SWAY 1
-#define GGF_CYC  2
-#define GG_STEP_TICKS 5                          /* 25 ms = nuvie's cutscene update interval */
-static uint32_t g_gg_tlast;
-static void gg_steps_reset(void){ g_gg_tlast=plat_ticks_200hz(); }
-static int gg_steps(void)
-{
-    uint32_t now;
-    while((now=plat_ticks_200hz())-g_gg_tlast < GG_STEP_TICKS) vsync_pump();   /* not yet: wait a frame */
-    int n=(int)((now-g_gg_tlast)/GG_STEP_TICKS);
-    if(n>8){ n=8; g_gg_tlast=now; } else g_gg_tlast+=(uint32_t)n*GG_STEP_TICKS;
-    return n;
-}
-/* per-step idle animation: hordes sway, moongate ring cycles every 2nd step */
-static void gg_idle_step(int flags)
-{
-    if(flags&GGF_SWAY) gg_sway();
-    if(flags&GGF_CYC){ if(++g_gg_cf>=2){ g_gg_cf=0; gg_gate_cycle(++g_gg_cyc); } }
-}
-
-/* one narration page + hold: compose scene + caption, present, then wait for input while running
- * the idle animations (GGF_SWAY hordes, GGF_CYC gate palette). Auto-advances after PAGE_MAXTICKS
- * (attract/headless). Returns 0 = advance, 1 = Esc (abort the scene). */
-static int gg_page(int k,int which,int px,int py,int flags)
-{
-    const char *s = (k>=0 && k<g_ngarg) ? g_garg[k] : 0;
-    int len = s ? g_garg_len[k] : 0;
-    gg_frame(s,len,which,px,py,0);
-    uint32_t t0=plat_ticks_200hz(); gg_steps_reset();
-    for(;;){
-        int a=intro_advance(); if(a) return a==2;
-        if((uint32_t)(plat_ticks_200hz()-t0)>=PAGE_MAXTICKS) return 0;
-        int n=gg_steps(); while(n-->0) gg_idle_step(flags);
-        if(!gg_frame(s,len,which,px,py,0)) vsync_pump();              /* redraws only what moved */
-    }
-}
-
-static void run_gargoyle(void)
-{
-    if(g_ngarg<=0) return;
-    { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }  /* flush stale keys */
-    g_intro_mb=0;
-    fe_music("INTRO");                                            /* nuvie intro(): intro.m */
-    if(g_ngg<GG_NSH || !g_gg[6] || !g_gg[5] || !g_scroll){
-        /* pack lacks the INTRO.SHP scene -> plain text pager (first-pass fallback) */
-        if(!g_scroll) return;
-        rdr_set_palette(g_basepal,256);
-        if(g_fe_base_lc) rdr_set_lowcolor(g_fe_base_lc, g_fe_base_lc+48);
-        int scw=g_scroll_w, sch=g_scroll_h, sx=(LW-scw)/2, sy=(sch>0?LH-sch:LH-34);
-        for(int k=0;k<g_ngarg;k++){
-            clear_bb(0);
-            int key=fe_scroll_page(g_scroll,scw,sch,sx,sy,g_garg[k],g_garg_len[k]);
-            if((key&0xFF)==0x1b) break; }
-        return;
-    }
-    /* ---- the full animated scene (spec §1B.1 beats) ---- */
-    gg_reset();
-    if(g_gg_lc) rdr_set_lowcolor(g_gg_lc, g_gg_lc+48);             /* ST: this scene's own 16 */
-    intro_fade(g_gg_pal,0);                                        /* black first: no one-frame flash */
-    gg_frame(0,0,0,0,0,1);
-    for(int k=0;k<=8;k++){ fe_fade(g_gg_pal,k); }      /* fade in on the plain */
-
-    if(gg_page(0, 2,1,152, 0)) goto out;                           /* "Dazed, you emerge..." */
-    if(gg_page(1, 2,1,152, 0)) goto out;                           /* "...a slow, deathlike song..." */
-    /* horde approach: left per 6-step move table; right (from step 24) at double speed */
-    { static const int8_t LMX[6]={1,1,0,1,1,1}, LMY[6]={0,0,-1,0,0,-1}, RMY[6]={-1,-1,0,-1,-1,-1};
-      gg_steps_reset();
-      for(int i=0;i<96;){
-        for(int n=gg_steps(); n>0 && i<96; n--,i++){
-            g_ggs[GS_HL].x+=LMX[i%6]; g_ggs[GS_HL].y+=LMY[i%6];
-            if(i>23){ g_ggs[GS_HR].x-=2; g_ggs[GS_HR].y+=RMY[i%6]*2; } }
-        gg_frame(0,0,0,0,0,0);
-        int a=intro_advance(); if(a==2) goto out;
-        if(a){ g_ggs[GS_HL].x=-4; g_ggs[GS_HL].y=77;               /* skip -> snap to arrived */
-               g_ggs[GS_HR].x=182; g_ggs[GS_HR].y=79; break; } } }
-    if(gg_page(2, 0,33,157, 0)) goto out;                          /* "...no place to go." */
-    if(gg_page(3, 2,1,152, 0)) goto out;                           /* "...scaly claws grasp your body." */
-    g_ggs[GS_AVATAR].vis=1; g_ggs[GS_ROPES].vis=1;                 /* bound to the altar stone */
-    if(gg_page(4, 1,1,160, 0)) goto out;
-    /* the winged nightmare steps forward (hordes settle +4y; priest walks up from lower right) */
-    g_ggs[GS_HL].y+=4; g_ggs[GS_HR].y+=4;
-    g_ggs[GS_PBODY].vis=1; g_ggs[GS_PHEAD].vis=1;
-    { int skip=0; gg_steps_reset();
-      for(int i=0;i<37 && !skip;){                                 /* 23 diagonal steps, then 14 straight up */
-        for(int n=gg_steps(); n>0 && i<37; n--,i++){
-            if(i<23){ g_ggs[GS_PBODY].x-=3; g_ggs[GS_PHEAD].x-=3; }
-            g_ggs[GS_PBODY].y-=3; g_ggs[GS_PHEAD].y-=3; }
-        gg_frame(0,0,0,0,0,0);
-        int a=intro_advance(); if(a==2) goto out; if(a) skip=1; }
-      g_ggs[GS_PBODY].x=144; g_ggs[GS_PBODY].y=30;                 /* settle behind the altar */
-      g_ggs[GS_PHEAD].x=222; g_ggs[GS_PHEAD].y=44; }
-    if(gg_page(5, 1,1,160, GGF_SWAY)) goto out;                    /* "Kneeling, the hordes sway..." */
-    if(gg_page(6, 2,1,152, GGF_SWAY)) goto out;                    /* "...brass-bound book..." */
-    if(gg_page(7, 2,1,152, GGF_SWAY)) goto out;                    /* "...dagger drips with moonlight." */
-    /* "You close your eyes" holds while the moongate RISES (ring palette cycling from here on) */
-    g_ggs[GS_GATE].vis=1;
-    { const char *s8=(8<g_ngarg)?g_garg[8]:0; int l8=s8?g_garg_len[8]:0;
-      gg_steps_reset();
-      for(int gy=120; gy>58;){
-        for(int n=gg_steps(); n>0 && gy>58; n--){ gy--; g_ggs[GS_GATE].y=gy; gg_idle_step(GGF_CYC); }
-        gg_frame(s8,l8,1,1,160,0);
-        int a=intro_advance(); if(a==2) goto out; if(a) break; }
-      g_ggs[GS_GATE].y=58;
-      gg_frame(s8,l8,1,1,160,0);                                   /* risen gate + page 8 hold */
-      { uint32_t t0=plat_ticks_200hz(); gg_steps_reset();
-        for(;;){ int a=intro_advance(); if(a==2) goto out; if(a) break;
-          if((uint32_t)(plat_ticks_200hz()-t0)>=PAGE_MAXTICKS) break;
-          for(int n=gg_steps(); n>0; n--) gg_idle_step(GGF_CYC);
-          if(!gg_frame(s8,l8,1,1,160,0)) vsync_pump(); } } }
-    /* fade to black -> the four blind-terror interlude pages, each faded in/out on its own */
-    for(int k=8;k>=0;k--){ fe_fade(g_gg_pal,k); }
-    for(int k=9;k<=12;k++){
-        clear_bb(0); g_gg_valid=0;                                 /* interlude: caption on black */
-        if(k<g_ngarg) gg_caption(1,1,80,g_garg[k],g_garg_len[k]);  /* short scroll, mid-screen */
-        rdr_present_doubled(LH);
-        for(int f=0;f<=8;f++){ fe_fade(g_gg_pal,f); }
-        { uint32_t t0=plat_ticks_200hz();
-          for(;;){ int a=intro_advance(); if(a==2) goto out; if(a) break;
-            if((uint32_t)(plat_ticks_200hz()-t0)>=PAGE_MAXTICKS) break; vsync_pump(); } }
-        for(int f=8;f>=0;f--){ fe_fade(g_gg_pal,f); }
-    }
-    /* the scene returns: full tableau, risen gate; the crossbow has spoken (head -> shape 10) */
-    g_ggs[GS_BG].vis=1; g_ggs[GS_GATE].vis=1; g_ggs[GS_HL].vis=1; g_ggs[GS_HR].vis=1;
-    g_ggs[GS_PBODY].vis=1; g_ggs[GS_PHEAD].vis=1; g_ggs[GS_ALTAR].vis=1;
-    g_ggs[GS_AVATAR].vis=1; g_ggs[GS_ROPES].vis=1;
-    gg_frame(0,0,0,0,0,1);                                         /* (palette is black from the fade) */
-    for(int k=0;k<=8;k++){ fe_fade(g_gg_pal,k); }
-    g_ggs[GS_PHEAD].shp=10;                                        /* quarrel in the barren forehead */
-    if(gg_page(13, 2,1,152, GGF_SWAY|GGF_CYC)) goto out;           /* "Silent red light..." */
-    /* the priest falls */
-    { int skip=0; gg_steps_reset();
-      for(int i=0;i<43 && !skip;){
-        for(int n=gg_steps(); n>0 && i<43; n--,i++){
-            int jx=(int)rng_range(&g_gg_rng,4)-1;                  /* x jitter -1..+2 */
-            g_ggs[GS_PBODY].x+=jx; g_ggs[GS_PBODY].y+=3;
-            g_ggs[GS_PHEAD].x+=jx; g_ggs[GS_PHEAD].y+=3;
-            gg_idle_step(GGF_SWAY|GGF_CYC); }
-        gg_frame(0,0,0,0,0,0);
-        int a=intro_advance(); if(a==2) goto out; if(a) skip=1; }
-      g_ggs[GS_PBODY].vis=0; g_ggs[GS_PHEAD].vis=0; }
-    /* friendly faces vault from the newborn moongate */
-    g_ggs[GS_IOLO].vis=1; g_ggs[GS_DUPRE].vis=1; g_ggs[GS_SHAM].vis=1;
-    { int skip=0; gg_steps_reset();
-      for(int i=0;i<83 && !skip;){
-        for(int n=gg_steps(); n>0 && i<83; n--,i++){
-            g_ggs[GS_DUPRE].x += (i>33)?2:1;  g_ggs[GS_DUPRE].y -= 1;
-            if(i>13){ g_ggs[GS_SHAM].x += (i>36)?2:1; g_ggs[GS_SHAM].y -= 1; }
-            if(i>10){ g_ggs[GS_IOLO].x += 1;  g_ggs[GS_IOLO].y -= (i>14)?2:1; }
-            gg_idle_step(GGF_SWAY|GGF_CYC); }
-        gg_frame(0,0,0,0,0,0);
-        int a=intro_advance(); if(a==2) goto out;
-        if(a){ g_ggs[GS_DUPRE].x=99;  g_ggs[GS_DUPRE].y=40;        /* skip -> snap beside the gate */
-               g_ggs[GS_SHAM].x=183;  g_ggs[GS_SHAM].y=53;
-               g_ggs[GS_IOLO].x=240;  g_ggs[GS_IOLO].y=62; skip=1; } } }
-    if(gg_page(14, 2,1,152, GGF_SWAY|GGF_CYC)) goto out;           /* "Friendly faces vault..." */
-    /* bonds cut: the ropes vanish; the party pulls back into the gate, the Avatar slides off */
-    g_ggs[GS_ROPES].vis=0;
-    { int skip=0; gg_steps_reset();
-      for(int i=0;i<83 && !skip;){
-        for(int n=gg_steps(); n>0 && i<83; n--,i++){
-            g_ggs[GS_DUPRE].x-=1; g_ggs[GS_DUPRE].y+=2;
-            g_ggs[GS_SHAM].x-=1;  g_ggs[GS_SHAM].y+=2;
-            g_ggs[GS_IOLO].x-=1;  g_ggs[GS_IOLO].y+=2;
-            g_ggs[GS_AVATAR].y+=1;                                 /* pulled down behind the altar */
-            gg_idle_step(GGF_SWAY|GGF_CYC); }
-        gg_frame(0,0,0,0,0,0);
-        int a=intro_advance(); if(a==2) goto out;
-        if(a){ g_ggs[GS_DUPRE].vis=0; g_ggs[GS_SHAM].vis=0;
-               g_ggs[GS_IOLO].vis=0;  g_ggs[GS_AVATAR].vis=0; skip=1; } } }
-    if(gg_page(15, 2,1,152, GGF_SWAY|GGF_CYC)) goto out;           /* "Quickly, old friend!..." */
-    if(gg_page(16, 2,1,152, GGF_SWAY|GGF_CYC)) goto out;           /* "Snatching the fallen priest's book..." */
-    /* "The gate wanes rapidly..." holds while the gate SINKS behind the altar */
-    { const char *s17=(17<g_ngarg)?g_garg[17]:0; int l17=s17?g_garg_len[17]:0;
-      gg_steps_reset();
-      for(int i=0;i<151;){
-        for(int n=gg_steps(); n>0 && i<151; n--,i++){
-            if(i&1) g_ggs[GS_GATE].y+=1;
-            gg_idle_step(GGF_SWAY|GGF_CYC); }
-        gg_frame(s17,l17,1,1,160,0);
-        int a=intro_advance(); if(a==2) goto out;
-        if(a){ g_ggs[GS_GATE].vis=0; break; } } }
-    if(gg_page(18, 0,33,157, GGF_SWAY)) goto out;                  /* "...but not rapidly enough." */
-    gg_page(19, 2,1,152, GGF_SWAY);                                /* the abominations follow you in */
-out:
-    for(int k=8;k>=0;k--){ fe_fade(g_gg_pal,k); }      /* fade out -> gameplay */
-    rdr_set_palette(g_basepal,256);
-    if(g_fe_base_lc) rdr_set_lowcolor(g_fe_base_lc, g_fe_base_lc+48);
-}
-
-/* Run character creation: name -> gender -> portrait -> virtue tournament -> Str/Dex/Int. */
-/* keep a COPY of the chosen face (gender*6+portrait of the MONTAGE set): it doubles as the in-game
- * Avatar portrait (status view), and the front-end art it points into is freed before play on 4 MB
- * machines (memory_streaming.md). */
-static void cc_keep_face(void)
-{
-    g_cc_face_ok=0;
-    if(g_cc_nport>=12 && g_cc_pw==PW && g_cc_ph==PH){
-        int idx=g_cc_gender*6+g_cc_portrait; if(idx<0) idx=0; if(idx>=g_cc_nport) idx=g_cc_nport-1;
-        if(g_cc_port[idx]){ memcpy(g_cc_face, g_cc_port[idx], PW*PH); g_cc_face_ok=1; } }
-}
-static void run_chargen_body(void)
-{
-    { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }  /* flush stale boot keys */
-    fe_music("CREATE");                                           /* nuvie create_character(): create.m */
-    fe_cursor_show(1);                                            /* the menu's pointer stays on for the vellum screens */
-    int ok = cc_name_entry() && cc_gender() && cc_portrait();     /* name -> gender -> face; Esc/Exit abort */
-    fe_cursor_show(0);                                            /* nuvie: mouse_cursor_visible(false) after Continue */
-    if(!ok) return;                                               /* back to the main menu (g_cc_done stays 0) */
-    cc_keep_face();                                               /* copy the chosen face out of the FE art */
-    for(int k=8;k>=0;k--) fe_fade(g_basepal,k);                   /* nuvie fade_out() before the woods */
-    if(g_woods){ rdr_set_lowcolor(g_woods_lc,g_woods_lc+48);      /* forest approach (PALETTES.INT 4): fade in on the woods */
-        blit_opaque(g_woods,g_woods_w,g_woods_h,0,0); intro_fade(g_woods_pal,0); rdr_present_doubled(LH);
-        for(int k=0;k<=8;k++) fe_fade(g_woods_pal,k);
-        cc_woods_intro(); }
-    int use_gypsy = (g_gyp_scene!=NULL);
-    if(use_gypsy){ rdr_set_palette((uint8_t*)g_gyp_pal,256), rdr_set_lowcolor(g_gyp_lc,g_gyp_lc+48); cc_gypsy_intro(); }  /* enter the gypsy's parlour (PALETTES.INT 5) */
-    int v[8]; for(int i=0;i<8;i++) v[i]=i;                        /* shuffle the 8 virtues */
-    rng_t r; rng_seed(&r, 0x6e0c0de ^ plat_ticks_200hz());
-    for(int i=7;i>0;i--){ int j=(int)rng_range(&r,i+1); int t=v[i]; v[i]=v[j]; v[j]=t; }
-    int st=15,dx=15,in=15,q=1;
-    if(use_gypsy) cc_pointer_palette();                           /* nuvie: entries 19/27 -> greys so the arrow reads on pal 5 */
-    fe_cursor_show(use_gypsy);                                    /* nuvie: mouse_cursor_visible(true) for the A/B questions */
-    for(int round=4; round>=1; round>>=1)                        /* 4 -> 2 -> 1 = 7 questions */
-        for(int i=0;i<round;i++){
-            int win=cc_ask(q++, v[i*2], v[i*2+1]);
-            gypsy_pour(win);                                     /* the gypsy lifts the winner's vial + pours it into the jar */
-            st+=CC_ADJ[win][0]; dx+=CC_ADJ[win][1]; in+=CC_ADJ[win][2];
-            v[i]=win;
-        }
-    fe_cursor_show(0);                                            /* nuvie: hidden again after the last question */
-    g_cc_str=st; g_cc_dex=dx; g_cc_int=in; g_cc_virtue=v[0];
-    g_cc_done=1;                                                  /* apply g_cc_* to the Avatar at play start */
-    /* flask -> sleep -> awakening outro (authentic U.EXE text, %s = the name), shown on the gypsy
-     * scene while the filled jar still glows. Replaces the old non-authentic stat summary; that
-     * summary is kept only as a fallback if no outro text was extracted from U.EXE. */
-    int had_outro = (use_gypsy && g_nftxt>0);
-    if(had_outro)
-        for(int k=0;k<g_nftxt;k++){ draw_gypsy_scene();
-            fe_scroll_page(g_gyp_scroll,g_gscroll_w,g_gscroll_h,0,120,g_ftxt[k],g_ftxt_len[k]); }
-    if(use_gypsy){ rdr_set_palette(g_basepal,256);                /* back to the menu/game palette */
-        if(g_fe_base_lc) rdr_set_lowcolor(g_fe_base_lc, g_fe_base_lc+48); }   /* ST: base 16 */
-    if(!had_outro) cc_summary();                                  /* fallback ending */
-    run_gargoyle();                                               /* §1B: gargoyle-sacrifice opening -> Britannia */
-}
-
-/* Character creation needs the CHARGEN section group (portraits, gypsy, woods, gargoyle, vellum) on top
- * of COMMON: stream it in for the run (no-op when resident), release it after. */
-static void run_chargen(void)
-{
-    g_cc_done=g_cc_xfer=0;                                        /* a new character replaces a transferred one */
-    if(!fe_group_load(FEG_CHARGEN,1)) return;
-    run_chargen_body();
-    fe_group_free(1);
-}
-
-/* Headless capture hook: the CHARGEN.REQ byte selects ONE chargen sub-screen (each draws
- * once then blocks on input, so the AVI grab holds it). '1'/default = the full interactive
- * flow. Pre-fills sample data so later screens have something to show. */
-static void chargen_capture_body(int which)
-{
-    { const char*d="Avatar"; int i=0; while(d[i]){g_cc_name[i]=d[i];i++;} g_cc_name[i]=0; }
-    g_cc_gender=1; g_cc_portrait=0;
-    g_cc_str=17; g_cc_dex=16; g_cc_int=18; g_cc_virtue=2;   /* sample stats for the summary */
-    switch(which){
-        case 'n': fe_cursor_show(1); (void)cc_name_entry(); fe_cursor_show(0); break;
-        case 'g': fe_cursor_show(1); (void)cc_gender();     fe_cursor_show(0); break;
-        case 'p': fe_cursor_show(1); (void)cc_portrait();   fe_cursor_show(0); break;
-        case 'W': if(g_woods_pal) rdr_set_palette((uint8_t*)g_woods_pal,256), rdr_set_lowcolor(g_woods_lc,g_woods_lc+48); cc_woods_intro(); break;  /* forest lead-in */
-        case 'G': if(g_gyp_pal) rdr_set_palette((uint8_t*)g_gyp_pal,256), rdr_set_lowcolor(g_gyp_lc,g_gyp_lc+48); cc_gypsy_intro(); break;  /* gypsy scene lead-in */
-        case 'q': if(g_gyp_pal) rdr_set_palette((uint8_t*)g_gyp_pal,256), rdr_set_lowcolor(g_gyp_lc,g_gyp_lc+48);   /* Justice vs Compassion on the gypsy scene */
-            { static const int demo[8]={0,1,2,3,3,2,1,0}; for(int i=0;i<8;i++) g_vial_lvl[i]=demo[i]; g_jar_lvl=4;  /* mid-casting: some vials drained */
-              g_arm_sh=g_hand_sh=g_pour_sh=g_vl_sh=-1; g_pour_vial=-1;
-              g_nflask=0; bubble_add_color(239); bubble_add_color(14); bubble_add_color(231); bubble_add_color(103);
-              g_bubble_ctr=0; g_jarbub_lvl=-1; rng_seed(&g_bubrng, plat_ticks_200hz()); }  /* jar bubbles: 4 mixed virtue hues */
-            if(g_gyp_pal) cc_pointer_palette();
-            fe_cursor_show(1); cc_ask(1, 3, 1); fe_cursor_show(0); break;   /* pointer visible, as in the real flow */
-        case 'P': if(g_gyp_pal) rdr_set_palette((uint8_t*)g_gyp_pal,256), rdr_set_lowcolor(g_gyp_lc,g_gyp_lc+48);   /* held MID-POUR frame (arm tips vial 0 over the jar) */
-            { for(int i=0;i<8;i++) g_vial_lvl[i]=3; g_vial_lvl[0]=2; g_jar_lvl=3; g_pour_vial=0;
-              g_nflask=0; g_jarbub_lvl=-1; rng_seed(&g_bubrng, plat_ticks_200hz());
-              g_arm_sh=1+2; g_arm_x=93; g_arm_y=21; g_hand_sh=9+16; g_hand_x=109; g_hand_y=21;
-              gypsy_start_pour(0,2); gvl_liquid(16,0,2,109-10,21+20); bubble_effect(); }  /* speckle the jar for the still */
-            draw_gypsy_scene(); blit_indexed(g_gyp_scroll,g_gscroll_w,g_gscroll_h,0,120);
-            ui_text((LW-ui_textw("The gypsy pours thy Honesty."))/2,150,"The gypsy pours thy Honesty.",0x3e);
-            rdr_present_doubled(LH); { int k; while(!(k=plat_input_raw())) vsync_pump(); } break;
-        case 'D': if(g_gyp_pal) rdr_set_palette((uint8_t*)g_gyp_pal,256), rdr_set_lowcolor(g_gyp_lc,g_gyp_lc+48);   /* run 3 full pours: drain vial 0 (3->0), jar (0->3) */
-            for(int i=0;i<8;i++) g_vial_lvl[i]=3; g_jar_lvl=0;
-            g_arm_sh=g_hand_sh=g_pour_sh=g_vl_sh=-1; g_pour_vial=-1;
-            g_nflask=0; g_bubble_ctr=0; g_jarbub_lvl=-1; rng_seed(&g_bubrng, plat_ticks_200hz());
-            gypsy_pour(0); gypsy_pour(0); gypsy_pour(0);
-            draw_gypsy_scene(); blit_indexed(g_gyp_scroll,g_gscroll_w,g_gscroll_h,0,120);
-            { char m[40]; int n=0; const char*a="vial0="; for(const char*p=a;*p;p++)m[n++]=*p; m[n++]=(char)('0'+g_vial_lvl[0]);
-              const char*b=" jar="; for(const char*p=b;*p;p++)m[n++]=*p; m[n++]=(char)('0'+g_jar_lvl); m[n]=0;
-              ui_text((LW-ui_textw(m))/2,150,m,0x3e); }
-            rdr_present_doubled(LH); { int k; while(!(k=plat_input_raw())) vsync_pump(); } break;
-        case 's': cc_summary();    break;
-        case 'X': run_gargoyle();  break;    /* §1B gargoyle-sacrifice opening (full run) */
-        case '5':                            /* §1B tableau: priest arrived, Avatar bound ("Kneeling...") */
-            if(g_ngg>0){ gg_reset();
-                g_ggs[GS_HL].x=-4;  g_ggs[GS_HL].y=81; g_ggs[GS_HR].x=182; g_ggs[GS_HR].y=83;
-                g_ggs[GS_AVATAR].vis=1; g_ggs[GS_ROPES].vis=1;
-                g_ggs[GS_PBODY].vis=1; g_ggs[GS_PBODY].x=144; g_ggs[GS_PBODY].y=30;
-                g_ggs[GS_PHEAD].vis=1; g_ggs[GS_PHEAD].x=222; g_ggs[GS_PHEAD].y=44;
-                rdr_set_palette((uint8_t*)g_gg_pal,256); if(g_gg_lc) rdr_set_lowcolor(g_gg_lc,g_gg_lc+48);
-                gg_page(5, 1,1,160, GGF_SWAY); } break;
-        case '6':                            /* §1B tableau: gate risen, priest fallen, rescue ("Friendly faces...") */
-            if(g_ngg>0){ gg_reset();
-                g_ggs[GS_HL].x=-4;  g_ggs[GS_HL].y=81; g_ggs[GS_HR].x=182; g_ggs[GS_HR].y=83;
-                g_ggs[GS_AVATAR].vis=1; g_ggs[GS_ROPES].vis=1;
-                g_ggs[GS_GATE].vis=1; g_ggs[GS_GATE].y=58;
-                g_ggs[GS_DUPRE].vis=1; g_ggs[GS_DUPRE].x=99;  g_ggs[GS_DUPRE].y=40;
-                g_ggs[GS_SHAM].vis=1;  g_ggs[GS_SHAM].x=183;  g_ggs[GS_SHAM].y=53;
-                g_ggs[GS_IOLO].vis=1;  g_ggs[GS_IOLO].x=240;  g_ggs[GS_IOLO].y=62;
-                rdr_set_palette((uint8_t*)g_gg_pal,256); if(g_gg_lc) rdr_set_lowcolor(g_gg_lc,g_gg_lc+48);
-                gg_page(14, 2,1,152, GGF_SWAY|GGF_CYC); } break;
-        case '7':                            /* §1B tableau: gate sinking behind the altar ("The gate wanes...") */
-            if(g_ngg>0){ gg_reset();
-                g_ggs[GS_HL].x=-4;  g_ggs[GS_HL].y=81; g_ggs[GS_HR].x=182; g_ggs[GS_HR].y=83;
-                g_ggs[GS_AVATAR].vis=1; g_ggs[GS_AVATAR].y=151;   /* pulled down behind the altar */
-                g_ggs[GS_GATE].vis=1; g_ggs[GS_GATE].y=100;
-                rdr_set_palette((uint8_t*)g_gg_pal,256); if(g_gg_lc) rdr_set_lowcolor(g_gg_lc,g_gg_lc+48);
-                gg_page(17, 1,1,160, GGF_SWAY|GGF_CYC); } break;
-        case 'N':                            /* apply a sample character to the new game (no blocking UI) */
-            { const char*nm="Milady"; int i=0; while(nm[i]){g_cc_name[i]=nm[i];i++;} g_cc_name[i]=0; }
-            g_cc_gender=0; g_cc_portrait=2; g_cc_str=21; g_cc_dex=13; g_cc_int=19; g_cc_virtue=1;
-            g_cc_done=1; cc_keep_face(); break;
-        default:  run_chargen_body();   break;    /* '1' = the whole flow (group already loaded) */
-    }
-}
-
-static void chargen_capture(int which)
-{
-    if(!fe_group_load(FEG_CHARGEN,1)) return;
-    chargen_capture_body(which);
-    fe_group_free(1);
-}
+static uint8_t *intro_scratch(int32_t off);   /* the tile-dimming cache, idle before play: */
+#define INTRO_SCRATCH (512*256)
+static char g_cc_name[16]; static int g_cc_gender, g_cc_portrait, g_cc_str, g_cc_dex, g_cc_int;   /* the created (or transferred) character: 1 = male; 6 faces a sex */
+#include "u6_front.h"
 
 /* NEW-GAME character overlay: apply the created character (g_cc_*) onto the Avatar (actor 1).
  * This matches nuvie create_character's model — the WORLD state is the game's shipped start
@@ -3216,368 +1153,6 @@ static void apply_chargen(void)
     g_avatar_title = g_cc_gender ? "milord" : "milady";
     if(IS_SE) se_cc_apply();
     if(IS_MD) md_cc_apply();
-}
-
-/* U6 MAIN MENU (docs/formats/shapes.md front-end). Shows the "Ultima VI" title +
- * the menu options (Introduction / Create a Character / Transfer a Character /
- * Acknowledgements / Journey Onward), tinted yellow->orange by distance from the
- * selected one; arrows move, Enter/Space selects. Returns the chosen index (0..4). Only
- * "Journey Onward" (4) exits to play; the others run and come back. */
-/* Menu text palette indices (from MAINMENU.SHP via U6PAL): the option text is the
- * gold->orange gradient 33..36; index 14 is the bright yellow the shape bakes onto its
- * default-selected option. The real U6 menu tints EVERY option by its DISTANCE from the
- * selected one: the selection is brightest (yellow 14) and the tint ramps outward to
- * orange (36) — not a time cycle; it recentres when the selection moves. */
-static const uint8_t MENU_RAMP[]={14,33,34,35,36};
-enum { MENU_NRAMP = (int)(sizeof MENU_RAMP) };
-
-/* After blitting the baked menu at (mx,my): recolour each option's text (idx 14 or the
- * gold 33..36) to MENU_RAMP[distance-from-selection], giving the yellow->orange spread. */
-static void menu_highlight(int mx,int my,int mw,int mh,int sel,int rowh)
-{
-    for(int y=0;y<mh;y++){ uint8_t*d=ROW(my+y)+mx;
-        int opt = rowh>0 ? y/rowh : 0; if(opt<0) opt=0; if(opt>=MENU_NRAMP) opt=MENU_NRAMP-1;
-        int dist = opt>sel ? opt-sel : sel-opt; if(dist>=MENU_NRAMP) dist=MENU_NRAMP-1;
-        uint8_t col = MENU_RAMP[dist];
-        for(int x=0;x<mw;x++){ uint8_t v=d[x];
-            if(v==14 || (v>=33 && v<=36)) d[x]=col; } }   /* text pixels -> distance tint */
-}
-
-/* The menu's text, found once (the art does not change) as runs of text pixels, row by row: a highlight
- * move recolours just these instead of clearing, re-blitting and re-scanning the whole box (an 8 MHz ST:
- * 1.1 s a move, 0.7 s of it that C work; a tester, 2026-11-19: "still a bit slow"). Run k is g_mt_x[k],
- * g_mt_len[k]; row y's runs are g_mt_row[y]..g_mt_row[y+1]. A box wider than 255 keeps the old way. */
-enum { MT_MAX = 2048, MT_ROWS = 200 };
-static uint8_t g_mt_x[MT_MAX], g_mt_len[MT_MAX];
-static uint16_t g_mt_row[MT_ROWS+1];
-static const uint8_t *g_mt_pix;                      /* the art they were found in (0 = none) */
-static void menu_text_find(int mx,int my,int mw,int mh)
-{
-    int n=0; g_mt_pix=0; if(mh>MT_ROWS || mw>255) return;
-    for(int y=0;y<mh;y++){ const uint8_t*d=ROW(my+y)+mx; g_mt_row[y]=(uint16_t)n;
-        for(int x=0;x<mw;){ uint8_t v=d[x];
-            if(v==14 || (v>=33 && v<=36)){ int x0=x; while(x<mw && (d[x]==14 || (d[x]>=33 && d[x]<=36))) x++;
-                if(n>=MT_MAX) return; g_mt_x[n]=(uint8_t)x0; g_mt_len[n]=(uint8_t)(x-x0); n++; }
-            else x++; } }
-    g_mt_row[mh]=(uint16_t)n; g_mt_pix=g_menu_pix;
-}
-static void menu_text_tint(int mx,int my,int mh,int sel,int rowh)   /* sel < 0: every option in 14 (the bands tint them) */
-{
-    for(int y=0;y<mh;y++){ uint8_t*d=ROW(my+y)+mx;
-        int opt = rowh>0 ? y/rowh : 0; if(opt>=MENU_NRAMP) opt=MENU_NRAMP-1;
-        int dist = sel<0 ? 0 : opt>sel ? opt-sel : sel-opt; if(dist>=MENU_NRAMP) dist=MENU_NRAMP-1;
-        uint8_t col = MENU_RAMP[dist];
-        for(int k=g_mt_row[y];k<g_mt_row[y+1];k++) memset(d+g_mt_x[k],col,g_mt_len[k]); }
-}
-
-/* ST: the highlight in the palette. All the text is drawn in 14; each option's rows are a Timer-B band
- * whose 16 differ from the menu's only in 14's slot, which takes the colour of that option's tint (the
- * slot MENU_RAMP[distance] has in the menu's 16, so it looks as before). A move then changes six bands'
- * colours and draws nothing: on an 8 MHz ST it was 0.4 s (1.1 s before the runs above) for the box's
- * redraw and present. Only when nothing else in those rows (nor the pointer) uses 14's slot; else the
- * redraw. Bands: the title, the five options, the rest. */
-static int8_t g_mb_ok=-1;                            /* -1 = not checked for this art */
-static const uint8_t *g_mb_pix;
-static uint8_t g_mb_pal[7*48], g_mb_lut[7*256];
-static int menu_bands_ok(int mx,int my,int mw,int mh,int rowh)
-{
-    if(g_mb_pix==g_menu_pix && g_mb_ok>=0) return g_mb_ok;
-    g_mb_pix=g_menu_pix; g_mb_ok=0;
-    if(!g_menu_lc || !LC_SCREEN() || rowh<=0 || g_mt_pix!=g_menu_pix || my<1 || my+mh>LH) return 0;
-    const uint8_t *lut=g_menu_lc+48; int T=lut[14]&15;
-    for(int y=my;y<my+mh;y++){ const uint8_t*d=ROW(y);       /* (called right after the box's blit, before any tint) */
-        for(int x=0;x<LW;x++){ uint8_t v=d[x];
-            int text = x>=mx && x<mx+mw && (v==14 || (v>=33 && v<=36));
-            if(!text && (lut[v]&15)==T) return 0; } }
-    for(int i=0;i<g_cw*g_ch;i++){ uint8_t v=g_curpix[i]; if(v!=FE_TRANSP && (lut[v]&15)==T) return 0; }
-    for(int b=0;b<7;b++){ memcpy(g_mb_pal+b*48,g_menu_lc,48); memcpy(g_mb_lut+b*256,lut,256); }
-    g_mb_ok=1; return 1;
-}
-static void menu_bands(int my,int mh,int sel,int rowh)
-{
-    const uint8_t *lut=g_menu_lc+48; int T=lut[14]&15;
-    uint8_t y0[7]; y0[0]=0; for(int o=0;o<5;o++) y0[1+o]=(uint8_t)(my+o*rowh); y0[6]=(uint8_t)(my+mh);
-    for(int o=0;o<5;o++){ int dist=o>sel?o-sel:sel-o; if(dist>=MENU_NRAMP) dist=MENU_NRAMP-1;
-        int src=lut[MENU_RAMP[dist]]&15;
-        for(int k=0;k<3;k++) g_mb_pal[(1+o)*48+T*3+k]=g_menu_lc[src*3+k]; }
-    rdr_set_lowcolor_bands(my+mh<LH?7:6, y0, g_mb_pal, g_mb_lut);
-}
-
-/* ---- Acknowledgements and Transfer a Character (docs/formats/transfer_saves.md) ---- */
-/* wait for a key or a click; returns 0 on Esc */
-static int fe_wait_page(void)
-{
-    g_fe_pend=0;
-    for(;;){
-        int key=fe_readkey(), mux,muy,mclick; fe_mouse(&mux,&muy,&mclick);
-        if(key) return (key&0xFF)!=0x1b;
-        if(mclick) return 1;
-        vsync_pump(); }
-}
-/* the text s[0..len) centred on the parchment, one row per \n */
-static int vel_lines(const char *s,int len,int y,uint8_t col)
-{
-    char row[64]; int r=0;
-    for(int i=0;i<=len;i++){
-        if(i==len || s[i]=='\n'){ row[r]=0; if(r) ptext(VEL_X+(284-ptextw(row))/2,y,row,col); y+=9; r=0; }
-        else if(r<(int)sizeof row-1) row[r++]=s[i]; }
-    return y;
-}
-/* The credits: "%F" marks a heading's start and end, "%P" is a pause we don't need, a NUL just
- * joins two pieces. Four pages of 3, 1, 2 and 2 headings under the header (the original's split). */
-#define ACK_HEAD 12                                     /* a heading (palette index, the original's) */
-#define ACK_NAME 0x3d                                   /* the names under it */
-static void run_acknowledgements(void)
-{
-    static const uint8_t NHEAD[4]={3,1,2,2};
-    if(g_ack_len<=0 || !fe_group_load(FEG_CHARGEN,1)) return;
-    const char *p=g_ack, *e=g_ack+g_ack_len, *hdr=p;
-    while(p<e && *p) p++;                               /* the header: the first piece */
-    int hl=(int)(p-hdr); if(hl>=2 && hdr[hl-2]=='%') hl-=2;
-    for(int pg=0;pg<4;pg++){
-        vel_base();
-        int y=vel_lines(hdr,hl,VEL_Y+7,VEL_INK);
-        for(int x=VEL_X+14; x<=VEL_X+269; x++) ui_px(x,y,VEL_INK);
-        y+=5;
-        int heads=0, inhead=0, atstart=1; char row[64]; int r=0;
-        while(p<e){
-            char c=*p;
-            if(c=='%' && p+1<e && p[1]=='F'){
-                if(!inhead && heads==NHEAD[pg]) break;  /* the next heading is the next page's */
-                if(!inhead) heads++;
-                inhead=!inhead; p+=2; continue; }
-            if(c=='%' && p+1<e && p[1]=='P'){ p+=2; continue; }
-            if(c==0){ p++; continue; }
-            p++;
-            if(c=='\n'){
-                if(r){ row[r]=0; ptext(VEL_X+(284-ptextw(row))/2,y,row,inhead?ACK_HEAD:ACK_NAME); r=0; atstart=0; y+=9; }
-                else if(!atstart) y+=4;                 /* a blank row: half height, to fit the page */
-                continue; }
-            if(r<(int)sizeof row-1) row[r++]=c;
-        }
-        if(r){ row[r]=0; ptext(VEL_X+(284-ptextw(row))/2,y,row,ACK_NAME); }
-        rdr_present_doubled(LH);
-        if(!fe_wait_page()) break;
-    }
-    fe_group_free(1);
-}
-
-static void itoa_u(int v,char *s)
-{
-    char t[8]; int n=0;
-    do { t[n++]=(char)('0'+v%10); v/=10; } while(v && n<7);
-    while(n) *s++=t[--n];
-    *s=0;
-}
-/* Try one file as one of the three kinds (0 PARTY.SAV, 1 ROST.BIN, 2 SAVED.GAM). */
-static int xfer_try(const char *path,int kind,xfer_char_t *c)
-{
-    static uint8_t head[XFER_HEAD_BYTES];
-    plat_file f=plat_fopen(path,PLAT_RDONLY);
-    if(f==PLAT_BADFILE) return 0;
-    int32_t n=plat_fread(f,head,(int32_t)sizeof head);
-    plat_fclose(f);
-    if(n<=0) return 0;
-    return kind==0 ? xfer_parse_party_sav(head,n,c) : kind==1 ? xfer_parse_rost_bin(head,n,c) : xfer_parse_saved_gam(head,n,c);
-}
-/* The first character found. drive = 'A'.. searches that drive's root and the original's folders;
- * 0 = the game's own folder. */
-static int xfer_find(int drive,xfer_char_t *c)
-{
-    static const struct { const char *path; uint8_t kind; } TRY[]={
-        {"PARTY.SAV",0},{"SAVED.GAM",2},{"ROST.BIN",1},
-        {"ULTIMA\\SAVED.GAM",2},{"ULTIMA\\PARTY.SAV",0},{"ULTMAPP\\ROST.BIN",1},{"PLAYDISK\\SAVED.GAM",2} };
-    char path[32];
-    for(int i=0;i<(int)(sizeof TRY/sizeof TRY[0]);i++){
-        int o=0;
-        if(!drive && i>=3) break;
-        if(drive){ path[o++]=(char)drive; path[o++]=':'; path[o++]='\\'; }
-        for(const char *s=TRY[i].path;*s;s++) path[o++]=*s;
-        path[o]=0;
-        if(xfer_try(path,TRY[i].kind,c)) return 1; }
-    return 0;
-}
-/* The review: the old character beside the new, Sex / Portrait / Continue / Exit. Returns 1 on Continue. */
-static int xfer_review(const xfer_char_t *c)
-{
-    static const int BX[4]={28,95,154,221}; enum { BTN_Y=174 };
-    static const char CLS[9][9]={"Mage","Bard","Fighter","Druid","Tinker","Paladin","Ranger","Shepherd","Avatar"};
-    static const char LBL[9][6]={"Name","Sex","Class","Str","Dex","Int","Magic","Exp","Level"};
-    const int OLD[6]={c->str,c->dex,c->intel,c->magic,c->exp,c->level};
-    const int NEW[6]={c->new_str,c->new_dex,c->new_int,c->new_magic,c->new_exp,c->new_level};
-    int p=0, btn=0; g_cc_gender=c->male; g_fe_pend=0;
-    for(;;){
-        char num[8];
-        vel_base();
-        ptext(83,85,c->game==4?"Ultima IV":"Ultima V",VEL_INK);
-        ptext(164,85,"Ultima VI",VEL_INK);
-        for(int i=0;i<9;i++) ptext(30,94+i*8,LBL[i],VEL_INK);
-        ptext(83,94,c->name,VEL_INK);                  ptext(164,94,c->name,VEL_INK);
-        ptext(83,102,c->male?"Male":"Female",VEL_INK); ptext(164,102,g_cc_gender?"Male":"Female",VEL_INK);
-        ptext(83,110,CLS[c->cls],VEL_INK);             ptext(164,110,CLS[XFER_CLASS_AVATAR],VEL_INK);
-        for(int i=0;i<6;i++){
-            itoa_u(OLD[i],num); ptext(83,118+i*8,num,VEL_INK);
-            itoa_u(NEW[i],num); ptext(164,118+i*8,num,VEL_INK); }
-        if(g_cc_nport>=12){ int idx=g_cc_gender*6+p; blit_opaque(g_cc_port[idx],g_cc_pw,g_cc_ph,195,118); }
-        for(int i=0;i<4;i++) if(g_vel[i+1]) blit_indexed(g_vel[i+1],g_vel_w[i+1],g_vel_h[i+1],BX[i],BTN_Y);
-        { int w=g_vel[btn+1]?g_vel_w[btn+1]:60, uy=BTN_Y+14;
-          for(int t=0;t<w && BX[btn]+t<LW;t++){ ROW(uy)[BX[btn]+t]=248; ROW(uy+1)[BX[btn]+t]=248; } }
-        fe_cursor_blit();
-        rdr_present_doubled(LH);
-
-        int mux,muy,mclick,act=-1; fe_mouse(&mux,&muy,&mclick);
-        if(mclick && muy>=BTN_Y && muy<BTN_Y+16)
-            for(int i=0;i<4;i++) if(g_vel[i+1] && mux>=BX[i] && mux<BX[i]+g_vel_w[i+1]) act=i;
-        int key=fe_readkey();
-        if(key){ int ch=key&0xFF, sc=(key>>8)&0xFF;
-            if((sc==0x48||sc==0x4b) && btn>0) btn--;
-            else if((sc==0x50||sc==0x4d) && btn<3) btn++;
-            else if(ch=='s'||ch=='S') act=0;
-            else if(ch=='p'||ch=='P') act=1;
-            else if(ch=='c'||ch=='C') act=2;
-            else if(ch==0x1b)         act=3;
-            else if(ch==0x0d)         act=btn; }
-        if(act<0){ vsync_pump(); continue; }
-        if(act==0) g_cc_gender=!g_cc_gender;
-        else if(act==1) p=(p+1)%6;
-        else if(act==2){ g_cc_portrait=p; return 1; }
-        else return 0;
-    }
-}
-static void run_transfer(void)
-{
-    if(!fe_group_load(FEG_CHARGEN,1)) return;
-    uint32_t drives=plat_drvmap();
-    int drive=-1; xfer_char_t c;
-    fe_cursor_show(1); g_fe_pend=0;
-    { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }
-    while(drive<0){
-        enum { LET_Y=150, LET_W=14 };
-        int x0=VEL_X+(284-16*LET_W)/2;
-        vel_base();
-        if(g_xt_title_len>0) vel_lines(g_xt_title,g_xt_title_len,VEL_Y+6,VEL_INK);
-        if(g_xt_ask_len>0)   vel_lines(g_xt_ask,g_xt_ask_len,VEL_Y+24,VEL_INK);
-        for(int i=0;i<16;i++) if(drives&(1uL<<i)){ char l[2]={(char)('A'+i),0}; ptext(x0+i*LET_W,LET_Y,l,VEL_INK); }
-        { const char *h="Return: this game's folder. Esc: back.";
-          ptext(VEL_X+(284-ptextw(h))/2,LET_Y+14,h,VEL_INK); }
-        fe_cursor_blit();
-        rdr_present_doubled(LH);
-        int mux,muy,mclick; fe_mouse(&mux,&muy,&mclick);
-        if(mclick && muy>=LET_Y-2 && muy<LET_Y+10 && mux>=x0){ int i=(mux-x0)/LET_W; if(i<16 && (drives&(1uL<<i))) drive='A'+i; }
-        int key=fe_readkey();
-        if(key){ int ch=key&0xFF;
-            if(ch==0x1b){ fe_cursor_show(0); fe_group_free(1); return; }
-            if(ch==0x0d) drive=0;
-            if(ch>='a'&&ch<='z') ch-=32;
-            if(ch>='A'&&ch<='P'&&(drives&(1uL<<(ch-'A')))) drive=ch; }
-        if(drive<0) vsync_pump();
-    }
-    if(!xfer_find(drive,&c)){
-        vel_base();
-        if(g_xt_none_len>0) pwrap(g_xt_none,g_xt_none_len,VEL_Y+30,250,10,VEL_INK,1);
-        else ptext(VEL_X+30,VEL_Y+30,"No character found!",VEL_INK);
-        fe_cursor_blit();
-        rdr_present_doubled(LH);
-        (void)fe_wait_page();
-    } else if(xfer_review(&c)){
-        int o=0; while(c.name[o]){ g_cc_name[o]=c.name[o]; o++; } g_cc_name[o]=0;
-        g_cc_str=c.new_str; g_cc_dex=c.new_dex; g_cc_int=c.new_int;
-        g_cc_xexp=c.new_exp; g_cc_xlevel=c.new_level; g_cc_xhp=c.new_hp;
-        cc_keep_face();
-        g_cc_xfer=1; g_cc_done=1;
-    }
-    fe_cursor_show(0);
-    fe_group_free(1);
-}
-
-/* Leaving the menu for play: a black screen while the game data loads (seconds on an 8 MHz ST). Setting
- * the base 16 here re-drew the menu picture in the wrong colours for all that time (forum, 2026-11-15). */
-static void fe_leave_black(void)
-{   uint8_t *bb=rdr_backbuffer(); if(bb) memset(bb,0,(size_t)rdr_width()*LH);
-    if(g_fe_base_lc) rdr_set_lowcolor(g_black16, g_fe_base_lc+48);
-    rdr_present_doubled(LH); }
-static int run_menu(void)
-{
-    if(!g_menu_pix || g_menu_w<=0 || g_menu_w>320 || g_menu_h>200) return 4;   /* no/bad art -> play */
-    int sel=0, nopt=5, note=0, pmx=-1, pmy=-1;               /* U.EXE starts on Introduction */
-    int tx=(LW-g_title_w)/2, ty=12;
-    int mw=g_menu_w, mx=(LW-mw)/2, my=ty+g_title_h+20;
-    int rowh=g_menu_h/nopt;
-    { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } }  /* flush stale boot keys */
-    int full=1, shown_sel=-1, shown_note=-1, bands=0;      /* what is on screen: redraw only what changed; bands = the ST palette highlight */
-    for(;;){
-        /* ST: the title screen has its OWN 16 (U6WU per-scene) — tuned to the logo's metallic gradient
-         * + the gold menu ramp instead of the terrain-16. Re-asserted on every full redraw, which follows
-         * the Introduction / Create-a-Character sub-screens (they set their own palettes).
-         * Same idiom for the menu song: re-cue ultima.m (no-op while it already plays) so returning
-         * from a sub-flow that switched tracks (intro=bootup, chargen=create/intro) restores it. */
-        fe_music("ULTIMA");                                 /* nuvie main_menu_load(): ultima.m */
-        if(full || note!=shown_note){                       /* the whole screen: the first time, after a sub-screen, the F1 note */
-            int blk=full && g_menu_lc;                      /* ST: black while a new screen is presented (0.8 s at 8 MHz), or
-                                                             * the last picture (the intro's ring) shows in the menu's 16 meanwhile */
-            if(g_menu_lc) rdr_set_lowcolor(blk ? g_black16 : g_menu_lc, g_menu_lc+48);
-            clear_bb(0);
-            if(g_title_pix) blit_indexed(g_title_pix,g_title_w,g_title_h,tx,ty);
-            blit_indexed(g_menu_pix,mw,g_menu_h,mx,my);
-            if(g_mt_pix!=g_menu_pix) menu_text_find(mx,my,mw,g_menu_h);   /* (before the tint: it finds 14 and 33..36) */
-            bands=menu_bands_ok(mx,my,mw,g_menu_h,rowh);
-            if(bands) menu_text_tint(mx,my,g_menu_h,-1,rowh);   /* all in 14: the bands tint it */
-            else menu_highlight(mx,my,mw,g_menu_h,sel,rowh);     /* yellow->orange distance tint */
-            if(note==2){ const char*ml=music_pref_label(); ptext((LW-ptextw(ml))/2, my+g_menu_h+10, ml, 15); }
-            fe_cursor_show(1);                              /* nuvie: pointer visible on the main menu */
-            rdr_present_doubled(LH);
-            if(bands) menu_bands(my,g_menu_h,sel,rowh);     /* now that it is on screen */
-            else if(blk) rdr_set_lowcolor(g_menu_lc, NULL);
-            fe_cursor_draw(1);                              /* (the pointer stays out of the backbuffer: fe_cursor_draw presents it alone) */
-            full=0; shown_sel=sel; shown_note=note;
-        } else if(sel!=shown_sel && bands){                 /* ST: the bands' colours alone */
-            menu_bands(my,g_menu_h,sel,rowh); shown_sel=sel;
-        } else if(sel!=shown_sel){                          /* a new highlight: the menu's box alone (a full present per hover is slow on an ST) */
-            if(g_mt_pix==g_menu_pix) menu_text_tint(mx,my,g_menu_h,sel,rowh);   /* the text pixels alone */
-            else { for(int y=my;y<my+g_menu_h&&y<LH;y++){ uint8_t*d=ROW(y); for(int x=mx;x<mx+mw&&x<LW;x++) d[x]=0; }
-                   blit_indexed(g_menu_pix,mw,g_menu_h,mx,my);
-                   menu_highlight(mx,my,mw,g_menu_h,sel,rowh); }
-            rdr_present_rect_doubled(mx,my,mw,g_menu_h,LH); fe_cursor_draw(1);
-            shown_sel=sel;
-        } else fe_cursor_track();                           /* the pointer alone */
-
-        /* MOUSE: hovering an option highlights it; a click activates it (authentic — the U6 menu is
-         * both keyboard and mouse). A poll loop (not fe_getkey) keeps the hover highlight live. */
-        int mux,muy,mclick; fe_mouse(&mux,&muy,&mclick);
-        int over=-1;
-        if(mux>=mx && mux<mx+mw && muy>=my && muy<my+g_menu_h){
-            over=(rowh>0)?(muy-my)/rowh:0; if(over<0)over=0; if(over>=nopt)over=nopt-1;
-            if((mux!=pmx||muy!=pmy) && pmx>=0) sel=over; }        /* only a pointer that moves takes the highlight: at rest on a line it leaves the arrow keys alone (U.EXE) */
-        pmx=mux; pmy=muy;
-
-        int key=plat_input_raw();
-        int act = (mclick && over>=0) ? over : -1;          /* option to activate this frame (or -1) */
-        if(key){
-            { int d; while((d=plat_input_raw())){ (void)d; } }   /* drain auto-repeat: one press = one action */
-            int a=key&0xFF, sc=(key>>8)&0xFF; note=0;
-            if(sc==0x43){ music_cycle_pref(); note=2; }      /* F9: cycle the music source (saved to MIDI.CFG) */
-            else if(sc==0x48){ if(sel>0) sel--; }            /* up, down: they stop at the ends */
-            else if(sc==0x50){ if(sel<nopt-1) sel++; }
-            else if(a=='i'||a=='I') act=0;                   /* first-letter hotkeys (spec §2) */
-            else if(a=='c'||a=='C') act=1;
-            else if(a=='t'||a=='T') act=2;
-            else if(a=='a'||a=='A') act=3;
-            else if(a=='j'||a=='J') act=4;
-            else if(a==0x0d)        act=sel;                 /* Enter -> highlighted; Esc and Space do nothing (U.EXE: a second Esc at the intro began the game) */
-        }
-        if(act<0){ vsync_pump(); continue; }
-
-        if(bands) rdr_set_lowcolor(g_menu_lc, NULL);       /* the bands off: one 16 for what comes next */
-        sel=act; note=0; fe_cursor_show(0); full=1;        /* sub-flows hide it (nuvie: selected_*()); a full redraw after */
-        if(act==4){ fe_leave_black();
-                    g_menu_journey=1; return 4; }    /* Journey Onward -> play (load SAVED.000 if present) */
-        else if(act==0){                                 /* Introduction: the gargoyles' scene, as U.EXE (the living room's story plays at the start only) */
-            if(fe_group_load(FEG_CHARGEN,1)){ run_gargoyle(); fe_group_free(1); }
-            rdr_set_palette(g_basepal,256); if(g_fe_base_lc) rdr_set_lowcolor(g_fe_base_lc, g_fe_base_lc+48); }
-        else if(act==1){ run_chargen(); if(g_cc_done){ fe_leave_black(); return 4; } }  /* Create -> new game */
-        else if(act==2){ run_transfer(); if(g_cc_done) sel=4; }   /* Transfer -> back here, on Journey Onward */
-        else run_acknowledgements();                     /* Acknowledgements -> pages, then back */
-    }
 }
 
 /* From an appearance tile, find its object's base tile + tiles-per-direction by
@@ -3735,11 +1310,6 @@ static void hatched_worktype(int s,int wt)
     if(wt==0x8b||wt==0x0f) g_facing[s]=0; if(wt==0x8c) g_facing[s]=1; if(wt==0x8d) g_facing[s]=2; if(wt==0x8e) g_facing[s]=3;
     if(wt==0x0f) g_facing[s]=1; if(wt==0x10) g_facing[s]=0; }
 
-/* The 68000 builds compile this file with -Os: their 4 MB machines need the ~250 KB it saves (forum,
- * 2026-11-15: a Mega STe with an accessory could no longer hold the save template). The code that sets the
- * speed of play keeps -O2 between OPT_HOT_BEGIN and OPT_HOT_END: pathing, drawing the map, the combat search. */
-#define OPT_HOT_BEGIN _Pragma("GCC push_options") _Pragma("GCC optimize(\"O2\")")
-#define OPT_HOT_END   _Pragma("GCC pop_options")
 OPT_HOT_BEGIN
 /* is some other surface actor already on (x,y)? (keeps NPCs from stacking) */
 static int npc_occupied(int self,int x,int y)
@@ -4895,6 +2465,7 @@ static const uint8_t g_bayer4[4][4] = {   /* ordered-dither thresholds 0..15 (re
 static uint8_t  g_dimcache[DIMSLOTS][256] __attribute__((aligned(2)));
 static int32_t  g_dimkey[DIMSLOTS];       /* (tile<<4)|level per slot; -1 = empty */
 static int      g_dim_ready = 0;
+_Static_assert(sizeof g_dimcache>=INTRO_SCRATCH,"intro_scratch");
 static uint8_t *intro_scratch(int32_t off){ g_dim_ready=0; return &g_dimcache[0][0]+off; }
 uint32_t        g_dim_calls=0, g_dim_miss=0;   /* BENCH instrumentation */
 static const uint8_t *dim_tile(int tile, int lev){
@@ -11024,16 +8595,46 @@ static void cursor_draw(int lx,int ly)
 }
 static int g_cur_onx=-1, g_cur_ony=-1;   /* where the cursor is currently shown ON SCREEN */
 
+/* Which of U6's pointers (GAME.EXE 0x483b, 0x46a9; u6_screen.md §6): over the map an arrow the way a step there would go, and a
+ * cross over the leader himself or while a command waits for its target; the plain arrow beside the map (there too the
+ * cross while one waits). Returns 1 when it has changed. */
+static void pl_pointer(int on);
+static int cursor_dir(int x,int y)                       /* 0..7 = N, NE, .. NW from the leader's cell; -1 = on it */
+{
+    static const int8_t D[3][3]={{7,0,1},{6,-1,2},{5,4,3}};
+    int dx=x-(MAPX+MAPSZ/2), dy=y-(MAPY+MAPSZ/2);
+    if(dx>=-24&&dx<24&&dy>=-24&&dy<24) return D[dy<-8?0:dy<8?1:2][dx<-8?0:dx<8?1:2];
+    int ax=dx<0?-dx:dx, ay=dy<0?-dy:dy;
+    if(ax>ay){ if(!ay || ax/ay>=2) return dx>=0?2:6; } else if(!ax || ay/ax>=2) return dy>=0?4:0;
+    return dx>=0?(dy>=0?3:1):(dy>=0?5:7);
+}
+static int cursor_shape(void)
+{
+    if(g_ncurset<10 || !g_cw) return 0;
+    static int shown=-1; int s=0;
+    if(VERB_CURSOR(g_pending_verb)) s=1;
+    else if(g_mx>=8&&g_mx<168&&g_my>=8&&g_my<168){ int d=cursor_dir(g_mx,g_my); s=d<0?1:2+d; }
+    if(s==shown) return 0;
+    int sw=g_pl_curswap; if(sw) pl_pointer(0);           /* (a talk on 16 colours redraws it in two) */
+    const uint8_t *p=g_curset[s]; g_cw=p[0]; g_ch=p[1]; g_chx=p[2]; g_chy=p[3]; memcpy(g_curpix,p+4,(size_t)p[0]*p[1]); shown=s;
+    if(sw) pl_pointer(1);
+#ifdef HAVE_RDR_PLANAR
+    rdr_pcursor_auto(g_native_planar && !g_peer_on, g_chx, g_chy);
+#endif
+    return 1;
+}
 /* present a frame with the cursor on top, leaving the backbuffer cursor-free so
  * the next compose never has to reason about it. (Full present clears the old
  * cursor position automatically.) */
-#ifdef HAVE_RDR_PLANAR
-/* clamp the cursor's top-left (mouse pos minus hotspot) to the screen — mirrors cursor_draw. Only the
- * native-planar present paths use it. */
+/* clamp the cursor's top-left (mouse pos minus hotspot) to the screen — mirrors cursor_draw. */
 static void cursor_pos(int lx,int ly,int*ox,int*oy)
 { int x=lx-g_chx, y=ly-g_chy; if(x<0)x=0; if(y<0)y=0;
   if(x+g_cw>LW)x=LW-g_cw; if(y+g_ch>LH)y=LH-g_ch; *ox=x; *oy=y; }
-#endif
+static void present_cursor(void);
+/* before a present of a part of the screen with the pointer on it: a pointer that has moved since goes there first (else its old
+ * picture, outside that part, stayed: a second arrow on the TT and the Falcon, 2026-12-30) */
+static void cursor_follow(void)
+{ if(!g_cw || g_cur_onx<0) return; int x,y; cursor_pos(g_mx,g_my,&x,&y); if(x!=g_cur_onx || y!=g_cur_ony) present_cursor(); }
 
 #ifdef HAVE_RDR_PLANAR
 /* SE's top strip (sky, sun or moon, the eyes: draw_border_tiles) is in g_back over the map's top row of cells, which
@@ -11056,7 +8657,7 @@ static void present_frame(void)
 }
 static void present_frame_i(void)
 {
-    KP(2);
+    KP(2); (void)cursor_shape();
 #ifdef HAVE_RDR_PLANAR
   if(PLANAR_LIVE && !g_peer_on){                          /* panel from g_back, inner map from planar (the gem's view is drawn into g_back) */
       rdr_present_diff_pmap();                             /* c2p of what changed in g_back since the last present, not under the planar map, no Vsync
@@ -11079,7 +8680,7 @@ static void compose_cursor(const world_t*w){ g_idle_allow=1; compose_map(w); g_i
  * if it overlaps the map. The main loop Vsyncs. */
 static void present_map(void)
 {
-    KP(3);
+    KP(3); (void)cursor_shape();
 #ifdef HAVE_RDR_PLANAR
   if(PLANAR_LIVE){                                        /* shifted planar copy of g_ptmp == c2p(map), 5.5x faster */
       rdr_ppresent();                                     /* redraw the map (the pointer comes off if it is over it) */
@@ -11093,6 +8694,7 @@ static void present_map(void)
       for(int r=0;r<8;r++) memcpy(keep[r],ROW(DATEY+r)+MAPX,VT*16);
       draw_border_tiles();                                /* (only the sides that changed) */
       for(int r=0;r<8;r++) memcpy(ROW(DATEY+r)+MAPX,keep[r],VT*16); }
+  cursor_follow();
   if(g_cw){ cursor_draw(g_mx,g_my); g_cur_onx=g_csx; g_cur_ony=g_csy; rdr_present_rect_doubled(MAPX,MAPY,MAPSZ,MAPSZ,LH); cursor_erase(); }
   else rdr_present_rect_doubled(MAPX,MAPY,MAPSZ,MAPSZ,LH); }
 
@@ -11105,6 +8707,7 @@ static void present_panel_rect(int x,int y,int w,int h)
         if(g_cw){ int ox,oy; cursor_pos(g_mx,g_my,&ox,&oy); rdr_pcursor_place(g_curpix,g_cw,g_ch,ox,oy); g_cur_onx=ox; g_cur_ony=oy; }
         return; }
 #endif
+    cursor_follow();
     if(g_cw){ cursor_draw(g_mx,g_my); g_cur_onx=g_csx; g_cur_ony=g_csy; rdr_present_rect_doubled(x0,y,w0,h,LH); cursor_erase(); }
     else rdr_present_rect_doubled(x0,y,w0,h,LH);
 }
@@ -11124,8 +8727,9 @@ static void present_cursor(void)
     int oldx=g_cur_onx, oldy=g_cur_ony;
     cursor_draw(g_mx,g_my);                                          /* draw at the new pos */
     int nx=g_csx, ny=g_csy;
-    if(oldx>=0){ int x0=oldx&~15, w=((oldx+g_cw+15)&~15)-x0;         /* clean bb -> erases old cursor */
-                 rdr_present_rect_doubled(x0,oldy,w,g_ch,LH); }
+    if(oldx>=0){ int ow=g_cw>16?g_cw:16, oh=g_ch>16?g_ch:16;         /* (the old one may have been another shape, up to 16x16) */
+                 int x0=oldx&~15, x1=(oldx+ow+15)&~15; if(x1>LW) x1=LW; if(oldy+oh>LH) oh=LH-oldy;
+                 rdr_present_rect_doubled(x0,oldy,x1-x0,oh,LH); }    /* clean bb -> erases old cursor */
     { int x0=nx&~15, w=((nx+g_cw+15)&~15)-x0;                        /* new box -> shows cursor */
       rdr_present_rect_doubled(x0,ny,w,g_ch,LH); }
     cursor_erase();
@@ -16470,36 +14074,35 @@ static int load_game(world_t *w)
  * loader runs the SAME binders whether the pack is RESIDENT (whole file loaded once, big-RAM
  * machines) or STREAMED (a group of sections read into a scoped chip region, freed LIFO — 4 MB
  * machines). docs/design/memory_streaming.md. */
+#define BE16(p) (((p)[0]<<8)|(p)[1])
+/* [u16 w][u16 h][w*h] at ap: its size and pixels; returns what follows */
+static const uint8_t *fe_pic(const uint8_t *ap,const uint8_t **pix,int *w,int *h)
+{   *w=BE16(ap); *h=BE16(ap+2); *pix=(*w>0&&*h>0)?ap+4:0; return ap+4+(int32_t)*w**h; }
 static void fe_bind_menu(const uint8_t *ap)
 {
-        /* front-end art (U6WU): [u16 mw][u16 mh][mw*mh][u16 tw][u16 th][tw*th] + [48+256 menu ST 16] */
-        g_menu_w=(ap[0]<<8)|ap[1]; ap+=2; g_menu_h=(ap[0]<<8)|ap[1]; ap+=2;
-        g_menu_pix=ap; ap+=(int32_t)g_menu_w*g_menu_h;
-        g_title_w=(ap[0]<<8)|ap[1]; ap+=2; g_title_h=(ap[0]<<8)|ap[1]; ap+=2;
-        g_title_pix=ap; ap+=(int32_t)g_title_w*g_title_h;
-        g_menu_lc=ap;                                   /* per-scene title-screen 16 + LUT (ST; ignored on TT/Falcon) */
+        /* the title: menu, logo, second line; the 16-colour screens' two 16s (logo rows, menu) */
+        ap=fe_pic(ap,&g_menu_pix,&g_menu_w,&g_menu_h);
+        ap=fe_pic(ap,&g_title_pix,&g_title_w,&g_title_h);
+        ap=fe_pic(ap,&g_sub_pix,&g_sub_w,&g_sub_h);
+        g_title_lc=ap; g_menu_lc=ap+48+256;
 }
 static void fe_bind_intro(const uint8_t *ap)
 {
-        /* intro scenes (U6WV): [u8 n] + n x [u8 type][768 pal][48+256 lc][u16 w][u16 h][w*h pix]
-         * and, for type 1 (pan), a trailing [u16 fw][fw*h fg]; then the shared narration parchment. */
+        /* story scenes: [u8 n] + n x [u8 type][768 pal][48+256 lc][picture]; type 1 (the living room) goes on:
+         * the figure [u16 w][u16 h][u16 x][u16 y][pix], the window's box [4 x u16], the field behind it [picture] */
         g_nintro=*ap++; if(g_nintro>INTRO_MAX) g_nintro=INTRO_MAX;
         for(int i=0;i<g_nintro;i++){
             g_intro[i].type=*ap++;
-            g_intro[i].pal=ap; ap+=768;                    /* per-scene 6-bit palette */
-            g_intro[i].lc=ap; ap+=48+256;                  /* per-scene ST 16 + 256->16 LUT (shifter) */
-            g_intro[i].w=(ap[0]<<8)|ap[1]; ap+=2; g_intro[i].h=(ap[0]<<8)|ap[1]; ap+=2;
-            g_intro[i].pix=ap; ap+=(int32_t)g_intro[i].w*g_intro[i].h;
-            if(g_intro[i].type==1){ int fw=(ap[0]<<8)|ap[1]; ap+=2;   /* only PAN scenes have an fg layer */
-                g_intro[i].fg=ap; ap+=(int32_t)fw*g_intro[i].h; }
-            else g_intro[i].fg=NULL; }
+            g_intro[i].pal=ap; ap+=768;
+            g_intro[i].lc=ap; ap+=48+256;
+            ap=fe_pic(ap,&g_intro[i].pix,&g_intro[i].w,&g_intro[i].h); g_intro[i].fg=NULL;
+            if(g_intro[i].type==1){
+                g_lrfg_w=BE16(ap); g_lrfg_h=BE16(ap+2); g_lrfg_x=BE16(ap+4); g_lrfg_y=BE16(ap+6); g_intro[i].fg=ap+8; ap+=8+(int32_t)g_lrfg_w*g_lrfg_h;
+                g_lrw_x0=BE16(ap); g_lrw_y0=BE16(ap+2); g_lrw_x1=BE16(ap+4); g_lrw_y1=BE16(ap+6);
+                ap=fe_pic(ap+8,&g_lrf,&g_lrf_w,&g_lrf_h); } }
 }
 static void fe_bind_scroll(const uint8_t *ap)
-{
-        /* shared narration parchment [u16 w][u16 h][w*h] (intro captions + the gargoyle scene) */
-        g_scroll_w=(ap[0]<<8)|ap[1]; ap+=2; g_scroll_h=(ap[0]<<8)|ap[1]; ap+=2;
-        g_scroll=ap;
-}
+{       int n=*ap++; for(int i=0;i<n&&i<3;i++) ap=fe_pic(ap,&g_sheet[i],&g_sheet_w[i],&g_sheet_h[i]); }
 static void fe_bind_tv(const uint8_t *ap)
 {
         /* living-room TV: [u16 bx][u16 by][u8 nimg] + nimg x [u16 w][u16 h][pix] + finger [u16 w][u16 h][u16 x][u16 y][pix] */
@@ -16602,17 +14205,18 @@ static void fe_bind_text(const uint8_t *ap)
 static void fe_bind_gypsy(const uint8_t *ap)
 {
         /* gypsy "casting" scene: [768 pal5][48+256 lc][u16 gw][u16 gh][gw*gh][u16 sw][u16 sh][sw*sh scroll]
-         * + the raw GYPSY.SHP shape table (nuvie image_load_all): [u16 nsh] + per shape [u16 w][u16 h][w*h].
+         * + the raw GYPSY.SHP shape table (nuvie image_load_all): [u16 nsh] + per shape [u16 w][u16 h][w*h]
+         * + [768 pal6][48+256 lc of the flask][48+256 lc of the hills].
          * The engine composites the casting scene + pour animation from these (jar 16, jar_liquid
          * 9..15, vial glass 20/23, vial_liquid 0x42+.., arm 1..6, hand 9+.., pour) by shape number. */
         g_gyp_pal=ap; ap+=768; g_gyp_lc=ap; ap+=48+256;
         g_gyp_w=(ap[0]<<8)|ap[1]; ap+=2; g_gyp_h=(ap[0]<<8)|ap[1]; ap+=2;
         g_gyp_scene=ap; ap+=(int32_t)g_gyp_w*g_gyp_h;
-        g_gscroll_w=(ap[0]<<8)|ap[1]; ap+=2; g_gscroll_h=(ap[0]<<8)|ap[1]; ap+=2;
-        g_gyp_scroll=ap; ap+=(int32_t)g_gscroll_w*g_gscroll_h;
+        ap=fe_pic(ap,&g_sheet[3],&g_sheet_w[3],&g_sheet_h[3]);
         g_ngsh=(ap[0]<<8)|ap[1]; ap+=2; if(g_ngsh>NGSH) g_ngsh=NGSH;
         for(int i=0;i<g_ngsh;i++){ int w=(ap[0]<<8)|ap[1]; ap+=2; int h=(ap[0]<<8)|ap[1]; ap+=2;
             g_gsh_w[i]=w; g_gsh_h[i]=h; g_gsh[i]=(w>0&&h>0)?ap:0; ap+=(int32_t)w*h; }
+        g_pal6=ap; g_lc_flask=ap+768; g_lc_hills=ap+768+48+256;   /* for the two whole pictures (198, 199) */
 }
 static void fe_bind_woods(const uint8_t *ap)
 {
@@ -16644,15 +14248,8 @@ static void fe_bind_storm(const uint8_t *ap)
 }
 static void fe_bind_stones(const uint8_t *ap)
 {
-        /* stones pickup: [u16 hw][u16 hh][hand][u16 ow][u16 oh][obs][u16 bw][u16 bh][bg5][u16 cw][u16 ch][clutch] */
-        g_stn_hw=(ap[0]<<8)|ap[1]; ap+=2; g_stn_hh=(ap[0]<<8)|ap[1]; ap+=2;
-        g_stn_hand=ap; ap+=(int32_t)g_stn_hw*g_stn_hh;
-        g_stn_ow=(ap[0]<<8)|ap[1]; ap+=2; g_stn_oh=(ap[0]<<8)|ap[1]; ap+=2;
-        g_stn_obs=ap; ap+=(int32_t)g_stn_ow*g_stn_oh;
-        g_stn_b5w=(ap[0]<<8)|ap[1]; ap+=2; g_stn_b5h=(ap[0]<<8)|ap[1]; ap+=2;
-        g_stn_bg5=ap; ap+=(int32_t)g_stn_b5w*g_stn_b5h;
-        g_stn_cw=(ap[0]<<8)|ap[1]; ap+=2; g_stn_ch=(ap[0]<<8)|ap[1]; ap+=2;   /* clutch hand (INTRO_3 6) */
-        g_stn_clutch=(g_stn_cw>0&&g_stn_ch>0)?ap:0;
+        /* the hand, the stone, the hand with the orb: three pictures */
+        ap=fe_pic(ap,&g_stn_hand,&g_stn_hw,&g_stn_hh); ap=fe_pic(ap,&g_stn_obs,&g_stn_ow,&g_stn_oh); (void)fe_pic(ap,&g_stn_clutch,&g_stn_cw,&g_stn_ch);
 }
 static void fe_bind_avatar(const uint8_t *ap)
 {
@@ -16666,23 +14263,17 @@ static void fe_bind_avatar(const uint8_t *ap)
 static void fe_bind_garg(const uint8_t *ap)
 {
         /* §1B gargoyle-sacrifice scene: [768 pal7][48+256 ST lc][u16 nsh]+nsh x [u16 w][u16 h][w*h]
-         * + 2 x [u16 w][u16 h][w*h] (BLOCKS.SHP 0 small / 1 short scrolls). */
+         * + the stars [u8 n] + n x [u16 x][u8 y][u8 colour]. */
         g_gg_pal=ap; ap+=768; g_gg_lc=ap; ap+=48+256;
         g_ngg=(ap[0]<<8)|ap[1]; ap+=2; if(g_ngg>GG_NSH) g_ngg=GG_NSH;
         for(int i=0;i<g_ngg;i++){ int w=(ap[0]<<8)|ap[1]; ap+=2; int h=(ap[0]<<8)|ap[1]; ap+=2;
             g_gg_w[i]=w; g_gg_h[i]=h; g_gg[i]=(w>0&&h>0)?ap:0; ap+=(int32_t)w*h; }
-        for(int b=0;b<2;b++){ int w=(ap[0]<<8)|ap[1]; ap+=2; int h=(ap[0]<<8)|ap[1]; ap+=2;
-            g_gg_scw[b]=w; g_gg_sch[b]=h; g_gg_scroll[b]=(w>0&&h>0)?ap:0; ap+=(int32_t)w*h; }
+        g_gg_nstar=*ap++; g_gg_star=ap;
 }
 static void fe_bind_vellum(const uint8_t *ap)
-{
-        /* chargen vellum screens: [48+256 lc][u8 n=5] + n x [u16 w][u16 h][w*h] (VELLUM1 0/3/18/16/4) */
-        g_vel_lc=ap; ap+=48+256;
-        g_vel_n=*ap++; if(g_vel_n>5) g_vel_n=5;
-        for(int i=0;i<g_vel_n;i++){ int w=(ap[0]<<8)|ap[1]; ap+=2; int h=(ap[0]<<8)|ap[1]; ap+=2;
-            g_vel_w[i]=w; g_vel_h[i]=h; g_vel[i]=(w>0&&h>0)?ap:0; ap+=(int32_t)w*h; }
-        for(int i=g_vel_n;i<5;i++) g_vel[i]=0;
-}
+{       /* the parchment screens: [48+256 lc][u8 n] + n pictures (VELLUM1: u6_front.h VB_*) */
+        g_vel_lc=ap; ap+=48+256; int n=*ap++;
+        for(int i=0;i<n&&i<VEL_N;i++) ap=fe_pic(ap,&g_vel[i],&g_vel_w[i],&g_vel_h[i]); }
 static void fe_bind_fset(const uint8_t *ap)
 {
         /* front-end font U6.SET: [u8 h (0 = absent)][256 w][256*8 u16 row bits] (fonts.md) */
@@ -16720,22 +14311,22 @@ static void fe_bind_end(const uint8_t *ap)
 static void fe_bind(int id, const uint8_t *ap)
 {
     switch(id){
-    case FES_MENU:   if(ap) fe_bind_menu(ap);   else { g_menu_pix=g_title_pix=g_menu_lc=0; g_menu_w=g_menu_h=0; } break;
+    case FES_MENU:   if(ap) fe_bind_menu(ap);   else { g_menu_pix=g_title_pix=g_sub_pix=g_title_lc=g_menu_lc=0; g_menu_w=g_menu_h=0; } break;
     case FES_INTRO:  if(ap) fe_bind_intro(ap);  else { g_nintro=0; } break;
-    case FES_SCROLL: if(ap) fe_bind_scroll(ap); else { g_scroll=0; g_scroll_w=g_scroll_h=0; } break;
+    case FES_SCROLL: if(ap) fe_bind_scroll(ap); else { g_sheet[0]=g_sheet[1]=g_sheet[2]=0; } break;
     case FES_TV:     if(ap) fe_bind_tv(ap);     else { g_tv_nimg=0; for(int k=0;k<TV_NIMG;k++) g_tvi[k]=0; g_finger=0; g_ndigit=0; } break;
     case FES_GATE:   if(ap) fe_bind_gate(ap);   else { g_gate=g_cover=0; } break;
     case FES_CCPORT: if(ap) fe_bind_ccport(ap); else { g_cc_nport=0; for(int k=0;k<12;k++) g_cc_port[k]=0; } break;
     case FES_TEXT:   if(ap) fe_bind_text(ap);   else { g_cc_nq=0; g_intro_have=0; g_cc_np=g_cc_gp=0; g_cc_np_len=g_cc_gp_len=0;
                                                        g_nappr=g_ngreet=g_nftxt=g_ngarg=0; g_ack_len=g_xt_title_len=g_xt_ask_len=g_xt_none_len=0;
                                                        for(int q=0;q<INTRO_NPAGES;q++){ g_intro_text[q]=g_intro_fb[q]; g_intro_tlen[q]=(int)strlen(g_intro_fb[q]); } } break;
-    case FES_GYPSY:  if(ap) fe_bind_gypsy(ap);  else { g_gyp_scene=g_gyp_scroll=g_gyp_pal=g_gyp_lc=0; g_ngsh=0; for(int i=0;i<NGSH;i++) g_gsh[i]=0; } break;
+    case FES_GYPSY:  if(ap) fe_bind_gypsy(ap);  else { g_gyp_scene=g_gyp_pal=g_gyp_lc=g_pal6=0; g_sheet[3]=0; g_ngsh=0; for(int i=0;i<NGSH;i++) g_gsh[i]=0; } break;
     case FES_WOODS:  if(ap) fe_bind_woods(ap);  else { g_woods=g_woods_pal=g_woods_lc=0; } break;
     case FES_STORM:  if(ap) fe_bind_storm(ap);  else { g_storm_pal=g_storm_lc=0; g_storm_nbolt=g_storm_nstr=0; for(int k=0;k<SWL_N;k++) g_swl[k]=0; } break;
-    case FES_STONES: if(ap) fe_bind_stones(ap); else { g_stn_hand=g_stn_obs=g_stn_bg5=g_stn_clutch=0; } break;
+    case FES_STONES: if(ap) fe_bind_stones(ap); else { g_stn_hand=g_stn_obs=g_stn_clutch=0; } break;
     case FES_AVATAR: if(ap) fe_bind_avatar(ap); else { g_av_n=0; } break;
-    case FES_GARG:   if(ap) fe_bind_garg(ap);   else { g_ngg=0; for(int i=0;i<GG_NSH;i++) g_gg[i]=0; g_gg_scroll[0]=g_gg_scroll[1]=0; g_gg_pal=g_gg_lc=0; } break;
-    case FES_VELLUM: if(ap) fe_bind_vellum(ap); else { g_vel_n=0; for(int i=0;i<5;i++) g_vel[i]=0; g_vel_lc=0; } break;
+    case FES_GARG:   if(ap) fe_bind_garg(ap);   else { g_ngg=0; for(int i=0;i<GG_NSH;i++) g_gg[i]=0; g_gg_nstar=0; g_gg_pal=g_gg_lc=0; } break;
+    case FES_VELLUM: if(ap) fe_bind_vellum(ap); else { for(int i=0;i<VEL_N;i++) g_vel[i]=0; g_vel_lc=0; } break;
     case FES_FSET:   if(ap) fe_bind_fset(ap);   else { g_fset=0; } break;
     case FES_LOGOS:  if(ap) fe_bind_logos(ap);  else { g_logo_rle[0]=g_logo_rle[1]=0; g_logo_pal=0; } break;
     case FES_END:    if(ap) fe_bind_end(ap);    else { g_nend=g_nendl=g_nendnum=0; g_end_pal=g_end_lc=0; for(int i=0;i<END_NSH;i++) g_end[i]=0; } break;
@@ -17601,241 +15192,8 @@ static void ending_screen(world_t*w)
     for(;;){ int k=plat_input_raw(); if(k) break; vsync_pump(); }
 }
 
-/* ===================== THE ENDING (docs/design/ending.md) =====================
- * The vortex cube's finale: the chamber of the Codex composited per frame from the END.SHP sprites
- * under ENDPAL, the narration on END.SHP's three scrolls in the proportional front-end font,
- * input-advanced; the gate rises one pixel per 25 ms step, palette 16..31 rotates every 5th step,
- * the star window twinkles; the reference's alpha fades are 4x4 ordered-dither dissolves (§5). */
-enum { ES_BG, ES_STARS, ES_CODEX, ES_CODEXO, ES_WALLT, ES_WALL, ES_GATE, ES_CHARS, ES_CHARS1, ES_BLENS, ES_RLENS, ES_N };
-typedef struct { int shp,x,y,vis,cx0,cy0,cx1,cy1,diss; } es_t;   /* clip in screen coords; diss 0..16 = dither coverage */
-static es_t g_es[ES_N], g_esp[ES_N];
-static int g_es_valid, g_es_paldirty, g_es_cyc, g_es_cf;
-#define END_NSTAR 48
-static uint8_t g_star_x[END_NSTAR], g_star_y[END_NSTAR], g_star_t[END_NSTAR], g_star_col[3]; static int g_star_dirty;
-static rng_t g_es_rng;
-typedef struct { int scroll,sx,sy,ty,centre,n; } ecap_t;          /* the caption: scroll shape + placement + line layout */
-static ecap_t g_ecap, g_ecap_prev; static int g_ecap_on, g_ecap_prev_on, g_ecap_gen, g_ecap_prev_gen;
-static const char *g_ecl[8]; static int g_ecll[8];                  /* the caption's lines (into the pack, or g_ecbuf) */
-static char g_ecbuf[8][80];
-static int g_end_hold=-1;                                           /* ENDING.REQ: hold at this beat (headless capture) */
-#define EF_ROT 1
-#define EF_TWINKLE 2
-static const uint8_t END_DITH[16]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
-
-static void es_blit(const es_t*e, rect_t r)
-{   int sh=e->shp; if(sh<0||sh>=g_nend||!g_end[sh]||e->diss<=0) return;
-    int cx0=r.x0>e->cx0?r.x0:e->cx0, cy0=r.y0>e->cy0?r.y0:e->cy0, cx1=r.x1<e->cx1?r.x1:e->cx1, cy1=r.y1<e->cy1?r.y1:e->cy1;
-    if(e->diss>=16){ blit_indexed_clip(g_end[sh],g_end_w[sh],g_end_h[sh],e->x,e->y,cx0,cy0,cx1,cy1); return; }
-    int iw=g_end_w[sh], ih=g_end_h[sh];
-    if(cx0<0)cx0=0; if(cy0<0)cy0=0; if(cx1>LW)cx1=LW; if(cy1>LH)cy1=LH;
-    int x0=cx0-e->x, x1=cx1-e->x, y0=cy0-e->y, y1=cy1-e->y;
-    if(x0<0)x0=0; if(y0<0)y0=0; if(x1>iw)x1=iw; if(y1>ih)y1=ih;
-    for(int y=y0;y<y1;y++){ const uint8_t*sp=g_end[sh]+(int32_t)y*iw; uint8_t*dp=ROW(e->y+y)+e->x; int ry=((e->y+y)&3)*4;
-        for(int x=x0;x<x1;x++){ uint8_t v=sp[x]; if(v!=FE_TRANSP && END_DITH[ry+((e->x+x)&3)]<e->diss) dp[x]=v; } }
-}
-static void es_stars(rect_t r)
-{   const es_t*e=&g_es[ES_STARS];
-    for(int i=0;i<END_NSTAR;i++){ int x=e->x+g_star_x[i], y=e->y+g_star_y[i];
-        if(x>=r.x0&&x<r.x1&&y>=r.y0&&y<r.y1&&x>=e->cx0&&x<e->cx1&&y>=e->cy0&&y<e->cy1) ROW(y)[x]=g_star_col[g_star_t[i]]; }
-}
-static void es_caption(rect_t r)
-{   if(!g_ecap_on) return; const ecap_t*c=&g_ecap; int sh=c->scroll; if(sh<0||sh>=g_nend||!g_end[sh]) return;
-    blit_indexed_clip(g_end[sh],g_end_w[sh],g_end_h[sh],c->sx,c->sy,r.x0,r.y0,r.x1,r.y1);
-    int y=c->sy+c->ty;
-    for(int k=0;k<c->n && k<8;k++){ char buf[96]; int bl=0;
-        for(int i=0;i<g_ecll[k] && bl<95;i++){ char ch=g_ecl[k][i];
-            if(ch=='%' && i+1<g_ecll[k] && g_ecl[k][i+1]=='c'){ buf[bl++]=(char)0x7f; i++; continue; }   /* the closing quote glyph */
-            buf[bl++]=ch; }
-        buf[bl]=0;
-        int x = c->centre ? c->sx+(g_end_w[sh]-ptextw(buf))/2 : c->sx+7;
-        ptext(x,y,buf,0x3e); y+=8; }
-}
-static void end_pal_cycle(int shift)
-{ uint8_t p[768]; memcpy(p,g_end_pal,768);
-  for(int i=0;i<16;i++){ int src=16+((i+shift)&15); p[(16+i)*3]=g_end_pal[src*3]; p[(16+i)*3+1]=g_end_pal[src*3+1]; p[(16+i)*3+2]=g_end_pal[src*3+2]; }
-  rdr_set_palette(p,256); g_es_paldirty=1; }
-static void end_stars_init(void)
-{   rng_seed(&g_es_rng, 0x5e1f ^ plat_ticks_200hz());
-    for(int i=0;i<END_NSTAR;i++){ g_star_x[i]=(uint8_t)rng_range(&g_es_rng,107); g_star_y[i]=(uint8_t)rng_range(&g_es_rng,84); g_star_t[i]=(uint8_t)rng_range(&g_es_rng,3); }
-    int best=0, bl=-1; int lum[256];                                /* three brightness tiers from the palette */
-    for(int i=0;i<256;i++){ lum[i]=g_end_pal[i*3]*3+g_end_pal[i*3+1]*6+g_end_pal[i*3+2]; if(lum[i]>bl){ bl=lum[i]; best=i; } }
-    g_star_col[2]=(uint8_t)best;
-    for(int t=0;t<2;t++){ int want=bl*(t?6:4)/10, bi=best, bd=1<<30;
-        for(int i=0;i<256;i++){ int d=lum[i]-want; if(d<0)d=-d; int g=g_end_pal[i*3], b=g_end_pal[i*3+2];
-            if(d<bd && g>=g_end_pal[i*3+1]-4 && b>=g_end_pal[i*3+1]-4){ bd=d; bi=i; } }   /* prefer greys */
-        g_star_col[t]=(uint8_t)bi; }
-    g_star_dirty=1;
-}
-static void end_idle(int flags)
-{   if(flags&EF_ROT){ if(++g_es_cf>=5){ g_es_cf=0; end_pal_cycle(++g_es_cyc); } }
-    if((flags&EF_TWINKLE) && g_es[ES_STARS].vis){ for(int k=0;k<2;k++){ int i=(int)rng_range(&g_es_rng,END_NSTAR); g_star_t[i]=(uint8_t)rng_range(&g_es_rng,3); } g_star_dirty=1; }
-}
-static void es_rect_of(const es_t*e, rect_t*r)
-{   if(!e->vis || e->shp<0 || e->shp>=g_nend) { if(e->vis && e->shp<0) rect_add(r,e->cx0,e->cy0,e->cx1,e->cy1); return; }   /* the star window has no shape */
-    int x1=e->x+g_end_w[e->shp], y1=e->y+g_end_h[e->shp];
-    rect_add(r, e->x>e->cx0?e->x:e->cx0, e->y>e->cy0?e->y:e->cy0, x1<e->cx1?x1:e->cx1, y1<e->cy1?y1:e->cy1); }
-/* INCREMENTAL frame (as the gargoyle scene's gg_frame): compose + present only what changed */
-static int end_frame(int full)
-{   rect_t r={0,0,0,0};
-    if(full||!g_es_valid) r=(rect_t){0,0,LW,LH};
-    else {
-        for(int i=0;i<ES_N;i++){ const es_t*n=&g_es[i],*o=&g_esp[i];
-            if(memcmp(n,o,sizeof *n)==0) continue;
-            es_rect_of(o,&r); es_rect_of(n,&r); }
-        if(g_star_dirty && g_es[ES_STARS].vis) es_rect_of(&g_es[ES_STARS],&r);
-        if(g_ecap_on!=g_ecap_prev_on || g_ecap_gen!=g_ecap_prev_gen){
-            if(g_ecap_prev_on && g_ecap_prev.scroll>=0 && g_ecap_prev.scroll<g_nend) rect_add(&r,g_ecap_prev.sx,g_ecap_prev.sy,g_ecap_prev.sx+g_end_w[g_ecap_prev.scroll],g_ecap_prev.sy+g_end_h[g_ecap_prev.scroll]);
-            if(g_ecap_on && g_ecap.scroll>=0 && g_ecap.scroll<g_nend) rect_add(&r,g_ecap.sx,g_ecap.sy,g_ecap.sx+g_end_w[g_ecap.scroll],g_ecap.sy+g_end_h[g_ecap.scroll]); }
-        if(g_es_paldirty && rdr_palette_deferred() && g_es[ES_GATE].vis) es_rect_of(&g_es[ES_GATE],&r);
-    }
-    g_es_paldirty=0; g_star_dirty=0;
-    if(r.x1<=r.x0||r.y1<=r.y0) return 0;
-    r.x0&=~15; r.x1=(r.x1+15)&~15; if(r.x1>LW)r.x1=LW;
-    for(int y=r.y0;y<r.y1;y++) memset(ROW(y)+r.x0,0,(size_t)(r.x1-r.x0));
-    for(int i=0;i<ES_N;i++){ if(!g_es[i].vis) continue; if(i==ES_STARS) es_stars(r); else es_blit(&g_es[i],r); }
-    es_caption(r);
-    if(r.x0==0&&r.y0==0&&r.x1==LW&&r.y1==LH) rdr_present_doubled(LH);
-    else { rdr_present_rect_doubled(r.x0,r.y0,r.x1-r.x0,r.y1-r.y0,LH); vsync_pump(); }
-    memcpy(g_esp,g_es,sizeof g_es); g_ecap_prev=g_ecap; g_ecap_prev_on=g_ecap_on; g_ecap_prev_gen=g_ecap_gen; g_es_valid=1;
-    return 1;
-}
-/* hold a beat: run the idle animations until input (headless: run on to the held beat, then stay). 1 = Esc */
-static int end_hold(int beat,int flags)
-{   end_frame(0); gg_steps_reset();
-    for(;;){
-        if(g_end_hold>=0){ if(beat<g_end_hold) return 0; }
-        else { int a=intro_advance(); if(a) return a==2; }
-        int n=gg_steps(); while(n-->0) end_idle(flags);
-        if(!end_frame(0)) vsync_pump(); }
-}
-static int end_anim_gate(int y0,int y1,int flags)                   /* the gate rises / sinks 1 px per 25 ms step */
-{   g_es[ES_GATE].y=y0; gg_steps_reset(); int dir=y1>y0?1:-1;
-    while(g_es[ES_GATE].y!=y1){
-        int n=gg_steps(); while(n-->0 && g_es[ES_GATE].y!=y1){ g_es[ES_GATE].y+=dir; end_idle(flags); }
-        if(!end_frame(0)) vsync_pump();
-        if(g_end_hold<0){ int a=intro_advance(); if(a==2) return 1; if(a) g_es[ES_GATE].y=y1; } }
-    end_frame(0); return 0; }
-static int end_anim_diss(int layer,int d0,int d1,int flags)         /* a dither dissolve, 16 levels over ~2 s */
-{   g_es[layer].diss=d0; gg_steps_reset(); int dir=d1>d0?1:-1, acc=0;
-    while(g_es[layer].diss!=d1){
-        int n=gg_steps(); while(n-->0 && g_es[layer].diss!=d1){ end_idle(flags); if(++acc>=5){ acc=0; g_es[layer].diss+=dir; } }
-        if(!end_frame(0)) vsync_pump();
-        if(g_end_hold<0){ int a=intro_advance(); if(a==2) return 1; if(a) g_es[layer].diss=d1; } }
-    end_frame(0); return 0; }
-/* the narration pages (§3-§4): scroll shape, placement, first-line offset, centred, line count */
-typedef struct { uint8_t scroll,sx,sy,ty,centre,n; } epage_t;
-static const epage_t END_PG[15]={ {11,0,0xa0,13,1,1},{10,1,0x85,13,0,4},{12,1,0x97,12,0,2},{11,0,0xa0,13,1,1},{10,1,0x85,8,0,5},
-    {12,1,0x97,12,0,3},{11,0,0xa0,13,1,1},{11,0,0x98,9,0,2},{10,1,0x85,8,0,6},{11,0,0xa0,13,1,1},{11,0,0x98,13,1,1},
-    {12,1,0x97,12,0,3},{10,1,0x85,13,0,4},{10,1,0x85,13,0,4},{10,1,0x85,13,0,4} };
-static int end_wrap_into(const char*txt,int*slot,int n);
-static void end_page(int p)
-{   int first=0; for(int k=0;k<p;k++) first+=END_PG[k].n;
-    const epage_t*g=&END_PG[p];
-    g_ecap.scroll=g->scroll; g_ecap.sx=g->sx; g_ecap.sy=g->sy; g_ecap.ty=g->ty; g_ecap.centre=g->centre;
-    /* END.EXE stores a page as source-code fragments; the original (and the reference) print the
-     * joined paragraph re-wrapped to the scroll's 296 px — so do we */
-    char para[400]; int pl=0;
-    for(int k=0;k<g->n;k++){ int li=first+k; if(li>=g_nendl) break;
-        if(pl && para[pl-1]!=' ' && pl<399) para[pl++]=' ';
-        for(int i=0;i<g_end_llen[li] && pl<399;i++) para[pl++]=g_end_line[li][i]; }
-    while(pl && para[pl-1]==' ') pl--; para[pl]=0;
-    int slot=0; g_ecap.n=end_wrap_into(para,&slot,0);
-    g_ecap_on=1; g_ecap_gen++; }
-static const char *end_numword(int v, char *tmp)
-{   static const char *FB[30]={"zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen",
-        "fourteen","fifteen","sixteen","seventeen","eighteen","nineteen","twenty","twenty-one","twenty-two","twenty-three","twenty-four",
-        "twenty-five","twenty-six","twenty-seven","twenty-eight","twenty-nine"};
-    if(v>=0 && v<30){ if(v<g_nendnum){ int L=g_end_numlen[v]; if(L>15) L=15; memcpy(tmp,g_end_num[v],(size_t)L); tmp[L]=0; return tmp; } return FB[v]; }
-    { int i=0; char t[12]; int j=0; if(!v) t[j++]='0'; while(v&&j<11){ t[j++]=(char)('0'+v%10); v/=10; } while(j) tmp[i++]=t[--j]; tmp[i]=0; return tmp; }
-}
-static int end_strcat(char*d,int cap,const char*s){ int n=(int)strlen(d); while(*s && n<cap-1) d[n++]=*s++; d[n]=0; return n; }
-/* the congratulations scroll (§4 beat 18): the three END.EXE lines + the elapsed time since 7-04-0161 */
-/* wrap `txt` (NUL-terminated) into g_ecbuf lines of <= 296 px from buffer slot *slot; returns the count */
-static int end_wrap_into(const char*txt,int*slot,int n)
-{   int L=(int)strlen(txt), i=0;
-    while(i<L && n<8 && *slot<8){
-        while(i<L && txt[i]==' ') i++;
-        int cut=L, e=i, lastsp=-1; char probe[80];
-        for(;e<L && e-i<79;e++){ if(txt[e]==' ') lastsp=e; memcpy(probe,txt+i,(size_t)(e-i+1)); probe[e-i+1]=0;
-            if(ptextw(probe)>296){ cut=(lastsp>i)?lastsp:e; break; } }
-        if(e>=L || e-i>=79){ if(cut==L && e-i>=79) cut=(lastsp>i)?lastsp:e; }
-        int len=cut-i; if(len>79) len=79; if(len<=0) break;
-        memcpy(g_ecbuf[*slot],txt+i,(size_t)len); g_ecbuf[*slot][len]=0;
-        g_ecl[n]=g_ecbuf[*slot]; g_ecll[n++]=len; (*slot)++; i=cut; }
-    return n; }
-/* the congratulations scroll (§4 beat 18): END.EXE's three pieces + the elapsed time since 7-04-0161 */
-static void end_congrats(const world_t*w)
-{   int dd,mm,yy; cur_date(w,&dd,&mm,&yy);
-    int total=(yy-161)*336+(mm-7)*28+(dd-4); if(total<0) total=0;
-    int years=total/336, months=(total%336)/28, days=total%28; char tmp[16];
-    char para[200]; para[0]=0;
-    if(g_nendl>=45){ int L=g_end_llen[43]; if(L>120) L=120; memcpy(para,g_end_line[43],(size_t)L); para[L]=0; }   /* "Thou hast completed ... Prophet, " */
-    { int L=(int)strlen(para); if(L && para[L-1]!=' ') end_strcat(para,sizeof para," "); }
-    end_strcat(para,sizeof para,"in ");
-    int parts=0;
-    if(years){ end_strcat(para,sizeof para,end_numword(years,tmp)); end_strcat(para,sizeof para,years>1?" years":" year"); parts++; }
-    if(months){ if(parts) end_strcat(para,sizeof para,", "); end_strcat(para,sizeof para,end_numword(months,tmp)); end_strcat(para,sizeof para,months>1?" months":" month"); parts++; }
-    if(days || !parts){ if(parts) end_strcat(para,sizeof para,parts>1?", and ":" and "); end_strcat(para,sizeof para,end_numword(days,tmp)); end_strcat(para,sizeof para,days!=1?" days":" day"); }
-    end_strcat(para,sizeof para,".");
-    int n=0, slot=0;
-    if(g_nendl>=45){ g_ecl[n]=g_end_line[42]; g_ecll[n++]=g_end_llen[42]; }                     /* CONGRATULATIONS */
-    n=end_wrap_into(para,&slot,n);
-    if(g_nendl>=45){ char rep[96]; int L=g_end_llen[44]; if(L>95) L=95; memcpy(rep,g_end_line[44],(size_t)L); rep[L]=0; n=end_wrap_into(rep,&slot,n); }   /* "Report thy feat ..." */
-    g_ecap.scroll=10; g_ecap.sx=1; g_ecap.sy=0x44; g_ecap.ty=9; g_ecap.centre=1; g_ecap.n=n; g_ecap_on=1; g_ecap_gen++;
-}
-static void run_ending(world_t*w)
-{
-    int streamed=0;
-    if(!g_end[7] && g_fe_have && !g_fe_res) streamed=fe_group_load((1u<<FES_END)|(1u<<FES_FSET)|(1u<<FES_SCROLL), 0);   /* 4 MB machines: load it now */
-    int ok=(g_nend>=END_NSH && g_end[7] && g_end[3] && g_end[10] && g_end[11] && g_end[12] && g_nendl>=45 && g_end_pal);
-    if(TEST_FSIZE("ENDING.REQ")>0){ dbg_num("END assets=", ok); dbg_num("END streamed=", streamed); dbg_num("END lines=", g_nendl); }   /* (the test's lines,
-                                                                     * ending.md §6: the console draws on the screen, so not in play) */
-    if(!ok){ ending_screen(w); return; }
-    { int gk,gd=0; while((gk=plat_input_raw())&&++gd<64){ (void)gk; } } g_intro_mb=0;
-    fe_music("BRIT");
-    static const es_t E0[ES_N]={ [ES_BG]={7,0,0,1,0,0,LW,LH,16}, [ES_STARS]={-1,106,0,0,106,0,213,84,16},
-        [ES_CODEX]={1,0x97,0x1d,0,0,0,LW,LH,16}, [ES_CODEXO]={2,0x85,0x17,0,0,0,LW,LH,16},
-        [ES_WALLT]={0,106,0,0,0,0,LW,LH,16}, [ES_WALL]={4,106,0,1,0,0,LW,LH,16}, [ES_GATE]={3,9,0x7d,1,0,0,LW,0x7e,16},
-        [ES_CHARS]={8,0,0,0,0,0,160,LH,16}, [ES_CHARS1]={9,0,0,0,0,0,160,LH,16},
-        [ES_BLENS]={5,0x49,0x57,1,0,0,LW,LH,16}, [ES_RLENS]={6,0xda,0x57,1,0,0,LW,LH,16} };
-    memcpy(g_es,E0,sizeof g_es); g_es_valid=0; g_es_paldirty=0; g_es_cyc=0; g_es_cf=0; g_ecap_on=0; g_ecap_prev_on=0; g_ecap_gen=1; g_ecap_prev_gen=0;
-    end_stars_init();
-    if(g_end_lc) rdr_set_lowcolor(g_end_lc,g_end_lc+48);
-    intro_fade(g_end_pal,0);
-    end_page(0); end_frame(1);
-    for(int k=0;k<=8;k++) fe_fade(g_end_pal,k);
-    #define EB(x) do { if(x) goto out; } while(0)
-    EB(end_anim_gate(0x7d,-0xc,EF_ROT)); EB(end_hold(1,EF_ROT));                       /* 1: the gate rises */
-    g_es[ES_CHARS].vis=1; end_page(1); EB(end_hold(2,EF_ROT));                          /* 2: Lord British + Nystul */
-    end_page(2); EB(end_anim_gate(-0xc,0x7d,EF_ROT)); g_es[ES_GATE].vis=0; EB(end_hold(3,0));   /* 3: the gate sinks */
-    end_page(3); EB(end_hold(4,0));
-    end_page(4); EB(end_hold(5,0));
-    g_es[ES_BLENS].vis=0; g_es[ES_CHARS].cx0=160; g_es[ES_CHARS].cx1=LW; g_es[ES_CHARS].vis=0; g_es[ES_CHARS1].vis=1; EB(end_hold(6,0));   /* 6: the lens is handed over */
-    end_page(5); g_es[ES_STARS].vis=1; g_es[ES_WALLT].vis=1;
-    EB(end_anim_diss(ES_WALL,16,0,EF_TWINKLE)); g_es[ES_WALL].vis=0;                    /* 7: the wall gives way to the stars */
-    g_es[ES_CODEX].diss=0; g_es[ES_CODEX].vis=1; EB(end_anim_diss(ES_CODEX,0,16,EF_TWINKLE)); EB(end_hold(7,EF_TWINKLE));
-    end_page(6); EB(end_hold(8,EF_TWINKLE));
-    fe_music("GARGOYLE"); end_page(7); g_es[ES_GATE].x=0xe6; g_es[ES_GATE].y=0x7d; g_es[ES_GATE].vis=1;
-    EB(end_anim_gate(0x7d,-0xc,EF_ROT|EF_TWINKLE)); EB(end_hold(9,EF_ROT|EF_TWINKLE));  /* 9: the second gate */
-    g_es[ES_CHARS].vis=1; end_page(8); EB(end_hold(10,EF_ROT|EF_TWINKLE));              /* 10: the gargoyles */
-    end_page(9); EB(end_anim_gate(-0xc,0x7d,EF_ROT|EF_TWINKLE)); g_es[ES_GATE].vis=0; EB(end_hold(11,EF_TWINKLE));
-    end_page(10); EB(end_hold(12,EF_TWINKLE));
-    end_page(11); EB(end_hold(13,EF_TWINKLE));
-    g_es[ES_CHARS].vis=0; g_es[ES_CHARS1].cx1=LW; g_es[ES_RLENS].vis=0; end_page(12); EB(end_hold(14,EF_TWINKLE));   /* 14: both lenses raised */
-    fe_music("END"); end_page(13); g_es[ES_CODEXO].diss=0; g_es[ES_CODEXO].vis=1;
-    EB(end_anim_diss(ES_CODEXO,0,16,EF_TWINKLE)); g_es[ES_CODEX].vis=0; EB(end_hold(15,EF_TWINKLE));   /* 15: the book opens */
-    end_page(14); EB(end_hold(16,EF_TWINKLE));
-    g_ecap_on=0; g_ecap_gen++; EB(end_anim_diss(ES_CODEXO,16,0,EF_TWINKLE)); g_es[ES_CODEXO].vis=0;   /* 17: the vision fades */
-    g_es[ES_WALL].diss=0; g_es[ES_WALL].vis=1; EB(end_anim_diss(ES_WALL,0,16,EF_TWINKLE)); g_es[ES_STARS].vis=0; EB(end_hold(17,0));
-    for(int k=8;k>=0;k--) fe_fade(g_end_pal,k);
-    for(int i=0;i<ES_N;i++) g_es[i].vis=0;
-    end_congrats(w); g_es_valid=0; end_frame(1);                                        /* 18: congratulations */
-    for(int k=0;k<=8;k++) fe_fade(g_end_pal,k);
-    EB(end_hold(18,0));
-out:
-    for(int k=8;k>=0;k--) fe_fade(g_end_pal,k);
-    #undef EB
-}
+/* ===================== THE ENDING (docs/design/ending.md §7) ===================== */
+#include "u6_end.h"
 
 /* ---- BOT mode (docs/design/bot_harness.md) ---------------------------------------------------
  * When BOT.REQ exists the game reports its state on the console (Hatari --conout 2) so a host
@@ -18032,15 +15390,25 @@ static int pack_without_start(void)
     int n=(int)plat_read_at(f,0,h,24); plat_fclose(f);
     return n==24 && ((h[0]=='S'&&h[1]=='E')||(h[0]=='M'&&h[1]=='D')) && h[2]=='W' && h[3]=='T' && !(h[20]|h[21]|h[22]|h[23]);
 }
+/* Ultima VI's front-end pack from before 2026-12-30 (v0.9.13-beta and older): the title, the introduction and the creation are drawn
+ * as DOS does since, from other pictures and texts (fepack.h) */
+static int pack_old_front(void)
+{
+    uint8_t h[4]; plat_file f=plat_fopen("U6FE.PAK",PLAT_RDONLY); if(f==PLAT_BADFILE) return 0;
+    int n=(int)plat_read_at(f,0,h,4); plat_fclose(f);
+    return n==4 && !memcmp(h,FEPACK_MAGIC_OLD,4);
+}
 static int first_start(void)
 {
-    int bad = pack_without_start();
+    int bad = pack_without_start() ? 1 : pack_old_front() ? 2 : 0;
     if (plat_fsize_path(PACK_NAME) > 0 && !bad) return 0;
     plat_con_puts("\033E\033f");
     int g = fr_detect_game();
     if (bad) {
-        plat_con_puts("\r\n This game's data was made by u6e\r\n 0.9.8 or older. A fault in that\r\n version left out the start of the\r\n"
-               " game, so a new game did not work.\r\n");
+        plat_con_puts(bad==1 ? "\r\n This game's data was made by u6e\r\n 0.9.8 or older. A fault in that\r\n version left out the start of the\r\n"
+               " game, so a new game did not work.\r\n" :
+               "\r\n This game's data was made by u6e\r\n 0.9.13 or older. The title, the\r\n introduction and the making of a\r\n"
+               " character now look as in DOS, and\r\n need new data. Your saved games\r\n stay as they are.\r\n");
         if (g == FR_NONE || !fr_exists(FR_CONVERT)) {
             plat_con_puts("\r\n Please run the PC installer again,\r\n or copy your DOS files and the new\r\n " FR_CONVERT " here and start the\r\n game again.\r\n\r\n Press a key.\r\n");
             plat_con_getc(); return 1; } }
@@ -18095,7 +15463,7 @@ static int first_start(void)
     strcpy(tail, "\002-c");
     plat_exec(cmd, tail);
     plat_con_puts("\033E");
-    return plat_fsize_path(PACK_NAME) > 0 && !pack_without_start() ? 0 : 1;
+    return plat_fsize_path(PACK_NAME) > 0 && !pack_without_start() && !pack_old_front() ? 0 : 1;
 }
 
 /* the game layers (docs/design/game_layer.md) */
@@ -24290,7 +21658,7 @@ int main(int argc, char **argv)
         if (fe_ok){
             int32_t ml=0;
             void*ireq=TEST_REQ("INTRO.REQ",&ml);   if(ireq){ int c=ml>0?((uint8_t*)ireq)[0]:0; g_intro_start=(c>='0'&&c<='9')?c-'0':(c=='s')?-1:0;
-                                                                       g_intro_logos=(c=='L'); if(c=='L') g_intro_start=0; run_intro(); }   /* explicit intro capture ('0'..'9' = start scene, 'L' = logos + all) */
+                                                                       g_intro_logos=(c=='L'); if(c=='L') g_intro_start=0; g_fe_auto=1; run_intro(); FEP_DONE(); g_fe_auto=0; }   /* explicit intro capture ('0'..'9' = start scene, 'L' = logos + all) */
             void*creq=TEST_REQ("CHARGEN.REQ",&ml); if(creq) chargen_capture(ml>0?((uint8_t*)creq)[0]:'1');
             void*mreq=plat_load_file("MENU.REQ",1,&ml);
             if(mreq) g_menu_ran=1;
@@ -24641,6 +22009,9 @@ int main(int argc, char **argv)
             /* the spellbook page (U6WN): [4 "U6WN"][144*82 indices], pointer into the pak */
             if(ap+4+SPELL_W*SPELL_H<=pak+n && ap[0]=='U'&&ap[1]=='6'&&ap[2]=='W'&&ap[3]=='N'){
                 g_spell_page=ap+4; ap+=4+SPELL_W*SPELL_H; }
+            /* U6's pointers (U6PT): [4 "U6PT"][u8 n] + n x [u8 w][u8 h][u8 hotx][u8 hoty][w*h] */
+            if(ap+5<=pak+n && ap[0]=='U'&&ap[1]=='6'&&ap[2]=='P'&&ap[3]=='T'){ int nc=ap[4]; ap+=5; g_ncurset=0;
+                for(int i=0;i<nc && ap+4<=pak+n;i++){ if(i<10 && ap[0]<=16 && ap[1]<=16) g_curset[g_ncurset++]=ap; ap+=4+ap[0]*ap[1]; } }
             /* MD's sky strips and levers (MDSK, md_screen.md §3, §6): [u16 sw][u16 sh][2 strips][u16 lw][u16 lh][2 levers] */
             if(ap+8<=pak+n && ap[0]=='M'&&ap[1]=='D'&&ap[2]=='S'&&ap[3]=='K'){
                 int sw=(ap[4]<<8)|ap[5], sh=(ap[6]<<8)|ap[7]; const uint8_t *q=ap+8+(int32_t)2*sw*sh;
@@ -24691,6 +22062,7 @@ int main(int argc, char **argv)
     {   plat_mem_info_t mi; plat_mem_get_info(&mi);
         long free_now = ((long)mi.chip_size - (long)mi.chip_used) + (mi.have_altram ? (long)mi.fast_size - (long)mi.fast_used : 0);
         g_libs_resident = free_now >= (long)sz_libs + 384L*1024L;
+        g_libs_mark=plat_chip_mark();
         g_libs_ok=1; for(int i=0;i<LIB_N;i++) if(!lib_open(&g_lib[i], g_libs_resident)) g_libs_ok=0;
         g_libs_resident = g_libs_ok && g_lib[LIB_CONVA].data && g_lib[LIB_CONVB].data && g_lib[LIB_PORTA].data && g_lib[LIB_PORTB].data;
         g_countA=g_lib[LIB_CONVA].count;
@@ -25762,9 +23134,9 @@ int main(int argc, char **argv)
             #undef RS_CLEAR_HATCHED
         }
     }
-    /* headless ENDING capture (docs/design/ending.md §6): ENDING.REQ byte = the beat to hold ('1'..'9', 'a'..'i' = 10..18) */
+    /* headless ENDING capture (docs/design/ending.md §6): ENDING.REQ byte = the beat to hold ('1'..'9', 'a'..'h' = 10..17), '0' = played by keys */
     {   int32_t el_=0; const uint8_t*eq=(const uint8_t*)TEST_REQ("ENDING.REQ",&el_);
-        if(eq && el_>0){ int c=eq[0]; g_end_hold=(c>='1'&&c<='9')?c-'0':(c>='a'&&c<='z')?10+(c-'a'):1;
+        if(eq && el_>0){ int c=eq[0]; g_end_hold=c=='0'?-1:(c>='1'&&c<='9')?c-'0':(c>='a'&&c<='z')?10+(c-'a'):1;
             dbg_num("END hold beat=", g_end_hold); g_game_over=1; } }
     /* headless CONDITION / AREA / MIND spell checks (magic_skills.md §5b): MAGICFX.REQ byte = mode (seeded RNG) */
     {   int32_t ml_=0; const uint8_t*mq=(const uint8_t*)TEST_REQ("MAGICFX.REQ",&ml_);
@@ -30800,32 +28172,6 @@ int main(int argc, char **argv)
     dump_shot();                                   /* DEBUG: pixel-perfect 320x200 dump if SHOT.REQ staged */
 
 #ifdef BENCH
-    /* INTRO bench (gated on INTROBENCH.REQ): run the living-room scene (0) through the REAL
-     * run_intro and report its per-frame cost, split HOLD vs PAN x compose/c2p+double/output.
-     * BENCH.BIN = 8 big-endian u32: HOLD{compose,c2p,out,frames}, PAN{compose,c2p,out,frames}. */
-    {   int32_t ibl=0; void *ib=TEST_REQ("IBENCH.REQ",&ibl);   /* 8.3 name (GEMDOS clips >8.3) */
-        if(ib){
-            fe_group_load(FEG_COMMON,0);                          /* the front-end may have been streamed + freed */
-            g_intro_bench1=1;                                     /* scene 0 only = living room (has HOLD + PAN) */
-            run_intro();
-            g_intro_bench1=0;
-            fe_group_free(0);
-            rdr_shutdown();
-            uint32_t hn=g_iph_n[IPH_HOLD], pn=g_iph_n[IPH_PAN];
-            uint32_t r[8]={ g_iph[IPH_HOLD][0],g_iph[IPH_HOLD][1],g_iph[IPH_HOLD][2],hn,
-                            g_iph[IPH_PAN][0], g_iph[IPH_PAN][1], g_iph[IPH_PAN][2], pn };
-            plat_file bf=plat_fcreate("BENCH.BIN");
-            if(bf!=PLAT_BADFILE){ plat_fwrite(bf,r,(int32_t)sizeof r); plat_fclose(bf); }
-            dbg_num("HOLD frames=",       (int)hn);
-            dbg_num("  HOLD compose ms=",  hn?(int)(g_iph[IPH_HOLD][0]*5/hn):0);
-            dbg_num("  HOLD c2p+dbl ms=",  hn?(int)(g_iph[IPH_HOLD][1]*5/hn):0);
-            dbg_num("  HOLD output  ms=",  hn?(int)(g_iph[IPH_HOLD][2]*5/hn):0);
-            dbg_num("PAN frames=",        (int)pn);
-            dbg_num("  PAN compose  ms=",  pn?(int)(g_iph[IPH_PAN][0]*5/pn):0);
-            dbg_num("  PAN c2p+dbl  ms=",  pn?(int)(g_iph[IPH_PAN][1]*5/pn):0);
-            dbg_num("  PAN output   ms=",  pn?(int)(g_iph[IPH_PAN][2]*5/pn):0);
-            plat_con_puts("intro bench done\r\n"); return 0;
-        } }
     {   enum { N = 20 };
         /* LIGHTSTY.REQ ('0'=SMOOTH '1'=DITHER '2'=BINARY) selects the lighting style so we can
          * bench per-pixel bilinear vs per-cell dither. Defaults SMOOTH. */
@@ -31147,6 +28493,7 @@ int main(int argc, char **argv)
         int click=(mbtn&1)&&!(prev_btn&1);           /* left-button press edge */
         int rclick=(mbtn&2)&&!(prev_btn&2);          /* right: sets or runs the default command */
         prev_btn=mbtn; g_mx=mlx; g_my=mly;
+        if (cursor_shape()) mouse_moved=1;
         if (click && g_talking && talk_waiting()){ (void)talk_page_key(0x8f); click=0; draw_conversation(ink); present_frame(); }   /* a click is the wait's fourth key */
         /* a talk whose script is done and whose last page is out closes by itself (U6: the words stay in the scroll, the next prompt follows;
          * SE and MD: after "Press any key..." and its key). Until 2026-12-27 it stood until a key, which then also acted */

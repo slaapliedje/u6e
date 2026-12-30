@@ -579,6 +579,7 @@ static void c2p4_lut_asm(const uint8_t *src, const uint8_t *lut, uint16_t *dst, 
 #include "planar_tile.h"
 #include "planar_cache.h"
 #include "planar_layers.h"
+#include "planar_sprite.h"
 
 static bool planar_alloc(void)
 {
@@ -875,6 +876,36 @@ void rdr_scroll_left16(const uint8_t *chunky, int cw, int lh, int pan_x)
     g_pm_rows = PM_ALL;
 }
 
+/* the stage (planar_sprite.h) on the screen: part x0..x1 (whole groups), y0..y1; all of it while flipping, on the hidden set */
+void rdr_ps_show(int x0, int y0, int x1, int y1)
+{
+    int t = target_set();
+    if (t != g_vis) { x0 = y0 = 0; x1 = AW; y1 = AH; }
+    int g0 = x0 >> 4, n = ((x1 + 15) >> 4) - g0;
+    if (g_spr_on) rdr_pcursor_hide();
+    for (int y = y0; y < y1; y++) {
+        const uint16_t *s = g_ps + ((int32_t)y * PS_G + g0) * 4;
+        for (int p = 0; p < g_npl; p++) {
+            uint16_t *d = (uint16_t *)(g_set[t] + (ULONG)p * PLANE_BYTES + (ULONG)y * PITCH) + g0;
+            if (p > 3) { memset(d, 0, (size_t)n * 2); continue; }
+            const uint16_t *q = s + p; for (int i = n; i > 0; i--, q += 4) *d++ = *q; }
+    }
+    g_shadow_ok = 0; g_pm_rows = PM_ALL;
+    if (t != g_vis) { WaitTOF(); g_vis = t; cop_point(g_set[t]); }
+}
+void rdr_ps_dots(const uint16_t *pos, int n)
+{
+    static uint16_t mk[64][4];
+    for (int t = 0; t * 64 < AH; t++) {
+        ps_dot_masks(mk, pos, n, t * 23);
+        for (int r = 0; r < 64 && t * 64 + r < AH; r++)
+            for (int p = 0; p < 4; p++) {
+                const uint16_t *s = g_ps + (t * 64 + r) * PS_G * 4 + p;
+                uint16_t *d = (uint16_t *)(g_set[g_vis] + (ULONG)p * PLANE_BYTES + (ULONG)(t * 64 + r) * PITCH);
+                for (int g = 0; g < 4; g++, s += 4, d++) { uint16_t m = mk[r][g]; if (m) for (int k = 0; k < PS_G; k += 4) d[k] ^= (d[k] ^ s[k * 4]) & m; } }
+    }
+    g_shadow_ok = 0; g_pm_rows = PM_ALL;
+}
 void rdr_flip_begin(void) { if (g_set[1]) { g_flip = 1; g_shadow_ok = 0; } }
 
 void rdr_flip_end(void)

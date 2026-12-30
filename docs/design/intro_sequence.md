@@ -1,5 +1,8 @@
 # U6 Intro Cutscene — full sequence (reverse-engineered)
 
+> **2026-12-30: [rules/u6_front_end.md](../rules/u6_front_end.md) is the rule for what shows, where and when**, read from U.EXE itself. This page came
+> from nuvie and from watching, and stays for the pictures' numbers, the text's extraction and the television's tables (§1b).
+
 > Provenance
 > - Derived from : the ORIGINAL DOS U6 intro OBSERVED running (DOSBox, U.EXE, 3000 cycles,
 >                  captured frame-by-frame) + nuvie data/scripts/u6/intro.lua READ to understand

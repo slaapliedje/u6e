@@ -1,5 +1,8 @@
 # U6 Authentic Front-End & Character-Creation Ceremony — fidelity target
 
+> **2026-12-30: [rules/u6_front_end.md](../rules/u6_front_end.md) is the rule for what shows, where and when**, read from U.EXE itself. This page came
+> from nuvie, and stays for the texts' extraction and the art's catalogue.
+
 > Provenance
 > - Derived from : the user's OWN game files — `refdata/dos/u6/U.EXE` (DOS front-end
 >                  program) inspected with `strings -a -t d` / `grep -abo`; every string

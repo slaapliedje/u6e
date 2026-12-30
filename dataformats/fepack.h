@@ -3,7 +3,7 @@
  * the engine loader (render/gamedemo.c). Our own container; documented in
  * docs/design/memory_streaming.md ("U6FE.PAK v2").
  *
- *   [4  "U6F2"]                      magic (v2 = sectioned)
+ *   [4  "U6F3"]                      magic (sectioned; "U6F2" through v0.9.13-beta)
  *   [768 base palette]               U6PAL as RGB6 — the menu/title/game palette, so the
  *                                    front-end can run BEFORE the core pack is loaded
  *   [48  low-colour palette]         ST 16 (3-bit levels) + [256 lut] 256->16 (palette_lowcolor.md)
@@ -18,7 +18,8 @@
 #ifndef U6E_FEPACK_H
 #define U6E_FEPACK_H
 
-#define FEPACK_MAGIC        "U6F2"
+#define FEPACK_MAGIC        "U6F3"             /* 2026-12-30: DOS's title, texts with their marks, pointer (rules/u6_front_end.md) */
+#define FEPACK_MAGIC_OLD    "U6F2"             /* through v0.9.13-beta: the game asks to convert again */
 #define FEPACK_HDR_BASEPAL  4                    /* 768 */
 #define FEPACK_HDR_LCPAL    (4+768)              /* 48  */
 #define FEPACK_HDR_LCLUT    (4+768+48)           /* 256 */
@@ -44,10 +45,9 @@ enum {
     FES_VELLUM,     /* chargen vellum screens                                              */
     FES_FSET,       /* U6.SET proportional front-end font                                  */
     FES_LOGOS,      /* ORIGIN / Lord British boot logos                                     */
-    FES_SCROLL,     /* shared narration parchment (BLOCKS.SHP 2) — intro captions + gargoyle */
+    FES_SCROLL,     /* the narration parchments (BLOCKS.SHP 0, 1, 2)                        */
     FES_END,        /* the ending cutscene: ENDPAL + END.SHP shapes + END.EXE text (docs/design/ending.md) */
-    FES_CURSOR,     /* the mouse pointer (U6MCGA.PTR arrow): [u8 w][u8 h][u8 hotx][u8 hoty][w*h] — the same bytes as
-                       the core pack's U6W9, shipped here too so the MAIN MENU can show it before the core loads */
+    FES_CURSOR,     /* the front end's mouse pointer (INTRO.PTR 0): [u8 w][u8 h][u8 hotx][u8 hoty][w*h] */
     FES_PLINE,      /* ST conversation portrait line colours (render/portlines.h): not in any group — the engine
                        reads one portrait's record from the file when a conversation opens */
     FES_N

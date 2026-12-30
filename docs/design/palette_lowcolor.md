@@ -561,7 +561,13 @@ loads it; the gate's rectangle is re-presented on each turn during the caption h
 beat and the walk present anyway). During the walk the base is the walk's LUT (entry 25 black). Only the gate
 uses those entries, so nothing else on screen changes. Result on a plain ST: four reds in rings that move.
 
-### The main menu's highlight (2026-11-21)
+### The title with DOS's layout (2026-12-30)
+Two bands: rows 0-79 hold the logo and the line under it with their own 16, which stay through the menu, the acknowledgements, the creation's parchment and the
+transfer; rows 80-199 the 16 of the menu or of the parchment. The menu's five colours (14, 33..36) are weighted up, so each keeps a slot no other pixel uses, and
+the lit line moves by changing those five registers. (This replaces the seven bands below.) Every captioned scene now counts the captions' dark red ink (0x3E), and the
+flask and the hills count some black, since the screen's border shows slot 0: the hills' border was blue.
+
+### The main menu's highlight (2026-11-21; until 2026-12-30)
 The menu tints each option by its distance from the selected one (14, 33..36). On the ST all the text is
 drawn in 14, and seven bands (title, the five option rows, the rest) carry the menu's 16 with 14's slot
 set, per option row, to the colour that row's tint has in those 16. A highlight move rewrites six bands'

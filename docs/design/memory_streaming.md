@@ -50,7 +50,7 @@ The engine (`PACK_NAME`, default `U6.PAK`) is the same binary regardless of RAM 
 ### U6FE.PAK v2 layout (`dataformats/fepack.h`)
 
 ```
-[4  "U6F2"]                      magic
+[4  "U6F3"]                      magic ("U6F2" through v0.9.13-beta: the game then asks to convert again)
 [768 base palette]               U6PAL as RGB6 — the menu/title palette, so the front-end can run
                                  BEFORE the core pack is loaded (TT/Falcon need a real palette)
 [48  ST 16 palette][256 lut]     low-colour game 16 for the shifter (palette_lowcolor.md)
@@ -63,7 +63,7 @@ Section ids (stable; append new ones):
 
 | id | name | contents | group |
 |---|---|---|---|
-| 0 | MENU | main menu + title art + menu ST 16 | COMMON |
+| 0 | MENU | main menu, logo, the line under it + two ST 16s (logo; menu) | COMMON |
 | 1 | INTRO | intro scenes (living-room pan / stones / gate-rise) | INTRO |
 | 2 | TV | TV sprites + finger + LED clock digits | INTRO |
 | 3 | GATE | moongate + ground cover | INTRO |
@@ -78,7 +78,8 @@ Section ids (stable; append new ones):
 | 12 | VELLUM | chargen vellum screens | CHARGEN |
 | 13 | FSET | U6.SET proportional font | COMMON |
 | 14 | LOGOS | ORIGIN / Lord British boot logos | INTRO |
-| 15 | SCROLL | shared narration parchment (intro captions AND the gargoyle scene) | COMMON |
+| 15 | SCROLL | the narration parchments, BLOCKS.SHP 0..2 | COMMON |
+| 17 | CURSOR | the front end's pointer, INTRO.PTR 0 | COMMON |
 
 Each section keeps the exact byte layout the inline block always had, cut at these seams — the
 per-section binders in `gamedemo.c` (`fe_bind_*`) are the old `parse_frontend` split up. A binder
@@ -282,6 +283,13 @@ the menu's pointer blit found no sprite and drew nothing (in Hatari too; nobody 
 screen with a mouse). The front-end pack now carries `FES_CURSOR` (the same 4 + w×h bytes as U6W9) in
 the COMMON group; `fe_bind` sets the cursor globals from it, and the core's U6W9 later sets the same
 bytes again. Old packs without the section still load (a missing directory entry binds nothing).
+(2026-12-30: it is INTRO.PTR's first now, the front end's own pointer in DOS; the core brings the game's ten.)
+
+## The front end's pictures made ready (2026-12-30)
+`fe_ready_on` (render/u6_front.h) takes up to 430 KB of the chip pool behind the scene group for its pictures converted to planes (an ST, a 68000 Amiga; there what
+Chip RAM cannot hold goes to Fast RAM), with 16 KB left free and at least 160 KB, else the scenes are drawn as on the other machines. Those keep only lists of runs
+(under 30 KB), in the tile-dimming cache, idle before play (`intro_scratch`, 128 KB: ranks and noise 12 KB, then the stage and the caption or the runs,
+at its end a second screen for the dissolves). Nothing of it outlives the scene: on a 4 MB ST, TT and Mega STe the save template has as much room as before.
 
 ## The save template on a 4 MB TT (2026-11-14)
 The bot found it: on a 4 MB TT (`--memsize 4 --ttram 0`) a new game had no opening gargoyles and the party no gold.

@@ -575,7 +575,8 @@ static void compose_shapes(const char *dir, const char *file, const ishape_t *sh
  * take the unique run of 28 consecutive pages that each contain " A) " and " B) " and end in
  * "?". They come out in canonical U6 order (Q1 Honesty|Compassion .. Q28 Spirituality|Humility);
  * in every question the A) option is the lower-indexed virtue, B) the higher. Fills qbuf[q]
- * (NUL-terminated, quote/%c stripped). Returns the number extracted (0 = U.EXE absent/unknown). */
+ * (NUL-terminated, the closing %c as letter 0x7F, U6.SET's closing mark: rules/u6_front_end.md §1). Returns the
+ * number extracted (0 = U.EXE absent/unknown). */
 #define GQ_MAX 28
 #define GQ_LEN 320
 static int extract_questions(const char *dir, char qbuf[GQ_MAX][GQ_LEN])
@@ -616,8 +617,8 @@ static int extract_questions(const char *dir, char qbuf[GQ_MAX][GQ_LEN])
     if(run<GQ_MAX){ printf("chargen questions: no 28-run found in U.EXE -> generic prompts\n"); free(pg); free(d); return 0; }
     int best=npg-GQ_MAX;                                     /* the first page of the run */
     for(int q=0;q<GQ_MAX;q++){
-        const char*t=pg[(best+q)%GQ_MAX].text; if(t[0]=='"') t++;    /* drop the dangling open-quote */
-        snprintf(qbuf[q],GQ_LEN,"%s",t);
+        snprintf(qbuf[q],GQ_LEN,"%s",pg[(best+q)%GQ_MAX].text);
+        size_t L=strlen(qbuf[q]); if(L<GQ_LEN-1){ qbuf[q][L]=0x7f; qbuf[q][L+1]=0; }
     }
     printf("chargen questions: extracted %d from U.EXE @%#lx\n", GQ_MAX, pg[best%GQ_MAX].off);
     free(pg); free(d); return GQ_MAX;
@@ -629,7 +630,7 @@ static int extract_questions(const char *dir, char qbuf[GQ_MAX][GQ_LEN])
  * anchor: the narration is the contiguous run of prose fragments immediately after the intro asset-
  * filename block (a run of >=5 "introN.ext" fragments), grouped into PAGES by the rule "join
  * NUL-terminated word-wrap fragments until one whose last byte is sentence punctuation (.!?)".
- * Internal '\n' line-breaks -> spaces (the engine re-wraps to 320px). Stops at the gypsy region
+ * Line breaks inside a page stay (the engine wraps the rest). Stops at the gypsy region
  * (first fragment containing "%c") or IP_MAX pages. Fills pages[] (NUL-terminated). Returns count. */
 #define IP_MAX 16
 #define IP_LEN 256
@@ -666,7 +667,7 @@ static int extract_intro(const char *dir, char pages[IP_MAX][IP_LEN])
             int fl=(int)(m-k), fok=(fl>0);
             for(int t=0;t<fl && fok;t++){ uint8_t c=d[k+t]; if(!((c>=32&&c<127)||c==10)) fok=0; }
             if(!fok) break;
-            for(int t=0;t<fl && al<IP_LEN-1;t++){ char c=(char)d[k+t]; acc[al++]=(c=='\n')?' ':c; }
+            for(int t=0;t<fl && al<IP_LEN-1;t++){ acc[al++]=(char)d[k+t]; }
             char last=(char)d[m-1]; k=m+1;
             if(last=='.'||last=='!'||last=='?') break;      /* sentence end -> page complete */
             if(al>=IP_LEN-1) break;
@@ -740,11 +741,12 @@ static void write_ublk(const char *dir, FILE *fe)
  *
  * U.EXE text convention (verified by inspecting the user's file): word-wrap fragments are NUL-
  * terminated; a display PAGE spans consecutive fragments and ends when a fragment ends in
- *   "%P" (pause marker) | "\n\n" (paragraph) | "%c" (closing curly-quote, at the true end) |
- *   a sentence . ! ? WHILE OUTSIDE an open quote ('"' opens, "%c" closes).
+ *   "%P" (pause marker) | "%c" (closing speech mark, at the true end) |
+ *   a sentence . ! ? WHILE OUTSIDE open speech marks ('"' opens, "%c" closes).
  * That single rule keeps multi-sentence quoted dialogue (and the 28 questions) intact yet splits
- * plain prose per sentence. "%c" (closing quote) is dropped for display; "%s" (player name) is
- * kept verbatim for the engine to substitute; "%P"/trailing "\n\n" are stripped. */
+ * plain prose per page. "%c" becomes letter 0x7F, U6.SET's closing mark; "%s" (player name) is
+ * kept verbatim for the engine to substitute; line breaks stay ("\n\n" parts two paragraphs of ONE
+ * page, as on the gypsy's); "%P" is stripped. (rules/u6_front_end.md §1) */
 #define CG_LEN 320
 #define CG_N   16
 #define GARG_N 24                                       /* gargoyle §1B is ~18 pages */
@@ -757,7 +759,7 @@ typedef struct {
 } chargen_text_t;
 
 /* Read one quote-aware page from d[*pp..]; fills out[] (NUL-terminated, markers stripped, leading
- * '"' dropped). *reason: 0 sentence, 1 %c, 2 \n\n, 3 %P, 4 EOF/non-text. Returns text length. */
+ * '"' kept). *reason: 0 sentence, 1 %c, 2 an empty fragment, 3 %P, 4 EOF/non-text. Returns text length. */
 static int cg_next_page(const uint8_t *d, long n, long *pp, char *out, int cap, int *reason)
 {
     long p=*pp; int al=0, open=0, rsn=4;
@@ -769,18 +771,16 @@ static int cg_next_page(const uint8_t *d, long n, long *pp, char *out, int cap, 
         if(!ftext){ if(al==0) p=m+1; rsn=4; break; }          /* non-text -> region ends */
         for(int k=0;k<fl;k++){                                /* append, tracking quotes + markers */
             char c=(char)d[p+k];
-            if(c=='"'){ open=1; continue; }                   /* opening quote: track state, drop glyph */
+            if(c=='"') open=1;
             if(c=='%' && k+1<fl){ char nx=(char)d[p+k+1];
-                if(nx=='c'){ open=0; k++; continue; }         /* closing curly-quote: drop */
+                if(nx=='c'){ open=0; k++; if(al<cap-1) out[al++]=0x7f; continue; }   /* closing mark */
                 if(nx=='P'){ k++; continue; } }               /* pause marker: drop */
-            if(c=='\n') c=' ';                                /* internal newline -> space */
             if(al<cap-1) out[al++]=c;
         }
         char t0=(char)d[m-1], t1=(fl>=2)?(char)d[m-2]:0;
         p=m+1;
         if(t1=='%'&&t0=='P'){ rsn=3; break; }
         if(t1=='%'&&t0=='c'){ rsn=1; break; }
-        if(t1=='\n'&&t0=='\n'){ rsn=2; break; }
         if((t0=='.'||t0=='!'||t0=='?') && !open){ rsn=0; break; }
         /* else: word-wrap continuation -> keep joining */
     }
@@ -824,7 +824,7 @@ static int extract_chargen(const char *dir, chargen_text_t *o)
         int L=cg_next_page(d,n,&p,buf,CG_LEN,&rsn);
         if(L<=0 && rsn==4) break;
         if(L<=0) continue;
-        int qflag = (strstr(buf," A) ") && strstr(buf," B) ") && buf[L-1]=='?');
+        int qflag = (L>1 && strstr(buf," A) ") && strstr(buf," B) ") && buf[L-2]=='?' && buf[L-1]==0x7f);
         if(!seen_welcome){ if(rsn==1) seen_welcome=1; else continue; }   /* wait for "Welcome" (%c) */
         if(!past_q){
             if(qflag){ past_q=1; continue; }                             /* first question: stop pre-Q collection */
@@ -1274,23 +1274,30 @@ static rms_t build_lowcolor(const uint8_t *palb,
     return rms;
 }
 
-/* U6WX band 1 (command bar, rows 182..199): quantise the STATIC bottom-strip content — the command
- * icon tiles (400..409) + the parchment under them (PAPER rows 182..199) — to its own 16, so the
+/* U6WX band 1 (command bar: U6's rows 176..199, rules/u6_screen.md; SE's and MD's 182..199): quantise the STATIC
+ * bottom-strip content — the command icon tiles + the parchment under them — to its own 16, so the
  * command bar renders in icon-optimised colours (and band 0 stops spending slots on icon-only hues).
  * SCENE-NEUTRAL: this content is identical in every scene, so it never hurts other maps. */
+#define CB_Y(u6) ((u6)?176:182)
+static const int CB_ICON[11] = {400,401,402,403,404,405,406,407,408,414,415};   /* U6's icons, the crossed swords and the sheathed one last (SE's are in its frame) */
+/* U6's scroll runs over the line (two of its rows are below it): its paper and its ink keep band 0's own
+ * colours, or the last two rows change shade. pal0/pal04/lut0 = band 0's */
+static void cb_keep(int c, uint8_t *pal, uint8_t *pal4, uint8_t *lut, const uint8_t *pal0, const uint8_t *pal04, const uint8_t *lut0)
+{   int k=lut[c], z=lut0[c]; memcpy(pal+k*3,pal0+z*3,3); if(pal4&&pal04) memcpy(pal4+k*3,pal04+z*3,3); }
 static void build_command_band(u6tileset_t *ts, const uint8_t *paper, const uint8_t *palb,
-                               uint8_t pal_lvl[48], uint8_t pal_lvl4[48], uint8_t lut[256], int icon_tiles)
+                               uint8_t pal_lvl[48], uint8_t pal_lvl4[48], uint8_t lut[256], int u6)
 {
     static long freq[256]; for (int i=0;i<256;i++) freq[i]=0;
-    for (int y=182;y<200;y++) for (int x=0;x<320;x++){ int c=paper[y*320+x]; if(c!=255) freq[c]++; }
-    if (!icon_tiles) freq[0] += 18*132/3;                /* SE: the message box's last row (y 184-191) is in this band: its black ink */
-    for (int t=400;t<400+icon_tiles;t++){ uint8_t tile[256]; u6tile_decode(ts,t,tile);   /* U6's icons; SE's are in its frame */
+    for (int y=CB_Y(u6);y<200;y++) for (int x=0;x<320;x++){ int c=paper[y*320+x]; if(c!=255) freq[c]++; }
+    if (u6) freq[0x48] += 16*132/4;                       /* the scroll's writing in its last two rows */
+    else freq[0] += 18*132/3;                            /* SE: the message box's last row (y 184-191) is in this band: its black ink */
+    for (int t=0;u6 && t<11;t++){ uint8_t tile[256]; u6tile_decode(ts,CB_ICON[t],tile);
         for (int p=0;p<256;p++){ int c=tile[p]; if(c!=255) freq[c]++; } }
     static CCol col[256]; int ncol=colors_from_freq(freq,palb,col);
     CCol snap[16]; quantize_colors(col,ncol,palb,pal_lvl,pal_lvl4,lut,snap,16);   /* command bar has no cycling ramp */
     long wsum=0; for (int i=0;i<256;i++) wsum+=freq[i];
     rms_t rms=quant_rms(freq,palb,lut,snap);
-    printf("lowcolor (U6WX band1): command bar 16 from icons 400-409 + parchment, %d colours, %ld px; RMS " RMS_F "\n",
+    printf("lowcolor (U6WX band1): command bar 16 from its icons + parchment, %d colours, %ld px; RMS " RMS_F "\n",
            ncol, wsum, RMS_A(rms));
 }
 
@@ -1329,7 +1336,7 @@ static void reserve_cycle32(uint8_t pal4[E32_N*3], uint8_t lut[256], const uint8
 }
 static uint8_t e32_pal[E32_N*3], e32_lut[256], e32_cb_pal[E32_N*3], e32_cb_lut[256];
 static long e32_cb_freq[256];                        /* the command bar's colours, counted while the tileset is loaded */
-static uint8_t e32_cross[256];                       /* background colours on both sides of the band line (rows 176-181, 182-199) */
+static uint8_t e32_cross[256];                       /* background colours on both sides of the band line */
 static void build_lowcolor32(const uint8_t *palb)
 {
     static long freq[256]; for (int i = 0; i < 256; i++) freq[i] = g_terr[i] + g_frame_hist[i];
@@ -1341,19 +1348,23 @@ static void build_lowcolor32(const uint8_t *palb)
     printf("lowcolor (ECS 32): game palette %d + %d fire slots, weighted RMS " RMS_F "\n", E32_N-ST_CYC_SLOTS, ST_CYC_SLOTS,
            RMS_A(rms));
 }
-static void count_command_band32(u6tileset_t *ts, const uint8_t *paper, int icon_tiles)
+static int e32_cb_y = 182;
+static void count_command_band32(u6tileset_t *ts, const uint8_t *paper, int u6)
 {
+    int icon_tiles = u6; e32_cb_y = CB_Y(u6);
     long *freq = e32_cb_freq; for (int i = 0; i < 256; i++) freq[i] = 0;
-    for (int y = 182; y < 200; y++) for (int x = 0; x < 320; x++) { int c = paper[y*320+x]; if (c != 255) freq[c]++; }
+    for (int y = e32_cb_y; y < 200; y++) for (int x = 0; x < 320; x++) { int c = paper[y*320+x]; if (c != 255) freq[c]++; }
+    if (u6) freq[0x48] += 16*132/4;
     uint8_t above[256] = {0};
-    for (int y = 176; y < 182; y++) for (int x = 0; x < 320; x++) above[paper[y*320+x]] = 1;
+    for (int y = e32_cb_y-6; y < e32_cb_y; y++) for (int x = 0; x < 320; x++) above[paper[y*320+x]] = 1;
+    if (u6) above[0x48] = 1;                            /* the scroll's writing runs over the line */
     for (int i = 0; i < 255; i++) e32_cross[i] = above[i] && freq[i];
     e32_cross[0] = 1;                                   /* the message box's black ink runs over the line too */
     if (!icon_tiles) freq[0] += 18*132/3;
-    for (int t = 400; t < 400+icon_tiles; t++) { uint8_t tile[256]; u6tile_decode(ts, t, tile);
+    for (int t = 0; u6 && t < 11; t++) { uint8_t tile[256]; u6tile_decode(ts, CB_ICON[t], tile);
         for (int p = 0; p < 256; p++) { int c = tile[p]; if (c != 255) freq[c]++; } }
 }
-/* The command bar's band (rows 182-199): the copper has time for 16 colour moves in the horizontal blank
+/* The command bar's band: the copper has time for 16 colour moves in the horizontal blank
  * (amiga_port.md), so the band is band 0's 32 with at most 16 slots changed: the bar's own 16 (median cut, as
  * the ST's band 1), each put on a band-0 slot holding the same colour if there is one, else on the band-0 slot
  * the bar would use least. Its LUT picks among all 29 general slots; the fire slots rotate in band 0 and are
@@ -1399,7 +1410,7 @@ static void write_ecs32(const char *pack_path, const uint8_t *palb)
     else snprintf(fn, sizeof fn, "%s.ecs", pack_path);
     int diff = build_command_band32(palb);
     FILE *o = fopen(fn, "wb"); if (!o) { printf("cannot write %s\n", fn); return; }
-    uint8_t y0[2] = {0, 182};
+    uint8_t y0[2] = {0, (uint8_t)e32_cb_y};
     fwrite("U6EC", 1, 4, o); fputc(E32_N, o); fwrite(e32_pal, 1, sizeof e32_pal, o); fwrite(e32_lut, 1, 256, o);
     fputc(2, o); fwrite(y0, 1, 2, o); fwrite(e32_pal, 1, sizeof e32_pal, o); fwrite(e32_cb_pal, 1, sizeof e32_cb_pal, o);
     fwrite(e32_lut, 1, 256, o); fwrite(e32_cb_lut, 1, 256, o);
@@ -2694,9 +2705,9 @@ int main(int argc, char **argv)
     /* U6WX band 1 (the command bar's 16) is the tileset's last use: work it out now, so the
      * 400 KB tileset is freed before the front-end art (written below U6WW) */
     static uint8_t cb_pal[48], cb_pal4[48], cb_lut[256];
-    build_command_band(&ts, paperd+4, palb, cb_pal, cb_pal4, cb_lut, u6?10:0);
+    build_command_band(&ts, paperd+4, palb, cb_pal, cb_pal4, cb_lut, u6);
 #ifndef __MINT__
-    count_command_band32(&ts, paperd+4, u6?10:0);
+    count_command_band32(&ts, paperd+4, u6);
 #endif
     free(comb); free(msk); free(ti); comb=NULL;
     cv_step("Indoor map");
@@ -2946,49 +2957,47 @@ int main(int argc, char **argv)
         else  { fe = f; printf("WARN: cannot open %s; front-end inline\n", fe_path); } }
     if(fe){
     FE_SEC(FES_MENU);
-    /* FRONT-END art (U6WU): MAINMENU.SHP shape 0 + TITLES.SHP shape 0 (shapes.md).
-     * [u16 mw][u16 mh][mw*mh indices][u16 tw][u16 th][tw*th indices]. 0x0 if absent. */
-    { int mw=0,mh=0,tw=0,th=0;
+    /* FRONT-END art (rules/u6_front_end.md §5): MAINMENU.SHP 0, TITLES.SHP 0 (the logo) and 1 ("The False Prophet"),
+     * each [u16 w][u16 h][w*h], then two ST 16s [48 levels][256 lut]: the logo and the line under it (rows 0-79, up
+     * all through the menu, the credits and the creation's parchment), and the menu below them. The menu's five
+     * text colours (14 and 33..36) are weighted up so that they stay five on the ST. */
+    static uint8_t inkpx[1600]; memset(inkpx,0x3e,sizeof inkpx);      /* the captions' writing, counted in every captioned scene's 16 */
+    int ptw=0,pth=0,pthx=0,pthy=0; uint8_t *ptpix=load_shape_hot(dir,"INTRO.PTR",0,&ptw,&pth,&pthx,&pthy);   /* the front end's own pointer */
+    if(!ptpix){ ptw=cw; pth=ch; pthx=chx; pthy=chy; ptpix=malloc((size_t)cw*ch); if(ptpix) memcpy(ptpix,cpix,(size_t)cw*ch); }
+    { int mw=0,mh=0,tw=0,th=0,uw=0,uh=0;
       uint8_t *menu =load_shape(dir,"MAINMENU.SHP",0,&mw,&mh);
       uint8_t *title=load_shape(dir,"TITLES.SHP",  0,&tw,&th);
+      uint8_t *sub  =load_shape(dir,"TITLES.SHP",  1,&uw,&uh);
       be16(fe,(unsigned)mw); be16(fe,(unsigned)mh); if(menu &&mw>0&&mh>0) fwrite(menu, 1,(size_t)mw*mh,fe);
       be16(fe,(unsigned)tw); be16(fe,(unsigned)th); if(title&&tw>0&&th>0) fwrite(title,1,(size_t)tw*th,fe);
-      /* PER-SCENE ST 16 for the TITLE SCREEN: quantise the "Ultima VI" logo + menu box (U6PAL) to
-       * their own 16 so the ST renders the logo's metallic gradient instead of the terrain-16's
-       * dithered grey. The menu text-highlight ramp (U6PAL 14 + gold 33..36, recoloured per option
-       * by menu_highlight) is up-weighted so it keeps a distinct yellow->orange spread after the cut.
-       * Shipped after the title pixels: [48 ST-3bit levels][256 lut]. (docs/design/palette_lowcolor.md) */
-      { uint8_t lc[48+256];
-        enum { NCOMB = 320*200*2 }; uint8_t *comb=scratch(NCOMB,0); int np=0;
-        if(menu &&mw>0&&mh>0) for(int i=0;i<mw*mh;i++) comb[np++]=menu[i];
-        if(title&&tw>0&&th>0) for(int i=0;i<tw*th;i++) comb[np++]=title[i];
-        { int bg=320*200-mw*mh-tw*th;                   /* run_menu clears the rest of the screen to 0 */
-          for(int k=0;k<bg && np<NCOMB;k++) comb[np++]=0; }
-        static const uint8_t RAMP[]={14,33,34,35,36};   /* mirror gamedemo MENU_RAMP */
-        for(unsigned r=0;r<sizeof RAMP/sizeof*RAMP;r++)  /* up-weight the ramp so it keeps distinct slots */
-            for(int k=0;k<600 && np<NCOMB;k++) comb[np++]=RAMP[r];
-        build_scene_lc(fepal, comb, np, lc); free(comb);
+      be16(fe,(unsigned)uw); be16(fe,(unsigned)uh); if(sub  &&uw>0&&uh>0) fwrite(sub,  1,(size_t)uw*uh,fe);
+      uint8_t lc[48+256]; static uint8_t black[320*40];
+      { scene_extra_t xs[3]={{sub,(long)uw*uh,16},{black,sizeof black,16},{ptpix,(long)ptw*pth,32}};
+        if(title&&tw>0&&th>0) build_scene_lc_x(fepal,title,tw*th,xs,3,lc); else memset(lc,0,sizeof lc);
         fwrite(lc,1,sizeof lc,fe); }
-      printf("front-end: menu %dx%d, title %dx%d (+per-scene title 16)\n", mw,mh,tw,th);
-      free(menu); free(title); }
+      { static uint8_t ramp[5*600]; static const uint8_t RAMP[]={14,33,34,35,36};   /* mirror gamedemo MENU_RAMP */
+        for(int r=0;r<5;r++) memset(ramp+r*600,RAMP[r],600);
+        scene_extra_t xs[3]={{ramp,sizeof ramp,16},{black,sizeof black,16},{ptpix,(long)ptw*pth,32}};
+        if(menu&&mw>0&&mh>0) build_scene_lc_x(fepal,menu,mw*mh,xs,3,lc); else memset(lc,0,sizeof lc);
+        fwrite(lc,1,sizeof lc,fe); }
+      printf("front-end: menu %dx%d, logo %dx%d, second line %dx%d (+2 ST 16s)\n", mw,mh,tw,th,uw,uh);
+      free(menu); free(title); free(sub); }
     FE_SEC(FES_INTRO);
     /* INTRO SCENES (U6WV): [u8 n] then per scene [u8 type][768B pal(6-bit)] + layers.
      *   type 0 (static hold): [u16 w=320][u16 h=200][320*200 idx]
-     *   type 1 (horizontal pan): [u16 pw=640][u16 h=200][640*200 panorama]
-     *                            [u16 fw=320][320*200 foreground (255 = transparent)]
+     *   type 1 (horizontal pan): [u16 pw=640][u16 h=200][640*200 panorama, 255 in the window]
+     *                            [u16 fw][u16 fh][u16 fx][u16 fy][fw*fh foreground (255 = transparent)]
+     *                            [u16 x0][u16 y0][u16 x1][u16 y1 = the window's box][u16 w][u16 h][w*h field behind it]
      * Each scene ships its own PALETTES.INT palette (living room=1, stones/moongate=3).
      * The living room PANS (nuvie scroll_lounge): the room panorama scrolls 1x, the
      * avatar/remote foreground 2x (parallax). Others are static. (shapes.md; intro.lua.) */
     int g_scw=0,g_sch=0; uint8_t *g_scrollpix=load_shape(dir,"BLOCKS.SHP",2,&g_scw,&g_sch);   /* the narration parchment, over every captioned scene */
     { static const struct { const char *file; ishape_t bg[6]; int nbg;
                             ishape_t fg[4]; int nfg; int pal; int type; } SC[] = {  /* type 0=static 1=pan 2=gate-rise */
-        /* living room: panorama = room bg(0) + bg1(1@320, has a transparent window) with
-         * the twilight field(15) placed BEHIND bg1's window (panorama 450,20 — nuvie floats
-         * it in as a slow parallax layer; we bake it behind the window so it's not black).
-         * Foreground = avatar/chair(13@0,63), pans at 2x. (The FINGER on the remote, 14@143,91, is
-         * NOT baked: nuvie shows it only while the TV shows static = a channel change; shipped
-         * separately with the TV sprite set below.) */
-        {"INTRO_1.SHP", {{15,450,20},{0,0,0},{1,320,0}}, 3, {{13,0,63}}, 1, 1, 1},
+        /* living room: panorama = room (0) + its right half (1 at 320), whose window is a hole: the field (15) hangs behind
+         * it and moves at its own pace in the pan. The Avatar in the chair (13 at (0,63)) pans twice as fast. The finger
+         * on the remote (14) ships with the TV. (rules/u6_front_end.md §4) */
+        {"INTRO_1.SHP", {{0,0,0},{1,320,0}}, 2, {{0,0,0}}, 0, 1, 1},
         {"INTRO_3.SHP", {{0,0,0}}, 1, {{0,0,0}}, 0, 3, 0},   /* ring of standing stones (lightning-lit, obsidian present) */
         {"INTRO_3.SHP", {{5,0,0}}, 1, {{0,0,0}}, 0, 3, 2},   /* gate RISES: bg = shape 5 (obsidian gone, scene re-lit by the
                                                                 gate's glow — nuvie sets bg.image=img[5] before the rise; the
@@ -3004,31 +3013,35 @@ int main(int argc, char **argv)
         if(SC[i].type != 1){                                  /* type 0 (static) or 2 (gate-rise): bg only */
           uint8_t *canvas=scratch(320*200,0);
           compose_shapes(dir, SC[i].file, SC[i].bg, SC[i].nbg, canvas, 320, 200);
-          { scene_extra_t xs[2]={{g_scrollpix,(long)g_scw*g_sch,16},{NULL,0,0}}; int nx=1; uint8_t *spr=NULL; long sn=0;
+          { scene_extra_t xs[3]={{g_scrollpix,(long)g_scw*g_sch,16},{inkpx,sizeof inkpx,16},{NULL,0,0}}; int nx=2; uint8_t *spr=NULL; long sn=0;
             if(!strcmp(SC[i].file,"INTRO_3.SHP")){                    /* the stones' sprites: hand 1, gate 2, obsidian 3, clutching hand 6 */
                 static const int SP[]={1,2,3,6}; long cap=0;
                 for(int k=0;k<4;k++){ int w=0,h=0; uint8_t*sp=load_shape(dir,SC[i].file,SP[k],&w,&h); if(sp) cap+=(long)w*h; free(sp); }
                 spr=scratch((size_t)(cap>0?cap:1),U6SHAPE_TRANSPARENT);
                 for(int k=0;k<4;k++){ int w=0,h=0; uint8_t*sp=load_shape(dir,SC[i].file,SP[k],&w,&h); if(sp&&w>0){ memcpy(spr+sn,sp,(size_t)w*h); sn+=(long)w*h; } free(sp); }
-                xs[1].pix=spr; xs[1].n=sn; xs[1].w16=48; nx=2; }   /* x3: the gate's few shades each keep a colour */
+                xs[2].pix=spr; xs[2].n=sn; xs[2].w16=48; nx=3; }   /* x3: the gate's few shades each keep a colour */
             build_scene_lc_r(pal, canvas, 320*200, xs, nx, SC[i].type==2?144:0, SC[i].type==2?16:0, lc); free(spr); } fwrite(lc,1,sizeof lc,fe);   /* the gate's crimson ramp (144..159) its own slots */
           be16(fe,320); be16(fe,200); fwrite(canvas,1,320*200,fe); free(canvas);
           printf("intro scene %d: type %d %s shape0=%d pal %d\n", i, SC[i].type, SC[i].file, SC[i].bg[0].idx, SC[i].pal);
         } else {
-          uint8_t *pano=scratch(640*200,0), *fg=scratch(320*200,U6SHAPE_TRANSPARENT);   /* fg = overlay layer */
+          uint8_t *pano=scratch(640*200,U6SHAPE_TRANSPARENT); int fw=0,fh=0,lw=0,lh=0;
+          uint8_t *fg=load_shape(dir,SC[i].file,13,&fw,&fh), *field=load_shape(dir,SC[i].file,15,&lw,&lh);
           compose_shapes(dir, SC[i].file, SC[i].bg, SC[i].nbg, pano, 640, 200);
-          compose_shapes(dir, SC[i].file, SC[i].fg, SC[i].nfg, fg,   320, 200);
+          int wx0=640,wy0=200,wx1=0,wy1=0;               /* the window: what neither half covers, right of the seam; elsewhere black */
+          { uint8_t *q=pano; for(int y=0;y<200;y++) for(int x=0;x<640;x++,q++) if(*q==U6SHAPE_TRANSPARENT){
+              if(x<320){ *q=0; continue; }
+              if(x<wx0) wx0=x; if(x+1>wx1) wx1=x+1; if(y<wy0) wy0=y; if(y+1>wy1) wy1=y+1; } }
           /* blank the 4 LED digit cells (over the baked "88:88") so the engine can draw
            * a live ticking clock over black; leave the colon (gap between cells). */
           { static const int CX[]={0xdd,0xdd+4,0xdd+0xa,0xdd+0xe};
             for(int c=0;c<4;c++) for(int yy=0x14;yy<0x14+5;yy++)
               for(int xx=CX[c];xx<CX[c]+3;xx++) pano[yy*640+xx]=0; }
-          { scene_extra_t xs[4]={{g_scrollpix,(long)g_scw*g_sch,32},{fg,320*200,128},{NULL,0,0},{NULL,0,0}};   /* the panorama is 2 screens wide: parchment and fg at x2 */
-            int nx=2; uint8_t *tvall=NULL; long tvn=0;                  /* the TV's pictures (their pixels at x4: the screen is small but always in view) */
+          { scene_extra_t xs[6]={{g_scrollpix,(long)g_scw*g_sch,32},{fg,(long)fw*fh,128},{inkpx,sizeof inkpx,32},{field,(long)lw*lh,16},{NULL,0,0},{NULL,0,0}};   /* the panorama is 2 screens wide: parchment and fg at x2 */
+            int nx=4; uint8_t *tvall=NULL; long tvn=0;                  /* the TV's pictures (their pixels at x4: the screen is small but always in view) */
             { long cap=0; for(int k=0;k<53;k++){ int w=0,h=0; uint8_t*tp=load_shape(dir,"INTRO_1.SHP",16+k,&w,&h); if(tp) cap+=(long)w*h; free(tp); }
               tvall=scratch((int)(cap>0?cap:1),U6SHAPE_TRANSPARENT);
               for(int k=0;k<53;k++){ int w=0,h=0; uint8_t*tp=load_shape(dir,"INTRO_1.SHP",16+k,&w,&h); if(tp&&w>0){ memcpy(tvall+tvn,tp,(size_t)w*h); tvn+=(long)w*h; } free(tp); } }
-            if(tvn){ xs[2].pix=tvall; xs[2].n=tvn; xs[2].w16=8; nx=3; }   /* half: the pictures are many, the screen small */
+            if(tvn){ xs[4].pix=tvall; xs[4].n=tvn; xs[4].w16=8; nx=5; }   /* half: the pictures are many, the screen small */
             /* The opening view (the left 320 columns) is on screen for both pages; the right half shows only
              * as the pan ends. Counted once more at x3, so the room's warm wood and the wall poster keep their
              * colours against the grey wall, window and carpet of the right half (the forum report: "the wall
@@ -3038,18 +3051,21 @@ int main(int argc, char **argv)
             build_scene_lc_x(pal, pano, 640*200, xs, nx, lc); free(tvall); free(left); }
           fwrite(lc,1,sizeof lc,fe);   /* quantise the panorama */
           be16(fe,640); be16(fe,200); fwrite(pano,1,640*200,fe);
-          be16(fe,320);              fwrite(fg,1,320*200,fe);
-          free(pano); free(fg);
-          printf("intro scene %d: PAN %s pal %d (640 panorama + 320 fg)\n", i, SC[i].file, SC[i].pal);
+          be16(fe,(unsigned)fw); be16(fe,(unsigned)fh); be16(fe,0); be16(fe,63); if(fg) fwrite(fg,1,(size_t)fw*fh,fe);
+          if(wx1<=wx0) wx0=wy0=wx1=wy1=0;
+          be16(fe,(unsigned)wx0); be16(fe,(unsigned)wy0); be16(fe,(unsigned)wx1); be16(fe,(unsigned)wy1);
+          be16(fe,(unsigned)lw); be16(fe,(unsigned)lh); if(field) fwrite(field,1,(size_t)lw*lh,fe);
+          free(pano); free(fg); free(field);
+          printf("intro scene %d: PAN %s pal %d (640 panorama, window %d,%d..%d,%d + figure %dx%d + field %dx%d)\n", i, SC[i].file, SC[i].pal, wx0,wy0,wx1,wy1, fw,fh, lw,lh);
         } }
       FE_SEC(FES_SCROLL);
-      /* shared narration parchment scroll (BLOCKS.SHP shape 2, 320x48) drawn at the
-       * bottom over the scene, 255 = torn/transparent edges. [u16 w][u16 h][w*h]. Its own
-       * section (COMMON group): the intro captions AND the §1B gargoyle scene use it. */
-      { int sw=0,sh=0; uint8_t *scr=load_shape(dir,"BLOCKS.SHP",2,&sw,&sh);
+      /* the narration parchments BLOCKS.SHP 0, 1 and 2 (251x25, 320x35, 320x48; 255 = torn edges):
+       * [u8 n=3] + n x [u16 w][u16 h][w*h]. Its own section (COMMON group): every captioned scene uses them. */
+      fputc(3,fe);
+      for(int b=0;b<3;b++){ int sw=0,sh=0; uint8_t *scr=load_shape(dir,"BLOCKS.SHP",b,&sw,&sh);
         be16(fe,(unsigned)sw); be16(fe,(unsigned)sh);
         if(scr&&sw>0&&sh>0) fwrite(scr,1,(size_t)sw*sh,fe);
-        printf("intro scroll: BLOCKS.SHP[2] %dx%d\n", sw, sh); free(scr); }
+        printf("parchment: BLOCKS.SHP[%d] %dx%d\n", b, sw, sh); free(scr); }
       FE_SEC(FES_TV);
       /* living-room TV (nuvie display_tv program interpreter — docs/design/intro_sequence.md §1):
        * the 57x37 screen at (0xE5,0x32) shows sprites INTRO_1.SHP 16+image (image 0..52) placed by
@@ -3085,11 +3101,10 @@ int main(int argc, char **argv)
        * each 56x64; montage index = gender*6 + portrait_num — nuvie create_character). The
        * new-game portrait picker renders these OPAQUELY under the boot palette (portrait skin
        * tones match; PALETTES.INT 0), and the created face doubles as the in-game Avatar
-       * portrait — so uncovered pixels are baked BLACK here. [u8 n][u16 pw][u16 ph] + n x [pw*ph idx]. */
+       * portrait (over black there; here the parchment shows round it: 255 stays). [u8 n][u16 pw][u16 ph] + n x [pw*ph idx]. */
       { int nmp=12, pw0=0,ph0=0; uint8_t *p0=load_shape(dir,"MONTAGE.SHP",0,&pw0,&ph0);
         fputc(nmp,fe); be16(fe,(unsigned)pw0); be16(fe,(unsigned)ph0); free(p0);
         for(int k=0;k<nmp;k++){ int w=0,h=0; uint8_t*mp=load_shape(dir,"MONTAGE.SHP",k,&w,&h);
-          if(mp){ long np=(long)w*h; for(long i=0;i<np;i++) if(mp[i]==U6SHAPE_TRANSPARENT) mp[i]=0; }   /* opaque consumer */
           if(mp&&w==pw0&&h==ph0) fwrite(mp,1,(size_t)w*h,fe);
           else { static uint8_t z[56*64]; memset(z,0,sizeof z); fwrite(z,1,(size_t)pw0*ph0,fe); }
           free(mp); }
@@ -3144,9 +3159,15 @@ int main(int argc, char **argv)
         fwrite(p5,1,768,fe);
         uint8_t *gsc=scratch(320*200,0);
         compose_shapes(dir,"GYPSY.SHP",GYP,(int)(sizeof GYP/sizeof GYP[0]),gsc,320,200);
-        { uint8_t lc[48+256]; build_scene_lc(p5,gsc,320*200,lc); fwrite(lc,1,sizeof lc,fe); }  /* gypsy ST 16 */
-        be16(fe,320); be16(fe,200); fwrite(gsc,1,320*200,fe); free(gsc);
         int sw=0,sh=0; uint8_t*sc=load_shape(dir,"BLOCKS.SHP",3,&sw,&sh);
+        /* what stands over it counts too: the parchment, the writing, the eight full bottles (their colours are the
+         * scene's point), the jar, the buttons and the pointer */
+        { static const ishape_t OV[]={{66+2,44,77},{66+5,65,77},{66+8,86,77},{66+11,107,77},{66+24,190,77},{66+27,211,77},{66+30,232,77},{66+33,253,77},
+              {20,41,66},{20,62,66},{20,83,66},{20,104,66},{23,187,66},{23,208,66},{23,229,66},{23,250,66},{16,142,56},{7,279,174},{8,296,174}};
+          uint8_t *ov=scratch(320*200,U6SHAPE_TRANSPARENT); compose_shapes(dir,"GYPSY.SHP",OV,(int)(sizeof OV/sizeof OV[0]),ov,320,200);
+          scene_extra_t xs[4]={{sc,(long)sw*sh,16},{ov,320*200,64},{inkpx,sizeof inkpx,24},{ptpix,(long)ptw*pth,32}};
+          uint8_t lc[48+256]; build_scene_lc_x(p5,gsc,320*124,xs,4,lc); fwrite(lc,1,sizeof lc,fe); free(ov); }  /* gypsy ST 16 */
+        be16(fe,320); be16(fe,200); fwrite(gsc,1,320*200,fe); free(gsc);
         be16(fe,(unsigned)sw); be16(fe,(unsigned)sh);
         if(sc&&sw>0&&sh>0) fwrite(sc,1,(size_t)sw*sh,fe); free(sc);
         /* RAW GYPSY.SHP shape table 0..GYP_NSH-1: [u16 nsh] + per shape [u16 w][u16 h][w*h, 255 =
@@ -3157,7 +3178,18 @@ int main(int argc, char **argv)
             if(sp&&w>0&&h>0){ be16(fe,(unsigned)w); be16(fe,(unsigned)h); fwrite(sp,1,(size_t)w*h,fe); nshipped++; }
             else { be16(fe,0); be16(fe,0); }
             free(sp); }
-          printf("gypsy scene: bg 320x200 pal5 + scroll BLOCKS.SHP[3] %dx%d + %d/%d raw shapes (nuvie pour animation)\n", sw,sh,nshipped,GYP_NSH); } }
+          printf("gypsy scene: bg 320x200 pal5 + scroll BLOCKS.SHP[3] %dx%d + %d/%d raw shapes (nuvie pour animation)\n", sw,sh,nshipped,GYP_NSH); }
+        /* the flask close by (shape 198) and the figure over the hills (199) under PALETTES.INT 6 (rules/u6_front_end.md §7):
+         * [768 pal6][48+256 lc of the flask][48+256 lc of the hills] */
+        { uint8_t p6[768]; if(!load_intpal(dir,6,p6)) memset(p6,0,sizeof p6);
+          fwrite(p6,1,768,fe);
+          static uint8_t noise[8*400]; static const uint8_t NC[8]={239,14,231,103,228,5,15,219};
+          for(int k=0;k<8;k++) memset(noise+k*400,NC[k],400);
+          for(int k=0;k<2;k++){ int w=0,h=0; uint8_t *sp=load_shape(dir,"GYPSY.SHP",198+k,&w,&h); uint8_t lc[48+256];
+            static const uint8_t black[320*20];            /* (the border shows slot 0: neither picture has black, and the hills' was blue) */
+            scene_extra_t xs[4]={{g_scrollpix,(long)g_scw*g_sch,16},{inkpx,sizeof inkpx,16},{black,sizeof black,16},{noise,k?0:(long)sizeof noise,16}};
+            if(sp&&w>0) build_scene_lc_x(p6,sp,w*h,xs,4,lc); else memset(lc,0,sizeof lc);
+            fwrite(lc,1,sizeof lc,fe); free(sp); } } }
       FE_SEC(FES_WOODS);
       /* WOODS forest-path lead-in (PALETTES.INT 4): the approach to the gypsy's wagon. Panorama
        * = WOODS.SHP[0] (320 wide) + WOODS.SHP[1] (191) @x=320 = 511 wide; the engine pans it
@@ -3167,7 +3199,7 @@ int main(int argc, char **argv)
         uint8_t *wpano=scratch(511*200,0);
         static const ishape_t WD[]={{0,0,0},{1,320,0}};
         compose_shapes(dir,"WOODS.SHP",WD,2,wpano,511,200);
-        { uint8_t lc[48+256]; { scene_extra_t xs[1]={{g_scrollpix,(long)g_scw*g_sch,26}}; build_scene_lc_x(p4,wpano,511*200,xs,1,lc); } fwrite(lc,1,sizeof lc,fe); }  /* woods ST 16 */
+        { uint8_t lc[48+256]; { scene_extra_t xs[2]={{g_scrollpix,(long)g_scw*g_sch,26},{inkpx,sizeof inkpx,26}}; build_scene_lc_x(p4,wpano,511*200,xs,2,lc); } fwrite(lc,1,sizeof lc,fe); }  /* woods ST 16 */
         be16(fe,511); be16(fe,200); fwrite(wpano,1,511*200,fe); free(wpano);
         printf("gypsy woods: WOODS.SHP panorama 511x200 pal4\n"); }
       FE_SEC(FES_STORM);
@@ -3191,7 +3223,7 @@ int main(int argc, char **argv)
           for(int k=11;k<=23;k++){ int w=0,h=0; uint8_t*bp=load_shape(dir,"INTRO_2.SHP",k,&w,&h); if(bp) cap+=(long)w*h; free(bp); }
           bolts=scratch((size_t)(cap>0?cap:1),U6SHAPE_TRANSPARENT);
           for(int k=11;k<=23;k++){ int w=0,h=0; uint8_t*bp=load_shape(dir,"INTRO_2.SHP",k,&w,&h); if(bp&&w>0){ memcpy(bolts+bn,bp,(size_t)w*h); bn+=(long)w*h; } free(bp); }
-          { scene_extra_t xs[2]={{g_scrollpix,(long)g_scw*g_sch,16},{bolts,bn,64}}; build_scene_lc_x(p2,sbase,320*200,xs,2,lc); }
+          { scene_extra_t xs[3]={{g_scrollpix,(long)g_scw*g_sch,16},{bolts,bn,64},{inkpx,sizeof inkpx,16}}; build_scene_lc_x(p2,sbase,320*200,xs,3,lc); }
           free(bolts); fwrite(lc,1,sizeof lc,fe); }  /* storm ST 16 */
         free(sbase);
         /* bolts + strikes carry their HOTSPOT: nuvie draws a sprite at (x - hot_x, y - hot_y) — the
@@ -3213,19 +3245,17 @@ int main(int argc, char **argv)
       /* STONES obsidian-pickup assets (INTRO_3.SHP, palette 3 — nuvie stones_sequence): the hand
        * (img 1) rises into the circle to grab the obsidian stone (img 3); afterwards the stone is
        * gone (bg img 5). The engine animates the hand rising over the stones bg. Layout:
-       * [u16 hw][u16 hh][hand][u16 ow][u16 oh][obs][u16 bw][u16 bh][bg5]. */
+       * [u16 hw][u16 hh][hand][u16 ow][u16 oh][obs] and the hand with the orb. */
       { int hw=0,hh=0; uint8_t*hand=load_shape(dir,"INTRO_3.SHP",1,&hw,&hh);
         be16(fe,(unsigned)hw); be16(fe,(unsigned)hh); if(hand&&hw>0) fwrite(hand,1,(size_t)hw*hh,fe); free(hand);
         int ow=0,oh=0; uint8_t*obs=load_shape(dir,"INTRO_3.SHP",3,&ow,&oh);
         be16(fe,(unsigned)ow); be16(fe,(unsigned)oh); if(obs&&ow>0) fwrite(obs,1,(size_t)ow*oh,fe); free(obs);
-        int bw=0,bh=0; uint8_t*bg5=load_shape(dir,"INTRO_3.SHP",5,&bw,&bh);
-        be16(fe,(unsigned)bw); be16(fe,(unsigned)bh); if(bg5&&bw>0) fwrite(bg5,1,(size_t)bw*bh,fe); free(bg5);
         /* + the "clutch the stone" hand (img 6, 114x134): after the gate rises the hand lifts the
          * obsidian to the eye (x 0x9b, y 0xc7 -> 0x44) while the whole scene scrolls up 65 px
          * (nuvie stones_sequence @911-955); appended [u16 w][u16 h][pix]. */
         int cw=0,chh=0; uint8_t*clutch=load_shape(dir,"INTRO_3.SHP",6,&cw,&chh);
         be16(fe,(unsigned)cw); be16(fe,(unsigned)chh); if(clutch&&cw>0) fwrite(clutch,1,(size_t)cw*chh,fe); free(clutch);
-        printf("stones pickup: hand %dx%d + obsidian %dx%d + bg5 %dx%d + clutch hand %dx%d\n", hw,hh, ow,oh, bw,bh, cw,chh); }
+        printf("stones pickup: hand %dx%d + obsidian %dx%d + clutch hand %dx%d\n", hw,hh, ow,oh, cw,chh); }
       FE_SEC(FES_AVATAR);
       /* AVATAR-into-gate climax (INTRO_3.SHP frames 7..26 — nuvie stones_sequence tail): the Avatar
        * walks up into the risen moongate and dissolves. The source shapes are full 320x200 canvases
@@ -3268,44 +3298,43 @@ int main(int argc, char **argv)
            * palette_lowcolor.md "Cutscene palettes"): without it the dark plain outvoted the parchment and
            * the captions went grey. Counting the scene's two smaller scrolls and the rescuers (INTRO.SHP
            * 0..2) as well was tried: they turned the Avatar's blue shirt and the altar olive or purple. */
-          { scene_extra_t xs[1]={{g_scrollpix,(long)g_scw*g_sch,16}};
-            uint8_t lc[48+256]; build_scene_lc_x(p7,gsc,320*200,xs,1,lc); fwrite(lc,1,sizeof lc,fe); }
+          { scene_extra_t xs[2]={{g_scrollpix,(long)g_scw*g_sch,16},{inkpx,sizeof inkpx,16}};
+            uint8_t lc[48+256]; build_scene_lc_x(p7,gsc,320*200,xs,2,lc); fwrite(lc,1,sizeof lc,fe); }
           free(gsc); }
         be16(fe, GG_NSH); { int nshipped=0; long gpre=ftell(fe);
         for(int i=0;i<GG_NSH;i++){ int w=0,h=0; uint8_t*sp=load_shape(dir,"INTRO.SHP",i,&w,&h);
           if(sp&&w>0&&h>0){ be16(fe,(unsigned)w); be16(fe,(unsigned)h); fwrite(sp,1,(size_t)w*h,fe); nshipped++; }
           else { be16(fe,0); be16(fe,0); }
           free(sp); }
-        for(int b=0;b<2;b++){ int w=0,h=0; uint8_t*sc=load_shape(dir,"BLOCKS.SHP",b,&w,&h);
-          if(sc&&w>0&&h>0){ be16(fe,(unsigned)w); be16(fe,(unsigned)h); fwrite(sc,1,(size_t)w*h,fe); }
-          else { be16(fe,0); be16(fe,0); }
-          free(sc); }
-        printf("gargoyle scene: pal7 + %d/%d raw INTRO.SHP shapes + blocks 0/1 (%ld bytes, animated §1B)\n",
+        /* the 200 twinkling stars (STARPOS.DAT, packed as the shapes are): 200 words x, y, colour -> [u8 n] + n x [u16 x][u8 y][u8 colour].
+         * The ST release's words are the other way round, told by x being on the screen. */
+        { long sn=0; uint8_t *sr=slurp(dir,"STARPOS.DAT",&sn); int32_t un=sr?u6lzw_unpacked_size(sr,(int32_t)sn):0; uint8_t *sd=un>=1200&&un<4096?malloc((size_t)un):NULL;
+          int ok = sd && u6lzw_decompress(sr,(int32_t)sn,sd,un)==un;
+          int le=1; for(int k=0;ok&&k<200;k++) if((sd[k*2]|(sd[k*2+1]<<8))>=320) le=0;
+          fputc(ok?200:0,fe);
+          for(int k=0;ok&&k<200;k++){ int v[3]; for(int j=0;j<3;j++){ const uint8_t *q=sd+j*400+k*2; v[j]=le?q[0]|(q[1]<<8):(q[0]<<8)|q[1]; }
+            be16(fe,(unsigned)(v[0]<320?v[0]:0)); fputc(v[1]&255,fe); fputc(v[2]&255,fe); }
+          if(!ok) printf("STARPOS.DAT: not read, the stars stand still\n");
+          free(sd); free(sr); }
+        printf("gargoyle scene: pal7 + %d/%d raw INTRO.SHP shapes + stars (%ld bytes, animated §1B)\n",
                nshipped, GG_NSH, ftell(fe)-gpre); } }
       FE_SEC(FES_VELLUM);
-      /* CHARGEN VELLUM screens (nuvie create_character; chargen_authentic.md §3a-3c): VELLUM1.SHP
-       * shape 0 = the 284x118 parchment drawn at (16,80) under the title logo, + the four button
-       * LABELS of the portrait screen: 3 Sex (58x16 @94,112), 18 Portrait (90x16 @62,129),
-       * 16 Continue (66x16 @86,146), 4 Exit (72x16 @80,163). Menu palette (U6PAL ~ PALETTES.INT 0).
-       * [48+256 ST lc][u8 n=5] + n x [u16 w][u16 h][w*h] (255 = transparent). */
-      { static const int VEL[5]={0,3,18,16,4}; static const int VX[5]={16,94,62,86,80}, VY[5]={80,112,129,146,163};
-        uint8_t *vsc=scratch(320*200,0);
-        uint8_t *vp[5]; int vw[5],vh[5];
-        for(int k=0;k<5;k++){ vw[k]=vh[k]=0; vp[k]=load_shape(dir,"VELLUM1.SHP",VEL[k],&vw[k],&vh[k]);
-          if(vp[k]){ const uint8_t *sr=vp[k]; int sw=vw[k], sh=vh[k]; uint8_t *dr=vsc+VY[k]*320L;
-            for(int y=0;y<sh;y++,sr+=sw,dr+=320) if(VY[k]+y<200) for(int x=0;x<sw;x++){ uint8_t v=sr[x];
-              if(v!=U6SHAPE_TRANSPARENT && VX[k]+x<320) dr[VX[k]+x]=v; } } }
-        { int mw=0,mh=0; uint8_t *m0=load_shape(dir,"MONTAGE.SHP",0,&mw,&mh);   /* + a face at (195,118) */
-          if(m0){ for(int y=0;y<mh;y++) for(int x=0;x<mw;x++){ int sx=195+x, sy=118+y; if(sx<320&&sy<200) vsc[sy*320+sx]=(m0[y*mw+x]==U6SHAPE_TRANSPARENT)?0:m0[y*mw+x]; } free(m0); } }
-        { int tw=0,th=0; uint8_t *t0=load_shape(dir,"TITLES.SHP",0,&tw,&th);   /* + the logo vel_base draws above it */
-          if(t0){ int tx=(320-tw)/2; if(tx>=0) for(int y=0;y<th&&12+y<80;y++) for(int x=0;x<tw;x++){ uint8_t v=t0[y*tw+x]; if(v!=U6SHAPE_TRANSPARENT) vsc[(12+y)*320+tx+x]=v; } free(t0); } }
-        for(int k=0;k<400;k++) vsc[k]=0x48;                     /* weight the parchment ink (0x48) */
-        { uint8_t lc[48+256]; build_scene_lc(fepal, vsc, 320*200, lc); fwrite(lc,1,sizeof lc,fe); }
+      /* The PARCHMENT screens under the logo (rules/u6_front_end.md §6-8): VELLUM1.SHP 0 = the 284x118 parchment at
+       * (18,80); buttons 3 New Sex, 18 New Portrait, 16 Continue, 4 ESC-Abort, 1 Transfer, 2 New Name, 5..15 the drive
+       * letters A..K. The ST's 16 are for the rows below the logo: parchment, buttons, a face, and the writing's colours
+       * (0x3D; headings 12; a transfer's old values 2 and new ones 9).
+       * [48+256 ST lc][u8 n=18] + n x [u16 w][u16 h][w*h] (255 = transparent). */
+      { static const int VEL[18]={0,3,18,16,4,1,2,5,6,7,8,9,10,11,12,13,14,15}; static const ishape_t VS[]={{0,18,80},{3,94,112},{18,62,129},{16,86,146},{4,80,163}};
+        uint8_t *vsc=scratch(320*200,0); compose_shapes(dir,"VELLUM1.SHP",VS,5,vsc,320,200);
+        { int mw=0,mh=0; uint8_t *m0=load_shape(dir,"MONTAGE.SHP",0,&mw,&mh), *m1=load_shape(dir,"MONTAGE.SHP",7,&mw,&mh);
+          static uint8_t vink[1500]; memset(vink,0x3d,1500); static uint8_t vlab[3*150]; memset(vlab,12,150); memset(vlab+150,2,150); memset(vlab+300,9,150);
+          scene_extra_t xs[5]={{m0,(long)mw*mh,16},{m1,(long)mw*mh,16},{vink,sizeof vink,16},{vlab,sizeof vlab,16},{ptpix,(long)ptw*pth,32}};
+          uint8_t lc[48+256]; build_scene_lc_x(fepal, vsc+320*80, 320*120, xs, 5, lc); fwrite(lc,1,sizeof lc,fe); free(m0); free(m1); }
         free(vsc);
-        fputc(5,fe);
-        for(int k=0;k<5;k++){ be16(fe,(unsigned)vw[k]); be16(fe,(unsigned)vh[k]);
-          if(vp[k]&&vw[k]>0&&vh[k]>0) fwrite(vp[k],1,(size_t)vw[k]*vh[k],fe); free(vp[k]); }
-        printf("chargen vellum: VELLUM1.SHP parchment %dx%d + 4 button labels\n", vw[0], vh[0]); }
+        fputc(18,fe);
+        for(int k=0;k<18;k++){ int w=0,h=0; uint8_t *vp=load_shape(dir,"VELLUM1.SHP",VEL[k],&w,&h);
+          be16(fe,(unsigned)w); be16(fe,(unsigned)h); if(vp&&w>0&&h>0) fwrite(vp,1,(size_t)w*h,fe); free(vp); }
+        printf("parchment screens: VELLUM1.SHP 0 + 17 buttons\n"); }
       FE_SEC(FES_FSET);
       /* FRONT-END FONT: U6.SET (docs/formats/fonts.md "U6.SET"), the proportional font nuvie's
        * cutscene/chargen text uses (image_print) — a DIFFERENT typeface from the 8x8 U6.CH (60 of 94
@@ -3354,7 +3383,9 @@ int main(int argc, char **argv)
         { static const ishape_t ES[] = { {7,0,0},{8,0,0},{3,9,30},{10,1,133} };   /* chamber + tableau + gate + scroll */
           uint8_t *esc=scratch(320*200,0);
           compose_shapes(dir,"END.SHP",ES,(int)(sizeof ES/sizeof ES[0]),esc,320,200);
-          uint8_t lc[48+256]; build_scene_lc(ep,esc,320*200,lc); fwrite(lc,1,sizeof lc,fe); free(esc); }
+          static const uint8_t black[320*20]; int bw=0,bh=0,kw=0,kh=0; uint8_t *bk=load_shape(dir,"END.SHP",2,&bw,&bh), *kg=load_shape(dir,"END.SHP",9,&kw,&kh);   /* the open book, the second picture of the kings */
+          scene_extra_t xs[4]={{inkpx,sizeof inkpx,16},{black,sizeof black,16},{bk,(long)bw*bh,32},{kg,(long)kw*kh,8}};
+          uint8_t lc[48+256]; build_scene_lc_x(ep,esc,320*200,xs,4,lc); fwrite(lc,1,sizeof lc,fe); free(esc); free(bk); free(kg); }
         fputc(EN_NSH,fe); long epre=ftell(fe); int nshipped=0;
         for(int i=0;i<EN_NSH;i++){ int w=0,h=0; uint8_t*sp=load_shape(dir,"END.SHP",i,&w,&h);
           if(sp&&w>0&&h>0){ if(i==0){ long np=(long)w*h; for(long k=0;k<np;k++) if(sp[k]==0) sp[k]=U6SHAPE_TRANSPARENT; }
@@ -3365,10 +3396,9 @@ int main(int argc, char **argv)
         fputc(nl,fe); for(int q=0;q<nl;q++){ int L=(int)strlen(el[q]); be16(fe,(unsigned)L); fwrite(el[q],1,(size_t)L,fe); }
         fputc(nnum,fe); for(int q=0;q<nnum;q++){ int L=(int)strlen(en[q]); be16(fe,(unsigned)L); fwrite(en[q],1,(size_t)L,fe); }
         printf("ending: endpal + %d/%d END.SHP shapes + %d text lines + %d number words (%ld bytes)\n", nshipped, EN_NSH, nl, nnum, ftell(fe)-epre); }
-      /* the mouse pointer for the front-end (fepack.h FES_CURSOR): the core pack's U6W9 bytes again, so the
-       * main menu (which runs before the core loads) can draw it */
+      /* the front end's mouse pointer: INTRO.PTR's first (the game's are the core pack's U6PT) */
       FE_SEC(FES_CURSOR);
-      fputc(cw,fe); fputc(ch,fe); fputc(chx,fe); fputc(chy,fe); fwrite(cpix,1,(size_t)cw*ch,fe);
+      fputc(ptw,fe); fputc(pth,fe); fputc(pthx,fe); fputc(pthy,fe); fwrite(ptpix,1,(size_t)ptw*pth,fe); free(ptpix);
       FE_SEC(FES_PLINE);                       /* the ST conversation's portrait line colours (portlines.h) */
       build_portrait_lines(fe, dir, paper, palb);
     }   /* end front-end/intro art block */
@@ -3401,13 +3431,14 @@ int main(int argc, char **argv)
 
       /* BAND-RASTER low-colour (U6WX): >16 on-screen colours on the ST via a Timer-B palette split
        * (docs/design/palette_lowcolor.md). 2 horizontal bands: band 0 (rows 0..181, map+panel+status)
-       * = the scene-neutral global 16 above; band 1 (rows 182..199, command bar) = a 16 tuned to the
+       * = the scene-neutral global 16 above; band 1 (command bar) = a 16 tuned to the
        * command icons + parchment. SCENE-NEUTRAL (band 1's content is identical in every scene).
        * [4 "U6WX"][u8 nb][nb u8 y0][nb*48 pal 3-bit levels][nb*256 lut]. */
-      { static uint8_t bpal[2*48], blut[2*256]; uint8_t y0[2]={0,182};
+      { static uint8_t bpal[2*48], blut[2*256]; uint8_t y0[2]={0,(uint8_t)CB_Y(u6)};
         memcpy(bpal, pal_lvl, 48); memcpy(blut, lut, 256);            /* band 0 = the U6WW map palette */
         memcpy(bpal4, g_lc_pal4, 48);                                 /* band 0 4-bit = the game 4-bit  */
         memcpy(bpal+48, cb_pal, 48); memcpy(bpal4+48, cb_pal4, 48); memcpy(blut+256, cb_lut, 256);  /* band 1 = command bar (3+4-bit) */
+        if(u6){ cb_keep(0x31,bpal+48,bpal4+48,blut+256,pal_lvl,g_lc_pal4,lut); cb_keep(0x48,bpal+48,bpal4+48,blut+256,pal_lvl,g_lc_pal4,lut); }
         fwrite("U6WX",1,4,f); fputc(2,f); fwrite(y0,1,2,f); fwrite(bpal,1,2*48,f); fwrite(blut,1,2*256,f); } }
 
     /* per-portrait CONVERSATION palettes (U6WY): the ST swaps to one while an NPC's portrait is up.
@@ -3451,6 +3482,14 @@ int main(int argc, char **argv)
         u6lzw_decompress(nc,(int32_t)nn,nd,nu); free(nc);
         if((nd[0]|(nd[1]<<8))==144 && (nd[2]|(nd[3]<<8))==82){ fwrite("U6WN",1,4,f); fwrite(nd+4,1,144*82,f); }
         free(nd); } }
+    /* the mouse pointers (rules/u6_screen.md §6, formats/cursor.md): the plain arrow, the cross, and the eight arrows a
+     * step's way. [4 "U6PT"][u8 n] + n x [u8 w][u8 h][u8 hotx][u8 hoty][w*h], 255 = transparent */
+    if(u6){ fwrite("U6PT",1,4,f); long np=ftell(f); int n=0; fputc(0,f);
+        for(int i=0;i<10;i++){ int w=0,h=0,hx=0,hy=0; uint8_t *sp=load_shape_hot(dir,gp->cursor,i,&w,&h,&hx,&hy);
+            if(!sp||w<=0||h<=0||w>32||h>32){ free(sp); break; }
+            fputc(w,f); fputc(h,f); fputc(hx,f); fputc(hy,f); fwrite(sp,1,(size_t)w*h,f); free(sp); n++; }
+        long e=ftell(f); fseek(f,np,SEEK_SET); fputc(n,f); fseek(f,e,SEEK_SET);
+        printf("pointers: %d of %s\n", n, gp->cursor); }
     /* MD's sky strips and command levers (rules/md_screen.md §3, §6), resident: MDSCREEN item 2's shapes 2-3 and 0-1.
      * [4 "MDSK"][u16 sw][u16 sh][strip 2][strip 3][u16 lw][u16 lh][lever down][lever up] */
     if(marker==U6LZC_COMP_MD){ static uint8_t sk[2][302*11], lv[2][12*24]; int sw=0,sh=0,sw2=0,sh2=0,lw=0,lh=0,lw2=0,lh2=0;

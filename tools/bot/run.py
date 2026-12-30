@@ -1846,8 +1846,8 @@ def seg_ending(p, kw):
         st = p.key('space', 'the cube')
     msg = (st or p.g.state)['msg']; p.log('  the cube: %r' % msg[-120:]); p.g.shot('ending')
     if 'vanished' not in msg.lower(): p.issue('ending', 'the cube did not take the Codex: %r' % msg[-80:])
-    elif p.g.amiga:                                                      # the ending page by page, a shot each (it runs in real time there)
-        for k in range(24): time.sleep(6); p.g.shot('u6_ending%02d.png' % k); p.g.cmd('hatari-event keypress 0x39')
+    else:                                                                # the ending page by page, a shot each (an Amiga runs in real time)
+        for k in range(26): time.sleep(6 if p.g.amiga else 2); p.g.shot('u6_ending%02d.png' % k); p.g.cmd('hatari-event keypress 0x39')
         p.log('  ending: shots u6_ending*.png')
 
 def seg_trade(p, kw):

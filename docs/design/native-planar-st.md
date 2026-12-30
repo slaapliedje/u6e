@@ -347,3 +347,16 @@ Savage Empire's and Martian Dreams' talks are drawn in the backbuffer's map wind
 the whole window from the backbuffer again, since the diff's copy does not know what `rdr_ppresent` put there. It showed groups 1-9 only,
 U6's hole; the planar map also writes half of groups 0 and 10, so a strip of jungle stood on both sides of Intanya's words, on the ST and on
 a 68000 Amiga. Now it takes every group the planar map touches (`present_diff_hole`, both renderers).
+
+## 11. The front end (2026-12-30)
+Ultima VI's opening program is drawn in planes too (planar_sprite.h, shared by rdr_st.c and rdr_ecs.c; render/u6_front.h calls it). A scene asks for it with its 16
+colours (`fe_stage`). Each picture is converted the first time it is drawn, to groups of 16 pixels of `[mask][4 plane words]` (planes 0 where the mask is), or of the 4
+plane words where it has no holes, and kept while the scene lasts. Scenes are put together in a stage in main memory by the same calls as on the other machines
+(`fc_blit`, `fc_opaque`, `fc_fill`, `fc_caption`), only the part that changed, and that part is copied to the screen, or all of it to the hidden screen when a whole scene
+moves. The three loops that matter are 68000 assembly in the header: a group with holes costs some 290 cycles shifted and 150 not, an empty one 30 to 40.
+- A caption is drawn once in the backbuffer and becomes a picture. So does the storm's window, frame and glass as one (`fc_joined`).
+- The gate's reds turn in the 256 -> 16 table, so the gate is kept in each of its 16 states.
+- The jar's noise and the television's are made anew and converted each time.
+- A dissolve copies pixels from the stage to the screen by 16-pixel masks (`rdr_ps_dots`). The Avatar's going through the gate is still drawn pixel by pixel.
+- `g_back` is out of date meanwhile (`rdr_ps_show` says so); a scene of the other kind composes all it shows.
+Checked by running a build without `fe_stage`: on an ST every page that stands still is the same to the pixel.

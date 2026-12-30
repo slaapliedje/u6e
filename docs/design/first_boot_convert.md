@@ -356,3 +356,8 @@ Martian Dreams ended at once ("Your character cannot be resurrected").
 - **Installed data.** The start in the pack's header (bytes 20-23) is 0 in the faulty ones. The program looks (`pack_without_start`) and says
   so: with the DOS files and CONVERT.TOS beside it, it converts again; without them it asks for the PC installer to be run again.
   Checked on a 4 MB ST with TOS 1.04, both ways. SAVE.000 was right all along. Games saved in a wrongly started game cannot be mended.
+
+## 6. Data from an older version (2026-12-24, 2026-12-30)
+`first_start` also runs when there is data but it is too old: a pack without the start of the game (0.9.8 and older), or, for Ultima VI, a U6FE.PAK of before DOS's
+title screens (magic "U6F2", 0.9.13 and older). It says so, and that saved games stay; with the DOS files and the converter beside it, it converts again, without them it asks
+for the PC installer or the files.

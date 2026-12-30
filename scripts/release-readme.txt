@@ -41,11 +41,12 @@ INSTALL WITH THE PC INSTALLER (new)
   There is no Mac version yet. From the ST floppies, install by hand.
 
 UPGRADING
-  From 0.9.9 up to 0.9.12: replace the programs in each game's
-  folder. Nothing needs converting again, and saved games carry on. (On
-  an ST, if Ultima VI was converted by 0.9.9 or older, converting it
-  again also removes a green screen border from one scene of the
-  character creation.)
+  From 0.9.9 up to 0.9.13: replace the programs in each game's
+  folder. Savage Empire and Martian Dreams need nothing else. Ultima VI
+  must be converted once more, for its new title screens, introduction
+  and ending: run the PC installer again, or replace CONVERT.TOS too and
+  start the game with your DOS files beside it. The program notices and
+  offers to do it. Saved games carry on.
   From 0.9.8 or older: replace the programs and CONVERT.TOS, or run the
   PC installer again. Savage Empire and Martian Dreams must be converted
   once more: older versions made faulty data for them, and a new game
