@@ -5,7 +5,7 @@ register is empty. What's left is listed by why it's left.
 
 > Provenance
 > - Derived from: reading GAME.EXE 4.5. The rule specs listed name the routines read.
-> - Last updated: 2026-12-30 (that list built: opening, ending, pointers); 2026-12-27 (what DOS shows beside ours: a list to build); 2026-11-21 (the Jaguar pad, an addition); 2026-11-18 (the pack pickers removed, as DOS); 2026-11-08 (the user keeps the foes' "casts" line as an addition); 2026-11-07 (conversation page waits found and built; the user fixes both DOS faults; stat limits settled); 2026-11-05 (turn order and worktypes, carried containers, deaths, spells, rest, M)ove, lighting; the user kept the additions and accepted the machine rows; the three open questions settled in DOS; the cast effect found and built)
+> - Last updated: 2027-01-01 (the dice start from the clock, as in DOS: combat.md §9); 2026-12-30 (that list built: opening, ending, pointers); 2026-12-27 (what DOS shows beside ours: a list to build); 2026-11-21 (the Jaguar pad, an addition); 2026-11-18 (the pack pickers removed, as DOS); 2026-11-08 (the user keeps the foes' "casts" line as an addition); 2026-11-07 (conversation page waits found and built; the user fixes both DOS faults; stat limits settled); 2026-11-05 (turn order and worktypes, carried containers, deaths, spells, rest, M)ove, lighting; the user kept the additions and accepted the machine rows; the three open questions settled in DOS; the cast effect found and built)
 
 ## Found, not yet built
 **Seen in DOS side by side, 2026-12-27** (U.EXE and GAME.EXE under DOSBox-X, 320x200, 256 colours): all of it is as in DOS now. What acts was

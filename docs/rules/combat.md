@@ -488,6 +488,12 @@ Headless `make` capture: avatar A)ttacks an adjacent actor; message scroll shows
 HP change verified. Later: a hostile NPC trades blows over N turns. Compare behaviour (not
 RNG) vs ScummVM where feasible. Deterministic RNG seam (engine/rng.c) for unit tests.
 
+The dice in DOS (read 2027-01-01): one 32-bit generator for everything (GAME.EXE 0x2b8dc; rand(lo, hi) 0x2b8f9), its low word set once, as the
+program starts, from the clock (0x1916: 0x2b92e reads DOS's time and mixes hours, minutes, seconds and hundredths to 12 bits; 0x2b91e stores it with
+bit 0 set). SE (0x2e9b) and MD (0x3619) take the clock's seconds and hundredths. Loading a game does not set it again. So no two starts play alike.
+Ours: three generators and the talks' own (engine/rng.c, xorshift), set from the clock as play begins (`dice_start`); the same each time in the test
+programs and the bot's, and in a player's program beside a file DICE.REQ.
+
 ## 10. Status
 §7b VERIFIED 2026-10-27 (FOESPELL.REQ 1-7, seeded RNG, identical logs on emulated TT and the stock 4 MB Falcon
 from the canonical save template): a mage three tiles from the party casts 15 times in 30 turns (Sleep, Magic

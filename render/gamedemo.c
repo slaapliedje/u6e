@@ -48,7 +48,7 @@
 /* The headless test hooks: make check and the bot stage a file (*.REQ, *.BIN) and the game runs that
  * scenario. A player's folder holds none of them, so a release build (U6E_RELEASE) treats every one as
  * absent and the compiler drops the scenarios' code (about 200 KB a 4 MB ST needs for play).
- * MENU.REQ, MEMINFO.BIN, DIAG.REQ and the renderer switches stay: players and testers use them.
+ * MENU.REQ, MEMINFO.BIN, DICE.REQ, DIAG.REQ and the renderer switches stay: players and testers use them.
  * The bot's program (make bot-prg, U6E_BOT) is a release build that still reads the three files tools/bot
  * stages, so the bot plays what a player runs, in a player's memory (memory_streaming.md, 2026-12-08). */
 #if defined(U6E_RELEASE) && defined(U6E_BOT)
@@ -21522,6 +21522,19 @@ static void *load_prefix_at(const char *path,int32_t off,int32_t len)
     void *b=plat_alloc_fast((uint32_t)len);
     if(b && plat_read_at(pf,off,b,len)!=len) b=NULL;
     plat_fclose(pf); return b; }
+/* DOS throws its dice from a new place each time the program starts: the seed is the clock (GAME.EXE 0x1916, SE 0x2e9b, MD 0x3619;
+ * combat.md §9). Here it is the clock and the 200 Hz counter as play begins. 0 = the same dice each time, for the test programs, the
+ * bot, and a player's program that finds a DICE.REQ. (Until 2027-01-01 every new game's first fight went blow for blow the same.) */
+static uint32_t dice_start(void)
+{
+#if defined(U6E_RELEASE) && !defined(U6E_BOT)
+    if(plat_fsize_path("DICE.REQ")<=0){ int y,mo,d,h,mi; plat_date(&y,&mo,&d,&h,&mi);
+        uint32_t v=plat_ticks_200hz()+(uint32_t)((((y*13+mo)*32+d)*24+h)*60+mi)*12000u;
+        v*=2654435761u; v^=v>>15; return v?v:1; }
+#endif
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     boot_chdir_to_exe(argc, argv);
@@ -22197,9 +22210,10 @@ int main(int argc, char **argv)
     g_hour=clock_hour(&w); g_minutes=clock_minutes(&w);  /* place NPCs by the game clock */
     w.min_pts=-1;                                         /* the clock moves when nobody has points left (sched_run) */
     init_npcs();                                          /* seed NPC positions/facing for schedule-walking */
-    rng_seed(&g_crng, 0x6e0c0de ^ (uint32_t)g_start_min); /* combat RNG (docs/rules/combat.md) */
-    rng_seed(&g_egg_rng, 0xe66e66u ^ (uint32_t)g_start_min);  /* egg hatch RNG (docs/rules/eggs.md) */
-    rng_seed(&g_wind_rng, 0x3113d1u ^ (uint32_t)g_start_min);  /* wind change RNG (docs/rules/wind.md) */
+    const uint32_t dice=dice_start();
+    rng_seed(&g_crng, 0x6e0c0de ^ (uint32_t)g_start_min ^ dice); /* combat RNG (docs/rules/combat.md) */
+    rng_seed(&g_egg_rng, 0xe66e66u ^ (uint32_t)g_start_min ^ dice);  /* egg hatch RNG (docs/rules/eggs.md) */
+    rng_seed(&g_wind_rng, 0x3113d1u ^ (uint32_t)g_start_min ^ dice);  /* wind change RNG (docs/rules/wind.md) */
     if(g_aweapon[1]) g_avatar_weapon=g_aweapon[1];        /* the avatar's actual readied weapon (CB3b) */
     for(int i=0;i<U6_MAX_ACTORS;i++){                     /* per-actor level = maxHP/30 (party leveling) */
         int lv=(g_amaxhp[i]>=30)?(g_amaxhp[i]/30):1; if(lv>8) lv=8; g_alevel[i]=(int8_t)lv; }
@@ -22229,7 +22243,7 @@ int main(int argc, char **argv)
                 g_acty[a]=(uint16_t)((w.py+oy[k])&(U6_SURFACE_TILES-1));
                 g_actz[a]=0; } }
     }
-    cvm_game_init(&g_cg, 1);                         /* persistent conversation game-state */
+    cvm_game_init(&g_cg, dice?dice:1);               /* persistent conversation game-state */
     g_cg.gold=g_gl->gold_pool?g_load_gold:0;                           /* real party gold from the save (obj_n-88 coins, pack U6WR) */
     g_cg.karma=(int16_t)g_load_karma;                /* real avatar karma from the save (objlist 0x1bf9, pack U6WR) */
 
