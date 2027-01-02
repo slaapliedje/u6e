@@ -122,6 +122,8 @@ The screen uses palette 1. The answer's pictures (0x5818): six frames of CREATE 
 item 1 shape 0 and under its shape 1, delays 95/71/48/48/71/95 ms; then 17 frames of item 3 over item 2 frame 5 and the
 answer's own picture (item 3 frame 17 + the picture number: strength 1, dexterity 2, intelligence 0), delays 57, 43,
 29, 14, 0 ms then 36 ms; then the six frames back, 83/60/36/36/60/83 ms.
+Ours: the pictures are decoded once and cut to their boxes, only the part that changes is put together and shown, each frame stands from
+the time it was due, and a 16-colour screen draws them in planes (performance.md, 2027-01-01).
 
 ## The story so far (SAVAGE.EXE 0x5d3b) and About (0x4ce9)
 The story: palette 1, CREATE item 5 shape 0 (the stone frame), then ten pages: shape k+1 (79x85) at (120,45) and

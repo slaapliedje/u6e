@@ -1151,3 +1151,16 @@ Two things did it:
    dissolves copy only the pixels whose turn it is, by masks.
 
 An A500 takes about 1.7 times the ST's time. The pan of the living room had been a cheat until now, 16 pixels at a time with no caption and no depth.
+
+## 2027-01-01: the creations of Savage Empire and Martian Dreams
+
+Seen on a MiSTer (Mega STe core) with v0.9.14-beta: after each answer in the Savage Empire, Intanya's potion took 30 seconds; DOS's 29 pictures last 1.4. Each
+picture was decoded again and the whole 160x145 put together from bytes, three layers, and converted. Now the pictures are decoded once and cut to their boxes
+(the answers' 17 steps change 51x33 pixels, the arm 96x125), only that part is drawn, and on a 16-colour screen in planes (planar_sprite.h; 123 KB during the
+creation, without it from bytes as on a TT). A frame's time counts from when it was due, not from when it was drawn. About 2 seconds on an emulated 8 MHz ST.
+
+In Martian Dreams' interview Freud's writing hand (27x29 pixels) and blinking eyes (28x23) redrew the whole screen: once a second on an ST. Now only the box
+around the old and the new one is drawn: 6 times a second, as often as DOS's clock asks.
+
+Going into the interview and back to the menu, the ST took on the new picture's 16 colours before it had drawn it: the old picture stood in the wrong colours
+for a second or two. The colours are now held until the picture is there (`fe_cut`, `fe_cut_show`: rdr_pal_hold, as a talk's), and so in the Savage Empire's ending.

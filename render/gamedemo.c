@@ -19918,6 +19918,35 @@ static void se_lc(int k,int black)
 {   rdr_caps rc; rdr_get_caps(&rc); if(rc.colors>=256) return;
     if(sefe_read_into(7,k,g_fi_lc,(int32_t)sizeof g_fi_lc)!=(int32_t)sizeof g_fi_lc) return;
     g_fi_lc_on=1; rdr_set_lowcolor(black?g_black16:g_fi_lc,g_fi_lc+48); }
+/* a shape decoded and cut to the box its blocks cover (x, y: from the place it is drawn at) */
+typedef struct { uint8_t *px; int w,h,x,y; } mdfe_pic;
+static int mdfe_cut(const uint8_t *lib,int32_t len,int idx,mdfe_pic *p,uint8_t *tmp)
+{   int w,h,hx=0,hy=0; p->px=0;
+    if(!lib||!u6shape_decode(lib,len,idx,&w,&h,tmp,64000)) return 0;
+    u6shape_hotspot(lib,len,idx,&hx,&hy);
+    int x0=w,y0=h,x1=-1,y1=-1;
+    for(int y=0;y<h;y++) for(int x=0;x<w;x++) if(tmp[y*w+x]!=FE_TRANSP){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+    if(x1<0) return 1;
+    p->w=x1-x0+1; p->h=y1-y0+1; p->x=x0-hx; p->y=y0-hy;
+    p->px=(uint8_t*)plat_alloc_chip((uint32_t)p->w*p->h); if(!p->px) return 0;
+    for(int y=0;y<p->h;y++) memcpy(p->px+(int32_t)y*p->w,tmp+(int32_t)(y0+y)*w+x0,(size_t)p->w);
+    return 1; }
+static void mdfe_put(const mdfe_pic *p,int x,int y){ if(p->px) blit_indexed(p->px,p->w,p->h,x+p->x,y+p->y); }
+/* group k's 16 with the next picture (fe_cut_show), as DOS cuts from one to the other: changed at once, the old picture stood in the new
+ * colours while an ST drew the new one, for a second or two (MiSTer, 2027-01-01) */
+static void fe_cut(void)
+{
+#ifdef HAVE_RDR_PLANAR
+    if(PAL_HOLDS()) rdr_pal_hold();
+#endif
+}
+static void fe_cut_show(void)
+{
+#ifdef HAVE_RDR_PLANAR
+    if(PAL_HOLDS() && rdr_pal_begin()){ rdr_present_doubled(LH); rdr_pal_commit(); return; }
+#endif
+    rdr_present_doubled(LH); }
+static void se_lc_cut(int k){ fe_cut(); se_lc(k,0); }
 /* ---- SE's character creation (SAVAGE.EXE 0x50ac; se_front_end.md "Character creation") ---- */
 static const uint8_t *g_sef; static int32_t g_sef_len;          /* SAVAGE.FNT unpacked (WOU font, fonts.md) */
 static int sef_w(unsigned char c){ return g_sef?g_sef[4+c]:0; }
@@ -19946,33 +19975,65 @@ static void tb_print(const char*t)
 static int cr_raw(void){ int k=plat_input_raw(); return k&0xFF?k&0xFF:k; }
 static int cr_key(void){ for(;;){ int k=cr_raw(); if(k) return k; if(fe_click_edge()) return 0x0d; vsync_pump(); } }
 static int cr_wait(void)
-{   rdr_present_doubled(LH); se_lc_show(); { int d; while((d=plat_input_raw())){ (void)d; } }
+{   fe_cut_show(); se_lc_show(); { int d; while((d=plat_input_raw())){ (void)d; } }
     return cr_key(); }
-static void cr_sleep_us(int32_t us){ uint32_t t0=plat_ticks_200hz(), n=(uint32_t)(us/5000); while(plat_ticks_200hz()-t0<n) vsync_pump(); }
 static const uint8_t *g_cr_i1, *g_cr_i2, *g_cr_i3; static int32_t g_cr_l1, g_cr_l2, g_cr_l3;
-/* decoded once: Intanya's two layers and the six potion frames (the animation redraws them every frame) */
-static uint8_t *g_cr_dec[8]; static int g_cr_dw[8], g_cr_dh[8];
+/* the creation's pictures, decoded once and cut to their boxes: Intanya's two layers, the six potion frames, the answers' 17 steps and
+ * their own pictures. All are drawn at (CR_X, CR_Y). On a 16-colour screen they are also readied in planes (planar_sprite.h): put
+ * together from bytes, a question's 29 pictures took 30 seconds on an 8 MHz ST, where DOS takes one and a half (MiSTer, 2027-01-01) */
+enum { CR_X=8, CR_Y=28, CR_W=160, CR_H=145, CR_ARM=2, CR_STEP=8, CR_PIC=25, CR_N=28 };
+static mdfe_pic g_cr_p[CR_N]; static int g_cr_ra[4], g_cr_rb[4];            /* the parts of the screen the potion and the answers change */
+static uint16_t *g_cr_m[CR_N], *g_cr_mbg;                                    /* the same in planes; the screen under them (NULL: no room, or not that kind) */
+static void cr_box(int r[4],int k0,int k1)
+{   r[0]=LW; r[1]=LH; r[2]=r[3]=0;
+    for(int k=k0;k<k1;k++){ const mdfe_pic*p=&g_cr_p[k]; if(!p->px) continue; int x=CR_X+p->x, y=CR_Y+p->y;
+        if(x<r[0]) r[0]=x; if(y<r[1]) r[1]=y; if(x+p->w>r[2]) r[2]=x+p->w; if(y+p->h>r[3]) r[3]=y+p->h; } }
 static void cr_cache(void)
-{   for(int k=0;k<8;k++){ const uint8_t*lib=k<2?g_cr_i1:g_cr_i2; int32_t l=k<2?g_cr_l1:g_cr_l2; int i=k<2?k:k-2, w,h;
-        g_cr_dec[k]=0; if(!u6shape_size(lib,l,i,&w,&h)) continue;
-        g_cr_dec[k]=(uint8_t*)plat_alloc_chip((uint32_t)w*h);
-        if(g_cr_dec[k] && u6shape_decode(lib,l,i,&w,&h,g_cr_dec[k],(int32_t)w*h)){ g_cr_dw[k]=w; g_cr_dh[k]=h; } else g_cr_dec[k]=0; } }
-static void cr_blit(int k){ if(g_cr_dec[k]) blit_indexed(g_cr_dec[k],g_cr_dw[k],g_cr_dh[k],8,28); }
-/* Intanya's picture with an overlay between its two layers (0x5818) */
-static void cr_frame(const uint8_t *ov,int32_t ol,int of,const uint8_t *ov2,int32_t ol2,int of2)
-{   cr_blit(0);
-    if(ov==g_cr_i2) cr_blit(2+of); else if(ov) sefe_draw(ov,ol,of,8,28,g_cr_tmp,64000);
-    if(ov2) sefe_draw(ov2,ol2,of2,8,28,g_cr_tmp,64000);
-    cr_blit(1);
-    rdr_present_rect_doubled(8,28,160,145,LH); }
-/* an answer's picture (0x5818): the potion forward, the animal (pic 0-2), the potion back */
+{   for(int k=0;k<CR_N;k++) mdfe_cut(k<CR_ARM?g_cr_i1:k<CR_STEP?g_cr_i2:g_cr_i3, k<CR_ARM?g_cr_l1:k<CR_STEP?g_cr_l2:g_cr_l3,
+                                     k<CR_ARM?k:k<CR_STEP?k-CR_ARM:k-CR_STEP, &g_cr_p[k], g_cr_tmp);
+    cr_box(g_cr_ra,CR_ARM,CR_STEP); cr_box(g_cr_rb,CR_STEP,CR_N); }
+static void cr_put(int k,const int r[4])
+{   const mdfe_pic*p=&g_cr_p[k]; if(p->px) blit_indexed_clip(p->px,p->w,p->h,CR_X+p->x,CR_Y+p->y,r[0],r[1],r[2],r[3]); }
+/* the backbuffer holds the screen with layer 0 and not yet layer 1 */
+static void cr_planes(void)
+{   g_cr_mbg=NULL;
+#ifdef HAVE_RDR_PLANAR
+    if(!LC_SCREEN() || !g_fi_lc_on) return;
+    uint16_t *st=(uint16_t*)plat_alloc_chip(32000), *bg=(uint16_t*)plat_alloc_chip((uint32_t)rdr_ps_size(CR_X+CR_W+8,CR_H,1));
+    if(!st || !bg) return;
+    rdr_ps_stage(st); rdr_ps_lut(g_fi_lc+48); rdr_ps_make(bg,ROW(CR_Y),g_W,CR_X+CR_W+8,CR_H,1);
+    for(int k=1;k<CR_N;k++){ const mdfe_pic*p=&g_cr_p[k]; g_cr_m[k]=NULL; if(!p->px) continue;
+        if(!(g_cr_m[k]=(uint16_t*)plat_alloc_chip((uint32_t)rdr_ps_size(p->w,p->h,0)))) return;
+        rdr_ps_make(g_cr_m[k],p->px,p->w,p->w,p->h,0); }
+    g_cr_mbg=bg;
+#endif
+}
+/* Intanya's picture (0x5818) within r: potion frame `arm` and, if pic >= 0, that answer's picture and its step between his two layers */
+static void cr_comp(int arm,int pic,int step,const int r[4])
+{   if(g_cr_p[0].px) blit_opaque_clip(g_cr_p[0].px,g_cr_p[0].w,g_cr_p[0].h,CR_X+g_cr_p[0].x,CR_Y+g_cr_p[0].y,r[0],r[1],r[2],r[3]);
+    cr_put(CR_ARM+arm,r); if(pic>=0){ cr_put(CR_PIC+pic,r); cr_put(CR_STEP+step,r); }
+    cr_put(1,r); }
+static void cr_show(int arm,int pic,int step,const int r[4])
+{
+#ifdef HAVE_RDR_PLANAR
+    if(g_cr_mbg){ int x0=r[0]&~15, x1=(r[2]+15)&~15, k[4]={CR_ARM+arm,pic<0?0:CR_PIC+pic,pic<0?0:CR_STEP+step,1};
+        rdr_ps_opaque(g_cr_mbg,CR_X+CR_W+8,CR_H,0,CR_Y,x0,r[1],x1,r[3]);
+        for(int i=0;i<4;i++){ const mdfe_pic*p=&g_cr_p[k[i]]; if(k[i] && g_cr_m[k[i]]) rdr_ps_draw(g_cr_m[k[i]],p->w,p->h,CR_X+p->x,CR_Y+p->y,x0,r[1],x1,r[3]); }
+        rdr_ps_show(x0,r[1],x1,r[3]); return; }
+#endif
+    cr_comp(arm,pic,step,r); rdr_present_rect_doubled(r[0],r[1],r[2]-r[0],r[3]-r[1],LH); }
+/* an answer's picture (0x5818): the potion forward, the animal (pic 0-2), the potion back. Each stands from the time it was due,
+ * so a slow machine's drawing is not added to DOS's delays */
 static void cr_answer_anim(int pic)
 {   static const int32_t D1[6]={95320,71490,47660,47660,71490,95320}, D3[6]={83405,59575,35745,35745,59575,83405};
-    for(int i=0;i<6;i++){ cr_frame(g_cr_i2,g_cr_l2,i,0,0,0); cr_sleep_us(D1[i]); }
-    for(int i=0;i<17;i++){ cr_blit(0); cr_blit(7); sefe_draw(g_cr_i3,g_cr_l3,pic+17,8,28,g_cr_tmp,64000); sefe_draw(g_cr_i3,g_cr_l3,i,8,28,g_cr_tmp,64000);
-        cr_blit(1); rdr_present_rect_doubled(8,28,160,145,LH);
-        cr_sleep_us(i<5?(int32_t)(24-6*i)*2383:35745); }
-    for(int i=5;i>=0;i--){ cr_frame(g_cr_i2,g_cr_l2,i,0,0,0); cr_sleep_us(D3[i]); } }
+    uint32_t t0=plat_ticks_200hz(); int32_t due=0; int all[4];
+    for(int k=0;k<2;k++){ all[k]=g_cr_ra[k]<g_cr_rb[k]?g_cr_ra[k]:g_cr_rb[k]; all[k+2]=g_cr_ra[k+2]>g_cr_rb[k+2]?g_cr_ra[k+2]:g_cr_rb[k+2]; }
+    #define CR_STAY(us) do{ due+=(us); while((int32_t)(plat_ticks_200hz()-t0)*5000<due) vsync_pump(); }while(0)
+    for(int i=0;i<6;i++){ cr_show(i,-1,0,g_cr_ra); CR_STAY(D1[i]); }
+    for(int i=0;i<17;i++){ cr_show(5,pic,i,g_cr_rb); CR_STAY(i<5?(int32_t)(24-6*i)*2383:35745); }
+    for(int i=5;i>=0;i--){ cr_show(i,-1,0,i==5?all:g_cr_ra); CR_STAY(D3[i]); }
+    #undef CR_STAY
+    if(g_cr_mbg) cr_comp(0,-1,0,all); }                                      /* (the backbuffer, for the next page) */
 static const char *sefe_str(const uint8_t *sb,int32_t sl,int k)
 {   if(!sb||sl<1||k>=sb[0]) return ""; const char*p=(const char*)sb+1;
     for(int i=0;i<k;i++){ while(*p) p++; p++; if(p>=(const char*)sb+sl) return ""; } return p; }
@@ -19988,9 +20049,10 @@ static int se_run_create(void)
     int st[3]; for(int k=0;k<3;k++) st[k]=16+(int)rng_range(&g_crng,3);
     rdr_set_palette(pal,256); se_lc(6,1);
     clear_bb(0); sefe_draw(g_cr_i1,g_cr_l1,2,0,0,g_cr_tmp,64000);
-    sefe_draw(g_cr_i1,g_cr_l1,0,8,28,g_cr_tmp,64000); sefe_draw(g_cr_i1,g_cr_l1,1,8,28,g_cr_tmp,64000);
+    { const int all[4]={0,0,LW,LH}; cr_put(0,all); }
     { int w,h; if(u6shape_decode(g_cr_box,l4,2,&w,&h,g_cr_tmp,64000))             /* the box's shadow (0x3534), then the box */
         for(int y=0;y<h;y++) for(int x=0;x<w;x++) if(g_cr_tmp[y*w+x]!=FE_TRANSP && 175+x<LW && 30+y<LH) ROW(30+y)[175+x]=0; }
+    tb_clear(); cr_planes(); { const int all[4]={0,0,LW,LH}; cr_put(1,all); }
     int ok=1;
     for(int pg=0;pg<3 && ok;pg++){ tb_clear(); tb_print(sefe_str(sb,sl,pg*2)); tb_print(sefe_str(sb,sl,pg*2+1));
         sef_glyph(g_tbx,g_tby,0x19,1);                                     /* the page wait's arrow, blue (0x4fb6) */
@@ -20093,7 +20155,7 @@ static void se_ending(world_t*w)
                 tb2_print(sefe_str(sb,sl,si==2?68:67)); tb2_print(sefe_str(sb,sl,56));
                 #undef SE_TW
             }
-            sef_glyph(g_tbx,g_tby,0x19,1); se_lc(8+(PIC[k]<0?1:PIC[k]),0); cr_wait(); } }
+            sef_glyph(g_tbx,g_tby,0x19,1); se_lc_cut(8+(PIC[k]<0?1:PIC[k])); cr_wait(); } }
     plat_chip_reset(mk); g_sef=0; }
 /* the objlist fields SAVAGE.EXE writes for a new character (0x5a7c) besides the name and stats; and the HP its load step gives */
 static void se_cc_apply(void)
@@ -20460,27 +20522,25 @@ static const int8_t MD_IV[93][4]={
     {63,1,0,-1},{0,2,0,-1}};
 /* the creation screen's pieces, decoded once: CREATE item 0 shape 0 (the cabin, 320x128), its shapes 1-5 cut to their
  * drawn part (Freud's face), item 2's seven writing hands, item 1 (72x43) */
-typedef struct { uint8_t *px; int w,h,x,y; } mdfe_pic;
 static mdfe_pic g_mdc_bg, g_mdc_face[6], g_mdc_hand[7], g_mdc_pad;
 static const uint8_t *g_mdc_txt; static int32_t g_mdc_txt_len;
-static int mdfe_cut(const uint8_t *lib,int32_t len,int idx,mdfe_pic *p,uint8_t *tmp)
-{   int w,h,hx=0,hy=0; p->px=0;
-    if(!lib||!u6shape_decode(lib,len,idx,&w,&h,tmp,64000)) return 0;
-    u6shape_hotspot(lib,len,idx,&hx,&hy);
-    int x0=w,y0=h,x1=-1,y1=-1;
-    for(int y=0;y<h;y++) for(int x=0;x<w;x++) if(tmp[y*w+x]!=FE_TRANSP){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
-    if(x1<0) return 1;
-    p->w=x1-x0+1; p->h=y1-y0+1; p->x=x0-hx; p->y=y0-hy;
-    p->px=(uint8_t*)plat_alloc_chip((uint32_t)p->w*p->h); if(!p->px) return 0;
-    for(int y=0;y<p->h;y++) memcpy(p->px+(int32_t)y*p->w,tmp+(int32_t)(y0+y)*w+x0,(size_t)p->w);
-    return 1; }
-static void mdfe_put(const mdfe_pic *p,int x,int y){ if(p->px) blit_indexed(p->px,p->w,p->h,x+p->x,y+p->y); }
 /* one picture of the interview (0x8089-0x8221): the screen cleared, the cabin at (0,24), the face, the hand at
  * (128 - a, 83 + b), item 1 at (89,109), the line centred from y 160 */
 static void mdc_draw(int face,int a,int b,int f,const char *line,uint8_t col)
 {   clear_bb(0); mdfe_put(&g_mdc_bg,0,24); if(face>=1&&face<=5) mdfe_put(&g_mdc_face[face],0,24);
     mdfe_put(&g_mdc_hand[f%7],128-a,83+b); mdfe_put(&g_mdc_pad,89,109);
     mdfe_text(0,160,line,2,col); }
+/* the same page with only the face or the hand moved: the box around where picture p was and where q is now, put together again and
+ * shown by itself (the whole screen each time, the hand moved once a second on an 8 MHz ST; DOS's clock asks for six) */
+static void mdc_part(const mdfe_pic*p,int px,int py,const mdfe_pic*q,int qx,int qy,int face,int a,int b,int f)
+{   int x0=LW,y0=LH,x1=0,y1=0;
+    for(int k=0;k<2;k++,p=q,px=qx,py=qy){ if(!p||!p->px) continue; int x=px+p->x, y=py+p->y;
+        if(x<x0) x0=x; if(y<y0) y0=y; if(x+p->w>x1) x1=x+p->w; if(y+p->h>y1) y1=y+p->h; }
+    if(x0<0) x0=0; if(y0<0) y0=0; if(x1>LW) x1=LW; if(y1>LH) y1=LH; if(x0>=x1||y0>=y1) return;
+    for(int y=y0;y<y1;y++) memset(ROW(y)+x0,0,(size_t)(x1-x0));
+    struct { const mdfe_pic*p; int x,y; } L[4]={{&g_mdc_bg,0,24},{face>=1&&face<=5?&g_mdc_face[face]:NULL,0,24},{&g_mdc_hand[f%7],128-a,83+b},{&g_mdc_pad,89,109}};
+    for(int k=0;k<4;k++) if(L[k].p && L[k].p->px) blit_indexed_clip(L[k].p->px,L[k].p->w,L[k].p->h,L[k].x+L[k].p->x,L[k].y+L[k].p->y,x0,y0,x1,y1);
+    rdr_present_rect_doubled(x0,y0,x1-x0,y1-y0,LH); }
 /* the name (0x83a2): letters only, 12 at most, Backspace, Enter once one is typed; drawn from (120,184) in colour 14
  * with '_' after it while the BIOS count's bit 3 is set (and room is left); the old one drawn in colour 0 first */
 static void mdc_name(void)
@@ -20509,22 +20569,26 @@ static int mdc_show(int step)
             if(wt==-4) memcpy(g_cc_name,"Test",5);
             if(wt==-2||wt==-3) key=*g_mdc_script?*g_mdc_script++:'a'; }
         return key; }
-    int blink=0, pause=0, a=0, b=0, f=0, key=-1; uint32_t now=mdfe_bt(), tb=now, tp=now, tw=now;
+    int blink=0, pause=0, a=0, b=0, f=0, key=-1, of=0, oa=0, ob=0, oh=0; uint32_t now=mdfe_bt(), tb=now, tp=now, tw=now;
     for(;step<93 && MD_IV[step][0];step++){
         int ln=MD_IV[step][0], face=MD_IV[step][1], wr=MD_IV[step][2], wt=MD_IV[step][3];
         char line[320]; mdfe_line(g_mdc_txt,g_mdc_txt_len,ln<0?-ln:ln,line,(int)sizeof line);
-        uint8_t col=ln<0?4:6; int draw=1;
+        uint8_t col=ln<0?4:6; int draw=2;                          /* 2: the page; 1: its face or hand */
         { int d; while((d=plat_input_raw())){ (void)d; } }
         for(;;){ now=mdfe_bt();
-            if(blink>0 && now>tb+(uint32_t)blink){ blink=0; draw=1; }
-            if(pause>0 && now>tp+(uint32_t)pause){ pause=0; draw=1; }
-            if(now>tb+100){ tb=now; blink=mdfe_rand(2,10); draw=1; }
+            if(blink>0 && now>tb+(uint32_t)blink){ blink=0; draw|=1; }
+            if(pause>0 && now>tp+(uint32_t)pause){ pause=0; draw|=1; }
+            if(now>tb+100){ tb=now; blink=mdfe_rand(2,10); draw|=1; }
             if(wr && now>tw+2 && !blink){ tw=now;
                 if(now>tp+150){ tp=now; pause=mdfe_rand(20,80); }
                 if(!pause){ a+=mdfe_rand(0,3); if(a>29){ a%=30; b=(b+2)%20; }
                     f=(int)((unsigned)(f+mdfe_rand(0,2)-1)&0xffffu)%7; }      /* (0 - 1 is 0xffff to DOS: 0xffff mod 7 = 1) */
-                draw=1; }
-            if(draw){ mdc_draw(blink?(face==2?5:4):pause?1:face,a,b,f,line,col); rdr_present_doubled(LH); draw=0; }
+                draw|=1; }
+            if(draw){ int fc=blink?(face==2?5:4):pause?1:face;
+                if(draw&2){ mdc_draw(fc,a,b,f,line,col); fe_cut_show(); }
+                else { if(fc!=of) mdc_part(of>=1&&of<=5?&g_mdc_face[of]:NULL,0,24,fc>=1&&fc<=5?&g_mdc_face[fc]:NULL,0,24,fc,a,b,f);
+                    if(a!=oa||b!=ob||f!=oh) mdc_part(&g_mdc_hand[oh%7],128-oa,83+ob,&g_mdc_hand[f%7],128-a,83+b,fc,a,b,f); }
+                of=fc; oa=a; ob=b; oh=f; draw=0; }
             if(wt==-4){ mdc_name(); break; }
             int k=plat_input_raw();
             if(k){ int c=k&0xFF; if(c>='A'&&c<='Z') c+=32;   /* (DOS takes an extended key's scan code: 0x61/0x62, a PC's Ctrl-F4/F5, answer a/b; the Atari's are Undo/Help, so not here) */
@@ -20601,7 +20665,7 @@ static int md_run_create(void)
     for(int k=0;k<7 && ok;k++) ok=mdfe_cut(i2,l2,k,&g_mdc_hand[k],tmp);
     if(ok){ rng_seed(&g_crng, plat_ticks_200hz());
         int hi=mdfe_rand(24,26), mid=mdfe_rand(22,24), lo=mdfe_rand(18,22), st[3]={lo,lo,lo};
-        md_fe_song(7); se_lc(3,0);                              /* (0x867e; the ST's 16 at once, §7a) */
+        md_fe_song(7); se_lc_cut(3);                              /* (0x867e; the ST's 16 at once, §7a) */
         g_cc_name[0]=0; mdc_tree(st,hi,mid); md_song_fade();     /* (0x9252) */
         g_cc_str=st[0]; g_cc_dex=st[1]; g_cc_int=st[2]; g_cc_done=1; }
     plat_chip_reset(mk); g_sef=0; g_mdc_txt=0; return ok; }
@@ -21258,7 +21322,7 @@ static void md_run_menu(void)
     for(;;){
         if(dirty){ clear_bb(0); sefe_draw(lib,len,0,0,0,tmp,64000); sefe_draw(lib,len,2,26,Y[sel],tmp,64000);
             if(first){ memcpy(g_mds_pal,pal,768); g_mds_tl=tl0; g_mds_full=1; g_mds_need=0; se_lc_load(1); mds_fade_in(); first=0; }   /* (the first time, faded in: 0x5a4f; the ST: §7a) */
-            else rdr_present_doubled(LH);
+            else fe_cut_show();
             dirty=0; drawn=plat_ticks_200hz(); }
         int key=plat_input_raw(), act=-1;
         if(key){ int a=key&0xFF, sc=(key>>8)&0xFF; drawn=plat_ticks_200hz();
@@ -21271,20 +21335,20 @@ static void md_run_menu(void)
         if(act==4){ plat_chip_reset(mk); md_run_intro(pal); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
-            rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
+            fe_cut(); rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
         else if(act==0){ plat_chip_reset(mk); md_run_story(pal); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
-            rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
+            fe_cut(); rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
         else if(act==1){ plat_chip_reset(mk); md_run_create(); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
-            rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
+            fe_cut(); rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
         else if(act==2){ plat_chip_reset(mk); return; }
         else if(act==3){ plat_chip_reset(mk); md_run_about(pal); music_stop_all();
             mk=plat_chip_mark(); lib=sefe_item(0,0,&len); tmp=(uint8_t*)plat_alloc_chip(64000);
             if(!lib||!tmp){ plat_chip_reset(mk); return; }
-            rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
+            fe_cut(); rdr_set_palette(pal,256); se_lc(1,0); dirty=1; }
         if(!dirty) vsync_pump(); } }
 /* item `it` of scene file `f` in the pack's CMID block (SE: MIDGAME1-5; MD: MIDGAME1-D and MDMAP as 14): its kind (1 text,
  * 2 picture, 3 MD's two-shape second picture), size, and its place in the open file; 0 = none */
